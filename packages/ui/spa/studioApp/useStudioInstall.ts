@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 import {
   getStudioInstall,
+  getStudioInstallGuide,
   StudioInstall,
+  StudioInstallGuide,
   subscribeStudioInstall,
 } from "./studioApp";
 
@@ -15,5 +17,14 @@ export function useStudioInstall(): StudioInstall {
     subscribeStudioInstall,
     getStudioInstall,
     getStudioInstall,
+  );
+}
+
+/** Whether the install guide is open, and why. Changes only when it opens or closes. */
+export function useStudioInstallGuide(): StudioInstallGuide {
+  return useSyncExternalStore(
+    subscribeStudioInstall,
+    getStudioInstallGuide,
+    getStudioInstallGuide,
   );
 }

@@ -70,8 +70,19 @@ import type { ChainProgress } from "../../utils/describePendingChangesStall";
 import { NotificationsPanel } from "./NotificationsPanel";
 import { ProposalSheet } from "../proposals/ProposalSheet";
 import { PagesPanel } from "./PagesPanel";
-import { useStudioInstall } from "../../studioApp/useStudioInstall";
-import { AccountPanel } from "./AccountPanel";
+import {
+  useStudioInstall,
+  useStudioInstallGuide,
+} from "../../studioApp/useStudioInstall";
+import {
+  canInstallStudio,
+  closeStudioInstallGuide,
+  isIosSafari,
+  openStudioInstallGuide,
+  studioAppIosIconSrc,
+} from "../../studioApp/studioApp";
+import { InstallAppGuide } from "./InstallAppDialog";
+import { AccountPanel, type ShellInstall } from "./AccountPanel";
 import { NoSettingsModule, SettingsPanel } from "./SettingsPanel";
 import { ShellAccountError } from "./AccountError";
 import { SaveState, StatusBarProps } from "./StatusBar";
@@ -190,6 +201,10 @@ export type ShellSelection = {
   /** True when Val resolves this route and can therefore put it on a canvas. */
   isTracked?: boolean;
 };
+
+export type ShellInstallTarget =
+  | { at: "here" }
+  | { at: "site"; url: string | null };
 
 export type ShellProps = {
   data: ShellData;
@@ -661,6 +676,12 @@ export type ShellProps = {
   onOpenValidate?: () => void;
   /** See `TopBar`'s `upgrade`; on a phone, a row in the account sheet. */
   upgrade?: UpgradeButton;
+  /**
+   * Where this Studio is added to the home screen from: here, or, in a
+   * proposal, the site (its address, once the proposals list has said it).
+   * Absent is here. See `InstallAppGuide`.
+   */
+  installTarget?: ShellInstallTarget;
   /** See `AccountPanel`'s `versions`. */
   versions?: ShellVersions;
   validateActive?: boolean;
@@ -914,6 +935,7 @@ const ShellFrame = memo(function ShellFrame({
   onOpenValidate,
   upgrade,
   versions,
+  installTarget,
   validateActive,
   validateCount,
   onMentionField,
@@ -939,6 +961,27 @@ const ShellFrame = memo(function ShellFrame({
   // Changes once or twice per page at most: when the browser offers to
   // install the Studio, and when it has been.
   const install = useStudioInstall();
+  const installGuide = useStudioInstallGuide();
+  const installSiteUrl =
+    installTarget?.at === "site" ? installTarget.url : null;
+  const inProposalForInstall = installTarget?.at === "site";
+  const accountInstall = useMemo<ShellInstall | undefined>(() => {
+    if (inProposalForInstall) {
+      if (installSiteUrl === null || !canInstallStudio()) return undefined;
+      return {
+        kind: "site",
+        host: hostOfUrl(installSiteUrl),
+        onOpen: openStudioInstallGuide,
+      };
+    }
+    if (install.kind === "prompt") {
+      return { kind: "prompt", install: install.install };
+    }
+    if (install.kind === "ios") {
+      return { kind: "guide", onOpen: openStudioInstallGuide };
+    }
+    return undefined;
+  }, [inProposalForInstall, installSiteUrl, install]);
   const breakpointRef = useRef(breakpoint);
   breakpointRef.current = breakpoint;
   const [openPanel, setOpenPanelState] = useState<ShellPanel | null>(
@@ -2685,6 +2728,15 @@ const ShellFrame = memo(function ShellFrame({
             </SettingsPanel>
           )}
 
+          <InstallAppGuide
+            guide={installGuide}
+            install={install}
+            ios={isIosSafari()}
+            siteUrl={inProposalForInstall ? installSiteUrl : null}
+            iconSrc={studioAppIosIconSrc()}
+            onClose={closeStudioInstallGuide}
+            portalContainer={portalContainer}
+          />
           {openPanel === "account" && (
             <AccountPanel
               breakpoint={breakpoint}
@@ -2731,8 +2783,7 @@ const ShellFrame = memo(function ShellFrame({
               }
               upgrade={breakpoint === "mobile" ? upgrade : undefined}
               versions={versions}
-              install={install}
-              portalContainer={portalContainer}
+              install={accountInstall}
               activity={
                 breakpoint === "mobile"
                   ? {
@@ -3136,4 +3187,12 @@ function HistoryInPreviewsPlace({
       </div>
     </div>
   );
+}
+
+function hostOfUrl(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }

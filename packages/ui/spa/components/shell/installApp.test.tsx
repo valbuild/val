@@ -1,8 +1,12 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { AccountPanel } from "./AccountPanel";
-import type { StudioInstall } from "../../studioApp/studioApp";
-import { isIosSafari, studioAppIconOf } from "../../studioApp/studioApp";
+import { AccountPanel, type ShellInstall } from "./AccountPanel";
+import { InstallAppGuide } from "./InstallAppDialog";
+import {
+  isIosSafari,
+  siteStudioInstallUrl,
+  studioAppIconOf,
+} from "../../studioApp/studioApp";
 import { readThemeSettings } from "../../hooks/themeSettings";
 
 /**
@@ -10,7 +14,7 @@ import { readThemeSettings } from "../../hooks/themeSettings";
  * that is per person and per device.
  */
 
-function panel(install: StudioInstall | undefined, mobile = true) {
+function panel(install: ShellInstall | undefined, mobile = true) {
   return (
     <AccountPanel
       breakpoint={mobile ? "mobile" : "desktop"}
@@ -23,16 +27,12 @@ function panel(install: StudioInstall | undefined, mobile = true) {
   );
 }
 
-describe("installing the Studio", () => {
+describe("the button in the account panel", () => {
   test("asks the browser to install it, where the browser offered to", () => {
     const install = jest.fn(async () => undefined);
     render(panel({ kind: "prompt", install }));
     fireEvent.click(screen.getByRole("button", { name: /Add to home/ }));
     expect(install).toHaveBeenCalledTimes(1);
-    // The browser's own dialog asks; there is nothing of ours to show.
-    expect(
-      screen.queryByRole("dialog", { name: "Add to Home Screen" }),
-    ).toBeNull();
   });
 
   test("on a computer it is installing an app, not a home screen", () => {
@@ -40,20 +40,98 @@ describe("installing the Studio", () => {
     expect(screen.getByRole("button", { name: /Install app/ })).not.toBeNull();
   });
 
-  test("on an iPhone, shows the taps Safari needs in a dialog, since nothing can ask for them", () => {
-    render(panel({ kind: "ios" }));
-    expect(
-      screen.queryByRole("dialog", { name: "Add to Home Screen" }),
-    ).toBeNull();
+  test("on an iPhone, opens the guide", () => {
+    const onOpen = jest.fn();
+    render(panel({ kind: "guide", onOpen }));
     fireEvent.click(screen.getByRole("button", { name: /Add to home/ }));
-    const dialog = screen.getByRole("dialog", { name: "Add to Home Screen" });
-    expect(within(dialog).getAllByRole("listitem")).toHaveLength(3);
-    expect(within(dialog).getByText(/Share/)).not.toBeNull();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  test("in a proposal, says before the tap that it is added from the site", () => {
+    const onOpen = jest.fn();
+    render(panel({ kind: "site", host: "www.example.com", onOpen }));
+    const button = screen.getByRole("button", { name: /Add to home/ });
+    expect(button.textContent).toContain("www.example.com");
+    expect(button.textContent).toContain("a proposal is not added");
+    fireEvent.click(button);
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   test("is not offered where it cannot be done, or already has been", () => {
-    render(panel({ kind: "none" }));
+    render(panel(undefined));
     expect(screen.queryByText("This device")).toBeNull();
+  });
+});
+
+function guide(props: Partial<Parameters<typeof InstallAppGuide>[0]>) {
+  return (
+    <InstallAppGuide
+      guide="open"
+      install={{ kind: "none" }}
+      ios={false}
+      siteUrl={null}
+      iconSrc="/api/val/icons/val-180.png"
+      onClose={() => undefined}
+      {...props}
+    />
+  );
+}
+
+describe("the install guide", () => {
+  test("on an iPhone: Share first, then Add to Home Screen in its menu, then Add", () => {
+    render(guide({ ios: true }));
+    const dialog = screen.getByRole("dialog", { name: "Add to Home Screen" });
+    const steps = within(dialog).getAllByRole("listitem");
+    expect(steps).toHaveLength(3);
+    expect(steps[0].textContent).toContain("Share");
+    // Not the ••• menu: Share is where it starts.
+    expect(steps[0].textContent).not.toContain("•••");
+    expect(steps[1].textContent).toContain("Add to Home Screen");
+  });
+
+  test("fits a phone's screen: it scrolls rather than running off it", () => {
+    render(guide({ ios: true }));
+    const dialog = screen.getByRole("dialog", { name: "Add to Home Screen" });
+    expect(dialog.className).toContain("overflow-y-auto");
+    expect(dialog.className).toContain("max-h-[calc(100dvh-2rem)]");
+  });
+
+  test("in a proposal: shows the move to the site before making it", () => {
+    render(guide({ ios: true, siteUrl: "https://www.example.com" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Add to home from your site",
+    });
+    // No steps for the proposal itself: it is not what gets added.
+    expect(within(dialog).queryAllByRole("listitem")).toHaveLength(0);
+    expect(dialog.textContent).toContain("Proposal");
+    expect(dialog.textContent).toContain("Your site");
+    expect(
+      within(dialog).getByRole("button", {
+        name: /Continue to www.example.com/,
+      }),
+    ).not.toBeNull();
+  });
+
+  test("after the move: says it happened, above the steps", () => {
+    render(guide({ guide: "arrived", ios: true }));
+    const dialog = screen.getByRole("dialog", { name: "Add to Home Screen" });
+    expect(dialog.textContent).toContain("You're on");
+    expect(dialog.textContent).toContain("your site's Studio");
+  });
+
+  test("after the move in a browser that offers to install: its button", () => {
+    const install = jest.fn(async () => undefined);
+    render(guide({ guide: "arrived", install: { kind: "prompt", install } }));
+    fireEvent.click(screen.getByRole("button", { name: /Install app/ }));
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the way to the site's Studio", () => {
+  test("opens its content view with the guide asked for", () => {
+    expect(siteStudioInstallUrl("https://www.example.com/")).toBe(
+      "https://www.example.com/val/~?val_install=1",
+    );
   });
 });
 

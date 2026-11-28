@@ -56,6 +56,80 @@ export function getStudioInstall(): StudioInstall {
   return current;
 }
 
+/**
+ * The install guide: the dialog that says how to add the Studio to the home
+ * screen, or, in a proposal, that it is added from the site instead.
+ *
+ * - `closed`
+ * - `open`: opened from the button in the account panel.
+ * - `arrived`: opened on load, because a proposal's Studio sent the editor
+ *   here to install the site's ({@link STUDIO_INSTALL_PARAM}). The guide says
+ *   so, so the change of address is not a surprise.
+ *
+ * Held here rather than in a component: the button that opens it lives in a
+ * panel that closes, and the arrival is known before any panel exists.
+ */
+export type StudioInstallGuide = "closed" | "open" | "arrived";
+
+let guide: StudioInstallGuide = "closed";
+
+export function getStudioInstallGuide(): StudioInstallGuide {
+  return guide;
+}
+
+export function openStudioInstallGuide(): void {
+  guide = "open";
+  for (const listener of listeners) listener();
+}
+
+export function closeStudioInstallGuide(): void {
+  guide = "closed";
+  for (const listener of listeners) listener();
+}
+
+/**
+ * The query parameter a proposal's Studio adds when it sends the editor to
+ * the site's Studio to install it there: the guide opens on arrival.
+ */
+export const STUDIO_INSTALL_PARAM = "val_install";
+
+/**
+ * The site's Studio, opened to install it: where a proposal's "Add to home"
+ * goes. `siteUrl` is the site's address, as the proposals list gives it.
+ */
+export function siteStudioInstallUrl(siteUrl: string): string {
+  return `${siteUrl.replace(/\/+$/, "")}/val/~?${STUDIO_INSTALL_PARAM}=1`;
+}
+
+/**
+ * Whether this browser can put a site on the home screen at all: Safari on
+ * iPhone and iPad, or a browser that fires `beforeinstallprompt`. In a
+ * proposal there is no manifest, so no offer arrives to say so; this is what
+ * decides whether the proposal shows the way to the site's.
+ */
+export function canInstallStudio(win: Window = window): boolean {
+  if (isStandalone(win)) return false;
+  return isIosSafari(win.navigator) || "onbeforeinstallprompt" in win;
+}
+
+let inProposal = false;
+
+/**
+ * A proposal is not an app: its address is temporary, and an icon for it
+ * would outlive it. So in a proposal the manifest and the home-screen tags
+ * go, and the browser stops offering to install it; the account panel sends
+ * the editor to the site's Studio instead. Called when the Studio learns it
+ * is in one, which is after it started.
+ */
+export function leaveProposalOffHomeScreen(): void {
+  if (inProposal || typeof document === "undefined") return;
+  inProposal = true;
+  for (const el of document.head.querySelectorAll("[data-val-studio-app]")) {
+    el.remove();
+  }
+  set(NONE);
+}
+
 /** Opened from the home screen rather than in a browser tab. */
 export function isStandalone(win: Window = window): boolean {
   return (
@@ -201,6 +275,15 @@ export function startStudioApp(apiRoute: string): void {
   started = true;
   route = apiRoute;
 
+  // Sent here by a proposal's Studio to install the site's: the guide opens,
+  // and the parameter goes, so a reload does not open it again.
+  const url = new URL(window.location.href);
+  if (url.searchParams.has(STUDIO_INSTALL_PARAM)) {
+    url.searchParams.delete(STUDIO_INSTALL_PARAM);
+    window.history.replaceState(window.history.state, "", url.toString());
+    guide = "arrived";
+  }
+
   addHeadElements(apiRoute);
   applyIcon();
 
@@ -235,7 +318,7 @@ export function startStudioApp(apiRoute: string): void {
     set({ kind: "ios" });
   }
   window.addEventListener("beforeinstallprompt", (event) => {
-    if (!isBeforeInstallPromptEvent(event)) return;
+    if (!isBeforeInstallPromptEvent(event) || inProposal) return;
     // Kept for the button instead of the browser's own mini-infobar.
     event.preventDefault();
     set({

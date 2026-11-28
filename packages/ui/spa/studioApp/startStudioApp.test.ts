@@ -77,3 +77,33 @@ describe("the browser's install offer", () => {
     });
   });
 });
+
+describe("arriving from a proposal", () => {
+  test("opens the guide, and takes the parameter off the address", () => {
+    window.history.replaceState(null, "", "/val/~?val_install=1");
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const app = require("./studioApp");
+      app.startStudioApp("/api/val");
+      expect(app.getStudioInstallGuide()).toBe("arrived");
+    });
+    expect(window.location.search).toBe("");
+  });
+});
+
+describe("in a proposal", () => {
+  test("the page stops being installable: the app's tags come off", () => {
+    window.history.replaceState(null, "", "/val/~");
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const app = require("./studioApp");
+      app.startStudioApp("/api/val");
+      expect(
+        document.head.querySelector('link[rel="manifest"]'),
+      ).not.toBeNull();
+      app.leaveProposalOffHomeScreen();
+      expect(document.head.querySelector("[data-val-studio-app]")).toBeNull();
+      expect(app.getStudioInstall().kind).toBe("none");
+    });
+  });
+});

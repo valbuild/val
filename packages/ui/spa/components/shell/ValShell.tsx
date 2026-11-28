@@ -14,8 +14,10 @@ import {
   findShellSelection,
   Shell,
   ShellSelection,
+  type ShellInstallTarget,
   type ShellProps,
 } from "./Shell";
+import { leaveProposalOffHomeScreen } from "../../studioApp/studioApp";
 import type { PageWorkspaceProps } from "./canvas/PageWorkspace";
 import {
   CanvasFrame,
@@ -1764,6 +1766,18 @@ const ValShellBody = memo(function ValShellBody({
     owners: studioAccess.access?.owners ?? NO_OWNERS,
     projectUrl: studioAccess.access?.projectUrl ?? null,
   });
+  /*
+   * Where "Add to home" installs from. A proposal is not added -- its address
+   * is temporary -- so in one the app's tags come off this page and the
+   * button leads to the site's Studio. Held by value: `ShellFrame` is memoized.
+   */
+  const installTarget = useMemo<ShellInstallTarget>(
+    () => (inProposal ? { at: "site", url: proposalSiteUrl } : { at: "here" }),
+    [inProposal, proposalSiteUrl],
+  );
+  useEffect(() => {
+    if (inProposal) leaveProposalOffHomeScreen();
+  }, [inProposal]);
   const floatingNotices = useMemo(
     () =>
       saveFailedNotice === null
@@ -2331,6 +2345,7 @@ const ValShellBody = memo(function ValShellBody({
               }
               {...(upgrade !== null ? { upgrade } : {})}
               versions={versions}
+              installTarget={installTarget}
               validateActive={navigation.isErrorsView}
               validateCount={validateCount}
               onMentionField={(sourcePath) =>
