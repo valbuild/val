@@ -31,6 +31,11 @@ function orderOf(id: string | null): [number, number] | null {
   return [parseInt(match[1] ?? "", 36), parseInt(match[2] ?? "", 36)];
 }
 
+/** Whether `value` is a render id at all (`renderIdOf`'s shape). */
+export function isRenderId(value: string): boolean {
+  return orderOf(value) !== null;
+}
+
 /** Whether `id` is a later change than `than` (nothing, or not an id: yes). */
 export function isLaterRender(id: string, than: string | null): boolean {
   const mine = orderOf(id);

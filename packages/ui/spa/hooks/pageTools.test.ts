@@ -249,6 +249,17 @@ describe("read_page at a render id", () => {
     expect(answer.result).toMatchObject({ success: true, renderId: asked });
   });
 
+  test("refuses an at that is no render id, rather than read any page", async () => {
+    // As a script, or a model, that sent the placeholder and not the id.
+    const page = showing(earlier);
+    const answer = await runReadPage({ at: "{{renderId}}" }, page.deps);
+    expect(answer.isError).toBe(true);
+    expect(String(Reflect.get(Object(answer.result), "error"))).toContain(
+      "renderId",
+    );
+    expect(page.reads()).toBe(0);
+  });
+
   test("waits as long as it is asked to", async () => {
     const page = showing(undefined);
     const answer = await runReadPage(

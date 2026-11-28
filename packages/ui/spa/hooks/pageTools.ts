@@ -12,7 +12,7 @@ import type {
   PageSnapshot,
   PickedElement,
 } from "@valbuild/shared/internal";
-import { rendersAtLeast } from "@valbuild/shared/internal";
+import { isRenderId, rendersAtLeast } from "@valbuild/shared/internal";
 import type { AITool } from "./useAIWebSocket";
 import type {
   PageInteractor,
@@ -280,6 +280,12 @@ export async function runReadPage(
       ? Math.min(input["max_items"], 1000)
       : undefined;
   const at = typeof input["at"] === "string" ? input["at"] : null;
+  // Anything else would read as earlier than every page, and be read at once.
+  if (at !== null && !isRenderId(at)) {
+    return failed(
+      `at must be a renderId a tool answered with (like r-mx0abc-3), and '${at.slice(0, 40)}' is not one. Read without at to see the page as it is now.`,
+    );
+  }
   const timeoutMs =
     typeof input["timeout_ms"] === "number" && input["timeout_ms"] >= 0
       ? Math.min(input["timeout_ms"], 10 * 60_000)

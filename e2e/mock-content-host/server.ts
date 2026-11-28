@@ -2642,7 +2642,14 @@ async function playAiTurn(
       name: step.name,
       isError: answer.isError,
     });
-    const renderId: unknown = Reflect.get(Object(answer.result), "renderId");
+    // At the top, or under `result` where the Studio added notices to the
+    // answer (`withToolNotices`).
+    const renderId: unknown =
+      Reflect.get(Object(answer.result), "renderId") ??
+      Reflect.get(
+        Object(Reflect.get(Object(answer.result), "result")),
+        "renderId",
+      );
     if (typeof renderId === "string") lastRenderId = renderId;
   }
   /**
