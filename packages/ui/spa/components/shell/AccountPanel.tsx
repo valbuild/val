@@ -1,7 +1,8 @@
-import { ReactNode, useState } from "react";
+import { ReactNode } from "react";
 import {
   Bell,
   ArrowUpCircle,
+  ArrowUpRight,
   ChevronRight,
   Compass,
   ExternalLink,
@@ -30,11 +31,19 @@ import {
 } from "./types";
 import { VersionList } from "./VersionList";
 import type { UpgradeButton } from "../../upgrade/useUpgrade";
-import {
-  studioAppIosIconSrc,
-  type StudioInstall,
-} from "../../studioApp/studioApp";
-import { InstallAppDialog } from "./InstallAppDialog";
+
+/**
+ * The account panel's way onto the home screen:
+ *
+ * - `prompt`: the browser offered to install it, and the button asks it to.
+ * - `guide`: the button opens the install guide (Safari on iPhone and iPad).
+ * - `site`: in a proposal, which is not installed; the button opens the guide
+ *   at the way to the site's Studio, named here so the move is no surprise.
+ */
+export type ShellInstall =
+  | { kind: "prompt"; install: () => Promise<void> }
+  | { kind: "guide"; onOpen: () => void }
+  | { kind: "site"; host: string; onOpen: () => void };
 
 export type AccountPanelProps = {
   breakpoint: ShellBreakpoint;
@@ -111,12 +120,10 @@ export type AccountPanelProps = {
    */
   versions?: ShellVersions;
   /**
-   * How to put this Studio on the device's home screen. Absent, or `none`,
-   * where it cannot be or already is: the section goes.
+   * How to put this Studio on the device's home screen. Absent where it
+   * cannot be or already is: the section goes.
    */
-  install?: StudioInstall;
-  /** Where the install instructions' dialog renders: inside the shadow root. */
-  portalContainer?: HTMLElement | null;
+  install?: ShellInstall;
   onClose: () => void;
   /** Mobile destination switcher, rendered below the panel header. */
   navSwitcher?: ReactNode;
@@ -156,7 +163,6 @@ export function AccountPanel({
   upgrade,
   versions,
   install,
-  portalContainer,
   onClose,
   navSwitcher,
 }: AccountPanelProps) {
@@ -235,15 +241,11 @@ export function AccountPanel({
           </div>
         </div>
 
-        {install && install.kind !== "none" && (
+        {install && (
           <>
             <PanelSectionLabel divided>This device</PanelSectionLabel>
             <div className="px-4 pt-1">
-              <InstallApp
-                install={install}
-                breakpoint={breakpoint}
-                portalContainer={portalContainer}
-              />
+              <InstallApp install={install} breakpoint={breakpoint} />
             </div>
           </>
         )}
@@ -390,50 +392,47 @@ export function AccountPanel({
 function InstallApp({
   install,
   breakpoint,
-  portalContainer,
 }: {
-  install: Exclude<StudioInstall, { kind: "none" }>;
+  install: ShellInstall;
   breakpoint: ShellBreakpoint;
-  portalContainer?: HTMLElement | null;
 }) {
-  const [showSteps, setShowSteps] = useState(false);
   return (
-    <>
-      <button
-        type="button"
-        aria-haspopup={install.kind === "ios" ? "dialog" : undefined}
-        onClick={() => {
-          if (install.kind === "prompt") {
-            void install.install();
-          } else {
-            setShowSteps(true);
-          }
-        }}
-        className="flex w-full items-center gap-2.5 rounded-md bg-bg-float-raised px-3 py-2.5 text-left text-xs text-fg-primary hover:bg-bg-float-raised/80"
-      >
-        {breakpoint === "mobile" ? (
-          <Smartphone size={15} className="shrink-0 text-fg-secondary" />
-        ) : (
-          <MonitorDown size={15} className="shrink-0 text-fg-secondary" />
-        )}
-        <span className="min-w-0 flex-1">
-          <span className="block font-medium">
-            {breakpoint === "mobile" ? "Add to home" : "Install app"}
-          </span>
-          <span className="block text-[0.6875rem] text-fg-secondary-alt">
-            Opens full screen, without the address bar.
-          </span>
-        </span>
-      </button>
-      {install.kind === "ios" && (
-        <InstallAppDialog
-          open={showSteps}
-          onOpenChange={setShowSteps}
-          iconSrc={studioAppIosIconSrc()}
-          portalContainer={portalContainer}
-        />
+    <button
+      type="button"
+      aria-haspopup={install.kind === "prompt" ? undefined : "dialog"}
+      onClick={() => {
+        if (install.kind === "prompt") {
+          void install.install();
+        } else {
+          install.onOpen();
+        }
+      }}
+      className="flex w-full items-center gap-2.5 rounded-md bg-bg-float-raised px-3 py-2.5 text-left text-xs text-fg-primary hover:bg-bg-float-raised/80"
+    >
+      {breakpoint === "mobile" ? (
+        <Smartphone size={15} className="shrink-0 text-fg-secondary" />
+      ) : (
+        <MonitorDown size={15} className="shrink-0 text-fg-secondary" />
       )}
-    </>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">
+          {breakpoint === "mobile" ? "Add to home" : "Install app"}
+        </span>
+        <span className="block text-[0.6875rem] text-fg-secondary-alt">
+          {install.kind === "site" ? (
+            <>
+              From your site&apos;s Studio, {install.host}: a proposal is not
+              added.
+            </>
+          ) : (
+            "Opens full screen, without the address bar."
+          )}
+        </span>
+      </span>
+      {install.kind === "site" && (
+        <ArrowUpRight size={14} className="shrink-0 text-fg-secondary" />
+      )}
+    </button>
   );
 }
 

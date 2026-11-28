@@ -15,6 +15,12 @@ import {
   type PlanScenario,
 } from "../planLimits/fixtures/planScenarios";
 import { useEffect, useState } from "react";
+import {
+  closeStudioInstallGuide,
+  openStudioInstallGuide,
+} from "../../../studioApp/studioApp";
+import type { ShellInstallTarget } from "../Shell";
+
 import { Shell } from "../Shell";
 import { ExternalPagesDialog } from "../ExternalPagesDialog";
 import { PublishState } from "../TopBar";
@@ -75,6 +81,12 @@ const STORY_PICK: PickedElement = {
  * Dark mode is the default. Switch it from the toolbar, or from the shell's
  * own Settings panel.
  */
+const HERE_INSTALL_TARGET: ShellInstallTarget = { at: "here" };
+const PROPOSAL_INSTALL_TARGET: ShellInstallTarget = {
+  at: "site",
+  url: "https://www.example.com",
+};
+
 const meta: Meta<typeof ShellHarness> = {
   title: "Shell/Shell",
   component: ShellHarness,
@@ -271,6 +283,13 @@ type HarnessProps = {
   readOnly?: "" | "owner" | "editor";
   plan?: "" | PlanScenario;
   planViewer?: "owner" | "editor";
+  /**
+   * Where "Add to home" installs from: here, or, as in a proposal, the site.
+   * A proposal is not added; its button and guide lead to the site's Studio.
+   */
+  installFrom?: "here" | "proposal";
+  /** The install guide, open: see `InstallAppGuide`. */
+  installGuideOpen?: boolean;
 };
 
 type DeploymentsFixture =
@@ -427,7 +446,13 @@ function ShellHarness({
   plan = "",
   planViewer = "owner",
   assistantPointing,
+  installFrom = "here",
+  installGuideOpen = false,
 }: HarnessProps) {
+  useEffect(() => {
+    if (installGuideOpen) openStudioInstallGuide();
+    return () => closeStudioInstallGuide();
+  }, [installGuideOpen]);
   const [currentTheme, setCurrentTheme] = useState<"dark" | "light">(theme);
   const [assistantSelecting, setAssistantSelecting] = useState(
     assistantPointing === "selecting",
@@ -539,6 +564,11 @@ function ShellHarness({
         )
       }
       initialPanel={openPanel}
+      installTarget={
+        installFrom === "proposal"
+          ? PROPOSAL_INSTALL_TARGET
+          : HERE_INSTALL_TARGET
+      }
       initialSelectionId={selectionId}
       initialSearchOpen={searchOpen}
       initialTourOpen={tourOpen}
@@ -803,6 +833,29 @@ export const LogsOpen: Story = {
     selectionId: mockSelectionIds.home,
     mode: "http",
     logs: "open",
+  },
+};
+
+/**
+ * In a proposal, "Add to home" names the site it goes to: a proposal is not
+ * added to the home screen. (Shown where this browser can install a site.)
+ */
+export const InstallFromProposal: Story = {
+  args: {
+    ...Default.args,
+    openPanel: "account",
+    selectionId: mockSelectionIds.home,
+    installFrom: "proposal",
+  },
+};
+
+/** Its guide: the move to the site, shown before it is made. */
+export const InstallFromProposalGuide: Story = {
+  args: {
+    ...Default.args,
+    selectionId: mockSelectionIds.home,
+    installFrom: "proposal",
+    installGuideOpen: true,
   },
 };
 
