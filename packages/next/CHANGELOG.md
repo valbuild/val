@@ -1,5 +1,16 @@
 # @valbuild/next
 
+## 0.158.1
+
+### Patch Changes
+
+- Updated dependencies [[`c96ed62`](https://github.com/valbuild/val/commit/c96ed62fdf2b74c680d724c65d495d233ee49925)]:
+  - @valbuild/ui@0.158.1
+  - @valbuild/react@0.158.1
+  - @valbuild/server@0.158.1
+  - @valbuild/language-server@0.158.1
+  - @valbuild/mcp@0.158.1
+
 ## 0.158.0
 
 ### Patch Changes
