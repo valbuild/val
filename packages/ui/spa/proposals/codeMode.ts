@@ -128,6 +128,20 @@ export function withCodeModeParam(url: string): string {
   return next.href;
 }
 
+/**
+ * `url`, with the assistant open on its conversation (`?panel=ai`) when it
+ * names one (`?session=`). The `</>` menu goes to a proposal in code mode
+ * with the conversation that asked for it; the proposal's address is another
+ * origin, which has no memory of the assistant being open, so without this
+ * the person arrived with the conversation closed and had to find it.
+ */
+export function withConversationOpen(url: string): string {
+  const next = new URL(url);
+  if (next.searchParams.get("session") === null) return url;
+  next.searchParams.set("panel", "ai");
+  return next.href;
+}
+
 /** Whether `url` asks for code mode. */
 export function asksForCodeMode(url: string): boolean {
   return new URL(url).searchParams.get(CODE_MODE_PARAM) === "on";
@@ -208,6 +222,32 @@ export function codeModeHeldFor(name: string): boolean | null {
 
 export function useCodeModeState(): CodeModeState {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+/**
+ * The proposal this Studio is in, once its code mode is on -- or `null`
+ * after `timeoutMs` without. What a conversation carried to a proposal in
+ * code mode waits for before it carries on (`continueHandoff.ts`): the
+ * Studio turns it on when it arrives (`?val_code_mode=on`).
+ */
+export function whenCodeModeOn(
+  timeoutMs: number,
+): Promise<NonNullable<CodeModeState["proposal"]> | null> {
+  const on = () => (state.proposal?.on === true ? state.proposal : null);
+  const now = on();
+  if (now !== null) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    const done = (proposal: NonNullable<CodeModeState["proposal"]> | null) => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(proposal);
+    };
+    const unsubscribe = subscribe(() => {
+      const proposal = on();
+      if (proposal !== null) done(proposal);
+    });
+    const timer = setTimeout(() => done(null), timeoutMs);
+  });
 }
 
 /** The proposal's code mode, as the top bar last read it. */

@@ -660,13 +660,6 @@ export const CASES: CodeModeCase[] = [
       build: "no-reload",
     },
     levels: ["headless", "build", "browser"],
-    // Fixed by `withTextAssets` in buildUserApp, on the branch this catalogue
-    // came from (claude/loving-lovelace-j5qc91); not in this one yet. Take it
-    // off when that lands.
-    knownBug: {
-      what: "an SVG the tools write is built as code",
-      levels: ["build"],
-    },
   },
   {
     id: "K24",

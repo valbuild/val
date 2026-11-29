@@ -25,6 +25,18 @@ const ops = new JSONOps();
  */
 const FOLLOW_UP_SETTLE_MS = 500;
 import { useValSystem } from "../stores/react/SystemContext";
+import { mintRender } from "../proposals/renders";
+import {
+  codeModeContinuation,
+  continuationOf,
+  markContinued,
+  wasContinued,
+  withoutContinuation,
+} from "../proposals/continueHandoff";
+
+/** How long a carried conversation waits for code mode before it gives up. */
+const CONTINUE_WAIT_MS = 2 * 60_000;
+import { savedSeqOf } from "../stores/savedSeq";
 import { takeToolNotices, withToolNotices } from "../proposals/toolNotices";
 import { createTurnTimer, describeTurnTiming } from "./turnTiming";
 import { usePageCheckSession } from "./usePageCheckSession";
@@ -221,6 +233,7 @@ import {
   openSiteCodeMode,
   requestCodeModeMenu,
   turnOnCodeMode,
+  whenCodeModeOn,
 } from "../proposals/codeMode";
 import type { CodeModeRequest } from "../components/CodeModeRequestCard";
 import {
@@ -1108,7 +1121,7 @@ export function useAI(
        */
       writesPersonsWebSearchAnswer?: boolean,
     ): Promise<
-      | { status: "patch-synced"; patchId: PatchId }
+      | { status: "patch-synced"; patchId: PatchId; renderId: string }
       | { status: "patch-error"; message: string }
     > => {
       if (valSystem === null) {
@@ -1150,7 +1163,16 @@ export function useAI(
       if (res.status !== "created") {
         return { status: "patch-error", message: res.message };
       }
-      return { status: "patch-synced", patchId: res.record.patchId };
+      return {
+        status: "patch-synced",
+        patchId: res.record.patchId,
+        // The page shows it once it shows what its save makes: see
+        // `proposals/renders.ts`, and `read_page`'s `at`.
+        renderId: mintRender({
+          inputs: null,
+          seq: savedSeqOf(valSystem.system, res.record.patchId),
+        }),
+      };
     },
     [valSystem],
   );
@@ -1272,7 +1294,15 @@ export function useAI(
     setAssistantWorking(isStreaming);
     return () => setAssistantWorking(false);
   }, [isStreaming]);
-  const [isLoadingSession, setIsLoadingSession] = useState(false);
+  /*
+   * A chat opened on a conversation (`?session=`, as the `</>` menu takes
+   * one to a proposal) is loading it from the first render: the load waits
+   * for the assistant to connect, and until then an empty chat with its
+   * suggestions said the conversation was gone, then filled in.
+   */
+  const [isLoadingSession, setIsLoadingSession] = useState(
+    () => opts?.initialSessionId != null,
+  );
   const [sessions, setSessions] = useState<AISession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
@@ -2299,6 +2329,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: res.patchId,
+                  renderId: res.renderId,
                   message: "Patch applied successfully.",
                 },
               });
@@ -2564,6 +2595,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: patchRes.patchId,
+                  renderId: patchRes.renderId,
                   // The entry's key, which is a ref in a remote gallery.
                   filePath: entryKey,
                   message: "Image converted to patch successfully.",
@@ -2702,6 +2734,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: patchRes.patchId,
+                  renderId: patchRes.renderId,
                   filePath: args.file_path,
                   message: "Image removed from gallery successfully.",
                 },
@@ -3014,12 +3047,25 @@ export function useAI(
           // Shown in the shell's canvas, which registered it.
           const toolCallId = message.toolCallId;
           const messageId = message.id;
+          const proposalName = currentProposalRef.current?.name ?? null;
           void runQuickPreviewTool(quickPreviewRunner()).then(
-            ({ result, isError }) => {
+            async ({ result, isError }) => {
+              // The quick preview of what is staged: see `proposals/renders.ts`.
+              const renderId =
+                proposalName !== null && !isError
+                  ? mintRender({
+                      inputs: await codeClients.proposals
+                        .get(proposalName)
+                        .then((proposal) => proposal.staged?.inputs ?? null)
+                        .catch(() => null),
+                      seq: null,
+                    })
+                  : null;
               sendToolResult({
                 type: "ai_tool_result",
                 toolCallId,
-                result,
+                result:
+                  renderId === null ? result : { ...Object(result), renderId },
                 ...(isError ? { isError: true } : {}),
               });
               chatRef.current?.completeToolCall(messageId, toolCallId);
@@ -3099,7 +3145,7 @@ export function useAI(
               nameOf: (id) => profilesRef.current[id]?.fullName ?? null,
               system: () => valSystemRef.current?.system ?? null,
             }),
-          }).then(({ result, isError }) => {
+          }).then(async ({ result, isError }) => {
             if (
               (toolName === "write_files" ||
                 toolName === "edit_file" ||
@@ -3110,10 +3156,25 @@ export function useAI(
             ) {
               proposalCodeChanged();
             }
+            const staged = stagedCode(toolName, toolArgs, { result, isError });
+            /*
+             * What the page will show once it is of these staged files -- a
+             * quick preview of them, or a build that has them: the render id
+             * `read_page`'s `at` waits for (`proposals/renders.ts`).
+             */
+            const renderId =
+              proposalName !== null &&
+              !isError &&
+              (staged || toolName === "build_proposal")
+                ? mintRender({
+                    inputs: await stagedInputs().catch(() => null),
+                    seq: null,
+                  })
+                : null;
             // Checked beside the conversation, not in it: what the checks
             // find reaches the assistant on a later tool answer. Only once
             // files were staged: a lint that only looked changed nothing.
-            if (stagedCode(toolName, toolArgs, { result, isError })) {
+            if (staged) {
               if (proposalName !== null) {
                 scheduleBackgroundChecks(proposalName, {
                   client: codeClients.proposals,
@@ -3128,7 +3189,8 @@ export function useAI(
             sendToolResult({
               type: "ai_tool_result",
               toolCallId,
-              result,
+              result:
+                renderId === null ? result : { ...Object(result), renderId },
               ...(isError ? { isError: true } : {}),
             });
             chatRef.current?.completeToolCall(messageId, toolCallId);
@@ -3315,6 +3377,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: patchRes.patchId,
+                  renderId: patchRes.renderId,
                   message:
                     toolName === "duplicate_source"
                       ? "Duplicated successfully."
@@ -4330,7 +4393,7 @@ export function useAI(
         requestCodeModeMenu();
         answerCodeModeRequest(toolCallId, "asking", {
           success: false,
-          note: "The person was shown the proposals to open in code mode. The change is made in the one they choose, whose Studio opens with code mode on. Tell them that, and stop here.",
+          note: "The person was shown the proposals to open in code mode. The change is made in the one they choose, whose Studio opens with code mode on and this conversation in it, which carries on there by itself. Tell them to choose one, and stop here.",
         });
         return;
       }
@@ -4453,7 +4516,7 @@ export function useAI(
   );
 
   const loadSession = useCallback(
-    async (sessionId: string): Promise<void> => {
+    async (sessionId: string): Promise<ServerMessage[] | null> => {
       rejectPendingQuestions("User switched to a different session.");
       // Not the chat it is leaving's model: the effect above holds this one
       // to the model it continues on. The same chat opened again keeps its
@@ -4470,12 +4533,14 @@ export function useAI(
         );
         takeServerMessages(sessionId, res.messages);
         onSessionBornRef.current?.(sessionId);
+        return res.messages;
       } catch (err) {
         Internal.log.debug("Failed to load session messages, clearing:", err);
         sessionIdRef.current = null;
         setCurrentSessionId(null);
         chatRef.current?.clearMessages();
         onSessionClearedRef.current?.();
+        return null;
       } finally {
         setIsLoadingSession(false);
       }
@@ -4621,7 +4686,31 @@ export function useAI(
     hasLoadedSessionsRef.current = true;
     getSessions({ limit: 1 }).catch(() => {});
     if (initialSessionIdRef.current != null) {
-      loadSession(initialSessionIdRef.current);
+      const loading = loadSession(initialSessionIdRef.current);
+      /*
+       * A conversation the `</>` menu carried here to code mode carries on by
+       * itself, at most once (`continueHandoff.ts`): once code mode is on,
+       * and only while the conversation still ends on the request for it.
+       */
+      const handoff =
+        typeof window === "undefined"
+          ? null
+          : continuationOf(window.location.href);
+      if (handoff !== null && !wasContinued(handoff)) {
+        void loading.then(async (messages) => {
+          if (messages === null) return;
+          const proposal = await whenCodeModeOn(CONTINUE_WAIT_MS);
+          markContinued(handoff);
+          window.history.replaceState(
+            window.history.state,
+            "",
+            withoutContinuation(window.location.href),
+          );
+          if (proposal === null) return;
+          const text = codeModeContinuation(messages, proposal.displayName);
+          if (text !== null) chatRef.current?.sendUserMessage(text);
+        });
+      }
     }
   }, [isChatEnabled, isWsConnected]);
 

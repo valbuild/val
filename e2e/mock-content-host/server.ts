@@ -372,6 +372,8 @@ type RecordedToolCall = {
   arguments: unknown;
   result: unknown;
   isError: boolean;
+  /** Played for a hidden prompt (the page check), not for the chat. */
+  hidden: boolean;
 };
 
 /** A prompt the Studio sent, flattened to the parts a test asserts on. */
@@ -379,6 +381,11 @@ type RecordedPrompt = {
   sessionId: string | null;
   text: string;
   imageKeys: string[];
+  /**
+   * A prompt the Studio sends for itself rather than for the chat: the page
+   * check (`usePageCheckSession`) and the commit summary.
+   */
+  hidden: boolean;
 };
 
 type MockAiSession = {
@@ -394,7 +401,16 @@ type MockAiSession = {
    * closed, so what is on screen after reopening it comes from HERE rather than
    * from anything the browser still held.
    */
-  messages: { role: "user" | "assistant"; content: string }[];
+  messages: {
+    role: "user" | "assistant";
+    content: string;
+    /**
+     * On a user message: the tools its turn called, as content keeps them
+     * (`AIToolCallSummaries`): what a conversation carried to code mode
+     * reads to know it still ends on the request (`continueHandoff.ts`).
+     */
+    toolCalls?: { toolCallId: string; name: string; isError: boolean }[];
+  }[];
 };
 
 type State = {
@@ -465,8 +481,20 @@ type State = {
   aiImages: Map<string, MockAiImage>;
   /** Chat sessions, as `/ai/sessions` reports them. */
   aiSessions: Map<string, MockAiSession>;
-  /** Queued turns: one is consumed by each `ai_prompt`. */
+  /**
+   * The address a proposal is served at, where a test gave it one
+   * (`mock.proposalAddress`): the proposal app's, so the Studio can go
+   * there. Otherwise `null`, as home answers while one is being made.
+   */
+  proposalAddresses: Map<string, string>;
+  /** Queued turns of the chat: one is consumed by each visible `ai_prompt`. */
   aiScripts: AiScript[];
+  /**
+   * Queued turns of the prompts the Studio sends for itself (`hidden: true`:
+   * the page check, a commit summary), kept apart so they never take a turn
+   * a test queued for the chat. G1 in `docs/handoff/code-mode-test-rig-plan.md`.
+   */
+  aiHiddenScripts: AiScript[];
   /** Every prompt the Studio has sent. */
   aiPrompts: RecordedPrompt[];
   /** Every tool call played, with the Studio's answer. */
@@ -557,6 +585,8 @@ function emptyState(): State {
     aiImages: new Map(),
     aiSessions: new Map(),
     aiScripts: [],
+    aiHiddenScripts: [],
+    proposalAddresses: new Map(),
     aiPrompts: [],
     aiToolCalls: [],
     aiOffline: false,
@@ -2428,12 +2458,20 @@ function promptTextOf(message: unknown): string {
  * user attached and the mock resolves it, exactly as a model would after reading
  * the `[Attached images]` list.
  */
-function substituteImageKeys(args: unknown, imageKeys: string[]): unknown {
+function substituteImageKeys(
+  args: unknown,
+  imageKeys: string[],
+  renderId: string | null = null,
+): unknown {
   if (args === undefined) return args;
-  const filled = JSON.stringify(args).replace(
-    /\{\{imageKey:(\d+)\}\}/g,
-    (whole, index: string) => imageKeys[Number(index)] ?? whole,
-  );
+  const filled = JSON.stringify(args)
+    .replace(
+      /\{\{imageKey:(\d+)\}\}/g,
+      (whole, index: string) => imageKeys[Number(index)] ?? whole,
+    )
+    // The render id the turn's last tool answered with, as a model passes
+    // it on to `read_page`'s `at` (`proposals/renders.ts` in the Studio).
+    .replace(/\{\{renderId\}\}/g, (whole) => renderId ?? whole);
   return JSON.parse(filled);
 }
 
@@ -2448,6 +2486,7 @@ async function playAiTurn(
     message?: unknown;
     reportUsage?: boolean;
     reportTimings?: boolean;
+    hidden?: boolean;
   },
 ): Promise<void> {
   /**
@@ -2467,6 +2506,7 @@ async function playAiTurn(
     sessionId: prompt.sessionId ?? null,
     text: promptTextOf(prompt.message),
     imageKeys,
+    hidden: prompt.hidden === true,
   });
   let session = state.aiSessions.get(sessionId);
   if (session) {
@@ -2481,20 +2521,30 @@ async function playAiTurn(
     };
     state.aiSessions.set(sessionId, session);
   }
-  session.messages.push({
+  const asked: MockAiSession["messages"][number] = {
     role: "user",
     content: promptTextOf(prompt.message),
-  });
+    toolCalls: [],
+  };
+  session.messages.push(asked);
   const send = (message: unknown): void => {
     if (socket.readyState === socket.OPEN) {
       socket.send(JSON.stringify(message));
     }
   };
-  const script = state.aiScripts.shift() ?? {
+  const script = (prompt.hidden === true
+    ? state.aiHiddenScripts
+    : state.aiScripts
+  ).shift() ?? {
     steps: [],
-    response: "No script was queued for this turn.",
+    response:
+      prompt.hidden === true
+        ? "No script was queued for this hidden prompt."
+        : "No script was queued for this turn.",
   };
   let timedSteps = 0;
+  /** The last `renderId` a tool of this turn answered with. */
+  let lastRenderId: string | null = null;
   for (const step of script.steps) {
     if (step.type === "text") {
       send({ type: "ai_streaming", id: messageId, chunk: step.text });
@@ -2516,7 +2566,11 @@ async function playAiTurn(
       continue;
     }
     const toolCallId = randomUUID();
-    const args = substituteImageKeys(step.arguments ?? {}, imageKeys);
+    const args = substituteImageKeys(
+      step.arguments ?? {},
+      imageKeys,
+      lastRenderId,
+    );
     const answered = new Promise<{ result: unknown; isError: boolean }>(
       (resolve) => {
         pendingToolResults.set(toolCallId, resolve);
@@ -2581,7 +2635,22 @@ async function playAiTurn(
       arguments: args,
       result: answer.result,
       isError: answer.isError,
+      hidden: prompt.hidden === true,
     });
+    asked.toolCalls?.push({
+      toolCallId,
+      name: step.name,
+      isError: answer.isError,
+    });
+    // At the top, or under `result` where the Studio added notices to the
+    // answer (`withToolNotices`).
+    const renderId: unknown =
+      Reflect.get(Object(answer.result), "renderId") ??
+      Reflect.get(
+        Object(Reflect.get(Object(answer.result), "result")),
+        "renderId",
+      );
+    if (typeof renderId === "string") lastRenderId = renderId;
   }
   /**
    * Stream the reply, then close the turn — in that order, as the real service
@@ -3243,7 +3312,7 @@ function proposalJson(proposal: MockProposal, read = false) {
     status: proposal.status,
     createdAt: proposal.createdAt,
     updatedAt: proposal.updatedAt,
-    address: null,
+    address: state.proposalAddresses.get(proposal.name) ?? null,
     changes: patchesOn(proposal.branch).filter((patch) => !patch.applied)
       .length,
     kind: "editor",
@@ -4860,6 +4929,30 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { queued: state.aiScripts.length });
     return;
   }
+  if (action === "proposal-address" && req.method === "POST") {
+    const body = await readJsonBody<{ name?: string; address?: string }>(req);
+    if (
+      !body ||
+      typeof body.name !== "string" ||
+      typeof body.address !== "string"
+    ) {
+      json(res, 400, { message: "name and address are required" });
+      return;
+    }
+    state.proposalAddresses.set(body.name, body.address);
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "ai-hidden-script" && req.method === "POST") {
+    const body = await readJsonBody<AiScript>(req);
+    if (!body || !Array.isArray(body.steps)) {
+      json(res, 400, { message: "An ai script needs a steps array" });
+      return;
+    }
+    state.aiHiddenScripts.push(body);
+    json(res, 200, { queued: state.aiHiddenScripts.length });
+    return;
+  }
   if (action === "ai-session-sha256" && req.method === "POST") {
     const body = await readJsonBody<{ enabled?: boolean }>(req);
     state.aiSessionSha256 = body?.enabled !== false;
@@ -4886,6 +4979,7 @@ const controlPlane: Handler = async (req, res, url) => {
         bytes: image.data.byteLength,
       })),
       queuedScripts: state.aiScripts.length,
+      queuedHiddenScripts: state.aiHiddenScripts.length,
     });
     return;
   }
@@ -5261,6 +5355,7 @@ aiWss.on("connection", (socket) => {
           sessionId?: string;
           message?: unknown;
           reportUsage?: boolean;
+          hidden?: boolean;
         },
       ).catch((err) => {
         console.error("[mock-content-host] ai turn failed", err);
