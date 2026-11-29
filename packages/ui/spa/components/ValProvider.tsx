@@ -133,6 +133,10 @@ import { ValOverlayEmitter } from "../stores/react/ValOverlayEmitter";
 import { directFileUploadSettings } from "../stores/react/directFileUploadSettings";
 import { createValSystem } from "../stores/react/createValSystem";
 import { ValRemoteProvider } from "./ValRemoteProvider";
+import {
+  useRemoteSettings,
+  type RemoteFilesState,
+} from "../hooks/useRemoteSettings";
 import { AIChatActionsProvider } from "./AIChatActionsContext";
 import { useAssistantAvailabilityOf } from "../hooks/useAssistantAvailability";
 import { useThemeSettingsOf } from "../hooks/useThemeSettings";
@@ -146,10 +150,6 @@ import {
   AITool,
 } from "../hooks/useAIWebSocket";
 import { concatModulePath } from "../utils/sourcePath";
-import {
-  REMOTE_SETTINGS_RETRY_MS,
-  shouldRetryRemoteSettings,
-} from "../utils/remoteSettingsRetry";
 
 export type { AITool };
 
@@ -316,30 +316,7 @@ type ValContextValue = {
   profiles: Record<AuthorId, Profile>;
   deployments: ValEnrichedDeployment[];
   observedCommitShas: Set<string>;
-  remoteFiles:
-    | {
-        status: "ready";
-        publicProjectId: string;
-        coreVersion: string;
-        buckets: string[];
-        remoteHost?: string;
-      }
-    | {
-        status: "loading" | "not-asked";
-      }
-    | {
-        status: "inactive";
-        message: string;
-        reason:
-          | "unknown-error"
-          | "project-not-configured"
-          | "api-key-missing"
-          | "pat-error"
-          | "error-could-not-get-settings"
-          | "no-internet-connection"
-          | "unauthorized-personal-access-token-error"
-          | "unauthorized";
-      };
+  remoteFiles: RemoteFilesState;
   subscribeToWsMessages: (handler: AIMessageHandler) => () => void;
   sendWsMessage: (data: AIClientMessage) => boolean;
   isWsConnected: boolean;
@@ -1003,11 +980,6 @@ export function ValProvider({
     }
   }, [stat]);
 
-  const [remoteFiles, setRemoteFiles] = useState<
-    ValContextValue["remoteFiles"]
-  >({
-    status: "not-asked",
-  });
   const [requiresRemoteFiles, setRequiresRemoteFiles] = useState(false);
   // Read from the local `system` rather than through `useSchemas()`: the context
   // that hook reads is provided by this component's own return value.
@@ -1049,67 +1021,11 @@ export function ValProvider({
       setRequiresRemoteFiles(requiresRemoteFiles);
     }
   }, [schemas]);
-  useEffect(() => {
-    if (!requiresRemoteFiles) return;
-    let retries = 0;
-    let stopped = false;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    function retryLater(status: number | null) {
-      if (stopped || !shouldRetryRemoteSettings(status, retries)) return;
-      timeout = setTimeout(loadRemoteSettings, REMOTE_SETTINGS_RETRY_MS);
-    }
-    function loadRemoteSettings() {
-      retries++;
-      client("/remote/settings", "GET", {})
-        .then((res) => {
-          if (stopped) return;
-          if (res.status === 200) {
-            setRemoteFiles({
-              status: "ready",
-              coreVersion: res.json.coreVersion,
-              buckets: res.json.remoteFileBuckets.map(
-                (bucket) => bucket.bucket,
-              ),
-              publicProjectId: res.json.publicProjectId,
-              ...(res.json.remoteHost !== undefined
-                ? { remoteHost: res.json.remoteHost }
-                : {}),
-            });
-            return;
-          }
-          if ("errorCode" in res.json && res.json.errorCode) {
-            setRemoteFiles({
-              status: "inactive",
-              reason: res.json.errorCode,
-              message: res.json.message,
-            });
-          } else {
-            setRemoteFiles({
-              status: "inactive",
-              reason: "unknown-error",
-              message: "An unknown error has occurred",
-            });
-          }
-          retryLater(res.status);
-        })
-        .catch((err) => {
-          if (stopped) return;
-          Internal.log.error("Error getting remote settings", err);
-          setRemoteFiles({
-            status: "inactive",
-            reason: "unknown-error",
-            message: "An unknown error has occurred",
-          });
-          retryLater(null);
-        });
-    }
-    setRemoteFiles({ status: "loading" });
-    loadRemoteSettings();
-    return () => {
-      stopped = true;
-      if (timeout !== undefined) clearTimeout(timeout);
-    };
-  }, [requiresRemoteFiles]);
+  const remoteFiles = useRemoteSettings(
+    client,
+    requiresRemoteFiles,
+    authenticationState,
+  );
 
   /**
    * Intake and `/stat` are `ValStoreProvider`'s, below.
