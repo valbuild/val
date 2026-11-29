@@ -120,10 +120,18 @@ test.describe("signed out, the Studio stops asking", () => {
    * different answer until they sign in -- which reloads the page. The tab
    * sitting on the login dialog used to ask `/remote/settings` again every
    * five seconds regardless (`shouldRetryRemoteSettings`).
+   *
+   * And it must not ask for the FIRST time after the dialog is up, either:
+   * `/remote/settings` used to wait only for the schemas, not for `/stat`, so
+   * on a slow machine its one ask went out after the dialog -- about 2 runs
+   * in 6 locally. The CPU is throttled so that ordering is the one tested,
+   * every run (`useRemoteSettings`).
    */
   test("no request is repeated while the login dialog is up", async ({
     page,
   }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
     const unauthorized: string[] = [];
     page.on("response", (res) => {
       if (res.status() === 401) unauthorized.push(new URL(res.url()).pathname);

@@ -1617,7 +1617,7 @@ export const ValServer = (
         if (typeof redirectToRes !== "string") {
           return redirectToRes;
         }
-        await callbacks.onEnable(true);
+        await callbacks.onEnable(true, enableOptionsFor(auth));
         return {
           status: 302,
           redirectTo: redirectToRes,
@@ -1777,10 +1777,12 @@ export const ValServer = (
         if (typeof redirectToRes !== "string") {
           return redirectToRes;
         }
-        await callbacks.onEnable(true);
+        await callbacks.onEnable(true, enableOptionsFor(auth));
         return {
           cookies: {
-            [VAL_ENABLE_COOKIE_NAME]: ENABLE_COOKIE_VALUE,
+            [VAL_ENABLE_COOKIE_NAME]: enableCookieUntil(
+              enableOptionsFor(auth).expires,
+            ),
           },
           status: 302,
           redirectTo: redirectToRes,
@@ -1918,7 +1920,8 @@ export const ValServer = (
         );
         // Signed in: now draft mode, which `/authorize` used to turn on for
         // whoever asked.
-        await callbacks.onEnable(true);
+        const sessionExpires = new Date(exp * 1000);
+        await callbacks.onEnable(true, { expires: sessionExpires });
 
         return {
           status: 302,
@@ -1926,7 +1929,7 @@ export const ValServer = (
             [VAL_STATE_COOKIE]: {
               value: null,
             },
-            [VAL_ENABLE_COOKIE_NAME]: ENABLE_COOKIE_VALUE,
+            [VAL_ENABLE_COOKIE_NAME]: enableCookieUntil(sessionExpires),
             [VAL_SESSION_COOKIE]: {
               value: cookie,
               options: {
@@ -4789,7 +4792,14 @@ export const ValServer = (
 
 export type ValServerCallbacks = {
   isEnabled: () => Promise<boolean>;
-  onEnable: (success: boolean) => Promise<void>;
+  /**
+   * Turn draft mode on for this browser.
+   *
+   * `expires` is when the session it was turned on for runs out, when there
+   * is one: draft mode should last as long, not until the browser closes.
+   * See {@link enableCookieUntil}.
+   */
+  onEnable: (success: boolean, options?: { expires?: Date }) => Promise<void>;
   onDisable: (success: boolean) => Promise<void>;
 };
 
@@ -5055,6 +5065,36 @@ export const ENABLE_COOKIE_VALUE = {
     sameSite: "lax",
   },
 } as const;
+
+/**
+ * `val_enable`, for as long as the session it was turned on for.
+ *
+ * Signing in, and turning preview on while signed in, set it to run out with
+ * `val_session`. Without an `Expires` it went with the browser while the
+ * session stayed: after a restart the editor was signed in but not enabled,
+ * and the page in the canvas mounted no Val code, could not answer, and was
+ * loaded again through `/enable` after `ANSWER_TIMEOUT_MS`. With no session
+ * to follow (fs mode), it is the browser's, as before.
+ */
+function enableCookieUntil(expires: Date | undefined): {
+  value: "true";
+  options: { httpOnly: false; sameSite: "lax"; expires?: Date };
+} {
+  return {
+    value: ENABLE_COOKIE_VALUE.value,
+    options: {
+      ...ENABLE_COOKIE_VALUE.options,
+      ...(expires !== undefined ? { expires } : {}),
+    },
+  };
+}
+
+/** What `onEnable` is told: when the caller's session runs out, if it does. */
+function enableOptionsFor(auth: SessionAuth): { expires?: Date } {
+  return "exp" in auth && typeof auth.exp === "number"
+    ? { expires: new Date(auth.exp * 1000) }
+    : {};
+}
 const chunkSize = 1024 * 1024;
 
 /**
