@@ -726,9 +726,19 @@ export function createValSystem(
                 refusal: { message: res.json.message, error: res.json.error },
               };
             }
+            if (res.status === 401) {
+              return { status: "unauthorized", message: res.json.message };
+            }
             if (res.status !== 200) {
+              /*
+               * A server error that says nothing about the patches: retried,
+               * and said out loud if it goes on. It used to be called
+               * `unauthorized` with the 401, and since a refused save asks the
+               * person to log in (`useLoginRequiredOnRefusedSave`), a passing
+               * 500 turned the Studio into "Log in required".
+               */
               return {
-                status: "unauthorized",
+                status: "network-error",
                 message:
                   "message" in res.json
                     ? res.json.message
