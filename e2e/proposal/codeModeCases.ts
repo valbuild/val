@@ -6,7 +6,9 @@
  *
  * - `headless`: `scenarios/src/codeModeCatalogue.scenario.test.ts`. The
  *   tools as `useAI` runs them, Val's real server, the Studio's stores; a
- *   Build lands and the Studio does not reload.
+ *   Build lands and the Studio does not reload. Its typecheck is
+ *   `packages/shared/src/typecheck/codeModeCatalogue.test.ts`: the Studio's
+ *   proposal typecheck, for every case that says what it comes to.
  * - `build`: `packages/cli/src/publish/codeModeCatalogue.test.ts`. The site
  *   published by `val publish`, the change built by the Studio's own
  *   `buildQuickPreview` and `runStudioDeploy` with the real builder: what
@@ -41,7 +43,18 @@ import {
 /** One tool call of a scripted turn, as the assistant sends it. */
 export type ToolStep = { name: string; arguments: Record<string, unknown> };
 
-export type CaseLevel = "headless" | "build" | "browser" | "platform";
+/**
+ * Where a case runs (see the top of this file). `judgment` is not chosen per
+ * case: every case is judged, by the page check's own decision of what a
+ * quick preview can show (`quickPreviewCannotShow`), beside the headless
+ * runner. It is a level so that a bug seen only there can say so.
+ */
+export type CaseLevel =
+  | "judgment"
+  | "headless"
+  | "build"
+  | "browser"
+  | "platform";
 
 /**
  * What the quick preview of the change should come to.
@@ -282,6 +295,48 @@ const k25Root = edited(
   styledSiteCode[ROOT_ROUTE_FILE] ?? "",
   `  head: () => ({ links: [{ rel: "stylesheet", href: appCss }] }),`,
   `  head: () => ({\n    meta: [{ name: "description", content: "Nettsider som er enkle å endre" }],\n    links: [{ rel: "stylesheet", href: appCss }],\n  }),`,
+);
+
+/**
+ * K12, K13: a content module of the site, and the list that registers it --
+ * which names `content/home.val.ts` too, the module every headless world
+ * runs (`codeModeCatalogue.scenario.test.ts`), or Val's lint reports it.
+ */
+const HERO_MODULE = "src/content/hero.val.ts";
+const MODULES_FILE = "val.modules.ts";
+const heroModule = `import { c, s } from "../../val.config";
+
+export default c.define(
+  "/src/content/hero.val.ts",
+  s.object({ title: s.string() }),
+  { title: "Velkommen" },
+);
+`;
+const valModules = `import { modules } from "@valbuild/tanstack";
+import { config } from "./val.config";
+
+export default modules(config, [
+  { def: () => import("./content/home.val") },
+  { def: () => import("./src/content/hero.val") },
+]);
+`;
+const k12Module = edited(
+  heroModule,
+  `  s.object({ title: s.string() }),
+  { title: "Velkommen" },`,
+  `  s.object({ title: s.string(), eyebrow: s.string() }),
+  { title: "Velkommen", eyebrow: "Nytt" },`,
+);
+const FOOTER_MODULE = "src/content/footer.val.ts";
+const footerModule = `import { c, s } from "../../val.config";
+
+export default c.define("/src/content/footer.val.ts", s.string(), "Hilsen oss");
+`;
+const k13Modules = edited(
+  valModules,
+  `  { def: () => import("./src/content/hero.val") },`,
+  `  { def: () => import("./src/content/hero.val") },
+  { def: () => import("./src/content/footer.val") },`,
 );
 
 /**
@@ -526,6 +581,34 @@ export const CASES: CodeModeCase[] = [
       build: "no-reload",
     },
     levels: ["headless", "browser"],
+  },
+  {
+    id: "K12",
+    title: "change a content module's schema and its content",
+    site: { [HERO_MODULE]: heroModule, [MODULES_FILE]: valModules },
+    turns: [[write({ [HERO_MODULE]: k12Module })]],
+    expect: {
+      staged: { [HERO_MODULE]: k12Module },
+      preview: { kind: "blocked", why: "schema" },
+      lint: "ok",
+      build: "no-reload",
+    },
+    levels: ["headless"],
+  },
+  {
+    id: "K13",
+    title: "a new content module, registered in val.modules.ts",
+    site: { [HERO_MODULE]: heroModule, [MODULES_FILE]: valModules },
+    turns: [
+      [write({ [FOOTER_MODULE]: footerModule, [MODULES_FILE]: k13Modules })],
+    ],
+    expect: {
+      staged: { [FOOTER_MODULE]: footerModule, [MODULES_FILE]: k13Modules },
+      preview: { kind: "blocked", why: "module" },
+      lint: "ok",
+      build: "no-reload",
+    },
+    levels: ["headless"],
   },
   {
     id: "K14",

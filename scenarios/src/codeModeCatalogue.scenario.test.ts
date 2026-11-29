@@ -4,6 +4,12 @@ import { buildLands, ok, openCodeModeProposal } from "./world/codeMode";
 import { resetCodeMode } from "../../packages/ui/spa/proposals/codeMode";
 import { resetStagedCode } from "../../packages/ui/spa/proposals/stagedCode";
 import {
+  quickPreviewCannotShow,
+  type QuickPreviewCannotShow,
+} from "../../packages/ui/spa/proposals/pageCheck";
+import {
+  CASES,
+  type CodeModeCase,
   casesAt,
   knownToFailAt,
   siteOf,
@@ -32,6 +38,10 @@ jest.mock("../../packages/ui/spa/validation/schemaValidationBridge", () =>
  *   staged file, as the proposal's, and a deleted one is gone.
  * - Lint and typecheck report what the case says, where it says.
  * - I5/I6, a Build lands and the Studio does not reload for it.
+ *
+ * And for EVERY case, the page check's own judgment (the `judgment` level):
+ * whether a quick preview can show the change at all, as
+ * `usePageCheckSession` asks it -- decided by the product, never the model.
  *
  * What the page is handed for the change -- its code and its CSS -- is the
  * `build` level's (`packages/cli/src/publish/codeModeCatalogue.test.ts`):
@@ -130,6 +140,27 @@ describe.each(casesAt("headless"))("$id $title", (k) => {
     }
   });
 });
+
+describe.each(CASES)("$id $title", (k) => {
+  const run = knownToFailAt(k, "judgment") ? test.failing : test;
+
+  run("the page check judges whether a quick preview can show it", () => {
+    const judged = quickPreviewCannotShow(k.expect.staged, siteOf(k));
+    expect({ blocked: blockedWhy(judged) }).toEqual({
+      blocked: expectedBlock(k.expect.preview),
+    });
+  });
+});
+
+/** What the page check said a quick preview cannot show, in the catalogue's words. */
+function blockedWhy(judged: QuickPreviewCannotShow | null): string | null {
+  if (judged === null) return null;
+  return judged.kind === "removed-route" ? "new-route" : judged.kind;
+}
+
+function expectedBlock(preview: CodeModeCase["expect"]["preview"]) {
+  return preview.kind === "blocked" ? preview.why : null;
+}
 
 /** How many problems a `lint` answer reports. */
 function problemsOf(result: unknown): number {
