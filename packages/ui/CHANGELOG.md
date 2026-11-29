@@ -1,5 +1,40 @@
 # @valbuild/ui
 
+## 0.158.2
+
+### Patch Changes
+
+- [#1126](https://github.com/valbuild/val/pull/1126) [`81875b3`](https://github.com/valbuild/val/commit/81875b32a0dc1fce95734592bcf5848c4eff83db) Thanks [@freekh](https://github.com/freekh)! - **The preview loads once after a browser restart.** Signing in, and turning preview on while signed in, now keep Val and draft mode switched on for as long as you stay signed in. They used to switch off when the browser closed, so after a restart the page in the Studio's preview sat on "connecting" for eight seconds and then loaded again. On Next.js, whose draft-mode cookie Val cannot give an expiry, one quick reload remains. Sessions from before this release pick the change up at the next sign-in.
+
+  - **Val's cookies keep their expiry.** `@valbuild/next` and `@valbuild/tanstack` wrote `Expires` in a form browsers do not read, so every Val cookie, the sign-in included, lasted only until the browser closed. They now write an HTTP date.
+  - `ValServerCallbacks.onEnable` is told when the session runs out (`onEnable(success, { expires })`), and TanStack's `valDraftMode().enable({ expires })` writes it. A custom `draftMode` for `@valbuild/tanstack` can take it too; one that ignores it behaves as before.
+  - **A signed-out Studio no longer asks for remote file settings** after the login dialog is up. The answer could only be "signed out".
+
+- [#1120](https://github.com/valbuild/val/pull/1120) [`f064c76`](https://github.com/valbuild/val/commit/f064c765d92db45ba4200aa0d412ec12b31d4b6d) Thanks [@freekh](https://github.com/freekh)! - **Code mode, from the site to the proposal, in one conversation.** When the assistant asks for code mode on the site and you choose a proposal, the proposal's Studio now opens with the conversation open, loads it without first showing an empty chat, and carries on by itself once code mode is on. It carries on once: a reload or a second tab sends nothing more. Only an id travels in the address, never words, so a link cannot make the assistant say anything.
+
+  - **The assistant reads the page it changed.** A tool that changes the page in the preview (a content edit, `write_files`, `quick_preview`, a Build) now answers with a `renderId`, and the page notes which change it shows. `read_page` takes `at` (and `timeout_ms`, 60 seconds by default) to read the page only once it shows that change, through reloads, or says what it shows instead. An `at` that is not a render id is refused.
+  - **The page check says "blocked" by itself** for a change a quick preview cannot show: a page added or removed, or a dependency added. Build the proposal to see those.
+  - **An image the assistant writes is built as an image.** An SVG written with `write_files` and imported from a component no longer breaks the quick preview and the Build.
+  - **A `?panel=ai` link opens the assistant** even while the Studio is still connecting; it used to close it again.
+
+- [#1125](https://github.com/valbuild/val/pull/1125) [`89bb8c8`](https://github.com/valbuild/val/commit/89bb8c8beb633eb4b5004e15224d0666df2d9b3a) Thanks [@freekh](https://github.com/freekh)! - **A change the assistant could not make shows as failed.** When the Studio refused one of the assistant's content changes (for example a value of the wrong kind), the tool row in the chat said it had completed, right beside the assistant's "Done!", and nothing was on the page. It now says "1 failed", so you can see the change did not happen and ask again.
+
+- [#1112](https://github.com/valbuild/val/pull/1112) [`ba03e5c`](https://github.com/valbuild/val/commit/ba03e5c90f0456b36f4995ad217e4b694cff4bf5) Thanks [@freekh](https://github.com/freekh)! - **A publish from Val Studio no longer goes out without the site's styles.** A build in the Studio uses the live site's stylesheet, because the source Val stores holds no stylesheets. It could still publish a site with an empty stylesheet:
+
+  - **On a proposal's preview** it read the stylesheet from the preview's own address, so one empty build of a proposal made every rebuild of it empty too. It now reads the live site's stylesheet, and its public files, from the site's address.
+  - **When the live stylesheet could not be read**, it published with none. Now only a site that serves no stylesheet is published without one. Any other failure stops the publish and says to try again.
+  - **When the site's styles are missing and the live site has none**, it published the site unstyled. It now stops and says how to get the styles back: publish from the repository with `val publish`, or restore a build that has them from History.
+
+  `buildUserApp` reports the stylesheets the project's modules import that it was not given, as `missingStylesheets`.
+
+- [#1124](https://github.com/valbuild/val/pull/1124) [`3ede551`](https://github.com/valbuild/val/commit/3ede551c81da3b14ad9fa46792ca9b5470f534c0) Thanks [@freekh](https://github.com/freekh)! - **The page check says "blocked" for a change to content modules.** A change to a `.val.ts` module's schema or content, or to `val.modules.ts`, is read by the site's server as it was last built, so a quick preview cannot show it. The page check now says so by itself and asks for a Build, rather than judging a page the change is not on.
+
+- [#1124](https://github.com/valbuild/val/pull/1124) [`3ede551`](https://github.com/valbuild/val/commit/3ede551c81da3b14ad9fa46792ca9b5470f534c0) Thanks [@freekh](https://github.com/freekh)! - **The page check follows the assistant's newest change.** When the assistant changed the code again while the first change's quick preview was still on its way, the page check waited for a preview that would never come, and after two minutes said the change was not shown. It now checks the newer change once its quick preview is in front.
+
+- [#1125](https://github.com/valbuild/val/pull/1125) [`89bb8c8`](https://github.com/valbuild/val/commit/89bb8c8beb633eb4b5004e15224d0666df2d9b3a) Thanks [@freekh](https://github.com/freekh)! - **The assistant is told where a content change went wrong.** When the assistant's change names a place in the content that is not there, its answer now says which step is missing and what is there instead (for a page, the page's address), so it can put it right at once rather than guess. Such a refused change is no longer printed as an error in the site's console: it is shown in the chat already.
+
+- [#1125](https://github.com/valbuild/val/pull/1125) [`89bb8c8`](https://github.com/valbuild/val/commit/89bb8c8beb633eb4b5004e15224d0666df2d9b3a) Thanks [@freekh](https://github.com/freekh)! - **When your session runs out, the Studio asks you to log in.** A session that ran out with the Studio open used to go unnoticed: your next change could not be saved, the status bar said only "Could not save", and the assistant said it had made the change. Now the first change refused because you are signed out shows "Log in required", with a Log in button that brings you back to the same page.
+
 ## 0.158.1
 
 ### Patch Changes
