@@ -84,28 +84,60 @@ type PageOfChange =
  * waits for the preview to say how it went (`waitForStagedPreview`).
  */
 async function pageOf(
-  staged: ProposalJson["staged"] | null,
+  /** What the proposal stages, read again when the staging moves. */
+  readStaged: () => Promise<ProposalJson["staged"] | null>,
   /** The staged files, and the site's: what a quick preview is of. */
   change: () => Promise<{
     files: Record<string, string | null>;
     site: Record<string, string>;
   }>,
-): Promise<PageOfChange> {
+): Promise<{ staged: ProposalJson["staged"] | null; page: PageOfChange }> {
   const served: PageOfChange = {
     status: "shown",
     line: "The page in the preview is the site's build, which has these files.",
   };
-  if (staged === null || staged === undefined || staged.inputs === null) {
-    return served;
+  let staged = await readStaged();
+  const deadline = Date.now() + PAGE_CHECK_PREVIEW_WAIT_MS;
+  for (;;) {
+    if (staged === null || staged === undefined || staged.inputs === null) {
+      return { staged, page: served };
+    }
+    if (!staged.buildRequired) return { staged, page: served };
+    if (quickPreviewRunner() === null) {
+      return {
+        staged,
+        page: { status: "not-shown", why: { reason: "no-quick-preview" } },
+      };
+    }
+    const preview = await waitForStagedPreview(
+      staged.inputs,
+      Math.max(0, deadline - Date.now()),
+      { orOther: true },
+    );
+    if (preview.inputs === staged.inputs) {
+      return { staged, page: await judged(preview, change, served) };
+    }
+    /*
+     * Newer files' quick preview came to the front: the assistant wrote
+     * again while this one's was on its way, and Val Build refuses a quick
+     * preview of files no longer staged, so this one's never will. The check
+     * is of what is staged, so it follows the staging when it moved there --
+     * within the same wait.
+     */
+    const now = await readStaged().catch(() => staged);
+    if (now?.inputs === preview.inputs) staged = now;
   }
-  if (!staged.buildRequired) return served;
-  if (quickPreviewRunner() === null) {
-    return { status: "not-shown", why: { reason: "no-quick-preview" } };
-  }
-  const preview = await waitForStagedPreview(
-    staged.inputs,
-    PAGE_CHECK_PREVIEW_WAIT_MS,
-  );
+}
+
+/** What the preview said of the staged files, as the check reads the page. */
+async function judged(
+  preview: Awaited<ReturnType<typeof waitForStagedPreview>>,
+  change: () => Promise<{
+    files: Record<string, string | null>;
+    site: Record<string, string>;
+  }>,
+  served: PageOfChange,
+): Promise<PageOfChange> {
   switch (preview.status) {
     case "shown": {
       // In front, and still not the change where it adds or removes a page
@@ -212,96 +244,95 @@ export function usePageCheckSession(options: {
       const promptId = randomUUID();
       runningRef.current = { promptId, name, inputs: null, reported: false };
       const model = now.model;
-      void now.proposals
-        .get(name)
-        .then((proposal) => proposal.staged ?? null)
-        .catch(() => null)
-        .then(async (staged) => ({
-          staged,
-          page: await pageOf(staged, async () => ({
-            files: (await now.proposals.files(name)).files,
-            site: (await now.siteSource()) ?? {},
-          })),
-        }))
-        .then(({ staged, page }) => {
-          if (runningRef.current?.promptId !== promptId) return;
-          const inputs = staged?.inputs ?? null;
-          runningRef.current = { ...runningRef.current, inputs };
-          if (page.status === "not-shown") {
-            // Said without a model: asked to judge a page the change is not
-            // on, one reports the change missing, and the assistant goes
-            // back to fix what it already fixed.
-            runningRef.current.reported = true;
-            pageCheckNotShown(name, inputs, page.why);
-            finish(null);
-            return;
-          }
-          pageCheckStarted(name, inputs);
-          const typecheck = typecheckStatusOf(name);
-          const lint = backgroundLintOf(name);
-          let sessionId = sessionsRef.current.get(chat);
-          if (sessionId === undefined) {
-            sessionId = randomUUID();
-            sessionsRef.current.set(chat, sessionId);
-          }
-          const sent = optionsRef.current.sendWsMessage({
-            type: "ai_prompt",
-            id: promptId,
-            sessionId,
-            hidden: true,
-            maxIterations: PAGE_CHECK_MAX_ITERATIONS,
-            message: pageCheckPrompt(request, {
-              stagedFiles: staged?.files ?? [],
-              typecheck: checksLine(
-                typecheck.status === "done"
-                  ? {
-                      status: "done",
-                      count: typecheck.errors.length,
-                      current: typecheck.inputs === inputs,
-                    }
-                  : typecheck,
-                "type errors",
-              ),
-              lint: checksLine(
-                lint.status === "done"
-                  ? {
-                      status: "done",
-                      count: lint.problems.length,
-                      current: lint.inputs === inputs,
-                    }
-                  : lint.status === "idle"
-                    ? { status: "none" }
-                    : lint,
-                "problems",
-              ),
-              page: page.line,
-            }),
-            agents: [
-              {
-                id: "page-check",
-                model,
-                systemPrompt: PAGE_CHECK_SYSTEM_PROMPT,
-                tools: PAGE_CHECK_TOOLS,
-              },
-            ],
-          });
-          if (!sent) {
-            finish({ message: "Val Build's AI service could not be reached." });
-            return;
-          }
-          // An answer that never comes would leave it running, and every
-          // check after it waiting: it is stopped instead.
-          deadlineRef.current = setTimeout(() => {
-            if (runningRef.current?.promptId !== promptId) return;
-            optionsRef.current.sendWsMessage({
-              type: "ai_cancel",
-              id: promptId,
-            });
-            finish({
-              message: "The page check took too long, and was stopped.",
-            });
-          }, PAGE_CHECK_DEADLINE_MS);
+      void pageOf(
+        () =>
+          now.proposals
+            .get(name)
+            .then((proposal) => proposal.staged ?? null)
+            .catch(() => null),
+        async () => ({
+          files: (await now.proposals.files(name)).files,
+          site: (await now.siteSource()) ?? {},
+        }),
+      ).then(({ staged, page }) => {
+        if (runningRef.current?.promptId !== promptId) return;
+        const inputs = staged?.inputs ?? null;
+        runningRef.current = { ...runningRef.current, inputs };
+        if (page.status === "not-shown") {
+          // Said without a model: asked to judge a page the change is not
+          // on, one reports the change missing, and the assistant goes
+          // back to fix what it already fixed.
+          runningRef.current.reported = true;
+          pageCheckNotShown(name, inputs, page.why);
+          finish(null);
+          return;
+        }
+        pageCheckStarted(name, inputs);
+        const typecheck = typecheckStatusOf(name);
+        const lint = backgroundLintOf(name);
+        let sessionId = sessionsRef.current.get(chat);
+        if (sessionId === undefined) {
+          sessionId = randomUUID();
+          sessionsRef.current.set(chat, sessionId);
+        }
+        const sent = optionsRef.current.sendWsMessage({
+          type: "ai_prompt",
+          id: promptId,
+          sessionId,
+          hidden: true,
+          maxIterations: PAGE_CHECK_MAX_ITERATIONS,
+          message: pageCheckPrompt(request, {
+            stagedFiles: staged?.files ?? [],
+            typecheck: checksLine(
+              typecheck.status === "done"
+                ? {
+                    status: "done",
+                    count: typecheck.errors.length,
+                    current: typecheck.inputs === inputs,
+                  }
+                : typecheck,
+              "type errors",
+            ),
+            lint: checksLine(
+              lint.status === "done"
+                ? {
+                    status: "done",
+                    count: lint.problems.length,
+                    current: lint.inputs === inputs,
+                  }
+                : lint.status === "idle"
+                  ? { status: "none" }
+                  : lint,
+              "problems",
+            ),
+            page: page.line,
+          }),
+          agents: [
+            {
+              id: "page-check",
+              model,
+              systemPrompt: PAGE_CHECK_SYSTEM_PROMPT,
+              tools: PAGE_CHECK_TOOLS,
+            },
+          ],
         });
+        if (!sent) {
+          finish({ message: "Val Build's AI service could not be reached." });
+          return;
+        }
+        // An answer that never comes would leave it running, and every
+        // check after it waiting: it is stopped instead.
+        deadlineRef.current = setTimeout(() => {
+          if (runningRef.current?.promptId !== promptId) return;
+          optionsRef.current.sendWsMessage({
+            type: "ai_cancel",
+            id: promptId,
+          });
+          finish({
+            message: "The page check took too long, and was stopped.",
+          });
+        }, PAGE_CHECK_DEADLINE_MS);
+      });
       return true;
     };
     const scheduler = createPageCheckScheduler(start);

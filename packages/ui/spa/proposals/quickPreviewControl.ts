@@ -72,10 +72,17 @@ export function subscribeStagedPreview(listener: () => void): () => void {
  * it is known they will not be shown without a build. `timeout` after
  * `timeoutMs`: nothing was said of them -- no page in the preview to show
  * them in, someone typing in it, or newer files staged since.
+ *
+ * `orOther`: also answer with what is said of OTHER inputs from now on --
+ * newer files staged since, whose quick preview came to the front instead.
+ * Val Build refuses one of files no longer staged, so the older is never
+ * said to be shown, and a caller that is about what is staged now has to
+ * hear of the newer.
  */
 export function waitForStagedPreview(
   inputs: string,
   timeoutMs: number,
+  options: { orOther?: boolean } = {},
 ): Promise<StagedPreview | { inputs: string; status: "timeout" }> {
   const now = preview;
   if (now !== null && now.inputs === inputs) return Promise.resolve(now);
@@ -88,7 +95,10 @@ export function waitForStagedPreview(
       resolve(answer);
     };
     const unsubscribe = subscribeStagedPreview(() => {
-      if (preview !== null && preview.inputs === inputs) done(preview);
+      if (preview === null) return;
+      if (preview.inputs === inputs || options.orOther === true) {
+        done(preview);
+      }
     });
     const timer = setTimeout(
       () => done({ inputs, status: "timeout" }),

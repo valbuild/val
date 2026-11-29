@@ -50,7 +50,7 @@ loop's.
 | 8   | `e2e/http/manifest.spec.ts:67` fails ~4 in 12 on main ("Response has been disposed").                                                                                                                                                                                                                                               | Open, intermittent.                                                                                                                                                      |
 | 9   | Not a bug: in the loop's project the assistant was open, showing "Turn on the assistant?" (the project never decided), and the step's click closed it. 5e''' now presses "Turn on the assistant". Found on the way: `read_page` read at once for an `at` that was no render id (a placeholder left unfilled); it refuses one now.   | Done. The loop's 5e''' passes but for the CSS check (bug 1, until a release): 228/258 on `--content real --server-build`.                                                |
 | 10  | The page check judges a change to a content module's schema (K12) or to `val.modules.ts` (K13) as if a quick preview showed it, while the last build's server still has the old modules.                                                                                                                                            | Fixed: `quickPreviewCannotShow` has `schema` and `module` kinds.                                                                                                         |
-| 11  | The page check of a change waits for the quick preview of the files it read at its start. When the assistant writes again before that preview is in front, Val Build refuses the stale preview and only the newer one comes to the front: the check sends nothing, and after its 2-minute wait would call the change unshown (K18). | Open: `test.failing` in `usePageCheckSession.test.tsx`. Asked before fixing.                                                                                             |
+| 11  | The page check of a change waits for the quick preview of the files it read at its start. When the assistant writes again before that preview is in front, Val Build refuses the stale preview and only the newer one comes to the front: the check sends nothing, and after its 2-minute wait would call the change unshown (K18). | Fixed: `pageOf` follows the staging when a newer change's preview comes to the front, within the same wait.                                                              |
 
 ## Left
 
@@ -59,7 +59,7 @@ loop's.
 - K18 and K19 are timing, not changes, so they are unit tests of the hooks
   rather than catalogue cases: an edit while a quick preview is being made
   is shown after it (`useCodeModeQuickPreview.counts.test.tsx`), and the
-  page check of it is bug 11; a quick preview that fails or never arrives
+  page check of it follows the newer change (bug 11); a quick preview that fails or never arrives
   makes the check "blocked" without a model (`usePageCheckSession.test.tsx`).
 - Typecheck (I8) per case: `packages/shared/src/typecheck/codeModeCatalogue.test.ts`,
   the Studio's proposal typecheck in Node. Not checked per case yet: the

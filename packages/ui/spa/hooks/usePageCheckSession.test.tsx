@@ -414,30 +414,37 @@ describe("a page check of a change the preview does not show", () => {
    * never comes to the front: the newer one does. The check is of what is
    * staged, so it reads the newer one, rather than waiting out its whole
    * wait for a preview that will never come and calling the change unshown.
-   *
-   * KNOWN BUG: `pageOf` waits for the inputs it read at the start
-   * (`waitForStagedPreview`), and nothing tells it the staging moved.
    */
-  test.failing(
-    "a newer change staged while it waits is the one it reads",
-    async () => {
-      jest.useFakeTimers();
-      const NEWER = "b".repeat(64);
-      const staged = { ...BUILD_REQUIRED };
-      const { ws, hook } = render(socket(), true, staged);
-      hook.result.current.verify(null);
-      await flush();
-      expect(ws.prompts()).toHaveLength(0);
-      // The next write lands, and its quick preview comes to the front.
-      staged.inputs = NEWER;
-      act(() => setStagedPreview({ inputs: NEWER, status: "shown" }));
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(1_000);
-      });
-      expect(ws.prompts()).toHaveLength(1);
-      expect(pageCheckOf(NAME)).toMatchObject({ inputs: NEWER });
-    },
-  );
+  test("a newer change staged while it waits is the one it reads", async () => {
+    jest.useFakeTimers();
+    const NEWER = "b".repeat(64);
+    const staged = { ...BUILD_REQUIRED };
+    const { ws, hook } = render(socket(), true, staged);
+    hook.result.current.verify(null);
+    await flush();
+    expect(ws.prompts()).toHaveLength(0);
+    // The next write lands, and its quick preview comes to the front.
+    staged.inputs = NEWER;
+    act(() => setStagedPreview({ inputs: NEWER, status: "shown" }));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1_000);
+    });
+    expect(ws.prompts()).toHaveLength(1);
+    expect(pageCheckOf(NAME)).toMatchObject({ inputs: NEWER });
+  });
+
+  test("a quick preview of other files, while the staging has not moved, is not the change", async () => {
+    const { ws, hook } = render(socket(), true, BUILD_REQUIRED);
+    hook.result.current.verify(null);
+    await flush();
+    act(() => setStagedPreview({ inputs: "c".repeat(64), status: "shown" }));
+    await flush();
+    expect(ws.prompts()).toHaveLength(0);
+    act(() => setStagedPreview({ inputs: INPUTS, status: "shown" }));
+    await flush();
+    expect(ws.prompts()).toHaveLength(1);
+    expect(pageCheckOf(NAME)).toMatchObject({ inputs: INPUTS });
+  });
 
   test("a change its quick preview could not show is not looked for on the page", async () => {
     const { ws, hook } = render(socket(), true, BUILD_REQUIRED);
