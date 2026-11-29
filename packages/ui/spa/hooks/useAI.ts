@@ -2355,11 +2355,9 @@ export function useAI(
               chatRef.current?.errorToolCall(message.id, message.toolCallId);
             }
           };
-          exec().then(() => {
-            if (chatRef.current) {
-              chatRef.current.completeToolCall(message.id, message.toolCallId);
-            }
-          });
+          // Every way out of `exec` answers the call itself, as done or as
+          // failed: completing it again here turned every refusal into a tick.
+          void exec();
         } else if (message.name === "add_session_image_to_gallery") {
           const toolName = message.name;
           const args = message.arguments as {

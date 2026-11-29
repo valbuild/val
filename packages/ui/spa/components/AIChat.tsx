@@ -1621,8 +1621,11 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           lastActivityAt: Date.now(),
           message: {
             ...prev.message,
+            // A call answered as failed stays failed: a handler that
+            // completes whatever it ran must not turn a refusal into a tick
+            // beside the model's "Done!".
             toolActivities: (prev.message.toolActivities ?? []).map((t) =>
-              t.toolCallId === toolCallId
+              t.toolCallId === toolCallId && t.status !== "error"
                 ? { ...t, status: "complete" as const }
                 : t,
             ),
