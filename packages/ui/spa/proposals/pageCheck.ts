@@ -167,10 +167,13 @@ export type PageNotShown =
 
 /** A change a quick preview cannot show: see {@link quickPreviewCannotShow}. */
 export type QuickPreviewCannotShow = {
-  kind: "new-route" | "removed-route" | "dependency";
-  /** The routes' files, or the dependencies' names. */
+  kind: "new-route" | "removed-route" | "dependency" | "schema" | "module";
+  /** The routes' or modules' files, or the dependencies' names. */
   paths: string[];
 };
+
+const CONTENT_MODULE = /\.val\.[jt]sx?$/;
+const MODULES_FILE = /(^|\/)val\.modules\.[jt]sx?$/;
 
 /** A route of the site: TanStack's file routes, and Next's app pages. */
 function isRouteFile(path: string): boolean {
@@ -205,8 +208,12 @@ function dependenciesOf(packageJson: string | undefined): Map<string, string> {
  *
  * A quick preview runs the change's code for the browser in the LAST build,
  * whose server still answers: a route it adds is a 404 there, one it removes
- * is still served, and a dependency it adds or moves is in no layer the page
- * can load. All three are on the page once the proposal is built.
+ * is still served, a dependency it adds or moves is in no layer the page
+ * can load, and the content the page is given is read with the modules that
+ * build has -- so a content module's schema or content it changes, and a
+ * module it adds to or takes from `val.modules.ts`, are not what the page
+ * reads. All of them are on the page once the proposal is built. A module
+ * nothing registers is read by nothing, so it is no reason.
  */
 export function quickPreviewCannotShow(
   staged: Record<string, string | null>,
@@ -229,6 +236,15 @@ export function quickPreviewCannotShow(
       .map(([name]) => name);
     if (moved.length > 0) return { kind: "dependency", paths: moved };
   }
+  const changed = (path: string) => path in site && staged[path] !== site[path];
+  const modulesFiles = Object.keys(staged).filter(
+    (path) => MODULES_FILE.test(path) && changed(path),
+  );
+  if (modulesFiles.length > 0) return { kind: "module", paths: modulesFiles };
+  const modules = Object.keys(staged).filter(
+    (path) => CONTENT_MODULE.test(path) && changed(path),
+  );
+  if (modules.length > 0) return { kind: "schema", paths: modules };
   return null;
 }
 
@@ -246,7 +262,11 @@ function notShownSummary(why: PageNotShown): string {
           ? `it adds a page (${paths.join(", ")}), which the site's server does not serve until it is built`
           : kind === "removed-route"
             ? `it removes a page (${paths.join(", ")}), which the site's server serves until it is built`
-            : `it adds or changes a dependency (${paths.join(", ")}), which the quick preview cannot load`;
+            : kind === "dependency"
+              ? `it adds or changes a dependency (${paths.join(", ")}), which the quick preview cannot load`
+              : kind === "module"
+                ? `it changes which content modules the site has (${paths.join(", ")}), and the site's server reads content with the modules it was built with`
+                : `it changes a content module (${paths.join(", ")}), and the site's server reads that content as it was built`;
       return `The page was not checked: ${what}. Build the proposal to see it.`;
     }
     case "no-quick-preview":

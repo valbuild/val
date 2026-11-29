@@ -338,16 +338,6 @@ const k13Modules = edited(
 );
 
 /**
- * A change to what content the site has -- a module's schema or content, or
- * the list of modules -- is evaluated by the last build's server in a quick
- * preview: the page's new code reads content that server does not have.
- */
-const CONTENT_MODEL_BUG = {
-  what: "the page check judges a change to a content module or val.modules.ts as if a quick preview showed it (quickPreviewCannotShow has no schema or module kind)",
-  levels: ["judgment"],
-} satisfies CodeModeCase["knownBug"];
-
-/**
  * A class the live site has no rule for, as Tailwind writes the rule's selector.
  *
  * Fixed at the build level: `val publish` now stores the source with its
@@ -602,7 +592,6 @@ export const CASES: CodeModeCase[] = [
       build: "no-reload",
     },
     levels: ["headless"],
-    knownBug: CONTENT_MODEL_BUG,
   },
   {
     id: "K13",
@@ -618,7 +607,6 @@ export const CASES: CodeModeCase[] = [
       build: "no-reload",
     },
     levels: ["headless"],
-    knownBug: CONTENT_MODEL_BUG,
   },
   {
     id: "K14",
