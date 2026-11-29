@@ -39,6 +39,66 @@ export function valueAtPath(source: unknown, path: unknown): ValueAtPath {
   return { status: "found", value };
 }
 
+/** One of `create_patch`'s operations, as far as its path goes. */
+type PatchPathOp = { op: string; path: readonly string[]; value?: unknown };
+
+/**
+ * Why a patch's path is not there, for the assistant: the first operation
+ * whose path leads nowhere, the step that is missing, and the keys that are
+ * at that place instead. Null when every path is there.
+ *
+ * The patch engines answer such a patch with "Path refers to non-existing
+ * object/array" and nothing else, which leaves a model to guess -- and the
+ * guess that is most often wrong is a page module's: a record keyed by the
+ * page's URL, whose key the model leaves out. With the keys in the answer it
+ * can put it in without reading the module first.
+ *
+ * An `add` needs only its parent: the last step is what it adds.
+ */
+export function patchPathHint(
+  source: unknown,
+  patch: readonly PatchPathOp[],
+): string | null {
+  for (const operation of patch) {
+    const path =
+      operation.op === "add" ? operation.path.slice(0, -1) : operation.path;
+    let value: unknown = source;
+    for (let depth = 0; depth < path.length; depth++) {
+      const found = childOf(value, path[depth]);
+      if (found === undefined) {
+        const missing = JSON.stringify(path.slice(0, depth + 1));
+        const there = keysOf(value);
+        return (
+          `There is nothing at ${missing} in this module` +
+          (there === null
+            ? "."
+            : there.length === 0
+              ? `: ${JSON.stringify(path.slice(0, depth))} is empty.`
+              : `. The keys at ${JSON.stringify(path.slice(0, depth))} are ${there}.`)
+        );
+      }
+      value = found.value;
+    }
+  }
+  return null;
+}
+
+/** What can be stepped into from `value`, as a path segment: at most 20. */
+function keysOf(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    return value.length === 0
+      ? ""
+      : `the indexes "0" to "${String(value.length - 1)}"`;
+  }
+  if (!isRecord(value)) return null;
+  const keys = Object.keys(value);
+  if (keys.length === 0) return "";
+  const shown = keys.slice(0, 20).map((key) => JSON.stringify(key));
+  return keys.length > 20
+    ? `${shown.join(", ")} and ${String(keys.length - 20)} more`
+    : shown.join(", ");
+}
+
 function childOf(
   value: unknown,
   segment: string,

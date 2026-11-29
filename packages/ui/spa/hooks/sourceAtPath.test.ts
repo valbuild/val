@@ -1,4 +1,4 @@
-import { valueAtPath } from "./sourceAtPath";
+import { patchPathHint, valueAtPath } from "./sourceAtPath";
 
 describe("valueAtPath", () => {
   const source = { posts: [{ title: "First" }, { title: "Second" }] };
@@ -36,5 +36,40 @@ describe("valueAtPath", () => {
       status: "found",
       value: "a",
     });
+  });
+});
+
+describe("patchPathHint", () => {
+  // A page module: a record keyed by the page's URL, as a router's is.
+  const page = { "/": { sections: [{ title: "Hello" }] } };
+
+  test("names the first step that is not there, and what is there instead", () => {
+    // What a small model writes: the URL key left out.
+    const hint = patchPathHint(page, [
+      { op: "replace", path: ["sections", "0", "title"], value: "Hi" },
+    ]);
+    expect(hint).toContain('["sections"]');
+    expect(hint).toContain('"/"');
+  });
+
+  test("an add needs only its parent to be there", () => {
+    expect(
+      patchPathHint(page, [
+        { op: "add", path: ["/", "sections", "1"], value: { title: "New" } },
+      ]),
+    ).toBeNull();
+    expect(
+      patchPathHint(page, [
+        { op: "add", path: ["/", "blocks", "0"], value: { title: "New" } },
+      ]),
+    ).toContain('"sections"');
+  });
+
+  test("a patch whose paths are all there has no hint", () => {
+    expect(
+      patchPathHint(page, [
+        { op: "replace", path: ["/", "sections", "0", "title"], value: "Hi" },
+      ]),
+    ).toBeNull();
   });
 });
