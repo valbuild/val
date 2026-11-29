@@ -17,14 +17,14 @@ import type { StudioStylesReport } from "./__fixtures__/studioStylesProbe";
  * Two sites, because they fail differently: one linking its stylesheet with
  * `?url`, as every template does, and one importing it for its effect.
  *
- * KNOWN BUGS, as `test.failing`: `val publish` stores the source without its
- * stylesheets (`withoutStylesheets`), so a build in the tab compiles none,
- * and ships the live site's -- which was compiled before the change, and has
- * no rule for its class -- or, where the stylesheet is imported for its
- * effect, cannot resolve it and fails. A fix makes these pass, and jest then
- * fails them as `failing`: turn each into a `test` then. The controls below
- * show the tab compiling the class whenever it HAS the stylesheet, so the
- * failing tests fail for the bug and not for the probe.
+ * These were KNOWN BUGS: `val publish` stored the source without its
+ * stylesheets, so a build in the tab compiled none and shipped the live
+ * site's -- compiled before the change, with no rule for its class -- or,
+ * where the stylesheet is imported for its effect, could not resolve it and
+ * failed. It now stores them whenever the tab can compile them
+ * (`storedSource` in buildArtifacts.ts). The controls below show the tab
+ * compiling the class whenever it HAS the stylesheet, so a failure here is
+ * the stored source and not the probe.
  *
  * A Build made by Val Build rather than the tab, and a quick preview made
  * there, are valbuild/home's, and not seen here.
@@ -64,9 +64,10 @@ describe.each(["linked", "bareImport"] as const)("a site %s", (site) => {
       expect(report().live.newClass).toBe(false);
     });
 
-    test("is stored without its stylesheet", () => {
-      // The cause of the bugs below, as `withoutStylesheets` has it.
-      expect(report().storedHasStylesheet).toBe(false);
+    test("is stored with its stylesheet", () => {
+      // What the builds below compile the new class from. Stored without
+      // it, they shipped the live stylesheet, which has no rule for it.
+      expect(report().storedHasStylesheet).toBe(true);
     });
   });
 
@@ -84,8 +85,8 @@ describe.each(["linked", "bareImport"] as const)("a site %s", (site) => {
   });
 
   describe("built over the source as `val publish` stores it", () => {
-    test.failing.each(["quickPreview", "build"] as const)(
-      "a %s styles the new class (KNOWN BUG)",
+    test.each(["quickPreview", "build"] as const)(
+      "a %s styles the new class",
       (way) => {
         const styles = report().stored[way];
         expect(styles.message).toBeNull();

@@ -284,10 +284,18 @@ const k25Root = edited(
   `  head: () => ({\n    meta: [{ name: "description", content: "Nettsider som er enkle å endre" }],\n    links: [{ rel: "stylesheet", href: appCss }],\n  }),`,
 );
 
-/** A class the live site has no rule for, as Tailwind writes the rule's selector. */
+/**
+ * A class the live site has no rule for, as Tailwind writes the rule's selector.
+ *
+ * Fixed at the build level: `val publish` now stores the source with its
+ * stylesheets when the tab can compile them (`storedSource` in
+ * packages/cli/src/publish/buildArtifacts.ts). Still marked in the browser and
+ * on the platform until those runs show it fixed there too: the platform's
+ * builds need a release, and a project published since.
+ */
 const TAILWIND_CSS_BUG = {
   what: "a class the change adds has no style: the stored source has no stylesheet, so the build ships the live one (see packages/cli/src/publish/studioStyles.test.ts)",
-  levels: ["build", "browser", "platform"],
+  levels: ["browser", "platform"],
 } satisfies CodeModeCase["knownBug"];
 
 export const CASES: CodeModeCase[] = [
@@ -612,9 +620,11 @@ export const CASES: CodeModeCase[] = [
       build: "no-reload",
     },
     levels: ["build", "platform"],
+    // Fixed at the build level (see TAILWIND_CSS_BUG); still marked on the
+    // platform until it is shown fixed there.
     knownBug: {
       what: 'the stored source has no stylesheet, so `import "../styles.css"` does not resolve and the build fails',
-      levels: ["build", "platform"],
+      levels: ["platform"],
     },
   },
   {

@@ -1,5 +1,41 @@
 # @valbuild/next
 
+## 0.158.1
+
+### Patch Changes
+
+- Updated dependencies [[`c96ed62`](https://github.com/valbuild/val/commit/c96ed62fdf2b74c680d724c65d495d233ee49925)]:
+  - @valbuild/ui@0.158.1
+  - @valbuild/react@0.158.1
+  - @valbuild/server@0.158.1
+  - @valbuild/language-server@0.158.1
+  - @valbuild/mcp@0.158.1
+
+## 0.158.0
+
+### Patch Changes
+
+- Updated dependencies [[`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe), [`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe), [`19dec90`](https://github.com/valbuild/val/commit/19dec90192f5344379967cafeaff0edcedcc1666)]:
+  - @valbuild/mcp@0.158.0
+  - @valbuild/server@0.158.0
+  - @valbuild/ui@0.158.0
+  - @valbuild/shared@0.158.0
+  - @valbuild/core@0.158.0
+  - @valbuild/language-server@0.158.0
+  - @valbuild/react@0.158.0
+
+## 0.157.0
+
+### Patch Changes
+
+- [#1114](https://github.com/valbuild/val/pull/1114) [`2cc168e`](https://github.com/valbuild/val/commit/2cc168e2866a98f362ec1945df371f1acef23f07) Thanks [@freekh](https://github.com/freekh)! - A page rendered from a server draft (`<ValProvider draft={...}>`) can be edited on the page again. Its text was rendered with Val's edit tags but never marked as editable, so Select & edit found nothing to edit, and the Studio could not point at the page's text.
+- Updated dependencies [[`3e6c0ad`](https://github.com/valbuild/val/commit/3e6c0ad11c0ef2f118f379c1ed08233a76d78acd), [`3e6c0ad`](https://github.com/valbuild/val/commit/3e6c0ad11c0ef2f118f379c1ed08233a76d78acd)]:
+  - @valbuild/ui@0.157.0
+  - @valbuild/react@0.157.0
+  - @valbuild/server@0.157.0
+  - @valbuild/language-server@0.157.0
+  - @valbuild/mcp@0.157.0
+
 ## 0.156.1
 
 ### Patch Changes

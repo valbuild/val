@@ -15,6 +15,12 @@ import {
   type PlanScenario,
 } from "../planLimits/fixtures/planScenarios";
 import { useEffect, useState } from "react";
+import {
+  closeStudioInstallGuide,
+  openStudioInstallGuide,
+} from "../../../studioApp/studioApp";
+import type { ShellInstallTarget } from "../Shell";
+
 import { Shell } from "../Shell";
 import { ExternalPagesDialog } from "../ExternalPagesDialog";
 import { PublishState } from "../TopBar";
@@ -40,6 +46,7 @@ import {
   ThemeSettingsFields,
   ThemeSettingsValue,
 } from "../SettingsPanel";
+import { LogsInPreviewsPlace, type LogsTarget } from "../Logs";
 import { AppWindow, Sparkles } from "lucide-react";
 import {
   ASSISTANT_SETTINGS_MAX_LENGTH,
@@ -74,6 +81,12 @@ const STORY_PICK: PickedElement = {
  * Dark mode is the default. Switch it from the toolbar, or from the shell's
  * own Settings panel.
  */
+const HERE_INSTALL_TARGET: ShellInstallTarget = { at: "here" };
+const PROPOSAL_INSTALL_TARGET: ShellInstallTarget = {
+  at: "site",
+  url: "https://www.example.com",
+};
+
 const meta: Meta<typeof ShellHarness> = {
   title: "Shell/Shell",
   component: ShellHarness,
@@ -221,6 +234,12 @@ export default meta;
 
 type HarnessProps = {
   openPanel: ShellPanel | null;
+  /**
+   * A site Val Build hosts: the account panel has Logs, and `open` shows the
+   * page as Logs opens it -- in the preview's place, or over the Studio on a
+   * phone. `<val-logs>` is Val Build's; without it, its link there.
+   */
+  logs?: "account" | "open";
   selectionId: string | null;
   empty: boolean;
   /**
@@ -264,6 +283,13 @@ type HarnessProps = {
   readOnly?: "" | "owner" | "editor";
   plan?: "" | PlanScenario;
   planViewer?: "owner" | "editor";
+  /**
+   * Where "Add to home" installs from: here, or, as in a proposal, the site.
+   * A proposal is not added; its button and guide lead to the site's Studio.
+   */
+  installFrom?: "here" | "proposal";
+  /** The install guide, open: see `InstallAppGuide`. */
+  installGuideOpen?: boolean;
 };
 
 type DeploymentsFixture =
@@ -320,6 +346,14 @@ function deploymentsFor(
  * would, because the theme is content and the draft is what the Studio reads.
  * `Shell/SettingsPanel`'s `AppearanceThemed` story shows that half.
  */
+/** A site Val Build hosts, for the account panel's Logs. */
+const STORY_LOGS: LogsTarget = {
+  project: "acme/marketing-site",
+  adminHref: "https://admin.val.build/~/acme/marketing-site/logs",
+  webComponentsUrl: "https://content.val.build/wc/v1",
+  studioMode: "http",
+};
+
 function MockSettingsSections() {
   const [value, setValue] = useState<AssistantSettingsValue>({
     enabled: true,
@@ -384,6 +418,7 @@ function MockSettingsSections() {
 
 function ShellHarness({
   openPanel,
+  logs,
   selectionId,
   empty,
   noPendingChanges,
@@ -411,7 +446,13 @@ function ShellHarness({
   plan = "",
   planViewer = "owner",
   assistantPointing,
+  installFrom = "here",
+  installGuideOpen = false,
 }: HarnessProps) {
+  useEffect(() => {
+    if (installGuideOpen) openStudioInstallGuide();
+    return () => closeStudioInstallGuide();
+  }, [installGuideOpen]);
   const [currentTheme, setCurrentTheme] = useState<"dark" | "light">(theme);
   const [assistantSelecting, setAssistantSelecting] = useState(
     assistantPointing === "selecting",
@@ -426,6 +467,7 @@ function ShellHarness({
    * dev-server setting.
    */
   const [autoSave, setAutoSave] = useState(false);
+  const [logsOpen, setLogsOpen] = useState(logs === "open");
   // Select's two modes, so its menu can be seen: see `SelectButton`.
   const [selectMode, setSelectMode] =
     useState<CanvasSelectMode>(DEFAULT_SELECT_MODE);
@@ -472,6 +514,15 @@ function ShellHarness({
   return (
     <Shell
       renderSettings={() => <MockSettingsSections />}
+      onOpenLogs={logs !== undefined ? () => setLogsOpen(true) : undefined}
+      logsPage={
+        logsOpen ? (
+          <LogsInPreviewsPlace
+            target={STORY_LOGS}
+            onClose={() => setLogsOpen(false)}
+          />
+        ) : undefined
+      }
       versions={mockVersions}
       // The Pages panel's External pages button is only there when the app can
       // render the dialog, so the story has to supply it for the button to
@@ -513,6 +564,11 @@ function ShellHarness({
         )
       }
       initialPanel={openPanel}
+      installTarget={
+        installFrom === "proposal"
+          ? PROPOSAL_INSTALL_TARGET
+          : HERE_INSTALL_TARGET
+      }
       initialSelectionId={selectionId}
       initialSearchOpen={searchOpen}
       initialTourOpen={tourOpen}
@@ -753,6 +809,53 @@ export const NotificationsOpen: Story = {
     ...Default.args,
     openPanel: "notifications",
     selectionId: mockSelectionIds.home,
+  },
+};
+
+/**
+ * The account panel of a project on Hosted: Logs, under the project's links,
+ * opens the site's requests and errors.
+ */
+export const AccountLogs: Story = {
+  args: {
+    ...Default.args,
+    openPanel: "account",
+    selectionId: mockSelectionIds.home,
+    mode: "http",
+    logs: "account",
+  },
+};
+
+/** After Logs: the page in the preview's place; on a phone, over the Studio. */
+export const LogsOpen: Story = {
+  args: {
+    ...Default.args,
+    selectionId: mockSelectionIds.home,
+    mode: "http",
+    logs: "open",
+  },
+};
+
+/**
+ * In a proposal, "Add to home" names the site it goes to: a proposal is not
+ * added to the home screen. (Shown where this browser can install a site.)
+ */
+export const InstallFromProposal: Story = {
+  args: {
+    ...Default.args,
+    openPanel: "account",
+    selectionId: mockSelectionIds.home,
+    installFrom: "proposal",
+  },
+};
+
+/** Its guide: the move to the site, shown before it is made. */
+export const InstallFromProposalGuide: Story = {
+  args: {
+    ...Default.args,
+    selectionId: mockSelectionIds.home,
+    installFrom: "proposal",
+    installGuideOpen: true,
   },
 };
 

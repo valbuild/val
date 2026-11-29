@@ -113,14 +113,33 @@ const sha256 = (text: string) =>
   crypto.createHash("sha256").update(text).digest("hex");
 
 /**
+ * Every stylesheet a fake content service has been sent, by sha256.
+ *
+ * Content holds artifacts by hash and asks for no upload of one it holds, so
+ * a build whose stylesheet an earlier build already sent uploads nothing --
+ * which is every build of the same files, once the stored source keeps its
+ * stylesheets and the tab compiles them.
+ */
+const sentStylesheets = new WeakMap<FakeContentService, Map<string, string>>();
+
+function rememberStylesheet(fake: FakeContentService): void {
+  const css = fake.stored.get("css")?.toString("utf8");
+  if (css === undefined) return;
+  const sent = sentStylesheets.get(fake) ?? new Map<string, string>();
+  sent.set(sha256(css), css);
+  sentStylesheets.set(fake, sent);
+}
+
+/**
  * The stylesheet a declaration named: the bytes uploaded for it now, or --
- * when content held them already and asked for no upload -- the live
- * build's, which is the one stylesheet it held. `null` when it named none.
+ * when content held them already and asked for no upload -- one it was sent
+ * before, or the live build's. `null` when it named none.
  */
 function declaredCss(
   body: unknown,
   uploaded: string | null,
   liveCss: string,
+  sent: ReadonlyMap<string, string> = new Map(),
 ): string | null {
   if (typeof body !== "object" || body === null) return null;
   const artifacts: unknown = Reflect.get(body, "artifacts");
@@ -135,6 +154,8 @@ function declaredCss(
   const sha: unknown = Reflect.get(css, "sha256");
   if (uploaded !== null && sha === sha256(uploaded)) return uploaded;
   if (sha === sha256(liveCss)) return liveCss;
+  const held = typeof sha === "string" ? sent.get(sha) : undefined;
+  if (held !== undefined) return held;
   throw new Error("the build declared a stylesheet nobody uploaded");
 }
 
@@ -254,6 +275,7 @@ export async function buildChange(
         };
 
   // A Build, as `buildProposal` asks for one: no commit, stop once uploaded.
+  rememberStylesheet(site.fake);
   for (const key of [...site.fake.stored.keys()]) {
     if (key === "css" || key === "client" || key.startsWith("chunk/client/")) {
       site.fake.stored.delete(key);
@@ -285,6 +307,7 @@ export async function buildChange(
             [...site.fake.declarations.values()].at(-1),
             site.fake.stored.get("css")?.toString("utf8") ?? null,
             site.liveCss,
+            sentStylesheets.get(site.fake),
           ),
           clientCode: [...site.fake.stored.entries()]
             .filter(

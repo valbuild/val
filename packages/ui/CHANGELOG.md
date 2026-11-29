@@ -1,5 +1,64 @@
 # @valbuild/ui
 
+## 0.158.1
+
+### Patch Changes
+
+- [#1121](https://github.com/valbuild/val/pull/1121) [`c96ed62`](https://github.com/valbuild/val/commit/c96ed62fdf2b74c680d724c65d495d233ee49925) Thanks [@freekh](https://github.com/freekh)! - Adding the Studio to the home screen, fixed after trying it on iPhones:
+
+  - **The Safari steps match Safari**: tap **Share**, then choose **Add to Home Screen** in the menu that opens.
+  - **The guide fits on a phone.** On an iPhone 14 it ran off the screen; it now fits the visible screen, and scrolls where it is taller than that.
+  - **A proposal is not added to the home screen**, because its address goes away when it is published or closed. In a proposal, **Add to home** says it is added from your site, and its guide shows the move from the proposal to your site before making it. **Continue** opens your site's Studio, where the guide opens again and says you were moved there.
+
+## 0.158.0
+
+### Minor Changes
+
+- [#1064](https://github.com/valbuild/val/pull/1064) [`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe) Thanks [@freekh](https://github.com/freekh)! - See what your hosted site's server is throwing. Val Build now keeps the errors
+  and warnings of sites it hosts — uncaught exceptions, `console.error` and
+  `console.warn`, requests stopped for using too much CPU or memory, and 5xx
+  responses — grouped, for 7 days, with which ones the build that is live now
+  brought. Three ways to read them:
+
+  - **In the Studio**, under Logs in the account panel (your avatar), for a
+    project on Hosted: every request and what it printed, live, with the
+    errors grouped a tab away. It opens where the preview is, or over the
+    Studio on a phone.
+  - **`val errors`** prints them for the project in `val.config`, newest first.
+    `--verbose` adds stacks, `--json` gives Val Build's answer as is, and
+    `--limit` caps how many. It uses your `val login`, or `VAL_API_KEY`.
+  - **The MCP tool `get_site_errors`**, so an agent asked why a page is broken
+    can read what the server said.
+
+  Secrets, tokens and query strings are taken out before anything is kept, and
+  `console.log` is not kept at all.
+
+- [#1117](https://github.com/valbuild/val/pull/1117) [`19dec90`](https://github.com/valbuild/val/commit/19dec90192f5344379967cafeaff0edcedcc1666) Thanks [@freekh](https://github.com/freekh)! - The Studio can be added to the home screen. It then opens full screen at `/val`, without the browser's address bar, and starts faster.
+
+  - **Install it from the account panel**, under **This device**: **Install app** on a computer, **Add to home** on a phone. In Chrome, Edge and on Android it opens the browser's install dialog. Safari on iPhone and iPad has no such dialog, so it opens a short illustrated guide to the Share menu instead, showing the icon the app will get.
+  - **Your logo is the icon.** The project's logo from `s.settings()` (`theme.logo`) becomes the app's icon once it is published, if it is an SVG or a square image of at least 144 pixels (512 is best). Otherwise the icon is Val's.
+  - **One app per site.** The Studio and its sign-in live on your site's own domain, so each site gets its own icon, named after its host.
+  - **Faster start.** In the installed app, a service worker scoped to `/val` caches the Studio's own versioned scripts and styles, and keeps the last Studio page so the app still opens without a network. Content, drafts and patches are never cached. The Studio in a browser tab is unchanged.
+  - **Nothing to set up.** The manifest, icons and worker are served by the `/api/val` route your app already has.
+
+## 0.157.0
+
+### Minor Changes
+
+- [#1118](https://github.com/valbuild/val/pull/1118) [`3e6c0ad`](https://github.com/valbuild/val/commit/3e6c0ad11c0ef2f118f379c1ed08233a76d78acd) Thanks [@freekh](https://github.com/freekh)! - The assistant can show you how to do something
+
+  Ask the assistant how to do something in the Studio, or where something is, and it offers to show you. Choose "Show me how" and it draws a box around each thing to click, one step at a time, with a short note beside it. The Studio stays usable underneath: each step moves on when you do it, and "Do it for me" does it for you if you would rather watch. Stop it from the chat or the card at any time. The assistant is told how it went, so it can carry on from there.
+
+  On a phone the guide starts on the page, since the chat fills the screen, and "Back to chat" takes you back.
+
+### Patch Changes
+
+- [#1118](https://github.com/valbuild/val/pull/1118) [`3e6c0ad`](https://github.com/valbuild/val/commit/3e6c0ad11c0ef2f118f379c1ed08233a76d78acd) Thanks [@freekh](https://github.com/freekh)! - The guided tour works on phones
+
+  On a phone, the tour's boxes were drawn around buttons hidden under the panel they had just opened, the assistant's step outlined part of the Data panel, and the steps after it were explained over the conversation. Each step now outlines something you can see: the panel itself, when the button that opens it is covered. The card is a sheet along the bottom (or the top, when the bottom would cover what it points at), and the steps after the assistant's go back to the page.
+
+  Steps with nothing to point at, such as the welcome, also dim the screen behind the card again, on every screen size.
+
 ## 0.156.1
 
 ### Patch Changes
