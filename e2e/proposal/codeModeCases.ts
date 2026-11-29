@@ -6,7 +6,9 @@
  *
  * - `headless`: `scenarios/src/codeModeCatalogue.scenario.test.ts`. The
  *   tools as `useAI` runs them, Val's real server, the Studio's stores; a
- *   Build lands and the Studio does not reload.
+ *   Build lands and the Studio does not reload. Its typecheck is
+ *   `packages/shared/src/typecheck/codeModeCatalogue.test.ts`: the Studio's
+ *   proposal typecheck, for every case that says what it comes to.
  * - `build`: `packages/cli/src/publish/codeModeCatalogue.test.ts`. The site
  *   published by `val publish`, the change built by the Studio's own
  *   `buildQuickPreview` and `runStudioDeploy` with the real builder: what
