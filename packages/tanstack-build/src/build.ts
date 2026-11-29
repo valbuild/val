@@ -156,6 +156,21 @@ export const CompositeComponent = outsideRsc('CompositeComponent')
 const DEPENDENCY_CSS_ID = "\0platform:dependency-css";
 
 /**
+ * A project stylesheet a module imports that the build was not given.
+ *
+ * A build from the source Val stores for a project whose stylesheets need a
+ * module loader (`@plugin`, `@config`) has none of them: they are left out so
+ * the Studio's build ships the live site's stylesheet instead
+ * (`storedSource` in the CLI). `import "../styles.css"` -- a stylesheet
+ * imported for its effect, rather than linked with `?url` -- then failed the
+ * whole build with "Could not resolve". It contributes nothing to the
+ * JavaScript either way, so it is an empty module, and the CSS pass names it
+ * (`missingStylesheets`) for the caller, which ships the live stylesheet or
+ * refuses.
+ */
+const MISSING_STYLESHEET_ID = "\0platform:missing-stylesheet";
+
+/**
  * Marks a resolved id as a CSS module's name mapping.
  *
  * The id deliberately does NOT end in `.css`. `moduleTypes` picks a module's
@@ -424,6 +439,12 @@ export interface BuildOutput {
   /** Wall-clock milliseconds per phase; the number the whole design lives on. */
   timings: { server: number; client: number; tailwind: number; total: number };
   warnings: Array<string>;
+  /**
+   * Stylesheets the project's modules import that the build was not given
+   * (`missing` on the CSS pass), so `cssCode` lacks them. Optional because a
+   * caller can run against a builder older than it.
+   */
+  missingStylesheets?: Array<string>;
 }
 
 /**
@@ -589,6 +610,7 @@ function projectPlugin(
           resolve(dirname(sourcePathOf(importer)), source),
         );
         if (hit) return hit;
+        if (isCss(bare!) && !isCssModule(bare!)) return MISSING_STYLESHEET_ID;
         return null; // let rolldown report the unresolved import with a code frame
       }
 
@@ -653,7 +675,9 @@ function projectPlugin(
         return `export const FILES = ${JSON.stringify(projectSource)}\n`;
       if (id === RSC_ENTRY_ID) return rscEntrySource(files);
       if (id === RSC_RUNTIME_STUB_ID) return RSC_RUNTIME_STUB;
-      if (id === DEPENDENCY_CSS_ID) return "export {}\n";
+      if (id === DEPENDENCY_CSS_ID || id === MISSING_STYLESHEET_ID) {
+        return "export {}\n";
+      }
       const split = splitIdOf(id);
       if (split) {
         return splitter!.virtual(split.path, files[split.path]!, split.targets)
@@ -1235,6 +1259,7 @@ export async function buildUserApp(input: BuildInput): Promise<BuildOutput> {
       total: performance.now() - started,
     },
     warnings: [...new Set(warnings)],
+    missingStylesheets: css.missing,
   };
 }
 
