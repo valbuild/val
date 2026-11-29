@@ -208,26 +208,41 @@ const CODE_FILE = /\.(tsx?|jsx?|mjs|cjs|css)$/;
 const JSON_FILE = /\.json$/;
 
 /**
- * The project's source as it is STORED, which is what the Studio builds from:
- * every file this build read, less the stylesheets.
+ * The project's source as it is STORED, which is what the Studio's build and
+ * Val Build start from: every file this build read -- with its stylesheets,
+ * unless the tab could not compile them.
  *
- * This build compiles them, because it can run what a stylesheet asks for -- a
- * Tailwind `@plugin` is a module resolved and executed from `node_modules`. A
- * build in the browser cannot, and refuses the stylesheet rather than ship a
- * page that is quietly unstyled; the starter's `src/styles.css` has
- * `@plugin "@tailwindcss/typography"`. So a stored stylesheet made every
- * Studio publish after the first one fail. Without it, the Studio's build has
- * no CSS of its own and ships the live site's (`liveStylesheet` in the
- * Studio), which is right: a Studio save changes content and uploaded files,
- * never a stylesheet. It is also what the platform's own publish has always
- * stored.
+ * Kept, the next build compiles the CSS from the code it builds, so a class a
+ * code-mode change adds is styled in its quick preview and its Build. Left
+ * out, every such build had no stylesheet of its own and shipped the live
+ * site's, compiled before the change and with no rule for its new classes
+ * (`studioStyles.test.ts`, the code-mode catalogue's K2, K7, K17 and K22); a
+ * stylesheet imported for its effect did not even resolve (K1).
+ *
+ * Left out only when a stylesheet needs a module loader -- `@plugin` or
+ * `@config`, which Tailwind resolves and EXECUTES while compiling. A build in
+ * the browser has no loader and refuses them (`refuseModule` in
+ * tanstack-build's `tailwind.ts`), so a stored stylesheet with one made every
+ * Studio publish after the first fail. Then all of them are left out: half a
+ * set would compile into a stylesheet missing whatever the rest held, with no
+ * error. Those projects keep the live-stylesheet fallback, which cannot style
+ * a new class -- publishing from the repository can.
  */
-export function withoutStylesheets(
+export function storedSource(
   sources: Record<string, string>,
 ): Record<string, string> {
+  const stylesheets = Object.entries(sources).filter(([key]) =>
+    key.endsWith(".css"),
+  );
+  if (!stylesheets.some(([, css]) => needsModuleLoader(css))) return sources;
   return Object.fromEntries(
     Object.entries(sources).filter(([key]) => !key.endsWith(".css")),
   );
+}
+
+/** A directive Tailwind loads a JS module for, outside comments. */
+export function needsModuleLoader(css: string): boolean {
+  return /@(plugin|config)\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, ""));
 }
 
 /**
@@ -385,7 +400,7 @@ export async function buildArtifacts(options: {
       ),
     );
     const sources = wiring?.files ?? onDisk;
-    const projectSource = withoutStylesheets(sources);
+    const projectSource = storedSource(sources);
 
     // The dependency layer: from what the project imports, of what it declares.
     log("Building the dependency layer");
@@ -490,7 +505,7 @@ export async function buildArtifacts(options: {
       dependencyAssets,
       // The project's own files, without the generated tree or the
       // stylesheets: what the next publish -- the Studio's included -- starts
-      // from. See `withoutStylesheets`.
+      // from. See `storedSource`.
       projectSource,
       loadCssModule: node.cssModuleLoader(root),
       ...(splitter ? { routeSplitter: splitter } : {}),

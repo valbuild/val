@@ -11,6 +11,9 @@ import { runProbe } from "./__fixtures__/runProbe";
  * build), for the caller to act on.
  */
 type Probe = {
+  built:
+    | { status: "built"; missing: string[]; css: string }
+    | { status: "failed"; message: string };
   studio: { missing: string[]; code: string };
   whole: string[];
   notCss: string[];
@@ -32,4 +35,15 @@ test("a project with every stylesheet it imports misses none", () => {
 
 test("a module that is not a stylesheet is not a missing stylesheet", () => {
   expect(probe.notCss).toEqual([]);
+});
+
+test("a build whose stylesheet was left out builds, and names it", () => {
+  // `import "./styles.css"`, imported for its effect, used to fail the whole
+  // build with "Could not resolve". The caller ships the live stylesheet, or
+  // refuses when there is none (`runStudioDeploy`).
+  expect(probe.built).toEqual({
+    status: "built",
+    missing: ["src/styles.css"],
+    css: "",
+  });
 });
