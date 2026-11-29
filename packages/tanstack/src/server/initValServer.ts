@@ -213,8 +213,8 @@ const initValApiHandler = (
           isEnabled() {
             return draftMode.isEnabled();
           },
-          onEnable() {
-            return draftMode.enable();
+          onEnable(_success, enableOptions) {
+            return draftMode.enable(enableOptions);
           },
           onDisable() {
             return draftMode.disable();

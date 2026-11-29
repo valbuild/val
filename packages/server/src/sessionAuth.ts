@@ -33,7 +33,12 @@ export function sessionErrorMessage(reason: JwtFailureReason): string {
 /** Who a session is, as Val's server decides it: see {@link sessionAuth}. */
 export type SessionAuth =
   | { error: string }
-  | { id: string; error?: undefined }
+  | {
+      id: string;
+      error?: undefined;
+      /** When the session runs out, in seconds since the epoch (the JWT's `exp`). */
+      exp?: number;
+    }
   | { error: null; id: null };
 
 /**
@@ -80,5 +85,5 @@ export function sessionAuth(
     }
     return { error: "Session invalid. You will need to login again." };
   }
-  return { id: verification.data.sub };
+  return { id: verification.data.sub, exp: verification.data.exp };
 }

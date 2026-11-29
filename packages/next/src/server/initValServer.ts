@@ -40,6 +40,8 @@ const initValNextAppRouter = (
         async isEnabled() {
           return (await nextConfig.draftMode()).isEnabled;
         },
+        // Next's draft-mode cookie is its own, and `enable()` takes no
+        // expiry, so unlike TanStack's it still goes with the browser.
         async onEnable() {
           (await nextConfig.draftMode()).enable();
         },

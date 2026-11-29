@@ -1,8 +1,11 @@
 ---
 "@valbuild/server": patch
 "@valbuild/ui": patch
+"@valbuild/tanstack": patch
+"@valbuild/next": patch
 ---
 
-**The preview answers straight away after a browser restart.** Signing in now keeps Val switched on for as long as you stay signed in. It used to switch off when the browser closed, so after a restart the page in the Studio's preview sat on "connecting" for eight seconds and then loaded again. One quick reload remains on the first visit after a restart, while the site turns draft mode back on. Sessions from before this release pick the change up at the next sign-in.
+**The preview loads once after a browser restart.** Signing in, and turning preview on while signed in, now keep Val and draft mode switched on for as long as you stay signed in. They used to switch off when the browser closed, so after a restart the page in the Studio's preview sat on "connecting" for eight seconds and then loaded again. On Next.js, whose draft-mode cookie Val cannot give an expiry, one quick reload remains. Sessions from before this release pick the change up at the next sign-in.
 
+- `ValServerCallbacks.onEnable` is told when the session runs out (`onEnable(success, { expires })`), and TanStack's `valDraftMode().enable({ expires })` writes it. A custom `draftMode` for `@valbuild/tanstack` can take it too; one that ignores it behaves as before.
 - **A signed-out Studio no longer asks for remote file settings** after the login dialog is up. The answer could only be "signed out".

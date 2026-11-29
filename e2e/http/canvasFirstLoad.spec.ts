@@ -1,33 +1,33 @@
 import { expect, test, type Page } from "@playwright/test";
-import { enableCookie, mock, sessionCookie } from "./httpMode";
+import { mock, signInCookies } from "./httpMode";
 
 /**
- * Signed in, the page in the canvas answers the first time it is loaded.
+ * Signed in, the canvas loads its page once, and that page answers in draft
+ * mode.
  *
- * It did not after a browser restart: `/callback` gave `val_session` an
- * `Expires` and `val_enable` none, so the second went with the browser and
- * the first stayed. Without `val_enable` the page mounts none of Val's client
- * code and cannot answer; the canvas waited `ANSWER_TIMEOUT_MS` (8 s) for it,
- * went `no-answer`, and the notice's automatic enable (`shouldAutoEnable`)
- * took the frame through `/api/val/enable`, a second load. A `read_page` in
- * those eight seconds got no answer (bug 7 in
- * `docs/handoff/code-mode-rig-status.md`).
+ * After a browser restart it loaded it two or three times. `/callback` gave
+ * `val_session` an `Expires` and `val_enable` and draft mode none, so those
+ * went with the browser and the session stayed:
  *
- * Both now last as long as each other (`signInCookies.test.ts` drives
- * `/callback`). This is the canvas's half, with what a sign-in leaves. The
- * cookies are made here, as the other specs make `val_session`, because the
- * mock has no Val Build to sign in through.
+ * - Without `val_enable` the page mounts none of Val's client code and cannot
+ *   answer. The canvas waited `ANSWER_TIMEOUT_MS` (8 s), went `no-answer`,
+ *   and the notice's automatic enable (`shouldAutoEnable`) took the frame
+ *   through `/api/val/enable`: a second load. A `read_page` in those eight
+ *   seconds got no answer (bug 7 in `docs/handoff/code-mode-rig-status.md`).
+ * - With `val_enable` and no draft mode, the page answered at once with
+ *   draft mode off, and the canvas turned it on the same way: a second load,
+ *   without the wait.
  *
- * Draft mode is a session cookie too (`val_draft_mode` here, Next's own in
- * Next), so after a restart the first page still answers with draft mode
- * off, and the canvas turns it on at once: a second load, without the wait.
- * That is the `test.fail` below.
+ * All three now run out together (`signInCookies.test.ts` drives `/callback`;
+ * `valDraftMode.test.ts` the TanStack cookie). This is the canvas's half,
+ * with the cookies a sign-in leaves -- made here, as the other specs make
+ * `val_session`, because the mock has no Val Build to sign in through.
+ *
+ * Next's draft-mode cookie is Next's, takes no expiry, and still goes with
+ * the browser: a Next site keeps the second, quick load after a restart.
  */
 test.use({
-  storageState: {
-    cookies: [sessionCookie("ada"), enableCookie()],
-    origins: [],
-  },
+  storageState: { cookies: signInCookies("ada"), origins: [] },
   viewport: { width: 1600, height: 1000 },
 });
 
@@ -55,8 +55,18 @@ async function watchReadies(page: Page): Promise<() => Promise<unknown[]>> {
     });
 }
 
-/** Opens the Studio with the canvas, and waits for it to be live. */
-async function openCanvas(page: Page): Promise<void> {
+test("signed in, the canvas loads its page once, in draft mode", async ({
+  page,
+}) => {
+  const pageLoads: string[] = [];
+  page.on("request", (request) => {
+    if (request.frame() === page.mainFrame()) return;
+    if (request.resourceType() !== "document") return;
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/val/")) return;
+    pageLoads.push(url.pathname + url.search);
+  });
+  const readies = await watchReadies(page);
   await page.goto("/val/~/src/routes/_site.index.val.ts?p=%22%2F%22&canvas=1");
   const studio = page.locator("#val-shadow-root");
   // The notice is not there before the canvas is, so the frame first.
@@ -67,28 +77,6 @@ async function openCanvas(page: Page): Promise<void> {
     studio.getByRole("status").filter({ hasText: /preview|no answer/i }),
     "the canvas never went live",
   ).toHaveCount(0, { timeout: 120_000 });
-}
-
-test("signed in, the first page in the canvas answers", async ({ page }) => {
-  const readies = await watchReadies(page);
-  await openCanvas(page);
-  // The first document is the one without draft mode; that it said `ready`
-  // at all is what it could not do without `val_enable`.
-  expect((await readies())[0]).toBe(false);
+  expect((await readies())[0]).toBe(true);
+  expect(pageLoads).toEqual(["/?val_canvas=1"]);
 });
-
-test.fail(
-  "signed in, the canvas loads its page once before it is live",
-  async ({ page }) => {
-    const pageLoads: string[] = [];
-    page.on("request", (request) => {
-      if (request.frame() === page.mainFrame()) return;
-      if (request.resourceType() !== "document") return;
-      const url = new URL(request.url());
-      if (url.pathname.startsWith("/api/val/")) return;
-      pageLoads.push(url.pathname + url.search);
-    });
-    await openCanvas(page);
-    expect(pageLoads).toEqual(["/?val_canvas=1"]);
-  },
-);

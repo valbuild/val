@@ -4,8 +4,8 @@ import { fakeRequest } from "./fakeRequest";
 import { encodeJwt } from "./jwt";
 
 /**
- * What a sign-in leaves on the site: `val_session` and `val_enable`, for as
- * long as each other.
+ * What a sign-in leaves on the site: `val_session`, `val_enable` and draft
+ * mode, for as long as each other.
  *
  * `val_enable` used to be a session cookie (no `Expires`) beside a
  * `val_session` that lasts until the token's `exp`. After a browser restart
@@ -40,6 +40,9 @@ function cookiesOf(res: unknown): Record<string, Cookie> {
   return out;
 }
 
+/** What the framework was asked to do with draft mode, in order. */
+let enabled: { expires: Date | undefined }[] = [];
+
 function setup() {
   const { c, s, config } = initVal();
   return createValApiRouter(
@@ -71,7 +74,9 @@ function setup() {
           return true;
         },
         async onDisable() {},
-        async onEnable() {},
+        async onEnable(_success, options) {
+          enabled.push({ expires: options?.expires });
+        },
       },
     ),
     (res) => res,
@@ -88,9 +93,27 @@ function get(handler: ReturnType<typeof setup>, path: string, cookie?: string) {
   );
 }
 
+beforeEach(() => {
+  enabled = [];
+});
+
 afterEach(() => {
   jest.restoreAllMocks();
 });
+
+/** A session cookie as `/callback` signs it, running out at `exp`. */
+function sessionFor(exp: number): string {
+  return encodeJwt(
+    {
+      sub: "author-1",
+      exp,
+      token: "a-val-build-token",
+      org: "acme",
+      project: "acme/site",
+    },
+    VAL_SECRET,
+  );
+}
 
 test("signing in sets val_enable for as long as val_session", async () => {
   // Val Build exchanges the code for a token it signed, which the server
@@ -136,4 +159,30 @@ test("signing in sets val_enable for as long as val_session", async () => {
   expect(cookies.val_enable?.expires?.getTime()).toBe(
     cookies.val_session?.expires?.getTime(),
   );
+  // Draft mode too: TanStack's cookie is Val's, and follows this.
+  expect(enabled.map((e) => e.expires?.getTime())).toEqual([
+    cookies.val_session?.expires?.getTime(),
+  ]);
+});
+
+/**
+ * Turning preview on while signed in -- the canvas does, through `/enable`,
+ * when its page says draft mode is off -- must not put either cookie back to
+ * the browser's lifetime.
+ */
+test("turning preview on while signed in lasts as long as the session", async () => {
+  const handler = setup();
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const session = `val_session=${encodeURIComponent(sessionFor(exp))}`;
+  const redirect = `?redirect_to=${encodeURIComponent(`${SITE}/`)}`;
+
+  const res = await get(handler, `/enable${redirect}`, session);
+  expect(Reflect.get(Object(res), "status")).toBe(302);
+  expect(cookiesOf(res).val_enable?.expires?.getTime()).toBe(exp * 1000);
+
+  await get(handler, `/draft/enable${redirect}`, session);
+  expect(enabled.map((e) => e.expires?.getTime())).toEqual([
+    exp * 1000,
+    exp * 1000,
+  ]);
 });
