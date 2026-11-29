@@ -65,6 +65,26 @@ describe("patchPathHint", () => {
     ).toContain('"sections"');
   });
 
+  test("each operation is checked on what the ones before it made", () => {
+    // An add, then a change inside what it added: the second is there.
+    const hint = patchPathHint(page, [
+      { op: "add", path: ["/", "created"], value: { title: "New" } },
+      { op: "replace", path: ["/", "created", "title"], value: "Newer" },
+      { op: "replace", path: ["/", "missing", "title"], value: "x" },
+    ]);
+    expect(hint).toContain('["/","missing"]');
+    expect(hint).not.toContain('"created"]');
+  });
+
+  test("gives no hint it cannot stand behind: an operation other than replace, add or remove", () => {
+    // `move` reads `from`: its destination need not be there.
+    expect(
+      patchPathHint(page, [
+        { op: "move", from: ["/", "titel"], path: ["/", "subtitle"] },
+      ]),
+    ).toBeNull();
+  });
+
   test("a patch whose paths are all there has no hint", () => {
     expect(
       patchPathHint(page, [

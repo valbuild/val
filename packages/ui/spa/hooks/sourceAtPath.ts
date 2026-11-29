@@ -40,7 +40,12 @@ export function valueAtPath(source: unknown, path: unknown): ValueAtPath {
 }
 
 /** One of `create_patch`'s operations, as far as its path goes. */
-type PatchPathOp = { op: string; path: readonly string[]; value?: unknown };
+type PatchPathOp = {
+  op: string;
+  path: readonly string[];
+  value?: unknown;
+  from?: readonly string[];
+};
 
 /**
  * Why a patch's path is not there, for the assistant: the first operation
@@ -53,16 +58,28 @@ type PatchPathOp = { op: string; path: readonly string[]; value?: unknown };
  * page's URL, whose key the model leaves out. With the keys in the answer it
  * can put it in without reading the module first.
  *
- * An `add` needs only its parent: the last step is what it adds.
+ * The operations are applied in order to a copy of the source, as the
+ * engines apply them, so a path that an earlier operation made is there. An
+ * `add` needs only its parent: the last step is what it adds. Past an
+ * operation other than replace, add or remove (`move`, `copy`, `test`, which
+ * read `from` or nothing) the copy is not followed, and there is no hint.
  */
 export function patchPathHint(
   source: unknown,
   patch: readonly PatchPathOp[],
 ): string | null {
+  let doc: unknown = source === undefined ? undefined : structuredClone(source);
   for (const operation of patch) {
+    if (
+      operation.op !== "replace" &&
+      operation.op !== "add" &&
+      operation.op !== "remove"
+    ) {
+      return null;
+    }
     const path =
       operation.op === "add" ? operation.path.slice(0, -1) : operation.path;
-    let value: unknown = source;
+    let value: unknown = doc;
     for (let depth = 0; depth < path.length; depth++) {
       const found = childOf(value, path[depth]);
       if (found === undefined) {
@@ -79,8 +96,35 @@ export function patchPathHint(
       }
       value = found.value;
     }
+    doc = applied(doc, operation);
   }
   return null;
+}
+
+/**
+ * `doc` with `operation` applied, where its path is known to be there: the
+ * next operation is checked on it. In place, on the copy `patchPathHint`
+ * made.
+ */
+function applied(doc: unknown, operation: PatchPathOp): unknown {
+  if (operation.path.length === 0) {
+    return operation.op === "remove" ? undefined : operation.value;
+  }
+  let parent: unknown = doc;
+  for (const segment of operation.path.slice(0, -1)) {
+    parent = childOf(parent, segment)?.value;
+  }
+  const key = operation.path[operation.path.length - 1];
+  if (Array.isArray(parent)) {
+    const index = key === "-" ? parent.length : Number(key);
+    if (operation.op === "add") parent.splice(index, 0, operation.value);
+    else if (operation.op === "remove") parent.splice(index, 1);
+    else parent[index] = operation.value;
+  } else if (isRecord(parent)) {
+    if (operation.op === "remove") delete parent[key];
+    else parent[key] = operation.value;
+  }
+  return doc;
 }
 
 /** What can be stepped into from `value`, as a path segment: at most 20. */
