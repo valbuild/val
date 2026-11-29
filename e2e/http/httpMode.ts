@@ -120,6 +120,29 @@ function sessionCookieFor(
   };
 }
 
+/**
+ * The `val_enable` cookie a sign-in sets beside `val_session`, for as long
+ * (`/callback` in `ValServer.ts`; `signInCookies.test.ts` pins that).
+ *
+ * Not part of {@link sessionCookieFor}: most specs here were written against
+ * `val_session` alone, and some of them go through turning preview on.
+ */
+function enableCookieFor(): Omit<
+  ReturnType<typeof sessionCookieFor>,
+  "httpOnly"
+> & { httpOnly: false } {
+  return {
+    name: "val_enable",
+    value: "true",
+    domain: "localhost",
+    path: "/",
+    expires: getExpire(),
+    httpOnly: false,
+    secure: false,
+    sameSite: "Lax",
+  };
+}
+
 /** A browser context already logged in as one of the two users. */
 async function contextAsFor(
   target: HttpTarget,
@@ -671,6 +694,7 @@ export type Mock = ReturnType<typeof mockOf>;
  */
 export function httpTarget(target: HttpTarget): {
   sessionCookie: (user: UserKey) => ReturnType<typeof sessionCookieFor>;
+  enableCookie: () => ReturnType<typeof enableCookieFor>;
   contextAs: (browser: Browser, user: UserKey) => Promise<BrowserContext>;
   openHttpStudio: (page: Page, route?: string) => Promise<void>;
   mock: Mock;
@@ -678,6 +702,7 @@ export function httpTarget(target: HttpTarget): {
   const mock = mockOf(target);
   return {
     sessionCookie: (user) => sessionCookieFor(target, user),
+    enableCookie: () => enableCookieFor(),
     contextAs: (browser, user) => contextAsFor(target, browser, user),
     openHttpStudio: (page, route) =>
       openHttpStudioOn(target, mock, page, route),
@@ -695,7 +720,7 @@ export const PROPOSAL_APP: HttpTarget = {
 };
 
 /** The proxy-mode suites' helpers, bound to {@link PROXY_APP}. */
-export const { sessionCookie, contextAs, openHttpStudio, mock } =
+export const { sessionCookie, enableCookie, contextAs, openHttpStudio, mock } =
   httpTarget(PROXY_APP);
 
 // #endregion

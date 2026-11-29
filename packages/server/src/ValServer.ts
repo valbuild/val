@@ -1926,7 +1926,20 @@ export const ValServer = (
             [VAL_STATE_COOKIE]: {
               value: null,
             },
-            [VAL_ENABLE_COOKIE_NAME]: ENABLE_COOKIE_VALUE,
+            /*
+             * For as long as the session, not until the browser closes.
+             * Without an `Expires` this outlived nothing: after a restart the
+             * editor was signed in but not enabled, and the page in the canvas
+             * mounted no Val code, could not answer, and was loaded again
+             * through `/enable` after `ANSWER_TIMEOUT_MS`.
+             */
+            [VAL_ENABLE_COOKIE_NAME]: {
+              value: ENABLE_COOKIE_VALUE.value,
+              options: {
+                ...ENABLE_COOKIE_VALUE.options,
+                expires: new Date(exp * 1000),
+              },
+            },
             [VAL_SESSION_COOKIE]: {
               value: cookie,
               options: {
