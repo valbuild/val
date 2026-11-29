@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mock, signInCookies } from "./httpMode";
+import { mock, sessionCookie, signInCookies } from "./httpMode";
 
 /**
  * Signed in, the canvas loads its page once, and that page answers in draft
@@ -77,6 +77,47 @@ test("signed in, the canvas loads its page once, in draft mode", async ({
     studio.getByRole("status").filter({ hasText: /preview|no answer/i }),
     "the canvas never went live",
   ).toHaveCount(0, { timeout: 120_000 });
+  // The notice can be absent for a moment before the canvas reports it is
+  // connecting, so the page's answer is waited for, not assumed.
+  await expect
+    .poll(async () => (await readies()).length, {
+      message: "the page in the canvas never said ready",
+      timeout: 120_000,
+    })
+    .toBeGreaterThan(0);
   expect((await readies())[0]).toBe(true);
   expect(pageLoads).toEqual(["/?val_canvas=1"]);
+});
+
+/**
+ * The cookies as the BROWSER keeps them, from a real answer: a context made
+ * with `signInCookies()` is handed its expiries, and so cannot show that the
+ * server's `Set-Cookie` gets them across. It did not: `Expires` was written
+ * with `toISOString()`, which browsers drop (`serializeCookie.test.ts`).
+ */
+test.describe("turning preview on while signed in", () => {
+  test.use({
+    storageState: { cookies: [sessionCookie("ada")], origins: [] },
+  });
+
+  test("keeps val_enable and draft mode for as long as the session", async ({
+    page,
+    baseURL,
+  }) => {
+    await page.goto(
+      `/api/val/enable?redirect_to=${encodeURIComponent(`${baseURL}/`)}`,
+    );
+    const cookies = await page.context().cookies();
+    const expiryOf = (name: string) =>
+      cookies.find((cookie) => cookie.name === name)?.expires ?? -1;
+    const session = expiryOf("val_session");
+    expect(session).toBeGreaterThan(Date.now() / 1000);
+    // Within the second or two between the JWT's `exp` and the cookie's.
+    for (const name of ["val_enable", "val_draft_mode"]) {
+      expect(
+        Math.abs(expiryOf(name) - session),
+        `${name} expires at ${expiryOf(name)}, the session at ${session}`,
+      ).toBeLessThanOrEqual(2);
+    }
+  });
 });

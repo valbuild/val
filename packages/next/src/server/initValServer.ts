@@ -4,6 +4,7 @@ import { createValServer } from "@valbuild/server";
 import type { draftMode } from "next/headers";
 import { NextResponse } from "next/server";
 import { VERSION } from "../version";
+import { serializeCookie } from "./serializeCookie";
 
 const initValNextAppRouter = (
   valModules: ValModules,
@@ -67,19 +68,7 @@ const initValNextAppRouter = (
       if ("cookies" in valRes && valRes.cookies) {
         headers.set("Set-Cookie", "");
         for (const [cookieName, cookie] of Object.entries(valRes.cookies)) {
-          const cookieValue = `${cookieName}=${encodeURIComponent(
-            cookie.value || "",
-          )}${cookie.options?.httpOnly ? "; HttpOnly" : ""}${
-            cookie.options?.secure ? "; Secure" : ""
-          }${
-            cookie.options?.sameSite
-              ? `; SameSite=${cookie.options.sameSite}`
-              : ""
-          }${cookie.options?.path ? `; Path=${cookie.options.path}` : ""}${
-            cookie.options?.expires
-              ? `; Expires=${cookie.options.expires.toISOString()}`
-              : `${!cookie.value ? "; Max-Age=0" : ""}`
-          }`;
+          const cookieValue = serializeCookie(cookieName, cookie);
           headers.append("Set-Cookie", cookieValue);
         }
       }
