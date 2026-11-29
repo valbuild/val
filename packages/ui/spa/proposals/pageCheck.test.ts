@@ -421,4 +421,55 @@ describe("what a quick preview cannot show", () => {
       quickPreviewCannotShow({ "src/app/pricing/page.tsx": "y" }, site),
     ).toEqual({ kind: "new-route", paths: ["src/app/pricing/page.tsx"] });
   });
+
+  const withContent = {
+    ...site,
+    "val.modules.ts": "modules",
+    "src/content/hero.val.ts": "hero",
+  };
+
+  test("a content module it changes is not: the server reads the module as built", () => {
+    expect(
+      quickPreviewCannotShow(
+        { "src/content/hero.val.ts": "hero, with an eyebrow" },
+        withContent,
+      ),
+    ).toEqual({ kind: "schema", paths: ["src/content/hero.val.ts"] });
+  });
+
+  test("nor one it deletes", () => {
+    expect(
+      quickPreviewCannotShow({ "src/content/hero.val.ts": null }, withContent),
+    ).toEqual({ kind: "schema", paths: ["src/content/hero.val.ts"] });
+  });
+
+  test("nor a change to val.modules.ts: the server has the modules it was built with", () => {
+    expect(
+      quickPreviewCannotShow(
+        {
+          "val.modules.ts": "modules, and the footer",
+          "src/content/footer.val.ts": "footer",
+        },
+        withContent,
+      ),
+    ).toEqual({ kind: "module", paths: ["val.modules.ts"] });
+  });
+
+  test("a content module written again unchanged is shown", () => {
+    expect(
+      quickPreviewCannotShow(
+        { "src/content/hero.val.ts": "hero" },
+        withContent,
+      ),
+    ).toBeNull();
+  });
+
+  test("a new content module nothing registers is shown: nothing reads it", () => {
+    expect(
+      quickPreviewCannotShow(
+        { "src/content/extra.val.ts": "extra" },
+        withContent,
+      ),
+    ).toBeNull();
+  });
 });

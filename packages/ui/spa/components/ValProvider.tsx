@@ -1,3 +1,4 @@
+import { useLoginRequiredOnRefusedSave } from "../hooks/useLoginRequiredOnRefusedSave";
 import { createRequestPublish } from "../publish/requestPublish";
 import { discardFailureNotice } from "./discardFailureNotice";
 import {
@@ -500,7 +501,6 @@ export function ValProvider({
     authenticationState,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     setAuthenticationLoadingIfNotAuthenticated,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     setIsAuthenticated,
     serviceUnavailable,
     subscribePublishJobs,
@@ -821,6 +821,12 @@ export function ValProvider({
       statAskedRef.current = () => {};
     };
   }, [system]);
+
+  // A session that ran out with the Studio open: its first refused save asks
+  // the person to log in, as a refused `/stat` does. See the hook.
+  useLoginRequiredOnRefusedSave(system, () =>
+    setIsAuthenticated("login-required"),
+  );
 
   /** See {@link ValHoldsValue.publishingPatchIds}. */
   const heldByContentRef = useRef<ReadonlySet<string>>(new Set());

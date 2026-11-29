@@ -258,7 +258,7 @@ import {
 } from "../proposals/projectMap";
 import { assistantSystemPrompt } from "./assistantSystemPrompt";
 import { capToolResult, cappedToolResult } from "./capToolResult";
-import { valueAtPath } from "./sourceAtPath";
+import { patchPathHint, valueAtPath } from "./sourceAtPath";
 import { allSchemaAnswer } from "./allSchemaAnswer";
 
 const GET_ALL_SCHEMA_TOOL: AITool = {
@@ -2282,11 +2282,22 @@ export function useAI(
               patch,
             );
             if (validationResult && "status" in validationResult) {
-              Internal.log.error("Patch status not valid", validationResult);
+              // The assistant's mistake, answered to it and shown in the
+              // chat: nothing for the site's developer to act on.
+              Internal.log.debug("Patch status not valid", validationResult);
+              // The engines say only that a path is not there: which step,
+              // and what is there instead, lets a model correct it at once.
+              const hint = patchPathHint(moduleSourceData, patch);
               sendToolResult({
                 type: "ai_tool_result",
                 toolCallId: message.toolCallId,
-                result: { success: false, error: validationResult.message },
+                result: {
+                  success: false,
+                  error:
+                    hint === null
+                      ? validationResult.message
+                      : `${validationResult.message}. ${hint}`,
+                },
                 isError: true,
               });
               chatRef.current?.errorToolCall(message.id, message.toolCallId);
@@ -2344,11 +2355,9 @@ export function useAI(
               chatRef.current?.errorToolCall(message.id, message.toolCallId);
             }
           };
-          exec().then(() => {
-            if (chatRef.current) {
-              chatRef.current.completeToolCall(message.id, message.toolCallId);
-            }
-          });
+          // Every way out of `exec` answers the call itself, as done or as
+          // failed: completing it again here turned every refusal into a tick.
+          void exec();
         } else if (message.name === "add_session_image_to_gallery") {
           const toolName = message.name;
           const args = message.arguments as {

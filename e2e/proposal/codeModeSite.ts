@@ -147,6 +147,23 @@ export function getRouter() {
 }
 `;
 
+/** As the templates' is, less what only their tooling reads. */
+export const TSCONFIG_FILE = "tsconfig.json";
+export const siteTsconfig = `{
+  "include": ["src"],
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  }
+}
+`;
+
 /**
  * The same site, styled: a root route that imports a Tailwind stylesheet.
  * What a check of a change's STYLES is made on, since a class only has a
@@ -157,6 +174,7 @@ export const styledSiteCode: Record<string, string> = {
   [STYLESHEET_FILE]: stylesheet,
   [ROOT_ROUTE_FILE]: rootRoute,
   [ROUTER_FILE]: router,
+  [TSCONFIG_FILE]: siteTsconfig,
 };
 
 /**
