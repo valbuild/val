@@ -72,7 +72,7 @@ export type PageCheckSession = {
 export const PAGE_CHECK_PREVIEW_WAIT_MS = 2 * 60_000;
 
 /** Whether the change is on the page in the preview, once it is known. */
-type PageOfChange =
+export type PageOfChange =
   | { status: "shown"; line: string }
   | { status: "not-shown"; why: PageNotShown };
 
@@ -83,7 +83,7 @@ type PageOfChange =
  * in front -- which starts as the turn ends, when the check does -- so this
  * waits for the preview to say how it went (`waitForStagedPreview`).
  */
-async function pageOf(
+export async function pageOf(
   /** What the proposal stages, read again when the staging moves. */
   readStaged: () => Promise<ProposalJson["staged"] | null>,
   /** The staged files, and the site's: what a quick preview is of. */
@@ -177,6 +177,26 @@ async function judged(
 }
 
 /**
+ * Once it is known whether the change is on the page: when it is not, the
+ * check says so without a model -- asked to judge a page the change is not
+ * on, one reports the change missing, and the assistant goes back to fix
+ * what it already fixed -- and is done (`reported`). Else it has started,
+ * and the model reads the page, told `line` of it.
+ */
+export function pageCheckBegins(
+  name: string,
+  inputs: string | null,
+  page: PageOfChange,
+): { status: "reported" } | { status: "started"; line: string } {
+  if (page.status === "not-shown") {
+    pageCheckNotShown(name, inputs, page.why);
+    return { status: "reported" };
+  }
+  pageCheckStarted(name, inputs);
+  return { status: "started", line: page.line };
+}
+
+/**
  * The page check (`proposals/pageCheck.ts`) as a hidden session on the
  * assistant's socket: one per chat, so it keeps what it learned of the
  * project from one check to the next. Its prompts are its own -- the chat's
@@ -258,16 +278,12 @@ export function usePageCheckSession(options: {
         if (runningRef.current?.promptId !== promptId) return;
         const inputs = staged?.inputs ?? null;
         runningRef.current = { ...runningRef.current, inputs };
-        if (page.status === "not-shown") {
-          // Said without a model: asked to judge a page the change is not
-          // on, one reports the change missing, and the assistant goes
-          // back to fix what it already fixed.
+        const began = pageCheckBegins(name, inputs, page);
+        if (began.status === "reported") {
           runningRef.current.reported = true;
-          pageCheckNotShown(name, inputs, page.why);
           finish(null);
           return;
         }
-        pageCheckStarted(name, inputs);
         const typecheck = typecheckStatusOf(name);
         const lint = backgroundLintOf(name);
         let sessionId = sessionsRef.current.get(chat);
@@ -305,7 +321,7 @@ export function usePageCheckSession(options: {
                   : lint,
               "problems",
             ),
-            page: page.line,
+            page: began.line,
           }),
           agents: [
             {

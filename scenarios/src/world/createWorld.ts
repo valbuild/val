@@ -92,6 +92,16 @@ import {
   type ProjectSnapshot,
 } from "../../../packages/ui/spa/proposals/projectSnapshot";
 import { createCodeClients } from "../../../packages/ui/spa/proposals/codeClients";
+import { runLint } from "../../../packages/ui/spa/proposals/backgroundLint";
+import {
+  setQuickPreviewRunner,
+  setStagedPreview,
+  type StagedPreview,
+} from "../../../packages/ui/spa/proposals/quickPreviewControl";
+import {
+  pageCheckBegins,
+  pageOf,
+} from "../../../packages/ui/spa/hooks/usePageCheckSession";
 import { readValModules } from "../../../packages/ui/spa/proposals/readValModules";
 import { statSnapshotOf } from "../../../packages/ui/spa/stores/react/statSnapshotOf";
 import {
@@ -387,6 +397,25 @@ export type Assistant = {
   requests(): string[];
   /** How many evaluations of the staged code its writes started. */
   evaluations(): number;
+  /**
+   * The background lint the Studio starts after a write
+   * (`scheduleBackgroundChecks`), run now rather than after its delay:
+   * `runLint`, with the chat's clients, as `useAI` hands them over. What it
+   * finds is in the store the checks bar reads (`backgroundLintOf`).
+   */
+  lintInBackground(): Promise<void>;
+  /**
+   * The page check's start, as `usePageCheckSession` runs it after a turn
+   * that changed code: whether the change is on the page (`pageOf`), and
+   * then, without a model, `blocked` where it cannot be, or started
+   * (`pageCheckBegins`). `quickPreview` is how the canvas said the staged
+   * files' quick preview went (`setStagedPreview`): Val Build and the page
+   * are the edge here. Nothing after the start is run: the verdict of a
+   * started check is the model's.
+   */
+  pageCheck(
+    quickPreview: Omit<StagedPreview, "inputs">,
+  ): Promise<"reported" | "started">;
 };
 
 /**
@@ -1876,6 +1905,32 @@ export async function createWorld(options: WorldOptions): Promise<World> {
             .map((exchange) => `${exchange.method} ${exchange.path}`);
         },
         evaluations: () => evaluations,
+        lintInBackground: () =>
+          runLint(name, {
+            client: clients.proposals,
+            siteSource: clients.siteSource,
+            snapshot: clients.snapshot,
+          }),
+        async pageCheck(quickPreview) {
+          const readStaged = async () =>
+            (await clients.proposals.get(name)).staged ?? null;
+          const inputs = (await readStaged())?.inputs ?? null;
+          // A canvas to show it in, and what it said of these files.
+          const unregister = setQuickPreviewRunner(async () => {
+            throw new Error("the world's canvas makes no quick previews");
+          });
+          if (inputs !== null) setStagedPreview({ ...quickPreview, inputs });
+          try {
+            const { staged, page } = await pageOf(readStaged, async () => ({
+              files: (await clients.proposals.files(name)).files,
+              site: (await clients.siteSource()) ?? {},
+            }));
+            return pageCheckBegins(name, staged?.inputs ?? null, page).status;
+          } finally {
+            unregister();
+            setStagedPreview(null);
+          }
+        },
       };
     };
     return {
