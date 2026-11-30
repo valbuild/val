@@ -425,3 +425,32 @@ Not tested yet, and why:
   (`interactions` keyed by document); a cell comes with step 3.
 - `screenshot_page`: its upload goes through the chat's image upload,
   which is not the proposals client; a cell comes with step 3.
+
+## Phase 3: built (2026-11-30)
+
+Each step is a PR stacked on the one before. Every matrix cell above passes,
+`test.failing` / `test.fail` is gone from all of them.
+
+| Step | Branch                      | What                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `claude/tool-outcome-types` | `tools/toolOutcome.ts`: the types, `retryOf`, `classifyError`, `toAnswer`; `PageNoAnswerError` / `PageReloadedError`.                                                                                                                                                                                                                                                                       |
+| 2    | `claude/code-tools-runner`  | `tools/runTool.ts`; every code tool returns a `ToolOutcome`; deadlines (30 s reads, 60 s writes, 120 s format/lint); one retry for reads; a build's outcome carries its `cause`; `startProposalBuild` out of `useProposalBuild`, so tests run the Build button's build.                                                                                                                     |
+| LU   | `claude/staging-based-on`   | The lost update: a staging sends `basedOn` (each written path's own text as read, by home's `blobSha`); content refuses a path changed since (409 `file-moved`) and the tool answers `proposal-moved`. Also closes a second case: a person's content edit that Val's server saves just before a code write made without it (scenario F5). Home: `claude/staging-based-on` in valbuild/home. |
+| 3    | `claude/page-tools-runner`  | The canvas ends a read whose document was replaced at once; page tools and `quick_preview` through `runTool`; `quick_preview`'s deadline (170 s); a 422 (code that does not build) is the tool's own failure, `change-args`.                                                                                                                                                                |
+| 5    | `claude/trace-outcomes`     | The turn trace counts failures by code per tool and on the timeline; `tools/failureCode.ts` keeps the trace light.                                                                                                                                                                                                                                                                          |
+| 4, 6 | `claude/tool-dispatch`      | Every code-mode tool's answer leaves `useAI` through one `answerToolCall`, which errors the chat row on failure; the prompt explains `code` and `retry`; the changeset.                                                                                                                                                                                                                     |
+
+Different from the plan, and why:
+
+- **One answer path, not one dispatch branch.** The code-mode branches in
+  `useAI.ts` still differ in what they hand their tool (the page, the build,
+  the upload) and do after it (render ids, background checks), so they stay
+  separate branches; what they share -- running, classifying, serialising,
+  sending and ending the row -- is one function each (`runTool`, `toAnswer`,
+  `answerToolCall`).
+- **The scenario world's assistant still wires `runCodeTool` by hand**:
+  `studioCodeToolDeps` brings the browser's builder, which jest cannot load.
+  Splitting it is left for later; both go through the same `runCodeTool` and
+  runner.
+- **`AITurnPreview` has no code yet**: `reportQuickPreviewToTurnTrace` reports
+  the status only. The tool's own failure is counted under `quick_preview`.

@@ -151,4 +151,6 @@ test("B3 signed out mid-turn: a code tool says signed-out", async ({
     code: "signed-out",
     retry: "ask-person",
   });
+  // Its row in the chat ends as failed, not as done.
+  await expect(page.locator("#val-shadow-root")).toContainText("1 failed");
 });
