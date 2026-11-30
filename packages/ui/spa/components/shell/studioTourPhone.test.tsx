@@ -233,6 +233,14 @@ describe("a panel step whose control is covered", () => {
     if (!(spot instanceof HTMLElement)) throw new Error("No spotlight");
     expect(spot.style.width).toBe("348px");
     expect(spot.style.height).toBe("608px");
+    /*
+     * A line round it, as an outline: the scrim is a box-shadow on this same
+     * element, so a ring drawn as one (Tailwind's `ring-2`) was replaced by
+     * it, and the spotlight drew no line at all.
+     */
+    expect(spot.style.outline).toContain("solid");
+    expect(spot.style.boxShadow).toContain("9999px");
+    expect(spot.className).not.toMatch(/\bring-/);
   });
 });
 
