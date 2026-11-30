@@ -1,5 +1,6 @@
 ---
 "@valbuild/cli": minor
+"@valbuild/tanstack-build": patch
 ---
 
 `val publish` stops at the first thing that is wrong, and says how to fix it:
