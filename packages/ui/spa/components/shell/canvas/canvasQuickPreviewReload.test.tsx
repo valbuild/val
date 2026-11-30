@@ -73,13 +73,16 @@ describe("a quick preview handed to a page that reloads", () => {
       );
     });
 
-  const ready = (document: string) =>
+  const ready = (
+    document: string,
+    capabilities: string[] = [...BRIDGE_CAPABILITIES],
+  ) =>
     fromPage({
       val: VAL_CANVAS_MESSAGE,
       type: "ready",
       draftMode: true,
       url: "/",
-      capabilities: [...BRIDGE_CAPABILITIES],
+      capabilities,
       document,
       bridge: { package: "@valbuild/tanstack", version: "0.158.2" },
     });
@@ -133,6 +136,27 @@ describe("a quick preview handed to a page that reloads", () => {
       await stored;
     });
     expect(outcome).toBe("stored");
+  });
+
+  it("ends the wait at once, saying why, when the new document cannot take a quick preview", async () => {
+    ready("first");
+    if (storer === null) throw new Error("no storer");
+    const refusals: string[] = [];
+    const stored = storer("q1", files).then(
+      () => {},
+      (error: unknown) => {
+        refusals.push(error instanceof Error ? error.message : String(error));
+      },
+    );
+    ready(
+      "older",
+      BRIDGE_CAPABILITIES.filter((capability) => capability !== "quickPreview"),
+    );
+    await act(async () => {
+      await stored;
+    });
+    expect(handedOver()).toEqual(["q1"]);
+    expect(refusals).toEqual([expect.stringMatching(/older than the Studio/)]);
   });
 
   it("does not hand it again to the same document speaking twice", () => {

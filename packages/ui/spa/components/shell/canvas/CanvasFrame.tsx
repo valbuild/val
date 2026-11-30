@@ -833,6 +833,12 @@ export function CanvasFrame({
           lastDocument.current = document;
           documentsSeen.current += 1;
           for (const waiter of Array.from(documentWaiters.current)) waiter();
+          // A quick preview handed to the document that went: that one
+          // will never answer, and this one has not heard of it. On a
+          // site's first proposal the page reloads (code mode turned on)
+          // just as the Studio hands it over, so without this it waits out
+          // the whole timeout for an answer that cannot come.
+          resendQuickPreviews.current();
         }
         onDocument?.({ quick: heldQuick.current });
         setIsEnabling(false);
@@ -871,7 +877,7 @@ export function CanvasFrame({
         const storing = storings.current.get(message.id);
         if (storing === undefined) return;
         storings.current.delete(message.id);
-        storing(message.error);
+        storing.settle(message.error);
       } else if (message.type === "pageRead") {
         const reading = readings.current.get(message.requestId);
         if (reading === undefined) return;
@@ -1106,8 +1112,20 @@ export function CanvasFrame({
     return () => onPageCamera(null);
   }, [onPageCamera, screenshotPage]);
 
-  /** Quick previews the page has not said it stored, by id. */
-  const storings = useRef(new Map<string, (error?: string) => void>());
+  /**
+   * Quick previews the page has not said it stored, by id, with their files,
+   * so a document that replaces the one they were handed to can be handed
+   * them again (`resendQuickPreviews`).
+   */
+  const storings = useRef(
+    new Map<
+      string,
+      {
+        files: Parameters<QuickPreviewStorer>[1];
+        settle: (error?: string) => void;
+      }
+    >(),
+  );
   const storeQuickPreview = useCallback<QuickPreviewStorer>(
     (id, files) =>
       new Promise<void>((resolve, reject) => {
@@ -1121,15 +1139,35 @@ export function CanvasFrame({
             ),
           );
         }, QUICK_PREVIEW_STORE_TIMEOUT_MS);
-        storings.current.set(id, (error) => {
-          clearTimeout(timer);
-          if (error === undefined) resolve();
-          else reject(new Error(error));
+        storings.current.set(id, {
+          files,
+          settle: (error) => {
+            clearTimeout(timer);
+            if (error === undefined) resolve();
+            else reject(new Error(error));
+          },
         });
         send({ val: VAL_CANVAS_MESSAGE, type: "quickPreview", id, files });
       }),
     [send, unanswered],
   );
+  /**
+   * Hand every quick preview still waiting to the document that just said
+   * `ready`. The wait keeps its first deadline: a reload does not buy more
+   * time. A document that cannot take one ends that wait at once, with why.
+   */
+  const resendQuickPreviews = useRef(() => {});
+  resendQuickPreviews.current = () => {
+    for (const [id, { files, settle }] of Array.from(storings.current)) {
+      const refused = unanswered("quickPreview");
+      if (refused !== null) {
+        storings.current.delete(id);
+        settle(refused.message);
+        continue;
+      }
+      send({ val: VAL_CANVAS_MESSAGE, type: "quickPreview", id, files });
+    }
+  };
   useEffect(() => {
     if (onQuickPreviewStorer === undefined) return;
     onQuickPreviewStorer(storeQuickPreview);
