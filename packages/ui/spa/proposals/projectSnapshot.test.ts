@@ -375,7 +375,13 @@ describe("the project the code tools read, held in the tab", () => {
     const failed = await s.run("edit_file", edit("one", "1"));
     expect(failed).toEqual({
       isError: true,
-      result: { success: false, error: "Content is down." },
+      result: {
+        success: false,
+        code: "server-error",
+        retry: "now",
+        details: { status: 500 },
+        error: "Val's server answered 500: Content is down.",
+      },
     });
     s.asked();
     await s.run("read_file", { path: HERO });
@@ -423,6 +429,8 @@ describe("the project the code tools read, held in the tab", () => {
       isError: true,
       result: {
         success: false,
+        code: "code-mode-off",
+        retry: "ask-person",
         error: expect.stringMatching(
           /^Code mode is off in this proposal: Kari Nordmann turned it off 5 minutes ago, so its code cannot be changed now\. Nothing was written\. .*request_code_mode/,
         ),

@@ -11,6 +11,10 @@ import {
 import { resetCodeMode } from "./codeMode";
 import { resetStagedCode } from "./stagedCode";
 import { NAME } from "./__fixtures__/countingFetch";
+import { createProposalsClient } from "./proposalsClient";
+import { proposalBuildControl, resetProposalBuild } from "./proposalBuildStore";
+import { startProposalBuild } from "./startProposalBuild";
+import { resetServerBuildsForTests } from "./serverFirst";
 import {
   installFaultyFetch,
   type FaultyFetch,
@@ -89,6 +93,8 @@ function depsAsTheStudio(): CodeToolDeps {
 }
 
 beforeEach(() => {
+  resetProposalBuild();
+  resetServerBuildsForTests();
   resetCodeMode();
   resetStagedCode();
   net = installFaultyFetch(NAME);
@@ -147,23 +153,20 @@ const PROPOSAL_FILES = "/proposals-api/:name/files";
 // (`docs/handoff/code-mode-tool-reliability-plan.md`, section 7). Each step
 // that makes one pass turns it back into `test`.
 describe("reading code (list_files, read_file, search_code)", () => {
-  test.failing(
-    "the network drops once: read again by itself, and say so",
-    async () => {
-      net.fault(
-        { method: "GET", route: PROPOSAL_FILES, times: 1 },
-        { kind: "drop" },
-      );
-      const answer = await runCodeTool(READ.name, READ.args, deps);
-      expect(answer.isError).toBe(false);
-      expect(answer.result).toMatchObject({
-        path: "src/components/Hero.tsx",
-        retried: { code: "network" },
-      });
-    },
-  );
+  test("the network drops once: read again by itself, and say so", async () => {
+    net.fault(
+      { method: "GET", route: PROPOSAL_FILES, times: 1 },
+      { kind: "drop" },
+    );
+    const answer = await runCodeTool(READ.name, READ.args, deps);
+    expect(answer.isError).toBe(false);
+    expect(answer.result).toMatchObject({
+      path: "src/components/Hero.tsx",
+      retried: { code: "network" },
+    });
+  });
 
-  test.failing("the network stays down: network, and try again", async () => {
+  test("the network stays down: network, and try again", async () => {
     net.fault({ method: "GET", route: PROPOSAL_FILES }, { kind: "drop" });
     expectFailure(
       await runCodeTool(READ.name, READ.args, deps),
@@ -172,21 +175,18 @@ describe("reading code (list_files, read_file, search_code)", () => {
     );
   });
 
-  test.failing(
-    "no answer at all: timeout, within the read deadline",
-    async () => {
-      net.fault({ method: "GET", route: PROPOSAL_FILES }, { kind: "hang" });
-      const answer = await runPastDeadline(
-        READ.name,
-        READ.args,
-        READ_DEADLINE_MS,
-      );
-      expect(answer).not.toBe("still running");
-      if (answer !== "still running") expectFailure(answer, "timeout", "now");
-    },
-  );
+  test("no answer at all: timeout, within the read deadline", async () => {
+    net.fault({ method: "GET", route: PROPOSAL_FILES }, { kind: "hang" });
+    const answer = await runPastDeadline(
+      READ.name,
+      READ.args,
+      READ_DEADLINE_MS,
+    );
+    expect(answer).not.toBe("still running");
+    if (answer !== "still running") expectFailure(answer, "timeout", "now");
+  });
 
-  test.failing("signed out: signed-out, for the person", async () => {
+  test("signed out: signed-out, for the person", async () => {
     net.fault(
       { method: "GET", route: PROPOSAL_FILES },
       { kind: "answer", status: 401, body: { message: "Unauthorized" } },
@@ -198,7 +198,7 @@ describe("reading code (list_files, read_file, search_code)", () => {
     );
   });
 
-  test.failing("Val's server fails: server-error", async () => {
+  test("Val's server fails: server-error", async () => {
     net.fault(
       { method: "GET", route: PROPOSAL_FILES },
       { kind: "answer", status: 502, body: { message: "Bad gateway" } },
@@ -210,18 +210,15 @@ describe("reading code (list_files, read_file, search_code)", () => {
     );
   });
 
-  test.failing(
-    "a file that is not there: not-found, change the path",
-    async () => {
-      expectFailure(
-        await runCodeTool("read_file", { path: "src/nope.tsx" }, deps),
-        "not-found",
-        "change-args",
-      );
-    },
-  );
+  test("a file that is not there: not-found, change the path", async () => {
+    expectFailure(
+      await runCodeTool("read_file", { path: "src/nope.tsx" }, deps),
+      "not-found",
+      "change-args",
+    );
+  });
 
-  test.failing("arguments of the wrong shape: invalid-args", async () => {
+  test("arguments of the wrong shape: invalid-args", async () => {
     expectFailure(
       await runCodeTool("search_code", { query: 3 }, deps),
       "invalid-args",
@@ -231,17 +228,14 @@ describe("reading code (list_files, read_file, search_code)", () => {
 });
 
 describe("changing code (edit_file, write_files)", () => {
-  test.failing(
-    "the network drops: network, and read before trying again (it may have landed)",
-    async () => {
-      net.fault({ method: "POST", route: PROPOSAL_FILES }, { kind: "drop" });
-      expectFailure(
-        await runCodeTool(WRITE.name, WRITE.args, deps),
-        "network",
-        "after-reading",
-      );
-    },
-  );
+  test("the network drops: network, and read before trying again (it may have landed)", async () => {
+    net.fault({ method: "POST", route: PROPOSAL_FILES }, { kind: "drop" });
+    expectFailure(
+      await runCodeTool(WRITE.name, WRITE.args, deps),
+      "network",
+      "after-reading",
+    );
+  });
 
   test("a write is never sent twice by itself", async () => {
     net.fault(
@@ -254,23 +248,20 @@ describe("changing code (edit_file, write_files)", () => {
     ).toHaveLength(1);
   });
 
-  test.failing(
-    "no answer at all: timeout, within the write deadline",
-    async () => {
-      net.fault({ method: "POST", route: PROPOSAL_FILES }, { kind: "hang" });
-      const answer = await runPastDeadline(
-        WRITE.name,
-        WRITE.args,
-        WRITE_DEADLINE_MS,
-      );
-      expect(answer).not.toBe("still running");
-      if (answer !== "still running") {
-        expectFailure(answer, "timeout", "after-reading");
-      }
-    },
-  );
+  test("no answer at all: timeout, within the write deadline", async () => {
+    net.fault({ method: "POST", route: PROPOSAL_FILES }, { kind: "hang" });
+    const answer = await runPastDeadline(
+      WRITE.name,
+      WRITE.args,
+      WRITE_DEADLINE_MS,
+    );
+    expect(answer).not.toBe("still running");
+    if (answer !== "still running") {
+      expectFailure(answer, "timeout", "after-reading");
+    }
+  });
 
-  test.failing("signed out: signed-out, for the person", async () => {
+  test("signed out: signed-out, for the person", async () => {
     net.fault(
       { method: "POST", route: PROPOSAL_FILES },
       { kind: "answer", status: 401, body: { message: "Unauthorized" } },
@@ -282,71 +273,62 @@ describe("changing code (edit_file, write_files)", () => {
     );
   });
 
-  test.failing(
-    "code mode turned off since: code-mode-off, for the person",
-    async () => {
-      net.fault(
-        { method: "POST", route: PROPOSAL_FILES },
-        {
-          kind: "answer",
-          status: 409,
-          body: {
-            message: "Code mode is off in this proposal.",
-            details: {
-              code: "code-mode-off",
-              changedBy: "ada",
-              changedAt: "2026-11-30T10:00:00.000Z",
-            },
+  test("code mode turned off since: code-mode-off, for the person", async () => {
+    net.fault(
+      { method: "POST", route: PROPOSAL_FILES },
+      {
+        kind: "answer",
+        status: 409,
+        body: {
+          message: "Code mode is off in this proposal.",
+          details: {
+            code: "code-mode-off",
+            changedBy: "ada",
+            changedAt: "2026-11-30T10:00:00.000Z",
           },
         },
-      );
-      const answer = await runCodeTool(WRITE.name, WRITE.args, deps);
-      expectFailure(answer, "code-mode-off", "ask-person");
-      // Who turned it off is still said, as today.
-      expect(answer.result).toMatchObject({
-        error: expect.stringContaining("Ada"),
-      });
-    },
-  );
+      },
+    );
+    const answer = await runCodeTool(WRITE.name, WRITE.args, deps);
+    expectFailure(answer, "code-mode-off", "ask-person");
+    // Who turned it off is still said, as today.
+    expect(answer.result).toMatchObject({
+      error: expect.stringContaining("Ada"),
+    });
+  });
 
-  test.failing(
-    "an unknown 409 keeps its code: conflict, with details",
-    async () => {
-      net.fault(
-        { method: "POST", route: PROPOSAL_FILES },
-        {
-          kind: "answer",
-          status: 409,
-          body: {
-            message: "Busy committing.",
-            details: { code: "committing" },
-          },
+  test("an unknown 409 keeps its code: conflict, with details", async () => {
+    net.fault(
+      { method: "POST", route: PROPOSAL_FILES },
+      {
+        kind: "answer",
+        status: 409,
+        body: {
+          message: "Busy committing.",
+          details: { code: "committing" },
         },
-      );
-      const answer = await runCodeTool(WRITE.name, WRITE.args, deps);
-      expectFailure(answer, "conflict", "now");
-      expect(answer.result).toMatchObject({
-        details: { serverCode: "committing" },
-      });
-    },
-  );
+      },
+    );
+    const answer = await runCodeTool(WRITE.name, WRITE.args, deps);
+    expectFailure(answer, "conflict", "now");
+    expect(answer.result).toMatchObject({
+      details: { serverCode: "committing" },
+    });
+  });
 
-  test.failing(
-    "old_string not in the file: edit-no-match, change the arguments",
-    async () => {
-      expectFailure(
-        await runCodeTool(
-          "edit_file",
-          { ...EDIT.args, old_string: "Goodbye" },
-          deps,
-        ),
-        "edit-no-match",
-        "change-args",
-      );
-    },
-  );
+  test("old_string not in the file: edit-no-match, change the arguments", async () => {
+    expectFailure(
+      await runCodeTool(
+        "edit_file",
+        { ...EDIT.args, old_string: "Goodbye" },
+        deps,
+      ),
+      "edit-no-match",
+      "change-args",
+    );
+  });
 
-  test.failing("on the site: on-site, for the person", async () => {
+  test("on the site: on-site, for the person", async () => {
     expectFailure(
       await runCodeTool(WRITE.name, WRITE.args, { ...deps, proposal: null }),
       "on-site",
@@ -387,34 +369,90 @@ describe("changing code (edit_file, write_files)", () => {
 });
 
 describe("formatting and linting", () => {
-  test.failing(
-    "format_files: the staging is refused for code mode, code-mode-off",
-    async () => {
-      // Something staged to format.
-      await runCodeTool(WRITE.name, WRITE.args, deps);
-      net.fault(
-        { method: "POST", route: PROPOSAL_FILES },
-        {
-          kind: "answer",
-          status: 409,
-          body: { details: { code: "code-mode-off" } },
-        },
-      );
-      expectFailure(
-        await runCodeTool("format_files", {}, deps),
-        "code-mode-off",
-        "ask-person",
-      );
-    },
-  );
+  test("format_files: the staging is refused for code mode, code-mode-off", async () => {
+    // Something staged to format.
+    await runCodeTool(WRITE.name, WRITE.args, deps);
+    net.fault(
+      { method: "POST", route: PROPOSAL_FILES },
+      {
+        kind: "answer",
+        status: 409,
+        body: { details: { code: "code-mode-off" } },
+      },
+    );
+    expectFailure(
+      await runCodeTool("format_files", {}, deps),
+      "code-mode-off",
+      "ask-person",
+    );
+  });
 });
 
 describe("any tool", () => {
-  test.failing("a tool there is none of: unknown-tool", async () => {
+  test("a tool there is none of: unknown-tool", async () => {
     expectFailure(
       await runCodeTool("rm_rf", {}, deps),
       "unknown-tool",
       "never",
     );
+  });
+});
+
+describe("building (build_proposal)", () => {
+  const BUILD = "/proposals-api/:name/build";
+
+  /** `build_proposal`, with the build the Build button runs (`startProposalBuild`), on Val Build. */
+  async function build() {
+    // Something staged to build.
+    await net.asAnotherTab("POST", PROPOSAL_FILES, {
+      files: { "src/components/Hero.tsx": "export const Hero = 2;\n" },
+    });
+    const proposals = createProposalsClient({ api: "/api/val" });
+    return runCodeTool(
+      "build_proposal",
+      { wait_seconds: 5 },
+      {
+        ...deps,
+        build: proposalBuildControl(() =>
+          startProposalBuild({
+            name: NAME,
+            proposals,
+            deploy: () => {
+              throw new Error(
+                "Val Build builds it: nothing is deployed from here.",
+              );
+            },
+          }),
+        ),
+      },
+    );
+  }
+
+  test("the staging moved while it was asked for (409 inputs-moved): inputs-moved", async () => {
+    net.fault(
+      { method: "POST", route: BUILD },
+      {
+        kind: "answer",
+        status: 409,
+        body: {
+          message: "The staged files changed since this was asked for.",
+          details: { code: "inputs-moved" },
+        },
+      },
+    );
+    expectFailure(await build(), "inputs-moved", "now");
+  });
+
+  test("signed out: signed-out", async () => {
+    net.fault(
+      { method: "POST", route: BUILD },
+      { kind: "answer", status: 401, body: { message: "Unauthorized" } },
+    );
+    expectFailure(await build(), "signed-out", "ask-person");
+  });
+
+  test("the network drops: network, and look at the build before building again", async () => {
+    net.fault({ method: "POST", route: BUILD }, { kind: "drop" });
+    expectFailure(await build(), "network", "after-reading");
   });
 });

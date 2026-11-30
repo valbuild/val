@@ -154,6 +154,8 @@ describe("code mode, in a proposal on http", () => {
       isError: true,
       result: {
         success: false,
+        code: "code-mode-off",
+        retry: "ask-person",
         error: expect.stringMatching(
           /^Code mode is not on in this proposal.*request_code_mode/,
         ),

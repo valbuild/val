@@ -69,6 +69,12 @@ export type ProposalBuildOutcome<P> =
        * the build: nothing to fix, and nothing to show as an error.
        */
       cancelled?: true;
+      /**
+       * What it failed on, when that was a thrown error (a refused or
+       * unanswered request): for whoever tells its causes apart, as the
+       * assistant's tools do (`toolOutcome.ts` in `@valbuild/ui`).
+       */
+      cause?: unknown;
     };
 
 /** What a cancelled build answers. */
@@ -464,7 +470,7 @@ export async function buildProposalOnServer<P extends BuiltProposal>(deps: {
   try {
     read = await orAborted(deps.client.get(deps.name), signal);
   } catch (error) {
-    return { status: "failed", message: messageOf(error) };
+    return { status: "failed", message: messageOf(error), cause: error };
   }
   if (read === ABORTED || signal?.aborted) return abortedOutcome(signal);
   const staged = read.staged;
@@ -500,7 +506,7 @@ export async function buildProposalOnServer<P extends BuiltProposal>(deps: {
     asked = await orAborted(deps.client.askBuild(deps.name, inputs), signal);
   } catch (error) {
     if (serverBuildsOff(error)) return { status: "off" };
-    return { status: "failed", message: messageOf(error) };
+    return { status: "failed", message: messageOf(error), cause: error };
   }
   if (asked === ABORTED) return abortedOutcome(signal);
   // Said only now: a project Val Build does not build never was building there
@@ -520,7 +526,7 @@ export async function buildProposalOnServer<P extends BuiltProposal>(deps: {
       // build goes on. Anything else (signed out, the proposal gone) is
       // content's answer, and the same next time.
       if (!gatewayGaveUp(error)) {
-        return { status: "failed", message: messageOf(error) };
+        return { status: "failed", message: messageOf(error), cause: error };
       }
       step({ kind: "on-server", since });
       continue;
