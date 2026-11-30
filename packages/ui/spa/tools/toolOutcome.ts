@@ -183,6 +183,12 @@ export class DeadlineError extends Error {
 
 export type ClassifyContext = {
   kind: CallKind;
+  /**
+   * What a 422 means here: what was sent cannot be made into anything --
+   * code that does not build, for a build or a quick preview. The model
+   * changes what it sent. `invalid-args` when not given.
+   */
+  unprocessable?: FailureCode;
   /** A person's name by profile id, for who turned code mode off. */
   nameOf?: (profileId: string) => string | null;
   now?: () => number;
@@ -309,6 +315,12 @@ function httpFailure(
     return failure("conflict", own, {
       kind,
       ...(serverCode !== null ? { details: { serverCode } } : {}),
+    });
+  }
+  if (status === 422) {
+    return failure(context.unprocessable ?? "invalid-args", own, {
+      kind,
+      retry: "change-args",
     });
   }
   if (status === 404) {

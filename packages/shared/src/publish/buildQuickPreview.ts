@@ -23,7 +23,15 @@ export type QuickPreviewOutcome =
       /** What the proposal's files were staged as: the build is of these. */
       inputs: string | null;
     }
-  | { status: "failed"; message: string };
+  | {
+      status: "failed";
+      message: string;
+      /**
+       * What it failed on, when that was a refused or unanswered request:
+       * for whoever tells causes apart, as the assistant's tools do.
+       */
+      cause?: unknown;
+    };
 
 export async function buildQuickPreview(deps: {
   name: string;

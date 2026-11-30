@@ -53,9 +53,6 @@ function expectFailure(answer: CodeToolAnswer, code: string, retry: string) {
   });
 }
 
-// `test.failing`: a cell that fails today, before the runner
-// (`docs/handoff/code-mode-tool-reliability-plan.md`, section 7). Each step
-// that makes one pass turns it back into `test`.
 describe("code tools when something fails, against Val's server", () => {
   let world: World | null = null;
   afterEach(async () => {

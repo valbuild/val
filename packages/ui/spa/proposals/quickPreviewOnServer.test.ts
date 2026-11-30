@@ -81,6 +81,8 @@ describe("quickPreviewOnServer: Val Build makes the quick preview", () => {
     expect(outcome).toEqual({
       status: "failed",
       message: "There is no such proposal.",
+      // What it failed on, for the assistant's tools to tell apart.
+      cause: expect.any(ProposalsApiError),
     });
   });
 
@@ -105,6 +107,7 @@ describe("quickPreviewOnServer: Val Build makes the quick preview", () => {
     expect(outcome).toEqual({
       status: "failed",
       message: "The proposal's code does not build: Unexpected token (16:21)",
+      cause: expect.any(ProposalsApiError),
     });
   });
 
