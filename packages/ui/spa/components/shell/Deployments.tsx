@@ -66,9 +66,16 @@ export type DeploymentSummary =
 export function summarizeDeployments(
   deployments: ShellDeployment[],
   studioIsDeployer = false,
+  /**
+   * The server names the build it serves (`ManifestSource.servedBuild`). The
+   * feed lists the publishes Val made; a site its platform built first -- a
+   * template's seed, before anyone published through Val -- is live with
+   * none of them, and is not "No deploys".
+   */
+  servingBuild = false,
 ): DeploymentSummary {
   if (deployments.length === 0) {
-    return { state: "none" };
+    return servingBuild ? { state: "live" } : { state: "none" };
   }
   // A publish running here is what the editor is waiting on, and it outranks
   // whatever the feed says about the ones before it.
@@ -326,6 +333,7 @@ export function DeploymentsStatus({
       )}
       {open && (
         <DeploymentsList
+          live={indicator.kind === "live"}
           deployments={deployments}
           onClose={() => onOpenChange(false)}
           className="absolute bottom-full right-0 mb-2 w-80"
@@ -394,10 +402,13 @@ export function DeploymentsList({
   deployments,
   onClose,
   className,
+  live = false,
 }: {
   deployments: ShellDeployment[];
   onClose: () => void;
   className?: string;
+  /** The site is live: see {@link DeploymentRows}. */
+  live?: boolean;
 }) {
   return (
     <div
@@ -420,7 +431,7 @@ export function DeploymentsList({
           <X size={14} />
         </button>
       </div>
-      <DeploymentRows deployments={deployments} />
+      <DeploymentRows deployments={deployments} live={live} />
     </div>
   );
 }
@@ -431,9 +442,19 @@ export function DeploymentsList({
  */
 export function DeploymentRows({
   deployments,
+  live = false,
 }: {
   deployments: ShellDeployment[];
+  /** The site is live, though nothing in the feed made it so. */
+  live?: boolean;
 }) {
+  if (deployments.length === 0 && live) {
+    return (
+      <p className="px-3 py-4 text-xs text-fg-secondary-alt">
+        The site is live. What you publish from Val shows up here.
+      </p>
+    );
+  }
   if (deployments.length === 0) {
     return (
       <p className="px-3 py-4 text-xs text-fg-secondary-alt">
