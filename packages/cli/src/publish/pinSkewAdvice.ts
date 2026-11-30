@@ -36,7 +36,13 @@ export function pinSkewAdvice(
   const names = [...byName.keys()].sort();
   const direct = directDependencyNames(root);
   const inManifest = names.filter((name) => direct.has(name));
-  const transitive = names.filter((name) => !direct.has(name));
+  // An override for every one that is not direct -- and for a direct one
+  // found at more than one version too: pinning its own declaration moves
+  // only the copy the project asks for, and another package's range can
+  // still bring in the skewed one.
+  const transitive = names.filter(
+    (name) => !direct.has(name) || byName.get(name)!.found.size > 1,
+  );
   const width = Math.max(...names.map((name) => name.length));
 
   const lines: string[] = [
@@ -69,7 +75,7 @@ export function pinSkewAdvice(
     if (workspaceYaml) {
       lines.push(
         ``,
-        `  ${step++}. In pnpm-workspace.yaml, pin the ones that come in through them:`,
+        `  ${step++}. In pnpm-workspace.yaml, pin every copy, including the ones that come in through other packages:`,
         ``,
         `       overrides:`,
         ...transitive.map(
@@ -79,7 +85,7 @@ export function pinSkewAdvice(
     } else {
       lines.push(
         ``,
-        `  ${step++}. In package.json, pin the ones that come in through them:`,
+        `  ${step++}. In package.json, pin every copy, including the ones that come in through other packages:`,
         ``,
         `       "pnpm": {`,
         `         "overrides": {`,

@@ -56,7 +56,7 @@ test("direct dependencies are pinned in package.json, the rest with overrides", 
       `       "@tanstack/react-router": "1.170.41",`,
       `       "@tanstack/react-start": "1.168.60"`,
       ``,
-      `  2. In pnpm-workspace.yaml, pin the ones that come in through them:`,
+      `  2. In pnpm-workspace.yaml, pin every copy, including the ones that come in through other packages:`,
       ``,
       `       overrides:`,
       `         "@tanstack/router-core": "1.171.34"`,
@@ -92,4 +92,28 @@ test("when every skewed package is direct, there is no override step", () => {
   );
   expect(advice).not.toContain("overrides");
   expect(advice).toContain(`  2. Run "pnpm install"`);
+});
+
+test("a direct dependency bundled at a second version is overridden too", () => {
+  // Pinning its own declaration moves only the copy the project asks for;
+  // another package's range can still bring in the skewed one.
+  const root = project({
+    "package.json": manifest,
+    "pnpm-workspace.yaml": "",
+  });
+  const advice = pinSkewAdvice(
+    root,
+    [
+      { name: "@tanstack/react-router", pinned: "1.170.41", found: "1.170.46" },
+      { name: "@tanstack/react-router", pinned: "1.170.41", found: "1.170.44" },
+    ],
+    "rev",
+    "pnpm install",
+  );
+  expect(advice).toContain(`       "@tanstack/react-router": "1.170.41"`);
+  expect(advice).toContain(
+    [`       overrides:`, `         "@tanstack/react-router": "1.170.41"`].join(
+      "\n",
+    ),
+  );
 });

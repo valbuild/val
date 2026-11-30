@@ -1,10 +1,10 @@
-import { execFileSync } from "child_process";
 import path from "path";
 import pc from "picocolors";
 import { error } from "./logger";
 import { PublishProblem } from "@valbuild/shared/internal";
-import { formatBytes, runPublish } from "./publish/runPublish";
+import { formatBytes, isPrebuilt, runPublish } from "./publish/runPublish";
 import { installCommand, staleInstall } from "./publish/installCheck";
+import { changedFiles } from "./publish/changedFiles";
 import { validateOnce } from "./validate";
 
 /**
@@ -36,8 +36,8 @@ export async function publish(options: {
   // First, before anything reads node_modules: an install that is not the
   // one package.json asks for makes every later step report on the wrong
   // project -- type errors that are not there, a layer of the old versions.
-  // `--artifacts` publishes a build made elsewhere, and reads no install.
-  if (!options.artifacts) {
+  // A build made elsewhere (`--artifacts`, or `.val/publish`) reads no install.
+  if (!isPrebuilt(projectRoot, options.artifacts)) {
     const stale = staleInstall(projectRoot);
     if (stale.length > 0) {
       const install = installCommand(projectRoot);
@@ -113,8 +113,14 @@ export async function publish(options: {
      */
     if (before !== null) {
       const after = changedFiles(projectRoot);
+      // By content, not by name: a file that was already modified before the
+      // fix is in both lists, and a repair of it is still a change.
       const fixed =
-        after === null ? [] : [...after].filter((file) => !before.has(file));
+        after === null
+          ? []
+          : [...after]
+              .filter(([file, digest]) => before.get(file) !== digest)
+              .map(([file]) => file);
       if (fixed.length > 0) {
         error(
           `Not published yet: --fix changed ${fixed.length} file${fixed.length === 1 ? "" : "s"}. ` +
@@ -200,29 +206,6 @@ export async function publish(options: {
       process.exitCode = 1;
       return;
     }
-  }
-}
-
-/**
- * The files git sees as changed under `root`, or null when it cannot say
- * (not a checkout, no git): then --fix cannot tell what it changed, and the
- * publish goes on as it would have.
- */
-function changedFiles(root: string): Set<string> | null {
-  try {
-    const out = execFileSync(
-      "git",
-      ["status", "--porcelain", "--untracked-files=all", "--", "."],
-      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-    );
-    return new Set(
-      out
-        .split("\n")
-        .filter((line) => line.length > 3)
-        .map((line) => line.slice(3)),
-    );
-  } catch {
-    return null;
   }
 }
 

@@ -100,6 +100,27 @@ describe("staleInstall", () => {
     expect(staleInstall(root)).toEqual([]);
   });
 
+  test("an optional dependency may be absent: installing again would not add it", () => {
+    const root = project({
+      "package.json": JSON.stringify({
+        dependencies: { react: "^19.3.1" },
+        optionalDependencies: { "fsevents-like": "^1.0.0" },
+      }),
+      "node_modules/react/package.json": "{}",
+    });
+    expect(staleInstall(root)).toEqual([]);
+  });
+
+  test("a dependency hoisted to a workspace's node_modules above is installed", () => {
+    const top = project({
+      "node_modules/react/package.json": "{}",
+      "packages/site/package.json": JSON.stringify({
+        dependencies: { react: "^19.3.1" },
+      }),
+    });
+    expect(staleInstall(path.join(top, "packages", "site"))).toEqual([]);
+  });
+
   test("a project with no package.json has nothing to check", () => {
     expect(staleInstall(project({}))).toEqual([]);
   });

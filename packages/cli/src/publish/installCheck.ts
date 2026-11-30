@@ -39,6 +39,7 @@ export function staleInstall(root: string): StaleDependency[] {
   );
   const installed = current === null ? null : rootImporterSpecifiers(current);
 
+  const optional = optionalDependencyNames(manifest);
   const stale: StaleDependency[] = [];
   for (const [name, specifier] of wanted) {
     if (installed !== null) {
@@ -46,11 +47,36 @@ export function staleInstall(root: string): StaleDependency[] {
       if (was !== specifier) {
         stale.push({ name, wanted: specifier, installed: was });
       }
-    } else if (!fs.existsSync(path.join(root, "node_modules", name))) {
+    } else if (!optional.has(name) && !isInstalled(root, name)) {
+      // An optional dependency can be absent from a good install: one for
+      // another platform, or `--omit=optional`. Installing again does not
+      // change that, so it is not a reason to stop.
       stale.push({ name, wanted: specifier, installed: null });
     }
   }
   return stale.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
+ * Whether `name` resolves from `root`, the way Node finds it: in
+ * `node_modules` here or in any directory above. A workspace hoists its
+ * dependencies to the top, and the build reads them there.
+ */
+function isInstalled(root: string, name: string): boolean {
+  let dir = path.resolve(root);
+  for (;;) {
+    if (fs.existsSync(path.join(dir, "node_modules", name))) return true;
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+}
+
+function optionalDependencyNames(manifest: unknown): Set<string> {
+  if (typeof manifest !== "object" || manifest === null) return new Set();
+  const deps: unknown = Reflect.get(manifest, "optionalDependencies");
+  if (typeof deps !== "object" || deps === null) return new Set();
+  return new Set(Object.keys(deps));
 }
 
 /** The command that installs, for the package manager this project uses. */

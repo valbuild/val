@@ -425,7 +425,12 @@ export async function buildArtifacts(options: {
     let typecheck: BuildTypecheck = { status: "off" };
     if (options.typecheck !== false) {
       log("Typechecking");
-      typecheck = await typecheckInstalled({ root, files });
+      // With a route tree that keeps its types: the build's strips them, and
+      // without them every `createFileRoute` is a type error.
+      const checked = fileBased
+        ? await node.generateRouteTree(root, sources, { types: true })
+        : sources;
+      typecheck = await typecheckInstalled({ root, files: checked });
       for (const line of typecheckReport(typecheck)) log(line);
       if (
         typecheck.status === "checked" &&
