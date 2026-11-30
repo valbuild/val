@@ -1,5 +1,12 @@
 # @valbuild/react
 
+## 0.158.3
+
+### Patch Changes
+
+- Updated dependencies [[`19137e8`](https://github.com/valbuild/val/commit/19137e849dbc48ec01e425bf4dcaba33c80635c1)]:
+  - @valbuild/ui@0.158.3
+
 ## 0.158.2
 
 ### Patch Changes
