@@ -246,6 +246,9 @@ export function LeftRail({
                 aria-label={footItem.label}
                 aria-current={openPanel === footItem.panel ? "true" : undefined}
                 onClick={() => onSelect(footItem.panel)}
+                // As the rail's other destinations: Settings at the foot had
+                // none, so no tour step could point at it.
+                data-val-tour={footItem.panel}
                 className={cn(
                   "grid place-items-center w-8 h-8 rounded-md shrink-0 transition-colors",
                   openPanel === footItem.panel

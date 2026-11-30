@@ -73,6 +73,7 @@ function phoneShell() {
             aiSlot={<div>The conversation</div>}
             canvasPage={mockCanvasPage}
             initialTourOpen
+            onCompare={() => undefined}
             skipTransition
           />
         </TooltipProvider>
@@ -136,13 +137,35 @@ describe("the Studio's tour on a phone", () => {
    * behind the arrow beside Publish, and the tour behind the account button.
    * Without these, the Review step and the last one pointed at nothing.
    */
-  test("Review and the last step point at what stands in for them", () => {
+  /*
+   * The phone's top bar has no Review button: Review is a row of the sheet
+   * behind the arrow beside the primary button, so the Review step opens
+   * that sheet and outlines the row in it (`tourReveal.ts`). And no Quick
+   * actions: the tour lives behind the account button, which the last step
+   * points at.
+   */
+  test("the Review step opens the sheet Review is in", () => {
     render(phoneShell());
+    nextUntil("review");
+    const review = document.querySelector('button[data-val-tour="review"]');
+    expect(review?.textContent).toMatch(/Review/);
+    // The arrow is how you get there, not where Review is.
     expect(
       screen
         .getByRole("button", { name: "More for these changes" })
         .getAttribute("data-val-tour"),
-    ).toBe("review");
+    ).toBeNull();
+  });
+
+  test("and the next step closes it again", () => {
+    render(phoneShell());
+    nextUntil("review");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(document.querySelector('button[data-val-tour="review"]')).toBeNull();
+  });
+
+  test("the last step points at the account button", () => {
+    render(phoneShell());
     const account = document.querySelector('button[aria-label^="Account"]');
     expect(account?.getAttribute("data-val-tour")).toBe("utility");
   });

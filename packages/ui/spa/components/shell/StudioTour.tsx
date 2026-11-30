@@ -97,6 +97,18 @@ function measureTarget(
 }
 
 /**
+ * Whether a step's target can be seen right now: what decides that a field
+ * already on screen is left alone rather than opened. See `revealForTour`.
+ */
+export function isTargetOnScreen(
+  root: HTMLElement,
+  target?: string,
+  field?: SourcePath,
+): boolean {
+  return measureTarget(root, target, field) !== null;
+}
+
+/**
  * The first element matching `selector` that has a box on screen AND can be
  * seen there.
  *
@@ -134,8 +146,35 @@ function seenBox(scope: Document | ShadowRoot, node: Element): DOMRect | null {
   if (box.width === 0 || box.height === 0) return null;
   if (node.closest("[inert]")) return null;
   if (!inViewport(box)) return null;
+  if (middleClipped(node, box)) return null;
   if (isCovered(scope, node, box)) return null;
   return box;
+}
+
+/**
+ * Whether the middle of `node` is outside something it scrolls in: a row or
+ * a heading scrolled out of its column. The browser reports the column
+ * itself at that point, which `isCovered` takes for the target (a parent of
+ * it), so this has to be asked separately.
+ */
+const CLIPS = /^(hidden|auto|scroll|clip|overlay)$/;
+function middleClipped(node: Element, box: DOMRect): boolean {
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  for (let up = node.parentElement; up !== null; up = up.parentElement) {
+    const style = getComputedStyle(up);
+    // Only what clips: `visible` does not, and neither does the empty value
+    // an engine with no layout reports.
+    if (!CLIPS.test(style.overflowX) && !CLIPS.test(style.overflowY)) {
+      continue;
+    }
+    const clip = up.getBoundingClientRect();
+    if (clip.width === 0 && clip.height === 0) continue;
+    if (x < clip.left || x > clip.right || y < clip.top || y > clip.bottom) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function inViewport(box: DOMRect): boolean {
@@ -150,14 +189,20 @@ function inViewport(box: DOMRect): boolean {
 }
 
 /**
- * Scroll a step's target into view when it is there but scrolled out of
- * sight: a row further down Pages than the phone shows. Only what is laid
+ * Scroll a step's target into view when it is there but cannot be seen
+ * whole: a row further down Pages than the phone shows, or the language
+ * filter in a page's heading under the floating top bar. Only what is laid
  * out and reachable -- not in a pane off to one side -- and only once per
- * step, so the tour does not fight someone scrolling.
+ * step, so the tour does not fight someone scrolling. False while there is
+ * nothing to judge yet: the panel it is in may not have mounted.
  */
-function revealTarget(root: HTMLElement, target?: string, field?: SourcePath) {
+function revealTarget(
+  root: HTMLElement,
+  target?: string,
+  field?: SourcePath,
+): boolean {
   const scope = root.getRootNode();
-  if (!(scope instanceof Document || scope instanceof ShadowRoot)) return;
+  if (!(scope instanceof Document || scope instanceof ShadowRoot)) return false;
   const selectors = [
     ...(field
       ? [
@@ -171,11 +216,24 @@ function revealTarget(root: HTMLElement, target?: string, field?: SourcePath) {
       const box = node.getBoundingClientRect();
       if (box.width === 0 || box.height === 0) continue;
       if (node.closest("[inert]")) continue;
-      if (inViewport(box)) continue;
-      node.scrollIntoView({ block: "nearest", inline: "nearest" });
-      return;
+      // Where it can be seen whole, nothing to do.
+      if (
+        inViewport(box) &&
+        !middleClipped(node, box) &&
+        !isCovered(scope, node, box, MIDDLE)
+      ) {
+        return true;
+      }
+      /*
+       * Into the middle of what it scrolls in: out of sight below a list, or
+       * under the floating top bar -- the language filter in a page's
+       * heading, once the editor has scrolled to a field below it.
+       */
+      node.scrollIntoView({ block: "center", inline: "nearest" });
+      return true;
     }
   }
+  return false;
 }
 
 /**
@@ -198,6 +256,17 @@ export function tourTargetsOnScreen(root: Element): string[] {
   return [...names];
 }
 
+/** Where `isCovered` looks: the middle, and a point in each quarter. */
+type SamplePoints = readonly (readonly [number, number])[];
+const SAMPLE_POINTS: SamplePoints = [
+  [0.5, 0.5],
+  [0.25, 0.25],
+  [0.75, 0.25],
+  [0.25, 0.75],
+  [0.75, 0.75],
+];
+const MIDDLE: SamplePoints = [[0.5, 0.5]];
+
 /**
  * Whether something other than the tour is drawn over the middle of `node`.
  *
@@ -211,15 +280,24 @@ export function isCovered(
   scope: Pick<Document | ShadowRoot, "elementsFromPoint">,
   node: Element,
   box: { left: number; top: number; width: number; height: number },
+  points: SamplePoints = SAMPLE_POINTS,
 ): boolean {
   if (typeof scope.elementsFromPoint !== "function") return false;
-  const hits = scope.elementsFromPoint(
-    box.left + box.width / 2,
-    box.top + box.height / 2,
-  );
-  const top = hits.find((hit) => !hit.closest("[data-val-tour-layer]"));
-  if (!top) return false;
-  return !(top === node || node.contains(top) || top.contains(node));
+  /*
+   * Covered only if it is covered everywhere it is looked at: its middle and
+   * a point in each quarter. One point was enough for a button, but not for
+   * the page in the preview, which the assistant's column covers half of on
+   * a tablet -- the half that shows is still the page.
+   */
+  return points.every(([x, y]) => {
+    const hits = scope.elementsFromPoint(
+      box.left + box.width * x,
+      box.top + box.height * y,
+    );
+    const top = hits.find((hit) => !hit.closest("[data-val-tour-layer]"));
+    if (!top) return false;
+    return !(top === node || node.contains(top) || top.contains(node));
+  });
 }
 
 function relativeTo(root: HTMLElement, rect: DOMRect): Box {
@@ -609,6 +687,12 @@ export type StudioTourProps = {
    * conversation is a pane of its own and the person cannot see it from here.
    */
   onBackToChat?: () => void;
+  /**
+   * Open whatever this step's target is inside -- a menu, a panel, a folder,
+   * the page a field is on -- so it can be seen. Called as each step begins,
+   * after `onOpenPanel`. See `tourReveal.ts`.
+   */
+  onReveal?: (step: TourStep) => void;
 };
 
 /**
@@ -632,6 +716,7 @@ export function StudioTour({
   onStepChange,
   from,
   onBackToChat,
+  onReveal,
 }: StudioTourProps) {
   const ring = look === "ring";
   const [index, setIndex] = useState(0);
@@ -680,9 +765,27 @@ export function StudioTour({
   // The panel this step wants, before anything is measured: the rail button it
   // spotlights does not move, but the panel opening is what the step is FOR.
   const panel = step?.panel;
+  // On every step, not only when the panel changes: a panel the last step's
+  // target was revealed in (`onReveal`) is not this step's, and two steps in
+  // a row with no panel of their own would otherwise leave it open.
   useEffect(() => {
     onOpenPanel(panel ?? null);
-  }, [panel, onOpenPanel]);
+  }, [stepIndex, panel, onOpenPanel]);
+  /*
+   * Then what the target is inside, once per step. Declared after the
+   * panel's effect, so a step that closes the last step's panels does that
+   * first. Through refs, so a new callback or a new steps array is not a new
+   * step.
+   */
+  const onRevealRef = useRef(onReveal);
+  onRevealRef.current = onReveal;
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  const stepId = step?.id;
+  useEffect(() => {
+    const current = stepRef.current;
+    if (current) onRevealRef.current?.(current);
+  }, [stepIndex, stepId]);
 
   // The place on the page this step is about, outlined by the page itself;
   // cleared when the tour closes, so the outline does not outlive the card.
@@ -774,11 +877,15 @@ export function StudioTour({
       const root = rootRef.current;
       const card = cardRef.current;
       if (!root || !card) return;
-      let box = measureTarget(root, step?.target, step?.field);
-      if (box === null && revealed.current !== stepIndex) {
+      // Once per step, as soon as the target exists: the panel it is in
+      // may not have mounted on the first measure.
+      if (
+        revealed.current !== stepIndex &&
+        revealTarget(root, step?.target, step?.field)
+      ) {
         revealed.current = stepIndex;
-        revealTarget(root, step?.target, step?.field);
       }
+      let box = measureTarget(root, step?.target, step?.field);
       let avoid = measureAvoid(root);
       /*
        * A step that opens a panel is ABOUT that panel. When the control it
@@ -968,6 +1075,9 @@ export function StudioTour({
            */
           <div
             aria-hidden
+            // Drawn only round a target the person can see (`seenBox`): what
+            // the e2e suite's `tourReveal.spec.ts` waits for, step by step.
+            data-val-tour-ring=""
             className="pointer-events-none absolute rounded-md transition-[top,left,width,height] duration-300 ease-out motion-reduce:transition-none"
             style={{
               top: target.top - 4,
