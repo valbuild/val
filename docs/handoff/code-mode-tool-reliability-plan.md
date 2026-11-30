@@ -350,15 +350,12 @@ next:
 6. Prompt line for `code` / `retry`, docs (`architecture/quirks.md` if
    anything surprising turned up), changeset. Then ask before releasing.
 
-## Questions for the user
+## Decisions (2026-11-30)
 
-- **Q1.** Should the model see `code` and `retry` in the result (proposed),
-  or only the trace?
-- **Q2.** Should the runner retry a READ once by itself on `network` /
-  `page-reloaded` (proposed: yes, once, and say so in the answer), or always
-  hand it to the model?
-- **Q3.** A failed tool row in the chat: today only `interact_page` marks
-  itself errored. Making every failed tool show as errored touches the chat
-  UI, which is the UX session's. Do it here (one call per outcome), or hand
-  it to them?
-- **Q4.** Scope: code-mode tools only (proposed), or content tools too?
+- **Q1.** The model sees `code` and `retry` in the result, and the trace counts them.
+- **Q2.** The runner retries a READ once by itself on `network` /
+  `page-reloaded`, and says so in the answer. Writes and builds are never
+  retried.
+- **Q3.** Done here: the one dispatch errors the chat row when the outcome
+  is not ok. No dialog or wording changes.
+- **Q4.** Code-mode tools only.
