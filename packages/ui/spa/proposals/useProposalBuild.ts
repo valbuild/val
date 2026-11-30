@@ -39,7 +39,6 @@ export {
   proposalBuildState,
   proposalCodeChanged,
   proposalStaged,
-  requestProposal,
   resetProposalBuild,
   runProposalBuild,
   runningProposalBuild,

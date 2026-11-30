@@ -219,3 +219,63 @@ test("asked on the site, accepted, and carried on in the proposal: one conversat
     ).length,
   ).toBe(2);
 });
+
+test("one question at a time: a code tool refused on the site opens no dialog over the assistant's card", async ({
+  page,
+}) => {
+  await openSiteStudio(page, `http://localhost:${HTTP_APP_PORT}/val`);
+  const studio = page.locator("#val-shadow-root");
+  await studio.getByRole("button", { name: "AI assistant" }).first().click();
+
+  // As a small model does it: straight for the file, without code mode,
+  // and only then the request for it (valbuild/home's journeys, `code`).
+  await mock.aiScript({
+    steps: [
+      {
+        type: "tool",
+        name: "edit_file",
+        arguments: {
+          path: HERO_FILE,
+          old_string: "text-5xl",
+          new_string: "text-7xl underline",
+        },
+      },
+      {
+        type: "tool",
+        name: "request_code_mode",
+        arguments: { reason: "The headline's size is set in its component." },
+        timeoutMs: null,
+      },
+    ],
+    response: "Choose where to make the change and I will carry on there.",
+  });
+  await send(page, "make the headline much bigger and underline it");
+
+  const card = studio.getByRole("group", {
+    name: "The assistant asks for code mode",
+  });
+  await expect(card).toBeVisible({ timeout: 60_000 });
+  // Held a while: the dialog it used to open came with the refusal's answer.
+  for (let i = 0; i < 10; i++) {
+    await expect(
+      // The assistant's own panel is a dialog at this width: the card is in it.
+      studio.getByRole("dialog").filter({
+        hasNot: page.getByRole("group", {
+          name: "The assistant asks for code mode",
+        }),
+      }),
+      "a dialog opened by itself over the unanswered card",
+    ).toHaveCount(0);
+    await page.waitForTimeout(300);
+  }
+  // The refusal sent the assistant to the card, and opened nothing itself.
+  const refused = (await mock.aiState()).toolCalls.find(
+    (call) => call.name === "edit_file",
+  );
+  expect(refused?.isError).toBe(true);
+  expect(JSON.stringify(refused?.result)).toMatch(/request_code_mode/);
+  await expect(card).toBeVisible();
+  await expect(
+    card.getByRole("button", { name: /Choose a proposal/ }),
+  ).toBeVisible();
+});

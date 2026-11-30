@@ -431,7 +431,6 @@ export async function runReadOnlyCodeTool(
       cancel: () => false,
     },
     typecheck: refuse,
-    offerProposal: () => {},
   });
 }
 
@@ -566,7 +565,7 @@ export function codeToolsPromptSection(where: CodeToolsWhere): string {
   const here =
     where.kind === "proposal"
       ? "This Studio is in a proposal: changes go into it."
-      : "This Studio is on the site, where code is never changed directly. If the person asks for a code change, call edit_file or write_files anyway: it is refused and the person is offered a proposal to make the change in. Then ask them to open it and make the change there.";
+      : "This Studio is on the site, where code is never changed directly. If the person asks for a code change, call request_code_mode with the reason: the person chooses a proposal to make the change in, and you carry on there. edit_file and write_files are refused here.";
   return `
 
 ## The project's code
@@ -656,8 +655,6 @@ export type CodeToolDeps = {
   ) => Promise<FormatOutcome>;
   /** Lint files of the project with Val's rules; `lintWithValRules` unless a test says otherwise. */
   lintCode?: typeof lintWithValRules;
-  /** Offer the person a proposal to make the change in. */
-  offerProposal: () => void;
   /**
    * Whether the proposal is in code mode now (`readCodeMode`): the tools
    * that change its code refuse when it is not, naming who turned it off.
@@ -802,6 +799,15 @@ export function runCodeTool(
   return run;
 }
 
+/**
+ * What a tool that changes or builds code answers on the site, where nothing
+ * is changed: code is changed in a proposal, and the person is asked for one
+ * with request_code_mode.
+ */
+const SITE_CODE_REFUSAL =
+  "The site's code is changed in a proposal, never directly, and this Studio is on the site. Nothing was written. " +
+  "Call request_code_mode with the reason, so the person can choose a proposal to make the change in, and make it there.";
+
 async function runCodeToolNow(
   name: string,
   args: unknown,
@@ -831,11 +837,10 @@ async function runCodeToolNow(
       deps.proposal === null &&
       (name === "write_files" || name === "edit_file")
     ) {
-      deps.offerProposal();
-      return fail(
-        "The site's code is changed in a proposal, never directly, and this Studio is on the site. " +
-          "The person has been offered to open a proposal: ask them to, and make the change there.",
-      );
+      // Nothing is opened for the person here: they are asked by the card
+      // request_code_mode shows, one question at a time. A dialog opened by
+      // the refusal would sit over that card, unasked for.
+      return fail(SITE_CODE_REFUSAL);
     }
     if (name === "edit_file" && deps.proposal !== null) {
       const path = input["path"];
@@ -967,10 +972,7 @@ async function runCodeToolNow(
     }
     if (name === "build_proposal") {
       if (deps.proposal === null) {
-        deps.offerProposal();
-        return fail(
-          "Only a proposal is built here, and this Studio is on the site. The person has been offered to open one.",
-        );
+        return fail(SITE_CODE_REFUSAL);
       }
       const seconds = waitSeconds(
         input["wait_seconds"],

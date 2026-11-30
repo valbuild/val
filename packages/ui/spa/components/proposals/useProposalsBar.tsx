@@ -430,13 +430,6 @@ export function useProposalsBar({
   useEffect(() => {
     if (codeChanged > 0) void refresh();
   }, [codeChanged, refresh]);
-  // The assistant was asked to change code on the site: offer a proposal.
-  const proposalRequested = proposalBuild.state.proposalRequested;
-  useEffect(() => {
-    if (proposalRequested === 0 || here !== null) return;
-    setNewProposal(nextNewProposal());
-    setDialog("new");
-  }, [proposalRequested, here]);
   const dependencies = currentJson?.dependencies;
   const code: ProposalCodeState | null = proposalBuild.state.inTab?.blocked
     ? { state: "blocked" }

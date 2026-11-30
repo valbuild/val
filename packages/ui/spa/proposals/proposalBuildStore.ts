@@ -23,11 +23,6 @@ export type ProposalBuildState = {
   error: string | null;
   changed: number;
   /**
-   * Moves when something asked the person to open a proposal to change code
-   * in: the assistant, on the site. The proposals bar opens New proposal.
-   */
-  proposalRequested: number;
-  /**
    * Built in a builder tab, because this page cannot build (`canBuildHere`):
    * Safari, an iPhone. `blocked` while the browser has not let the tab open
    * -- the assistant's `build_proposal` is no tap -- and then Build opens it
@@ -94,7 +89,6 @@ const INITIAL: ProposalBuildState = {
   building: false,
   error: null,
   changed: 0,
-  proposalRequested: 0,
   inTab: null,
   step: null,
   startedAt: null,
@@ -153,11 +147,6 @@ export function proposalStaged(
 export function setAssistantWorking(working: boolean) {
   if (current.assistantWorking === working) return;
   set({ assistantWorking: working });
-}
-
-/** Ask the person to open a proposal: code is changed in one. */
-export function requestProposal() {
-  set({ proposalRequested: current.proposalRequested + 1 });
 }
 
 /** For tests: back to no build. */
