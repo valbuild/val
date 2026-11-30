@@ -520,6 +520,12 @@ type State = {
    */
   publishJobsEnabled: boolean;
   /**
+   * The next seal fails with this message instead, as content fails a job
+   * whose step kept failing on the platform's side: "verify failed 3 times:
+   * The canary could not be published (503)." Cleared once used.
+   */
+  failNextSeal: string | null;
+  /**
    * Make the patch endpoints answer 500, as a content service that THROWS
    * does: `save` is `POST /patches`, `read` is `GET /applicable/patches`.
    *
@@ -592,6 +598,7 @@ function emptyState(): State {
     aiOffline: false,
     aiSessionSha256: true,
     publishJobsEnabled: false,
+    failNextSeal: null,
     failPatches: { save: false, read: false },
     publishTokens: new Set(),
     publishRequests: new Map(),
@@ -2857,6 +2864,11 @@ function failJob(job: MockPublishJob, message: string): void {
 /** The seal: the prepared sources recorded as a commit, and every press Live. */
 function sealJob(job: MockPublishJob): { error: string } | null {
   if (job.prepared === null) return { error: "The job was never prepared." };
+  if (state.failNextSeal !== null) {
+    const error = state.failNextSeal;
+    state.failNextSeal = null;
+    return { error };
+  }
   const recorded = recordCommit({
     ...job.prepared,
     message: `Publish job ${job.id}`,
@@ -4621,6 +4633,12 @@ const controlPlane: Handler = async (req, res, url) => {
     const body = await readJsonBody<{ enabled?: boolean }>(req);
     state.publishJobsEnabled = body?.enabled !== false;
     json(res, 200, { ok: true, enabled: state.publishJobsEnabled });
+    return;
+  }
+  if (action === "fail-next-seal" && req.method === "POST") {
+    const body = await readJsonBody<{ message?: string }>(req);
+    state.failNextSeal = body?.message ?? null;
+    json(res, 200, { ok: true });
     return;
   }
   if (action === "quick-preview" && req.method === "POST") {

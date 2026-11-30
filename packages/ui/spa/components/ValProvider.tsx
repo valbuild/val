@@ -36,6 +36,8 @@ import {
   type ObservedJob,
 } from "../publish/publishIndicator";
 import { PUBLISH_TAB_ID } from "../publish/tabId";
+import { publishFailure } from "../publish/publishFailure";
+import { FailureDetails } from "./shell/PublishHandoff";
 import { canBuildHere } from "../publish/handoff";
 import { toast } from "./designSystem/sonner";
 import { describeChangesWithoutModule } from "../utils/describeChangesWithoutModule";
@@ -1351,9 +1353,19 @@ export function ValProvider({
         );
       }
     };
+    // In the person's terms, with what content wrote for the log folded away.
+    const told = publishFailure(status.message);
     toast.error("Could not publish", {
       id,
-      description: status.message,
+      description:
+        told.details === undefined ? (
+          told.message
+        ) : (
+          <>
+            {told.message}
+            <FailureDetails details={told.details} />
+          </>
+        ),
       // Until it is acted on: nothing else says this publish is not live.
       duration: Infinity,
       ...(status.actions.includes("try-again")

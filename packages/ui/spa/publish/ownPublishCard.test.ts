@@ -56,6 +56,26 @@ describe("the overlay's card for a publish the page made itself", () => {
     });
   });
 
+  test("says a failure on our side in the person's terms, with the raw text under Details", () => {
+    const failed = press({
+      status: {
+        kind: "failed",
+        message:
+          "verify failed 3 times: The canary could not be published (503).",
+        actions: ["try-again", "discard"],
+        job: "J1",
+      },
+    });
+    const card = ownPublishCard(stateOf(failed), new Set())?.card;
+    expect(card?.kind).toBe("failed");
+    if (card?.kind !== "failed") return;
+    expect(card.message).not.toMatch(/verify failed|503|canary/);
+    expect(card.message).toMatch(/not published/i);
+    expect(card.details).toBe(
+      "verify failed 3 times: The canary could not be published (503).",
+    );
+  });
+
   test("asks for a builder tab when its job needs a build after all", () => {
     expect(
       ownPublishCard(stateOf(press({ needsBuilder: true })), new Set())?.card,

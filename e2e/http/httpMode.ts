@@ -535,6 +535,17 @@ function mockOf(target: HttpTarget) {
       });
     },
 
+    /**
+     * The next publish job fails at its seal with `message`, as content fails
+     * one whose step kept failing on the platform's side.
+     */
+    async failNextSeal(message: string): Promise<void> {
+      await control(target, "fail-next-seal", {
+        method: "POST",
+        body: { message },
+      });
+    },
+
     /** The text a commit wrote for one module, or null if no commit touched it. */
     async committedSource(moduleFilePath: string): Promise<string | null> {
       const res = await control<{ content: string | null }>(
