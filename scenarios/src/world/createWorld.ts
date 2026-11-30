@@ -1777,7 +1777,6 @@ export async function createWorld(options: WorldOptions): Promise<World> {
             cancel: () => false,
           },
           typecheck: notWriteFiles,
-          offerProposal: notWriteFiles,
           // As the Studio's assistant asks it (`useAI`): no names here.
           codeMode: () => readCodeMode(client, name, () => null),
         },
@@ -1827,7 +1826,6 @@ export async function createWorld(options: WorldOptions): Promise<World> {
               cancel: () => false,
             },
             typecheck: notThisTool,
-            offerProposal: notThisTool,
             codeMode: () => readCodeMode(clients.proposals, name, () => null),
             // `studioCodeToolDeps` is what the Studio makes these with, and
             // cannot be loaded here: it brings the browser's builder.
@@ -1899,7 +1897,6 @@ export async function createWorld(options: WorldOptions): Promise<World> {
               cancel: () => false,
             },
             typecheck: notReadFile,
-            offerProposal: notReadFile,
           },
         ),
       codeMode: (on) => client.setCodeMode(name, on),
