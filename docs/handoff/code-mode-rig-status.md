@@ -68,3 +68,44 @@ loop's.
   and CSS is the loop's (5e''').
 - The loop's code-mode steps (5e'–5e''') run with `--content real
 --server-build` only, which CI does not run.
+
+## 2026-11-30: templates on 0.158.2, the loop and the journeys on the npm release
+
+- **Templates.** valbuild/templates#69 (all six templates on 0.158.2) is
+  merged. `install-check.mjs` passed 18/18 and the live check passed in every
+  template. The mirror run republished the four `template-tanstack-*` mirrors
+  at 0.158.2, and home's `reseed-templates.yml` ran green.
+  `templateLive.cjs` lands on a router's list ("Pages") for a page module, so
+  give it a page entry: `TARGET='/src/routes/_site.index.val.ts?p="/"'` (Next:
+  `/src/app/(main)/page.val.ts?p="/"`). The Minimal templates need no
+  `TARGET`.
+- **The loop** (`--content real --server-build --repo
+https://github.com/valbuild/template-tanstack-full`, no `--val`) passed
+  230/256. Sandbox note: the tab fetches rolldown's wasm from
+  `content.val.build`, which redirects to `hel1.your-objectstorage.com`.
+  Where that host is blocked, run with `ROLLDOWN_WASM_SEARCH=<a checkout
+whose @rolldown/browser has the same digest>`, or every tab publish fails
+  with "build failed 3 times: Failed to fetch" (163/251).
+- **Bug 1 is not fixed on the platform.** The Tailwind checks in 5e', 5e''
+  and 5e''' still fail on 0.158.2. The proposal's stylesheet is byte-for-byte
+  the size of the live one. The loop and `/new`'s seeds publish with home's
+  own publisher, and `platform/packages/publish/src/storedSource.ts` still
+  leaves out `.css`, while #1112 changed only `val publish`'s copy of the
+  rule. Home's platform also pins `@valbuild/tanstack-build` 0.151.0, so Val
+  Build's server builds (`appBuild.ts`) run that version. A failing test is
+  on home branch `claude/stored-stylesheets`, with no fix yet.
+- **Journeys:** 49/53 (the report had 46/53). The failures:
+  - "Open Val Studio" lands on "Pick something to edit";
+  - the refused `edit_file` opens "New proposal" over the card;
+  - the code journey's new class colour fails twice, from the stylesheet gap
+    above;
+  - the quick preview on a made site's first proposal again ends with "The
+    page did not take the quick preview" (5 of 5 runs, the report's 4
+    included).
+- **Quick preview on a first proposal: a likely cause, not confirmed.**
+  `CanvasFrame`'s storer posts `quickPreview` once. A document that replaces
+  the one it was sent to (the reload for code mode) is never handed it, so
+  the Studio waits out `QUICK_PREVIEW_STORE_TIMEOUT_MS`. The failing test is
+  `canvasQuickPreviewReload.test.tsx`, on this branch
+  (`claude/quick-preview-reload`). It is not confirmed on the platform:
+  confirming it needs the fix in a `--val` loop.
