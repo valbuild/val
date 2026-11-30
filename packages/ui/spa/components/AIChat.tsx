@@ -61,6 +61,12 @@ import { urlOf, type PickedElement } from "@valbuild/shared/internal";
 import { CopyableCodeBlock } from "./designSystem/CopyableCodeBlock";
 import { AIChatEditor } from "./AIChatEditor";
 import { AIChatModelPicker } from "./AIChatModelPicker";
+import {
+  AICreditsLowNotice,
+  AICreditsOutNotice,
+  AICreditsPill,
+} from "./AICredits";
+import { aiCreditsState, type AICredits } from "./aiCreditsModel";
 import type {
   ChatBlockNode,
   ChatDocument,
@@ -515,6 +521,12 @@ export type AIChatProps = {
    * which is the only thing that can say how to sign in.
    */
   unavailable?: { message: string; onRetry: () => void };
+  /**
+   * Free AI from Val, when the person runs on it: the picker becomes "Auto"
+   * with what is left, a notice warns when little is, and when none is the
+   * composer is replaced by what they can do. Null or absent: none of that.
+   */
+  credits?: AICredits | null;
   /** Val server mode — controls which auth instructions to show on authError */
   mode: "http" | "fs" | "unknown";
   /** List of past sessions (fetched on demand) */
@@ -1002,6 +1014,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     isConnected,
     authError,
     unavailable,
+    credits = null,
     mode,
     sessions,
     currentSessionId,
@@ -2499,6 +2512,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       <div className="shrink-0 border-t border-border-primary bg-bg-primary p-3">
         {unavailable && !authError ? (
           <AIUnavailable {...unavailable} />
+        ) : credits !== null && aiCreditsState(credits) === "out" ? (
+          <AICreditsOutNotice credits={credits} />
         ) : together?.readOnly ? (
           <div className="flex items-center gap-2 rounded-md border border-border-primary bg-bg-secondary px-3 py-2 text-xs touch:text-sm text-fg-secondary">
             <span className="min-w-0 flex-1">{together.readOnly.message}</span>
@@ -2507,6 +2522,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         ) : (
           <>
             {aboveComposer}
+            {credits !== null && aiCreditsState(credits) === "low" && (
+              <AICreditsLowNotice credits={credits} />
+            )}
             {!isConnected && !authError && (
               <div className="mb-2 flex items-center justify-center gap-1.5 rounded-md border border-border-primary bg-bg-secondary px-2 py-1.5 text-xs touch:text-sm text-fg-secondary">
                 <span className="h-1.5 w-1.5 rounded-full bg-fg-secondary animate-pulse" />
@@ -2689,17 +2707,27 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                   quick edit, a strong one for a hard question — so it belongs
                   where the message is written.
                 */}
-                {models && onSelectModel && (
-                  <AIChatModelPicker
-                    models={models}
-                    selectedModel={selectedModel}
-                    onSelectModel={onSelectModel}
-                    // Someone else's turn has its asker's model; the next
-                    // message, waiting for it or not, is this person's.
-                    disabled={ownTurnRunning}
-                    locked={modelLocked}
+                {credits !== null ? (
+                  // On free AI the model is Val's choice, by what the
+                  // message is for: nothing to pick, and what is left.
+                  <AICreditsPill
+                    credits={credits}
                     portalContainer={portalContainer}
                   />
+                ) : (
+                  models &&
+                  onSelectModel && (
+                    <AIChatModelPicker
+                      models={models}
+                      selectedModel={selectedModel}
+                      onSelectModel={onSelectModel}
+                      // Someone else's turn has its asker's model; the next
+                      // message, waiting for it or not, is this person's.
+                      disabled={ownTurnRunning}
+                      locked={modelLocked}
+                      portalContainer={portalContainer}
+                    />
+                  )
                 )}
                 <span className="ml-auto flex items-center gap-1">
                   {(!ownTurnRunning || !isEditorEmpty) && (

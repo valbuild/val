@@ -8,6 +8,7 @@ import {
   ChatMessage,
 } from "./AIChat";
 import { endTurn, reportOutputTokens, startTurn } from "./aiTurnStats";
+import type { AICredits } from "./aiCreditsModel";
 
 const meta: Meta<typeof AIChat> = {
   title: "Components/AIChat",
@@ -1315,4 +1316,125 @@ export const SteerRejected: Story = {
 /** No answer from the server (one that predates steering): queued instead. */
 export const SteerFallback: Story = {
   render: () => <SteerDemo outcome="fallback" />,
+};
+
+/**
+ * Free AI from Val (valbuild/home `docs/plans/free-ai-credits.md`): the person
+ * has no key of their own, so the model is Val's choice ("Auto") and the
+ * picker shows how much is left. Click it for what each phase spent.
+ */
+function freeAi(over: Partial<AICredits>): AICredits {
+  return {
+    active: true,
+    available: true,
+    percentLeft: 74,
+    level: "plenty",
+    spentByPhase: { setup: 0.3, code: 20.4, content: 5.3 },
+    actions: {
+      upgrade: {
+        label: "Upgrade to Pro",
+        url: "https://admin.val.build/~/acme?section=billing",
+      },
+      ownKey: {
+        label: "Use your own OpenAI or Anthropic key",
+        url: "https://admin.val.build/~/acme/marketing-site/ai?add=mine",
+      },
+    },
+    ...over,
+  };
+}
+
+const FREE_AI_CHAT: ChatMessage[] = [
+  {
+    id: "free-ai-user-1",
+    role: "user",
+    content: "Make the header sticky",
+    status: "complete",
+  },
+  {
+    id: "free-ai-assistant-1",
+    role: "assistant",
+    content: "Done: the header now stays at the top while you scroll.",
+    status: "complete",
+  },
+];
+
+export const FreeAi: Story = {
+  args: {
+    isConnected: true,
+    authError: false,
+    mode: "http",
+    models: [{ ref: { provider: "openai", model: "auto" }, label: "Auto" }],
+    selectedModel: { provider: "openai", model: "auto" },
+    onSelectModel: () => {},
+    initialMessages: FREE_AI_CHAT,
+    credits: freeAi({}),
+  },
+};
+
+/** Below 15%: a warning with the two ways on. The composer still works. */
+export const FreeAiLow: Story = {
+  args: {
+    ...FreeAi.args,
+    credits: freeAi({
+      percentLeft: 12,
+      level: "low",
+      spentByPhase: { setup: 0.3, code: 70.1, content: 17.6 },
+    }),
+  },
+};
+
+/**
+ * Used up: the composer is replaced by what is kept and the two ways on.
+ * Nothing else in the Studio stops: editing and Publish work as before, and
+ * the chat stays readable.
+ */
+export const FreeAiOut: Story = {
+  args: {
+    ...FreeAi.args,
+    initialMessages: [
+      ...FREE_AI_CHAT,
+      {
+        id: "free-ai-user-2",
+        role: "user",
+        content: "Add a testimonials section",
+        status: "complete",
+      },
+      {
+        id: "free-ai-assistant-2",
+        role: "assistant",
+        content: "",
+        status: "error",
+        error:
+          "You've used your free AI. Your site and everything you made are kept — you can still edit and publish by hand.",
+        errorCode: "credits_exhausted",
+        errorAction: {
+          label: "Use your own OpenAI or Anthropic key",
+          url: "https://admin.val.build/~/acme/marketing-site/ai?add=mine",
+        },
+      },
+    ],
+    credits: freeAi({
+      percentLeft: 0,
+      level: "out",
+      available: false,
+      reason: "spent",
+      spentByPhase: { setup: 0.3, code: 80.4, content: 19.3 },
+    }),
+  },
+};
+
+/** Free AI is one per person: an account that shares an inbox gets none. */
+export const FreeAiAlreadyGranted: Story = {
+  args: {
+    ...FreeAi.args,
+    initialMessages: [],
+    credits: freeAi({
+      percentLeft: 0,
+      level: "out",
+      available: false,
+      reason: "already_granted",
+      spentByPhase: { setup: 0, code: 0, content: 0 },
+    }),
+  },
 };
