@@ -1,4 +1,9 @@
-import { parseFeatureFlags, reconcile } from "./featureFlags";
+import {
+  parseFeatureFlags,
+  parseWithout,
+  reconcile,
+  unknownWithout,
+} from "./featureFlags";
 
 /**
  * Answering the feature questions from the command line.
@@ -69,5 +74,37 @@ describe("reconcile", () => {
 
     expect(features).toEqual({ mcp: false, imageUploads: false });
     expect(warning).toMatch(/--no-mcp/);
+  });
+});
+
+describe("parseWithout", () => {
+  it("reads a list, the = form, and more than one", () => {
+    expect(
+      parseWithout([
+        "my-site",
+        "--without",
+        "blog,docs",
+        "--without=storybook",
+        "--use-pnpm",
+      ]),
+    ).toEqual({
+      ids: ["blog", "docs", "storybook"],
+      rest: ["my-site", "--use-pnpm"],
+      missingValue: false,
+    });
+  });
+
+  it("says when the list is missing, rather than eating the next flag", () => {
+    expect(parseWithout(["--without", "--use-pnpm"])).toEqual({
+      ids: [],
+      rest: ["--use-pnpm"],
+      missingValue: true,
+    });
+  });
+
+  it("names the ids a template does not have", () => {
+    expect(unknownWithout(["blog", "comments"], ["blog", "docs"])).toEqual([
+      "comments",
+    ]);
   });
 });

@@ -1,4 +1,5 @@
 import { FRAMEWORKS, type Framework } from "./framework";
+import type { TemplateFeature } from "./templateFeatures";
 
 /**
  * The list of templates, as `valbuild/templates` publishes it.
@@ -49,6 +50,12 @@ export type CatalogFeatures = {
     file: string;
     dependencies: string[];
   };
+  /**
+   * Every other optional feature (`blog`, `docs`, …), in catalog order: what
+   * `--without` and a setup assistant can take out, described by the
+   * template (see `templateFeatures.ts`).
+   */
+  removable?: Omit<TemplateFeature, "replace">[];
 };
 
 export type CatalogTemplate = {
@@ -140,6 +147,7 @@ function parseTemplate(
   if (!isSafeRelativePath(entry.path)) {
     return `${where} has an invalid path: ${JSON.stringify(entry.path)}`;
   }
+  const removable: Omit<TemplateFeature, "replace">[] = [];
   const features: CatalogFeatures = {};
   // Absent is "no optional features". Present and not an object is a mistake,
   // and reading it as absent would make `--no-mcp` silently remove nothing.
@@ -180,6 +188,28 @@ function parseTemplate(
       dependencies: imageUploads.dependencies,
     };
   }
+  for (const [featureId, raw] of Object.entries(rawFeatures)) {
+    if (featureId === "mcp" || featureId === "imageUploads") continue;
+    const parsed = parseRemovable(featureId, raw);
+    if (parsed === null) {
+      return `${where} has an invalid ${featureId} feature`;
+    }
+    removable.push(parsed);
+  }
+  if (removable.length > 0) {
+    features.removable = removable;
+  }
+  const ids = new Set([
+    ...removable.map((feature) => feature.id),
+    ...(features.mcp ? ["mcp"] : []),
+    ...(features.imageUploads ? ["imageUploads"] : []),
+  ]);
+  for (const feature of removable) {
+    const missing = feature.requires.find((id) => !ids.has(id));
+    if (missing !== undefined) {
+      return `${where} has a ${feature.id} feature that requires ${missing}, which it does not have`;
+    }
+  }
   const template: CatalogTemplate = {
     id,
     framework,
@@ -204,6 +234,59 @@ function parseTemplate(
     };
   }
   return template;
+}
+
+/**
+ * One of the features described only by what removing it takes: no code here
+ * knows what it is, so a newer catalog adds one with no release of this
+ * package. Strict about what is deleted (every path inside the project), as
+ * for the others.
+ */
+function parseRemovable(
+  id: string,
+  raw: unknown,
+): Omit<TemplateFeature, "replace"> | null {
+  if (!/^[a-z][a-zA-Z0-9]*$/.test(id) || !isRecord(raw)) return null;
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
+  const list = (value: unknown) => (value === undefined ? [] : value);
+  const paths = list(raw.paths);
+  const regions = list(raw.regions);
+  const dependencies = list(raw.dependencies);
+  const scripts = list(raw.scripts);
+  const requires = list(raw.requires);
+  if (
+    !isGlobList(paths) ||
+    !isPathList(regions) ||
+    !isStringList(dependencies) ||
+    !isStringList(scripts) ||
+    !isStringList(requires)
+  ) {
+    return null;
+  }
+  return {
+    id,
+    name: text(raw.name) || id,
+    description: text(raw.description),
+    removes: text(raw.removes),
+    requires,
+    paths,
+    dependencies,
+    scripts,
+    regions,
+  };
+}
+
+/** Paths that may hold `*`: still relative, still inside the project. */
+function isGlobList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        isSafeRelativePath(item) &&
+        // A glob of everything is not a feature.
+        !/^\*\*?(\/|$)/.test(item),
+    )
+  );
 }
 
 /**

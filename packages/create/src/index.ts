@@ -5,7 +5,12 @@ import degit from "degit";
 import { confirm, input, select } from "@inquirer/prompts";
 import chalk from "chalk";
 import { applyFeatures, type Features } from "./features";
-import { parseFeatureFlags, reconcile } from "./featureFlags";
+import {
+  parseFeatureFlags,
+  parseWithout,
+  reconcile,
+  unknownWithout,
+} from "./featureFlags";
 import { pruneTemplateRepoFiles } from "./templateRepoFiles";
 import {
   DEFAULT_FRAMEWORK,
@@ -62,6 +67,7 @@ ${chalk.bold("Options:")}
   )}> Same, spelled out (--pm also works)
   --mcp, --no-mcp Serve Val's content tools over MCP, so coding agents can edit your content (asked if not given)
   --image-uploads, --no-image-uploads Let those agents upload images. Adds sharp (asked if not given)
+  --without <id,...> Leave these parts of the template out, e.g. ${chalk.cyan("--without blog,docs")}. The Full template's: blog, docs, products, styleguide, storybook
 
 ${chalk.dim(
   "By default the package manager that ran this command is used, so `pnpm create @valbuild` installs with pnpm.",
@@ -397,7 +403,21 @@ async function main() {
     // Answers given on the command line, so the prompts below only ask what is
     // still open. Taken out of `args` first, or the project name would be
     // whichever of them came first.
-    const flags = parseFeatureFlags(args);
+    const without = parseWithout(args);
+    if (without.missingValue) {
+      console.error(
+        chalk.red(
+          "❌ Error: --without needs the parts to leave out, e.g. --without blog,docs.",
+        ),
+      );
+      process.exit(1);
+    }
+    const flags = parseFeatureFlags(without.rest);
+    // `--without mcp` is `--no-mcp`, so it is not asked either.
+    if (without.ids.includes("mcp")) flags.answers.mcp ??= false;
+    if (without.ids.includes("imageUploads")) {
+      flags.answers.imageUploads ??= false;
+    }
     if (flags.contradiction !== null) {
       console.error(
         chalk.red(`❌ Error: ${flags.contradiction} cannot both be given.`),
@@ -513,6 +533,33 @@ async function main() {
     currentStep++;
     renderTimeline(currentStep);
 
+    // Checked now that there is a template to check them against: an id it
+    // does not have would otherwise be quietly ignored, and the person would
+    // get the part they asked to leave out.
+    const available = [
+      ...(selectedTemplate.features.removable ?? []).map(
+        (feature) => feature.id,
+      ),
+      ...(selectedTemplate.features.mcp ? ["mcp"] : []),
+      ...(selectedTemplate.features.imageUploads ? ["imageUploads"] : []),
+    ];
+    const unknown = unknownWithout(without.ids, available);
+    if (unknown.length > 0) {
+      console.error(
+        chalk.red(
+          `❌ Error: the ${selectedTemplate.name} template has no ${unknown.join(", ")} to leave out.`,
+        ),
+      );
+      console.error(
+        chalk.yellow(
+          available.length > 0
+            ? `It has: ${available.join(", ")}`
+            : "It has no optional parts.",
+        ),
+      );
+      process.exit(1);
+    }
+
     // Step 3: Enter project name — unless it was given as an argument
     const projectName =
       projectNameArg ??
@@ -607,6 +654,7 @@ async function main() {
       projectPath,
       features,
       selectedTemplate.features,
+      without.ids,
     );
     pruneForeignLockFiles(projectPath, packageManager);
     // The template's own CI, which is about the template rather than about
