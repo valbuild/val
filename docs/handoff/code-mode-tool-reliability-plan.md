@@ -359,3 +359,69 @@ next:
 - **Q3.** Done here: the one dispatch errors the chat row when the outcome
   is not ok. No dialog or wording changes.
 - **Q4.** Code-mode tools only.
+
+## Phase 2: the matrix as tests, and what fails today
+
+Every cell below runs the product's own path: `runCodeTool` with the deps
+`useAI.ts` makes (`createCodeClients`, `studioCodeToolDeps`), the real
+`CanvasFrame`, the real `useCodeModeQuickPreview` and proposals client, the
+scenario world's assistant against Val's real server, and scripted turns in
+the browser. Faults enter only at the network (`__fixtures__/faultyFetch.ts`,
+the world's new `network.drop`, `page.route`), the clock (jest's fake
+timers, the world's clock) and the page (a stand-in window in jsdom; in the
+browser, the page swallowing its answer and reloading).
+
+A cell that fails today is `test.failing` / `test.fail`, so main stays
+green; each build step turns the cells it fixes back into `test`.
+
+| File                                                                   | Level | Cells | Fail today |
+| ---------------------------------------------------------------------- | ----- | ----- | ---------- |
+| `packages/ui/spa/proposals/codeToolFaults.test.ts`                     | J     | 18    | 17         |
+| `packages/ui/spa/hooks/pageToolFaults.test.tsx`                        | J     | 7     | 7          |
+| `packages/ui/spa/components/proposals/quickPreviewToolFaults.test.tsx` | J     | 6     | 6          |
+| `packages/ui/spa/hooks/aiTurnTrace.outcomes.test.ts`                   | J     | 3     | 3          |
+| `scenarios/src/codeToolFaults.scenario.test.ts`                        | S     | 4     | 4          |
+| `e2e/proposal/toolFaults.spec.ts` (`chromium-proposal`)                | B     | 3     | 3          |
+
+The one that passes: a write is never sent twice by itself.
+
+Most failures are what the plan expects: there is no `code` or `retry`, so
+the model gets a sentence (in B3, the whole of it is `"Unauthorized"`).
+Four are bugs in their own right, not only missing codes:
+
+1. **Lost update (J, S).** `edit_file` / `write_files` stage with no
+   precondition. Another tab's staging that lands between this call's read
+   and its `POST /files` is overwritten without a word: their line is gone
+   and the tool answers success. Reproduced against Val's real server and
+   the mock content host (S F4). The fix needs content to refuse a staging
+   made from inputs that moved -- valbuild/home's `POST /files` taking the
+   inputs it was made from, as quick preview and build already do
+   (`inputs-moved`) -- and the tool to answer `proposal-moved`. That is a
+   change in home as well; it waits for the user.
+2. **Code tools never end on a silent network (J).** A `GET` or `POST`
+   that is never answered keeps `read_file` and `write_files` waiting
+   forever: nothing in the tab has a deadline. Only the content service's
+   `timeoutMs` ends the call, and the tab's answer is dropped when it
+   finally comes.
+3. **`quick_preview` never ends when Val Build does not answer (J).** The
+   same, for its request.
+4. **A page that reloads mid-read costs 5 seconds and fails (J, B).** The
+   read sent to the document going away is never answered; the Studio waits
+   out `PAGE_READ_TIMEOUT_MS` and answers "The page did not answer". It
+   knows the document changed (`ready` with a new `document`) and could ask
+   the new one at once.
+
+Not tested yet, and why:
+
+- `build_proposal` / `wait` with `inputs-moved`, network, signed out: the
+  build's start is inside `useProposalBuild` (a hook). Test rule 3 says
+  extract it first; that is step 2's first commit, and its cells come with
+  it.
+- `typecheck` / `typecheck_status` under faults: the typecheck runs in a
+  worker that jest cannot start; its failures are already a typed
+  `{ status: "failed" }`, so step 2 gives them `server-error` / `network`
+  from the same classifier, with a unit test of the mapping.
+- `interact_page` under a reload: it already follows documents
+  (`interactions` keyed by document); a cell comes with step 3.
+- `screenshot_page`: its upload goes through the chat's image upload,
+  which is not the proposals client; a cell comes with step 3.
