@@ -824,14 +824,11 @@ export const CASES: CodeModeCase[] = [
       build: "no-reload",
     },
     levels: ["jsdom", "build", "platform"],
-    // Fixed by the change that fixed the stylesheet bug (see above), and
-    // at the build level here. Still marked on the platform until a site that
-    // imports its stylesheet bare is run there: the loop's template links it
-    // with `?url`, so the loop passing says nothing of this shape.
-    knownBug: {
-      what: 'the stored source has no stylesheet, so `import "../styles.css"` does not resolve and the build fails',
-      levels: ["platform"],
-    },
+    // Fixed by the change that fixed the stylesheet bug (see above). Shown
+    // fixed on the platform on 2026-11-30: the loop (`--dir`) over
+    // template-tanstack-full with `import "../styles.css"` in `_site.tsx`
+    // instead of its `?url` link, where every stylesheet and build check
+    // passed (Val Build's, the quick preview's, the assistant's turn's).
   },
   {
     id: "K22",
