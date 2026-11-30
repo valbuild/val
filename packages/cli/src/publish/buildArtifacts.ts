@@ -8,6 +8,8 @@ import {
   typecheckInstalled,
   type InstalledTypecheck,
 } from "@valbuild/shared/typecheck/node";
+import { installCommand } from "./installCheck";
+import { pinSkewAdvice } from "./pinSkewAdvice";
 
 /**
  * `val publish`'s build: the site, built from the checkout, as the artifacts
@@ -363,8 +365,8 @@ export async function buildArtifacts(options: {
   outDir?: string;
   /**
    * Typecheck the project too, on the install the layer is built from, so
-   * the declarations are read from disk rather than fetched again. Reported,
-   * never refused on. On by default.
+   * the declarations are read from disk rather than fetched again. Runs
+   * before anything is built, and a type error stops the build. On by default.
    */
   typecheck?: boolean;
 }): Promise<BuiltArtifacts> {
@@ -401,6 +403,44 @@ export async function buildArtifacts(options: {
     );
     const sources = wiring?.files ?? onDisk;
     const projectSource = storedSource(sources);
+
+    const fileBased = await node.isFileBased(root);
+    const files = fileBased
+      ? await node.generateRouteTree(root, sources)
+      : sources;
+
+    /*
+     * The typecheck, first: the one `typecheckProject` the Studio and the
+     * upgrade page run, reading the declarations from the install on disk
+     * instead of fetching them. Of the files this build builds -- wired, and
+     * with the generated route tree a checkout may not have -- since there is
+     * no site to compare with here, and an import of a file only the build
+     * makes is not an error in the project.
+     *
+     * Before the layer and the site are built, and a type error stops the
+     * publish: a project that does not typecheck is not one to spend minutes
+     * building, and finding that out at the end of the run is finding it out
+     * too late. `--no-typecheck` is how to publish one anyway.
+     */
+    let typecheck: BuildTypecheck = { status: "off" };
+    if (options.typecheck !== false) {
+      log("Typechecking");
+      typecheck = await typecheckInstalled({ root, files });
+      for (const line of typecheckReport(typecheck)) log(line);
+      if (
+        typecheck.status === "checked" &&
+        typecheck.result.errors.length > 0
+      ) {
+        const count = typecheck.result.errors.length;
+        return {
+          status: "error",
+          message:
+            `Not published: ${count} type error${count === 1 ? "" : "s"}. ` +
+            `Fix ${count === 1 ? "it" : "them"} and publish again, or publish ` +
+            `without the check with --no-typecheck.`,
+        };
+      }
+    }
 
     // The dependency layer: from what the project imports, of what it declares.
     log("Building the dependency layer");
@@ -458,25 +498,6 @@ export async function buildArtifacts(options: {
      */
     for (const { specifier, reason } of layer?.skipped ?? []) {
       warnings.push(`${specifier} is not in the dependency layer: ${reason}`);
-    }
-
-    const fileBased = await node.isFileBased(root);
-    const files = fileBased
-      ? await node.generateRouteTree(root, sources)
-      : sources;
-
-    /*
-     * The typecheck, while the install is here: the one `typecheckProject` the
-     * Studio and the upgrade page run, reading the declarations this layer
-     * was just built from instead of fetching them. Of the files this build
-     * builds -- wired, and with the generated route tree a checkout may not
-     * have -- since there is no site to compare with here, and an import of a
-     * file only the build makes is not an error in the project.
-     */
-    let typecheck: BuildTypecheck = { status: "off" };
-    if (options.typecheck !== false) {
-      log("Typechecking");
-      typecheck = await typecheckInstalled({ root, files });
     }
 
     log("Building the site");
@@ -541,6 +562,17 @@ export async function buildArtifacts(options: {
       typecheck,
     };
   } catch (e) {
+    if (e instanceof node.PinSkewError) {
+      return {
+        status: "error",
+        message: pinSkewAdvice(
+          root,
+          e.skew,
+          target.base.rev,
+          installCommand(root),
+        ),
+      };
+    }
     return {
       status: "error",
       message: `The site could not be built: ${
@@ -554,9 +586,9 @@ export async function buildArtifacts(options: {
 const SHOWN_TYPE_ERRORS = 20;
 
 /**
- * What `val publish` prints of the typecheck. Type errors are warnings: a
- * project's own CI decides whether they stop it, and a publish that has run
- * this long is not the place to find out the build is blocked.
+ * What `val publish` prints of the typecheck, as soon as it has run. Type
+ * errors stop the publish (see `buildArtifacts`); a typecheck that could not
+ * run, or packages whose types were not installed, are warnings.
  */
 export function typecheckReport(typecheck: BuildTypecheck): string[] {
   switch (typecheck.status) {
@@ -575,19 +607,17 @@ export function typecheckReport(typecheck: BuildTypecheck): string[] {
         lines.push("Typechecked: no type errors.");
       } else {
         lines.push(
-          `warn: ${errors.length} type error${errors.length === 1 ? "" : "s"} (published anyway; --no-typecheck skips the check):`,
+          `${errors.length} type error${errors.length === 1 ? "" : "s"} (--no-typecheck publishes without the check):`,
         );
         for (const error of errors.slice(0, SHOWN_TYPE_ERRORS)) {
           const at =
             error.file === null
               ? error.tsconfig
               : `${error.file}${error.line !== null ? `:${error.line}:${error.column ?? 1}` : ""}`;
-          lines.push(
-            `warn:   ${at} TS${error.code} ${error.message.split("\n")[0]}`,
-          );
+          lines.push(`  ${at} TS${error.code} ${error.message.split("\n")[0]}`);
         }
         if (errors.length > SHOWN_TYPE_ERRORS) {
-          lines.push(`warn:   and ${errors.length - SHOWN_TYPE_ERRORS} more`);
+          lines.push(`  and ${errors.length - SHOWN_TYPE_ERRORS} more`);
         }
       }
       if (missing.length > 0) {

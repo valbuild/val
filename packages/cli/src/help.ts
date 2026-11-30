@@ -70,12 +70,14 @@ Options:
   --links-own-css          The app links its own CSS (--no-links-own-css for the
                            opposite; omit it when the build did not say)
   --dry-run                Verify, and stop before the site changes
+  --fix                    Repair what "val validate --fix" repairs before validating.
+                           When it changes files, it stops so they can be committed
   --skip-validation        Publish without running "val validate" first. It runs by
                            default, and an error stops the publish
   --strict                 Let a validation warning stop the publish too
   --no-typecheck           Build without typechecking the project. It runs by default,
-                           on the install the build reads, and type errors are
-                           printed without stopping the publish`,
+                           before anything is built, and a type error stops the
+                           publish`,
 
   "check-build-tools": `Description: load what "val publish" builds with, and build a one-line module with
   it: whether this install could publish, without asking content anything. Val Build

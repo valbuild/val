@@ -223,6 +223,7 @@ async function main(): Promise<void> {
         skipValidation: flags.skipValidation,
         strict: flags.strict,
         typecheck: flags.typecheck,
+        fix: flags.fix,
       });
     case "login":
       return login({

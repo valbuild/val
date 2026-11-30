@@ -1,8 +1,10 @@
+import { execFileSync } from "child_process";
 import path from "path";
 import pc from "picocolors";
 import { error } from "./logger";
 import { PublishProblem } from "@valbuild/shared/internal";
 import { formatBytes, runPublish } from "./publish/runPublish";
+import { installCommand, staleInstall } from "./publish/installCheck";
 import { validateOnce } from "./validate";
 
 /**
@@ -26,7 +28,40 @@ export async function publish(options: {
   strict?: boolean;
   /** `false` (`--no-typecheck`): build without typechecking the project. */
   typecheck?: boolean;
+  /** Repair what `val validate --fix` repairs before validating. */
+  fix?: boolean;
 }): Promise<void> {
+  const projectRoot = options.root ? path.resolve(options.root) : process.cwd();
+
+  // First, before anything reads node_modules: an install that is not the
+  // one package.json asks for makes every later step report on the wrong
+  // project -- type errors that are not there, a layer of the old versions.
+  // `--artifacts` publishes a build made elsewhere, and reads no install.
+  if (!options.artifacts) {
+    const stale = staleInstall(projectRoot);
+    if (stale.length > 0) {
+      const install = installCommand(projectRoot);
+      error(
+        `Not published: node_modules is not installed from this package.json. Run "${install}" and publish again.`,
+      );
+      for (const dep of stale.slice(0, 10)) {
+        console.error(
+          pc.dim(
+            `    ${dep.name}: package.json asks for ${dep.wanted}, ` +
+              (dep.installed === null
+                ? "and it is not installed"
+                : `the install was made for ${dep.installed}`),
+          ),
+        );
+      }
+      if (stale.length > 10) {
+        console.error(pc.dim(`    and ${stale.length - 10} more`));
+      }
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   // Content that does not validate is not published. This is the check that
   // lets the Studio trust a connected project's published content without
   // re-checking every file itself: whatever reached the site went through
@@ -39,12 +74,19 @@ export async function publish(options: {
   // images local, so counting those would refuse its first publish: they are
   // warnings, and refuse a publish only under --strict.
   if (!options.skipValidation) {
-    const projectRoot = options.root
-      ? path.resolve(options.root)
-      : process.cwd();
+    const before = options.fix ? changedFiles(projectRoot) : null;
+    let prettier: typeof import("prettier") | undefined;
+    if (options.fix) {
+      try {
+        prettier = await import("prettier");
+      } catch {
+        // Fixed files are left as written: the same as `val validate --fix`.
+      }
+    }
     const errorCount = await validateOnce({
       projectRoot,
-      fix: false,
+      fix: options.fix === true,
+      ...(prettier ? { prettier } : {}),
       blockingOnly: true,
       ...(options.strict ? { strict: true } : {}),
     });
@@ -54,12 +96,39 @@ export async function publish(options: {
       );
       console.error(
         pc.dim(
-          `    Run "val validate --fix" in the project, commit what it changes and push, ` +
-            `and fix by hand what it cannot. --skip-validation publishes anyway.`,
+          options.fix
+            ? `    --fix repaired what it could. Fix the rest by hand; --skip-validation publishes anyway.`
+            : `    Run "val publish --fix" to repair what can be repaired, and fix the rest by hand. ` +
+                `--skip-validation publishes anyway.`,
         ),
       );
       process.exitCode = 1;
       return;
+    }
+    /*
+     * A publish is of a commit: content records it, and the Studio's next
+     * save goes on top of the branch, not on top of these files. So what
+     * --fix rewrote is committed first, or the site and the repository
+     * disagree about the content until someone notices.
+     */
+    if (before !== null) {
+      const after = changedFiles(projectRoot);
+      const fixed =
+        after === null ? [] : [...after].filter((file) => !before.has(file));
+      if (fixed.length > 0) {
+        error(
+          `Not published yet: --fix changed ${fixed.length} file${fixed.length === 1 ? "" : "s"}. ` +
+            `Commit ${fixed.length === 1 ? "it" : "them"} and push, then run "val publish" again.`,
+        );
+        for (const file of fixed.slice(0, 10)) {
+          console.error(pc.dim(`    ${file}`));
+        }
+        if (fixed.length > 10) {
+          console.error(pc.dim(`    and ${fixed.length - 10} more`));
+        }
+        process.exitCode = 1;
+        return;
+      }
     }
   }
 
@@ -131,6 +200,29 @@ export async function publish(options: {
       process.exitCode = 1;
       return;
     }
+  }
+}
+
+/**
+ * The files git sees as changed under `root`, or null when it cannot say
+ * (not a checkout, no git): then --fix cannot tell what it changed, and the
+ * publish goes on as it would have.
+ */
+function changedFiles(root: string): Set<string> | null {
+  try {
+    const out = execFileSync(
+      "git",
+      ["status", "--porcelain", "--untracked-files=all", "--", "."],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    );
+    return new Set(
+      out
+        .split("\n")
+        .filter((line) => line.length > 3)
+        .map((line) => line.slice(3)),
+    );
+  } catch {
+    return null;
   }
 }
 

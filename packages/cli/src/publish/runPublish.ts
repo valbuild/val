@@ -12,11 +12,7 @@ import {
   layerRevOf,
   resolveArtifactsDir,
 } from "./artifacts";
-import {
-  BuiltArtifacts,
-  buildArtifacts,
-  typecheckReport,
-} from "./buildArtifacts";
+import { BuiltArtifacts, buildArtifacts } from "./buildArtifacts";
 import {
   PublishClient,
   UploadError,
@@ -56,8 +52,8 @@ export type PublishOptions = {
   /** Verify, and stop before the pointer moves. */
   dryRun?: boolean;
   /**
-   * Typecheck the project as it is built (default true). Reported, never
-   * refused on: see `buildArtifacts`.
+   * Typecheck the project before it is built (default true). A type error
+   * stops the publish: see `buildArtifacts`.
    */
   typecheck?: boolean;
   env?: NodeJS.ProcessEnv;
@@ -241,7 +237,6 @@ export async function runPublish(
       }
       built = build;
       for (const warning of build.warnings) log(`warn: ${warning}`);
-      for (const line of typecheckReport(build.typecheck)) log(line);
       const fromBuild = await collectPrebuilt(root, build.dir, log);
       if (fromBuild.status === "error") return fromBuild;
       collected = fromBuild.collected;
