@@ -131,6 +131,22 @@ describe("the Studio's tour on a phone", () => {
     expect(paneShown("Assistant")).toBe("page");
   });
 
+  /*
+   * The phone's top bar has no Review button and no Quick actions: Review is
+   * behind the arrow beside Publish, and the tour behind the account button.
+   * Without these, the Review step and the last one pointed at nothing.
+   */
+  test("Review and the last step point at what stands in for them", () => {
+    render(phoneShell());
+    expect(
+      screen
+        .getByRole("button", { name: "More for these changes" })
+        .getAttribute("data-val-tour"),
+    ).toBe("review");
+    const account = document.querySelector('button[aria-label^="Account"]');
+    expect(account?.getAttribute("data-val-tour")).toBe("utility");
+  });
+
   test("the card is a sheet", () => {
     render(phoneShell());
     expect(
