@@ -101,38 +101,32 @@ async function runPast(ms: number): Promise<CodeToolAnswer | "still running"> {
   return answer;
 }
 
-// `test.failing`: a cell that fails today, before the runner
-// (`docs/handoff/code-mode-tool-reliability-plan.md`, section 7). Each step
-// that makes one pass turns it back into `test`.
 describe("quick_preview", () => {
-  test.failing("no preview to show it in: no-preview", async () => {
+  test("no preview to show it in: no-preview", async () => {
     expectFailure(await runQuickPreviewTool(null), "no-preview", "ask-person");
   });
 
-  test.failing("the network drops: network, try again", async () => {
+  test("the network drops: network, try again", async () => {
     net.fault({ method: "POST", route: QUICK_PREVIEW }, { kind: "drop" });
     expectFailure(await runTool(), "network", "now");
   });
 
-  test.failing(
-    "the staging moved under it (409 inputs-moved): inputs-moved, try again",
-    async () => {
-      net.fault(
-        { method: "POST", route: QUICK_PREVIEW },
-        {
-          kind: "answer",
-          status: 409,
-          body: {
-            message: "The staged files changed since this was asked for.",
-            details: { code: "inputs-moved" },
-          },
+  test("the staging moved under it (409 inputs-moved): inputs-moved, try again", async () => {
+    net.fault(
+      { method: "POST", route: QUICK_PREVIEW },
+      {
+        kind: "answer",
+        status: 409,
+        body: {
+          message: "The staged files changed since this was asked for.",
+          details: { code: "inputs-moved" },
         },
-      );
-      expectFailure(await runTool(), "inputs-moved", "now");
-    },
-  );
+      },
+    );
+    expectFailure(await runTool(), "inputs-moved", "now");
+  });
 
-  test.failing("signed out: signed-out, for the person", async () => {
+  test("signed out: signed-out, for the person", async () => {
     net.fault(
       { method: "POST", route: QUICK_PREVIEW },
       { kind: "answer", status: 401, body: { message: "Unauthorized" } },
@@ -145,17 +139,14 @@ describe("quick_preview", () => {
   // (`serverFirst`), so the tool does not fail. Only an automatic one is
   // skipped, and that is no tool's answer.
 
-  test.failing(
-    "Val Build never answers: timeout, within the tool's deadline",
-    async () => {
-      net.fault({ method: "POST", route: QUICK_PREVIEW }, { kind: "hang" });
-      const answer = await runPast(QUICK_PREVIEW_DEADLINE_MS + 1_000);
-      expect(answer).not.toBe("still running");
-      if (answer !== "still running") expectFailure(answer, "timeout", "now");
-    },
-  );
+  test("Val Build never answers: timeout, within the tool's deadline", async () => {
+    net.fault({ method: "POST", route: QUICK_PREVIEW }, { kind: "hang" });
+    const answer = await runPast(QUICK_PREVIEW_DEADLINE_MS + 1_000);
+    expect(answer).not.toBe("still running");
+    if (answer !== "still running") expectFailure(answer, "timeout", "now");
+  });
 
-  test.failing("the page never takes it: quick-preview-failed", async () => {
+  test("the page never takes it: quick-preview-failed", async () => {
     const answer = await runPast(SHOW_TIMEOUT_MS + 1_000);
     expect(answer).not.toBe("still running");
     if (answer !== "still running") {

@@ -483,7 +483,13 @@ export type QuickPreviewResult =
       reason: "off" | "shown";
       timings: QuickPreviewTiming[];
     }
-  | { status: "failed"; message: string; timings: QuickPreviewTiming[] };
+  | {
+      status: "failed";
+      message: string;
+      timings: QuickPreviewTiming[];
+      /** A refused or unanswered request it failed on: see `classifyError`. */
+      cause?: unknown;
+    };
 
 /**
  * `quick_preview`: the proposal's client code built (by Val Build, or in the
@@ -504,59 +510,70 @@ export const QUICK_PREVIEW_TOOL: AITool = {
   timeoutMs: 3 * 60_000,
 };
 
+/**
+ * How long `quick_preview` may take before the tab answers `timeout`:
+ * inside the content service's own 3 minutes (`QUICK_PREVIEW_TOOL`), so the
+ * model hears why rather than nothing.
+ */
+export const QUICK_PREVIEW_DEADLINE_MS = 170_000;
+
 export async function runQuickPreviewTool(
   quickPreview: (() => Promise<QuickPreviewResult>) | null,
 ): Promise<CodeToolAnswer> {
+  return toAnswer(
+    await runTool(() => quickPreviewOutcome(quickPreview), {
+      kind: "reads",
+      deadlineMs: QUICK_PREVIEW_DEADLINE_MS,
+    }),
+  );
+}
+
+async function quickPreviewOutcome(
+  quickPreview: (() => Promise<QuickPreviewResult>) | null,
+): Promise<ToolOutcome> {
   if (quickPreview === null) {
-    return {
-      result: {
-        success: false,
-        error:
-          "There is no preview of a proposal open to show it in. Call build_proposal to see the change.",
-      },
-      isError: true,
-    };
+    return failure(
+      "no-preview",
+      "There is no preview of a proposal open to show it in. Call build_proposal to see the change.",
+    );
   }
   const result = await quickPreview();
   const steps = result.timings.map((t) => ({
     step: t.step,
     seconds: Math.round(t.ms / 100) / 10,
   }));
+  if (result.status === "failed" && result.cause !== undefined) {
+    // A request it made was refused or not answered: said as any tool's own.
+    const failed = classifyError(result.cause, {
+      kind: "reads",
+      unprocessable: "quick-preview-failed",
+    });
+    return { ...failed, extra: { ...failed.extra, steps } };
+  }
   if (result.status === "failed") {
-    return {
-      result: { success: false, error: result.message, steps },
-      isError: true,
-    };
+    return failure("quick-preview-failed", result.message, {
+      extra: { steps },
+    });
   }
   if (result.status === "skipped" && result.reason === "off") {
-    return {
-      result: {
-        success: false,
-        error:
-          "Val Build does not make quick previews for this project, and none was made here. Call build_proposal to see the change.",
-      },
-      isError: true,
-    };
+    return failure(
+      "quick-preview-off",
+      "Val Build does not make quick previews for this project, and none was made here. Call build_proposal to see the change.",
+    );
   }
   if (result.status === "skipped") {
-    return {
-      result: {
-        success: true,
-        note: "The preview already shows what is staged.",
-        next: "No build is needed to see it; build only for what a quick preview cannot show, once, when the request is finished.",
-      },
-      isError: false,
-    };
-  }
-  return {
-    result: {
+    return success({
       success: true,
-      seconds: Math.round(result.ms / 100) / 10,
-      steps,
-      next: "The preview shows it. No build is needed to see it; build only for what a quick preview cannot show, once, when the request is finished.",
-    },
-    isError: false,
-  };
+      note: "The preview already shows what is staged.",
+      next: "No build is needed to see it; build only for what a quick preview cannot show, once, when the request is finished.",
+    });
+  }
+  return success({
+    success: true,
+    seconds: Math.round(result.ms / 100) / 10,
+    steps,
+    next: "The preview shows it. No build is needed to see it; build only for what a quick preview cannot show, once, when the request is finished.",
+  });
 }
 
 /** Where the assistant's code tools act: see {@link codeToolsPromptSection}. */
@@ -1783,7 +1800,10 @@ function buildAnswer(
   if (outcome.status === "failed" && outcome.cause !== undefined) {
     // A request it made was refused or not answered: what that was, as any
     // tool's own request would say it.
-    const failed = classifyError(outcome.cause, { kind: "writes" });
+    const failed = classifyError(outcome.cause, {
+      kind: "writes",
+      unprocessable: "build-failed",
+    });
     return { ...failed, extra: { ...failed.extra, ...timing } };
   }
   if (outcome.status === "failed") {

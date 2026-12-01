@@ -149,9 +149,6 @@ const EDIT = {
 };
 const PROPOSAL_FILES = "/proposals-api/:name/files";
 
-// `test.failing`: a cell that fails today, before the runner
-// (`docs/handoff/code-mode-tool-reliability-plan.md`, section 7). Each step
-// that makes one pass turns it back into `test`.
 describe("reading code (list_files, read_file, search_code)", () => {
   test("the network drops once: read again by itself, and say so", async () => {
     net.fault(
