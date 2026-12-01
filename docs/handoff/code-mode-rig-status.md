@@ -71,8 +71,15 @@ loop's.
   typecheck itself is, per case (I8,
   `packages/shared/src/typecheck/codeModeCatalogue.test.ts`).
 - The platform level driven from the catalogue (`casesAt("platform")` in
-  home's loop) is home's open work. The loop's code-mode steps (5e'–5e''')
-  run with `--content real --server-build` only, which CI does not run.
+  home's loop) is home's open work. Its site is here:
+  `e2e/proposal/codeModePlatformSite.ts` (2026-12-01) adds a document shell
+  and Val to the catalogue's site, keeping the files the cases edit, and
+  `codeModePlatformSite.test.ts` holds that every platform case's turns fit
+  it. Built with `vite build` and served with `vite dev` from npm's 0.158.x:
+  the page styled by Tailwind, the Studio at `/val`, no page errors; K21's
+  bare-import variant builds too. The loop's code-mode steps (5e'–5e''')
+  run with `--content real --server-build` only, which CI does not run;
+  agents run them and report them on the PR (the user's decision, 2026-12-01).
 
 ## 2026-11-30: templates on 0.158.2, the loop and the journeys on the npm release
 
