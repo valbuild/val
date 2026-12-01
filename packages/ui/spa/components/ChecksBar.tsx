@@ -1,14 +1,22 @@
+import { useState } from "react";
 import { AlertTriangle, Check, Loader2, RotateCcw, X } from "lucide-react";
 import { Button } from "./designSystem/button";
 import { cn } from "./designSystem/cn";
 import { useTypecheckState } from "../proposals/useProposalTypecheck";
 import { useBackgroundLint } from "../proposals/backgroundLint";
-import { usePageCheck, type PageCheckState } from "../proposals/pageCheck";
+import { usePageCheck } from "../proposals/pageCheck";
 import {
   useChecksFollowUp,
   type CheckFinding,
   type ChecksFollowUpState,
 } from "../proposals/checksFollowUp";
+import {
+  checksBarProps,
+  checksBarSummary,
+  type CheckStatus,
+  type ChecksBarViewProps,
+  type PageRetry,
+} from "../proposals/checksBarProps";
 
 /**
  * The checks that run beside the chat in code mode, above the composer: the
@@ -19,58 +27,30 @@ import {
  * The person is never waiting on any of this: it is here so they can see the
  * change is being checked, and so nothing a check found is lost.
  */
-export type CheckStatus =
-  | { status: "idle" }
-  | { status: "running" }
-  | { status: "ok" }
-  | { status: "problems"; count: number }
-  /**
-   * It could not run: not the change's fault. `message` is for the person;
-   * `details` is what the service said, for support.
-   */
-  | { status: "failed"; message: string; details?: string };
+export type { CheckStatus, PageRetry, ChecksBarViewProps };
 
-/** Whether the page check can be run again from the bar, and if not, why. */
-export type PageRetry =
-  | { status: "available"; run: () => void }
-  /** As often as it may since the person's last message. */
-  | { status: "limited" }
-  /** No preview open: there is no page to read. */
-  | { status: "no-preview" };
-
-export type ChecksBarViewProps = {
-  typecheck: CheckStatus;
-  lint: CheckStatus;
-  page: CheckStatus;
-  followUp: ChecksFollowUpState;
-  /** Sends a message as the person, asking for the findings to be fixed. */
-  onFixIt: () => void;
-  /** Runs the page check again, or why it cannot be. */
-  pageRetry: PageRetry;
-  /** Runs the typecheck and lint again; `null` when that cannot help. */
-  onRetryChecks: (() => void) | null;
-};
-
-export function ChecksBarView({
-  typecheck,
-  lint,
-  page,
-  followUp,
-  onFixIt,
-  pageRetry,
-  onRetryChecks,
-}: ChecksBarViewProps) {
+export function ChecksBarView(props: ChecksBarViewProps) {
+  const { typecheck, lint, page, followUp, onFixIt, pageRetry, onRetryChecks } =
+    props;
   const anything =
     typecheck.status !== "idle" ||
     lint.status !== "idle" ||
     page.status !== "idle" ||
     followUp.status !== "idle";
-  if (!anything) return null;
+  /*
+   * Hidden until the checks say something else: on a phone, what they found
+   * can fill the space above the composer. What they say is the four of
+   * them; a re-render with the same is not something new.
+   */
+  const saying = JSON.stringify([typecheck, lint, page, followUp]);
+  const [hidden, setHidden] = useState<string | null>(null);
+  if (!anything || hidden === saying) return null;
   return (
     <div
-      className="mb-2 flex flex-col gap-2"
+      className="mb-2 flex max-h-[40vh] flex-col gap-2 overflow-y-auto"
       role="status"
       aria-label="Checks of the change"
+      data-checks={JSON.stringify(checksBarSummary(props))}
     >
       <div className="flex flex-wrap items-center gap-1.5 text-xs touch:text-sm text-fg-secondary">
         <span>Checks</span>
@@ -83,6 +63,16 @@ export function ChecksBarView({
             Fixing what they found ({followUp.attempt} of {followUp.of})
           </span>
         )}
+        <Button
+          size="xs"
+          variant="ghost"
+          className="ml-auto h-6 w-6 p-0 touch:h-8 touch:w-8"
+          aria-label="Hide the checks"
+          title="Hide the checks until they find something new"
+          onClick={() => setHidden(saying)}
+        >
+          <X className="h-3.5 w-3.5" aria-hidden />
+        </Button>
       </div>
       {(typecheck.status === "failed" || lint.status === "failed") && (
         <FailureRow
@@ -118,7 +108,7 @@ export function ChecksBarView({
         />
       )}
       {followUp.status === "stopped" && (
-        <div className="flex flex-col gap-2 rounded-md border border-border-warning-primary bg-bg-warning-secondary px-3 py-2 text-xs touch:text-sm">
+        <div className="flex flex-col gap-1 rounded-md border border-border-warning-primary bg-bg-warning-secondary px-3 py-2 text-xs touch:text-sm">
           <div className="flex items-start gap-2">
             <AlertTriangle
               className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-warning-primary"
@@ -127,19 +117,25 @@ export function ChecksBarView({
             <span className="min-w-0 flex-1 text-fg-primary">
               {stoppedTitle(followUp)}
             </span>
-          </div>
-          <ul className="flex flex-col gap-1 pl-5 text-fg-secondary">
-            {followUp.findings.flatMap(describeFinding).map((line, i) => (
-              <li key={i} className="list-disc break-words">
-                {line}
-              </li>
-            ))}
-          </ul>
-          <div>
             <Button size="xs" onClick={onFixIt}>
               Fix it
             </Button>
           </div>
+          {/*
+           * Folded: the assistant's own messages say what the checks found,
+           * so the bar says it once, in a line, and keeps the list for
+           * whoever wants it.
+           */}
+          <details className="pl-5 text-fg-secondary">
+            <summary className="cursor-pointer">What they found</summary>
+            <ul className="mt-1 flex flex-col gap-1 pl-4">
+              {followUp.findings.flatMap(describeFinding).map((line, i) => (
+                <li key={i} className="list-disc break-words">
+                  {line}
+                </li>
+              ))}
+            </ul>
+          </details>
         </div>
       )}
     </div>
@@ -293,27 +289,6 @@ export function describeFinding(finding: CheckFinding): string[] {
   }
 }
 
-/** The page check, as a chip. */
-function pageStatus(state: PageCheckState, name: string): CheckStatus {
-  if (state.status === "idle" || state.name !== name) return { status: "idle" };
-  if (state.status === "running") return { status: "running" };
-  if (state.status === "failed") {
-    return {
-      status: "failed",
-      message: state.message,
-      ...(state.details !== undefined ? { details: state.details } : {}),
-    };
-  }
-  if (state.report.status === "pass") return { status: "ok" };
-  if (state.report.status === "blocked") {
-    return { status: "failed", message: state.report.summary };
-  }
-  return {
-    status: "problems",
-    count: Math.max(1, state.report.findings.length),
-  };
-}
-
 /** The text "Fix it" sends as the person: the findings go with it. */
 export const FIX_IT_MESSAGE = "Fix what the checks found in the last change.";
 
@@ -337,52 +312,14 @@ export function ChecksBar({
   const lint = useBackgroundLint();
   const page = usePageCheck();
   const followUp = useChecksFollowUp();
-  const canRun = pageCheckCanRun();
-  const typecheckOf: CheckStatus =
-    typecheck.status === "idle" || typecheck.name !== proposalName
-      ? { status: "idle" }
-      : typecheck.status === "running"
-        ? { status: "running" }
-        : typecheck.status === "failed"
-          ? {
-              status: "failed",
-              message: "The typecheck could not run.",
-              details: typecheck.message,
-            }
-          : typecheck.errors.length === 0
-            ? { status: "ok" }
-            : { status: "problems", count: typecheck.errors.length };
-  // A typecheck that failed for good -- not adept or the network -- fails
-  // again: no Try again for it.
-  const typecheckRetryable =
-    typecheck.status !== "failed" || typecheck.retryable;
   return (
     <ChecksBarView
-      typecheck={typecheckOf}
-      lint={
-        lint.status === "idle" || lint.name !== proposalName
-          ? { status: "idle" }
-          : lint.status === "running"
-            ? { status: "running" }
-            : lint.status === "failed"
-              ? {
-                  status: "failed",
-                  message: "Val's lint rules could not run.",
-                  details: lint.message,
-                }
-              : lint.problems.length === 0
-                ? { status: "ok" }
-                : { status: "problems", count: lint.problems.length }
-      }
-      page={pageStatus(page, proposalName)}
-      followUp={followUp}
-      onFixIt={onFixIt}
-      pageRetry={
-        canRun === "yes"
-          ? { status: "available", run: retryPageCheck }
-          : { status: canRun }
-      }
-      onRetryChecks={typecheckRetryable ? retryChecks : null}
+      {...checksBarProps(
+        { typecheck, lint, page, followUp },
+        proposalName,
+        pageCheckCanRun(),
+        { onFixIt, retryPageCheck, retryChecks },
+      )}
     />
   );
 }

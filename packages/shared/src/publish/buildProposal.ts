@@ -1,11 +1,9 @@
-import type { BuildTargetResponse } from "../internal";
-import type { StudioDeployResult } from "./runStudioDeploy";
-
 /*
  * Building a proposal's staged files and serving the build at its address:
- * valbuild/home `docs/hosted-publishing.md`, step 7. The Studio builds one
- * from its proposals bar, and home's upgrade page builds an upgrade's; each
- * reaches content its own way, so the client is the caller's.
+ * valbuild/home `docs/hosted-publishing.md`, step 7. Val Build builds every
+ * one (`docs/plans/server-builds.md`); the Studio asks from its proposals
+ * bar, and home's upgrade page for an upgrade's. Each reaches content its own
+ * way, so the client is the caller's.
  */
 
 /** A proposal as content answers it, as far as a build reads it. */
@@ -22,24 +20,6 @@ export type BuiltProposal = {
     inputs: string;
     error: string | null;
   } | null;
-};
-
-/** The calls a build of a proposal makes. An error carries content's `status`. */
-export type ProposalBuildClient<P extends BuiltProposal> = {
-  /** Its files, and what is staged. */
-  files(name: string): Promise<{
-    files: Record<string, string | null>;
-    staged: { inputs: string | null; buildRequired: boolean };
-  }>;
-  /** What it builds on: its own layer, or the site's. */
-  buildTarget(
-    name: string,
-  ): Promise<{ target: BuildTargetResponse; layer: "site" | "own" }>;
-  serveBuild(
-    name: string,
-    build: { publishId: string; inputs: string },
-  ): Promise<P>;
-  get(name: string): Promise<P>;
 };
 
 /** The HTTP status an error carries, if it is an answer at all. */
@@ -69,6 +49,12 @@ export type ProposalBuildOutcome<P> =
        * the build: nothing to fix, and nothing to show as an error.
        */
       cancelled?: true;
+      /**
+       * What it failed on, when that was a thrown error (a refused or
+       * unanswered request): for whoever tells its causes apart, as the
+       * assistant's tools do (`toolOutcome.ts` in `@valbuild/ui`).
+       */
+      cause?: unknown;
     };
 
 /** What a cancelled build answers. */
@@ -121,23 +107,6 @@ function orAborted<T>(
 }
 
 /**
- * Where a build of the proposal is, around the deploy: the deploy's own steps
- * are the Studio's deploy state (`useStudioDeployState`), and these are the
- * parts before and after it.
- *
- * - `reading`: the proposal's files and the target to build them on.
- * - `deploying`: the deploy is running; its state says which step.
- * - `serving`: content is putting the build up at the proposal's address.
- * - `waiting`: that request did not come back -- a gateway gave up on it --
- *   and content is asked until it says the proposal is built.
- */
-export type ProposalBuildStep =
-  | { kind: "reading" }
-  | { kind: "deploying" }
-  | { kind: "serving"; since: number }
-  | { kind: "waiting"; since: number };
-
-/**
  * Files that never go into a build: lockfiles, at any depth. The same list as
  * content's `NEVER_SHIPPED` (valbuild/home `content/src/val/dependencyFiles.ts`).
  *
@@ -188,163 +157,6 @@ function gatewayGaveUp(error: unknown): boolean {
   );
 }
 
-/** How long, and how often, content is asked whether it served the build. */
-export const SERVE_WAIT_MS = 4 * 60_000;
-export const SERVE_POLL_MS = 5_000;
-
-/**
- * Build the proposal's staged files and serve the build at its address.
- *
- * The files and what they are for (`inputs`) come in one answer, so the build
- * names exactly what it was made of; content refuses it if they were staged
- * again meanwhile. The tab builds as for a publish and stops once the build is
- * uploaded -- nothing goes live -- and content hands it to the platform.
- *
- * Serving can take longer than a gateway waits for an answer, and content
- * finishes it all the same. So a gateway that gives up is not a failure: the
- * proposal is read until it says it is built from these inputs, and served
- * once more only if it never does.
- */
-export async function buildProposal<P extends BuiltProposal>(deps: {
-  name: string;
-  client: ProposalBuildClient<P>;
-  /**
-   * `target`: the proposal's own, when it changed the dependencies and builds
-   * on the layer content had built for it; `undefined` builds on the site's,
-   * as every build of a proposal did before.
-   */
-  deploy: (
-    files: Record<string, string | null>,
-    target: BuildTargetResponse | undefined,
-    signal: AbortSignal | undefined,
-  ) => Promise<StudioDeployResult>;
-  /**
-   * Whether this document can build at all (`canBuildHere`): Safari cannot,
-   * and a proposal's build has no builder tab to hand off to yet.
-   */
-  canBuildHere: () => boolean;
-  onStep?: (step: ProposalBuildStep) => void;
-  /**
-   * Stops the build: Cancel, or a watchdog that saw it stall. Answered at
-   * once, whatever the build was waiting on, and nothing after it is done --
-   * a build stopped while it uploads is never served. Aborted with an `Error`
-   * of its own, the build fails with that error's message; otherwise it is
-   * `cancelled`.
-   */
-  signal?: AbortSignal;
-  /** For tests: the clock, and waiting on it. */
-  now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
-}): Promise<ProposalBuildOutcome<P>> {
-  const now = deps.now ?? Date.now;
-  const sleep =
-    deps.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const step = deps.onStep ?? (() => {});
-  if (!deps.canBuildHere()) {
-    return {
-      status: "failed",
-      message:
-        "This browser cannot build in this tab. Open the proposal in Chrome, Edge or Firefox and build it there",
-    };
-  }
-  const signal = deps.signal;
-  step({ kind: "reading" });
-  let read;
-  try {
-    read = await orAborted(deps.client.files(deps.name), signal);
-  } catch (error) {
-    return { status: "failed", message: messageOf(error) };
-  }
-  if (read === ABORTED || signal?.aborted) return abortedOutcome(signal);
-  const { files, staged } = read;
-  if (staged.inputs === null) return { status: "nothing-staged" };
-  if (!staged.buildRequired) return { status: "already-built", hash: null };
-  const inputs = staged.inputs;
-  let target: BuildTargetResponse | undefined;
-  try {
-    const asked = await orAborted(deps.client.buildTarget(deps.name), signal);
-    if (asked === ABORTED) return abortedOutcome(signal);
-    target = asked.layer === "own" ? asked.target : undefined;
-  } catch (error) {
-    // A content service from before proposals had targets of their own:
-    // every proposal builds on the site's layer there, as it always did.
-    if (statusOf(error) !== 404) {
-      // Content's words: the dependencies are being built, or why they
-      // could not be.
-      return { status: "failed", message: messageOf(error) };
-    }
-  }
-  if (signal?.aborted) return abortedOutcome(signal);
-  step({ kind: "deploying" });
-  const built = await orAborted(
-    deps.deploy(withoutLockfiles(files), target, signal),
-    signal,
-  );
-  // Never served once stopped, whatever the deploy got as far as.
-  if (built === ABORTED || signal?.aborted) return abortedOutcome(signal);
-  if (built.status !== "uploaded") {
-    return {
-      status: "failed",
-      message:
-        built.status === "failed"
-          ? built.message
-          : "The build went live instead of stopping once uploaded.",
-    };
-  }
-  const serve = async () => {
-    step({ kind: "serving", since: now() });
-    return deps.client.serveBuild(deps.name, {
-      publishId: built.publishId,
-      inputs,
-    });
-  };
-  const servedNow = async (): Promise<P | null> => {
-    try {
-      const proposal = await deps.client.get(deps.name);
-      return proposal.staged?.inputs === inputs &&
-        proposal.staged.buildRequired === false &&
-        proposal.built?.hash
-        ? proposal
-        : null;
-    } catch {
-      return null;
-    }
-  };
-  const builtOf = (proposal: P): ProposalBuildOutcome<P> => ({
-    status: "built",
-    hash: proposal.built?.hash ?? null,
-    proposal,
-  });
-  try {
-    const served = await orAborted(serve(), signal);
-    if (served === ABORTED) return abortedOutcome(signal);
-    return builtOf(served);
-  } catch (error) {
-    if (!gatewayGaveUp(error)) {
-      return { status: "failed", message: messageOf(error) };
-    }
-    const since = now();
-    step({ kind: "waiting", since });
-    while (now() - since < SERVE_WAIT_MS) {
-      if ((await orAborted(sleep(SERVE_POLL_MS), signal)) === ABORTED) {
-        return abortedOutcome(signal);
-      }
-      const served = await orAborted(servedNow(), signal);
-      if (served === ABORTED) return abortedOutcome(signal);
-      if (served !== null) return builtOf(served);
-    }
-    // Content never said: ask once more, and take its answer.
-    try {
-      const again = await orAborted(serve(), signal);
-      if (again === ABORTED) return abortedOutcome(signal);
-      return builtOf(again);
-    } catch (again) {
-      return { status: "failed", message: messageOf(again) };
-    }
-  }
-}
-
 /** What content answers, in `details.code`, for a project it does not build yet. */
 export const SERVER_BUILDS_OFF = "server-builds-off";
 
@@ -360,9 +172,7 @@ export const SERVER_BUILD_WAIT_MS = 4 * 60_000;
 
 /**
  * Where a build by the platform is (`buildProposalOnServer`): reading what is
- * staged, then Val Build building, rendering and serving it. Its own type,
- * not `ProposalBuildStep`'s, which every page that runs `buildProposal`
- * switches over.
+ * staged, then Val Build building, rendering and serving it.
  */
 export type ServerBuildStep =
   | { kind: "reading" }
@@ -386,10 +196,9 @@ export type ServerBuildProgress = {
 };
 
 /** The calls a build by the platform makes. An error carries content's `status`. */
-export type ServerBuildClient<P extends BuiltProposal> = Pick<
-  ProposalBuildClient<P>,
-  "get"
-> & {
+export type ServerBuildClient<P extends BuiltProposal> = {
+  /** The proposal, as content answers it. */
+  get(name: string): Promise<P>;
   /** Ask the platform to build the staged files `inputs` names: `/build` without a publish. */
   askBuild(name: string, inputs: string): Promise<P>;
   /**
@@ -406,8 +215,8 @@ export type ServerBuildClient<P extends BuiltProposal> = Pick<
 /**
  * Whether an error is content saying it does not build this project yet --
  * or not knowing the request: content from before it built anything refuses
- * a build without a publish as an invalid body (400). Either way the tab
- * builds it, as it always did.
+ * a build without a publish as an invalid body (400). Either way nothing is
+ * built: the caller says Val Build does not build the project.
  */
 function serverBuildsOff(error: unknown): boolean {
   const status = statusOf(error);
@@ -437,8 +246,8 @@ function serverBuildsOff(error: unknown): boolean {
  *
  * Content answers at once and builds in a job; the proposal is read until it
  * says the build of these inputs is served, or why it is not. `off` when
- * content does not build this project yet: `buildProposal` builds it in the
- * tab, as before.
+ * content does not build this project: nothing builds it instead, and the
+ * caller says so.
  *
  * A cancel stops the waiting, not the build: the platform finishes it, and
  * the proposal's address serves it when it renders.
@@ -464,7 +273,7 @@ export async function buildProposalOnServer<P extends BuiltProposal>(deps: {
   try {
     read = await orAborted(deps.client.get(deps.name), signal);
   } catch (error) {
-    return { status: "failed", message: messageOf(error) };
+    return { status: "failed", message: messageOf(error), cause: error };
   }
   if (read === ABORTED || signal?.aborted) return abortedOutcome(signal);
   const staged = read.staged;
@@ -500,7 +309,7 @@ export async function buildProposalOnServer<P extends BuiltProposal>(deps: {
     asked = await orAborted(deps.client.askBuild(deps.name, inputs), signal);
   } catch (error) {
     if (serverBuildsOff(error)) return { status: "off" };
-    return { status: "failed", message: messageOf(error) };
+    return { status: "failed", message: messageOf(error), cause: error };
   }
   if (asked === ABORTED) return abortedOutcome(signal);
   // Said only now: a project Val Build does not build never was building there
@@ -520,7 +329,7 @@ export async function buildProposalOnServer<P extends BuiltProposal>(deps: {
       // build goes on. Anything else (signed out, the proposal gone) is
       // content's answer, and the same next time.
       if (!gatewayGaveUp(error)) {
-        return { status: "failed", message: messageOf(error) };
+        return { status: "failed", message: messageOf(error), cause: error };
       }
       step({ kind: "on-server", since });
       continue;

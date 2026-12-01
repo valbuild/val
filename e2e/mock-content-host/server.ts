@@ -379,6 +379,8 @@ type RecordedToolCall = {
   arguments: unknown;
   result: unknown;
   isError: boolean;
+  /** Played for a hidden prompt (the page check), not for the chat. */
+  hidden: boolean;
 };
 
 /** A prompt the Studio sent, flattened to the parts a test asserts on. */
@@ -386,6 +388,11 @@ type RecordedPrompt = {
   sessionId: string | null;
   text: string;
   imageKeys: string[];
+  /**
+   * A prompt the Studio sends for itself rather than for the chat: the page
+   * check (`usePageCheckSession`) and the commit summary.
+   */
+  hidden: boolean;
 };
 
 type MockAiSession = {
@@ -401,7 +408,16 @@ type MockAiSession = {
    * closed, so what is on screen after reopening it comes from HERE rather than
    * from anything the browser still held.
    */
-  messages: { role: "user" | "assistant"; content: string }[];
+  messages: {
+    role: "user" | "assistant";
+    content: string;
+    /**
+     * On a user message: the tools its turn called, as content keeps them
+     * (`AIToolCallSummaries`): what a conversation carried to code mode
+     * reads to know it still ends on the request (`continueHandoff.ts`).
+     */
+    toolCalls?: { toolCallId: string; name: string; isError: boolean }[];
+  }[];
 };
 
 type State = {
@@ -478,8 +494,20 @@ type State = {
   aiImages: Map<string, MockAiImage>;
   /** Chat sessions, as `/ai/sessions` reports them. */
   aiSessions: Map<string, MockAiSession>;
-  /** Queued turns: one is consumed by each `ai_prompt`. */
+  /**
+   * The address a proposal is served at, where a test gave it one
+   * (`mock.proposalAddress`): the proposal app's, so the Studio can go
+   * there. Otherwise `null`, as home answers while one is being made.
+   */
+  proposalAddresses: Map<string, string>;
+  /** Queued turns of the chat: one is consumed by each visible `ai_prompt`. */
   aiScripts: AiScript[];
+  /**
+   * Queued turns of the prompts the Studio sends for itself (`hidden: true`:
+   * the page check, a commit summary), kept apart so they never take a turn
+   * a test queued for the chat. G1 in `docs/handoff/code-mode-test-rig-plan.md`.
+   */
+  aiHiddenScripts: AiScript[];
   /** Every prompt the Studio has sent. */
   aiPrompts: RecordedPrompt[];
   /** Every tool call played, with the Studio's answer. */
@@ -504,6 +532,12 @@ type State = {
    * other spec here was written against. See the publish jobs region.
    */
   publishJobsEnabled: boolean;
+  /**
+   * The next seal fails with this message instead, as content fails a job
+   * whose step kept failing on the platform's side: "verify failed 3 times:
+   * The canary could not be published (503)." Cleared once used.
+   */
+  failNextSeal: string | null;
   /**
    * Make the patch endpoints answer 500, as a content service that THROWS
    * does: `save` is `POST /patches`, `read` is `GET /applicable/patches`.
@@ -534,14 +568,36 @@ type State = {
    * (`POST /__test__/quick-preview`), which also says how long one takes;
    * `made` is every one answered, with the staged inputs it was of.
    */
-  quickPreview: { delayMs: number } | null;
+  /**
+   * `fail`: what Val Build says when the staged code does not bundle --
+   * every quick preview is refused with it.
+   */
+  quickPreview: { delayMs: number; fail: string | null } | null;
   quickPreviewsMade: { proposal: string; inputs: string }[];
+  /**
+   * Val Build's own build of a proposal (`POST /proposals/:name/build` with
+   * `{ inputs }` and no `publishId`): `null` while Val Build does not build
+   * this project, the default, so the Studio builds in the tab. Turned on by
+   * a test (`POST /__test__/server-builds`), which says how long one takes;
+   * `made` is every build it finished, with the staged inputs it was of.
+   * Nothing is bundled: the address goes on serving the app it serves, and
+   * the proposal says it is built, which is all the Studio's Build waits for.
+   */
+  /**
+   * `fail`: what Val Build says when the staged code does not build --
+   * every build fails with it, as content records a failed build on the
+   * proposal (`serverBuild`).
+   */
+  serverBuild: { delayMs: number; fail: string | null } | null;
+  serverBuildsMade: { proposal: string; inputs: string }[];
 };
 
 function emptyState(): State {
   return {
     quickPreview: null,
     quickPreviewsMade: [],
+    serverBuild: null,
+    serverBuildsMade: [],
     patches: new Map(),
     proposals: new Map(),
     proposalsEnabled: false,
@@ -558,11 +614,14 @@ function emptyState(): State {
     aiImages: new Map(),
     aiSessions: new Map(),
     aiScripts: [],
+    aiHiddenScripts: [],
+    proposalAddresses: new Map(),
     aiPrompts: [],
     aiToolCalls: [],
     aiOffline: false,
     aiSessionSha256: true,
     publishJobsEnabled: false,
+    failNextSeal: null,
     failPatches: { save: false, read: false },
     publishTokens: new Set(),
     publishRequests: new Map(),
@@ -2429,12 +2488,20 @@ function promptTextOf(message: unknown): string {
  * user attached and the mock resolves it, exactly as a model would after reading
  * the `[Attached images]` list.
  */
-function substituteImageKeys(args: unknown, imageKeys: string[]): unknown {
+function substituteImageKeys(
+  args: unknown,
+  imageKeys: string[],
+  renderId: string | null = null,
+): unknown {
   if (args === undefined) return args;
-  const filled = JSON.stringify(args).replace(
-    /\{\{imageKey:(\d+)\}\}/g,
-    (whole, index: string) => imageKeys[Number(index)] ?? whole,
-  );
+  const filled = JSON.stringify(args)
+    .replace(
+      /\{\{imageKey:(\d+)\}\}/g,
+      (whole, index: string) => imageKeys[Number(index)] ?? whole,
+    )
+    // The render id the turn's last tool answered with, as a model passes
+    // it on to `read_page`'s `at` (`proposals/renders.ts` in the Studio).
+    .replace(/\{\{renderId\}\}/g, (whole) => renderId ?? whole);
   return JSON.parse(filled);
 }
 
@@ -2492,6 +2559,7 @@ async function playAiTurn(
     message?: unknown;
     reportUsage?: boolean;
     reportTimings?: boolean;
+    hidden?: boolean;
   },
 ): Promise<void> {
   /**
@@ -2511,6 +2579,7 @@ async function playAiTurn(
     sessionId: prompt.sessionId ?? null,
     text: promptTextOf(prompt.message),
     imageKeys,
+    hidden: prompt.hidden === true,
   });
   const send = (message: unknown): void => {
     if (socket.readyState === socket.OPEN) {
@@ -2552,6 +2621,7 @@ async function playClaimedTurn(
     message?: unknown;
     reportUsage?: boolean;
     reportTimings?: boolean;
+    hidden?: boolean;
   },
   turn: RunningTurn,
   messageId: string,
@@ -2578,17 +2648,27 @@ async function playClaimedTurn(
     };
     state.aiSessions.set(sessionId, session);
   }
-  session.messages.push({
+  const asked: MockAiSession["messages"][number] = {
     role: "user",
     content: promptTextOf(prompt.message),
-  });
-  const script = state.aiScripts.shift() ?? {
+    toolCalls: [],
+  };
+  session.messages.push(asked);
+  const script = (prompt.hidden === true
+    ? state.aiHiddenScripts
+    : state.aiScripts
+  ).shift() ?? {
     steps: [],
-    response: "No script was queued for this turn.",
+    response:
+      prompt.hidden === true
+        ? "No script was queued for this hidden prompt."
+        : "No script was queued for this turn.",
   };
   let timedSteps = 0;
   /** What the turn has written so far: kept if it is stopped. */
   let written = "";
+  /** The last `renderId` a tool of this turn answered with. */
+  let lastRenderId: string | null = null;
   for (const step of script.steps) {
     if (signal.aborted) break;
     if (step.type === "text") {
@@ -2615,7 +2695,11 @@ async function playClaimedTurn(
       continue;
     }
     const toolCallId = randomUUID();
-    const args = substituteImageKeys(step.arguments ?? {}, imageKeys);
+    const args = substituteImageKeys(
+      step.arguments ?? {},
+      imageKeys,
+      lastRenderId,
+    );
     const answered = new Promise<{ result: unknown; isError: boolean }>(
       (resolve) => {
         pendingToolResults.set(toolCallId, resolve);
@@ -2686,7 +2770,22 @@ async function playClaimedTurn(
       arguments: args,
       result: answer.result,
       isError: answer.isError,
+      hidden: prompt.hidden === true,
     });
+    asked.toolCalls?.push({
+      toolCallId,
+      name: step.name,
+      isError: answer.isError,
+    });
+    // At the top, or under `result` where the Studio added notices to the
+    // answer (`withToolNotices`).
+    const renderId: unknown =
+      Reflect.get(Object(answer.result), "renderId") ??
+      Reflect.get(
+        Object(Reflect.get(Object(answer.result), "result")),
+        "renderId",
+      );
+    if (typeof renderId === "string") lastRenderId = renderId;
   }
   /**
    * Stream the reply, then close the turn — in that order, as the real service
@@ -2910,6 +3009,11 @@ function failJob(job: MockPublishJob, message: string): void {
 /** The seal: the prepared sources recorded as a commit, and every press Live. */
 function sealJob(job: MockPublishJob): { error: string } | null {
   if (job.prepared === null) return { error: "The job was never prepared." };
+  if (state.failNextSeal !== null) {
+    const error = state.failNextSeal;
+    state.failNextSeal = null;
+    return { error };
+  }
   const recorded = recordCommit({
     ...job.prepared,
     message: `Publish job ${job.id}`,
@@ -3205,6 +3309,11 @@ type MockProposal = {
   /** Paths staged as code, in the order first staged. */
   staged: string[];
   /**
+   * Val Build's build of the staged files, when it failed: what content
+   * says of it until a build of other files is asked for.
+   */
+  serverBuild: { state: "failed"; inputs: string; error: string } | null;
+  /**
    * Code mode (the code-mode contract, valbuild/home): the proposal's, for
    * everyone in it. Content only stores the flag: the save before turning it
    * on, and before each code write, is Val's server's.
@@ -3314,13 +3423,14 @@ type MockProposalEvent =
 /** A new proposal's code mode and git, before anything happened to either. */
 function freshProposalState(): Pick<
   MockProposal,
-  "codeMode" | "events" | "git" | "built"
+  "codeMode" | "events" | "git" | "built" | "serverBuild"
 > {
   return {
     codeMode: { on: false, changedBy: null, changedAt: null },
     events: [],
     git: { committed: null, theirs: null, takenIn: null },
     built: null,
+    serverBuild: null,
   };
 }
 
@@ -3370,12 +3480,16 @@ function proposalJson(proposal: MockProposal, read = false) {
     status: proposal.status,
     createdAt: proposal.createdAt,
     updatedAt: proposal.updatedAt,
-    address: proposal.address ?? null,
+    address:
+      proposal.address ?? state.proposalAddresses.get(proposal.name) ?? null,
     changes: patchesOn(proposal.branch).filter((patch) => !patch.applied)
       .length,
     kind: "editor",
     codeMode: proposal.codeMode,
     built: proposal.built,
+    ...(proposal.serverBuild !== null
+      ? { serverBuild: proposal.serverBuild }
+      : {}),
     pushedGitSha: proposal.git.committed?.sha ?? null,
     ...(read
       ? { staged: stagedJson(proposal), git: proposalGitJson(proposal) }
@@ -3768,10 +3882,10 @@ async function proposalTakePush(
  * nothing: it records that a build of these inputs is served, which is what
  * a taken-in push waits for.
  *
- * Any other body is Val Build's own build, which the mock does not make: it
- * answers as content does for a project Val Build does not build
- * (`server-builds-off`), and the Studio builds in the tab, as these tests
- * expect.
+ * Any other body is Val Build's own build, which the mock makes only once a
+ * test turned it on (`POST /__test__/server-builds`). Until then it answers
+ * as content does for a project Val Build does not build
+ * (`server-builds-off`), and the Studio says so: it builds nothing itself.
  */
 /** What content answers for a project Val Build does not build. */
 function serverBuildsOff(res: ServerResponse): void {
@@ -3790,6 +3904,14 @@ async function proposalServeBuild(
   const body = await readJsonBody<{ publishId?: unknown; inputs?: unknown }>(
     req,
   );
+  if (
+    body?.publishId === undefined &&
+    typeof body?.inputs === "string" &&
+    state.serverBuild !== null
+  ) {
+    await proposalServerBuild(res, proposal, body.inputs, state.serverBuild);
+    return;
+  }
   if (typeof body?.publishId !== "string" || typeof body.inputs !== "string") {
     serverBuildsOff(res);
     return;
@@ -3806,6 +3928,47 @@ async function proposalServeBuild(
   proposal.built = { hash: sha(body.publishId).slice(0, 12), inputs };
   if (proposal.git.takenIn !== null) proposal.git.takenIn.building = false;
   proposal.updatedAt = nowIso();
+  json(res, 200, { proposal: proposalJson(proposal, true) });
+}
+
+/**
+ * Val Build's own build of what a proposal stages, when a test turned it on
+ * (`state.serverBuild`): answered once it is "built", after `delayMs`, as
+ * content answers a build Val Build already finished -- `built` names these
+ * inputs, which is what `buildProposalOnServer` waits for. A build of files
+ * that are no longer what is staged is refused, as content refuses it.
+ */
+async function proposalServerBuild(
+  res: ServerResponse,
+  proposal: MockProposal,
+  inputs: string,
+  build: { delayMs: number; fail: string | null },
+): Promise<void> {
+  if (stagedJson(proposal).inputs !== inputs) {
+    json(res, 409, {
+      statusCode: 409,
+      message: "The staged files changed since this was asked for.",
+      details: { code: "inputs-moved" },
+    });
+    return;
+  }
+  if (build.delayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, build.delayMs));
+  }
+  if (build.fail !== null) {
+    proposal.serverBuild = { state: "failed", inputs, error: build.fail };
+    proposal.updatedAt = nowIso();
+    json(res, 200, { proposal: proposalJson(proposal, true) });
+    return;
+  }
+  proposal.serverBuild = null;
+  proposal.built = {
+    hash: sha(`server-build:${proposal.name}:${inputs}`).slice(0, 12),
+    inputs,
+  };
+  if (proposal.git.takenIn !== null) proposal.git.takenIn.building = false;
+  proposal.updatedAt = nowIso();
+  state.serverBuildsMade.push({ proposal: proposal.name, inputs });
   json(res, 200, { proposal: proposalJson(proposal, true) });
 }
 
@@ -3910,6 +4073,7 @@ async function proposalStage(
     files?: Record<string, string | null>;
     message?: string;
     modules?: Record<string, unknown>;
+    basedOn?: Record<string, string | null>;
   }>(req);
   const files = body?.files;
   if (!files || typeof files !== "object" || Object.keys(files).length === 0) {
@@ -3926,6 +4090,30 @@ async function proposalStage(
       });
       return;
     }
+  }
+  /*
+   * As `stageInProposal` checks it (valbuild/home): a path someone changed
+   * since the writer read it -- its own text is not what `basedOn` names,
+   * by home's `blobSha` -- refuses the staging, rather than overwrite it.
+   */
+  const moved = Object.entries(body?.basedOn ?? {})
+    .filter(([filePath, sha]) => {
+      const text = proposal.saved.files[filePath.replace(/^\/+/, "")];
+      const now =
+        typeof text === "string"
+          ? createHash("sha256").update(JSON.stringify(text)).digest("hex")
+          : null;
+      return now !== sha;
+    })
+    .map(([filePath]) => filePath)
+    .sort();
+  if (moved.length > 0) {
+    json(res, 409, {
+      statusCode: 409,
+      message: `${moved.join(", ")} changed in the proposal since it was read, so nothing was staged: read ${moved.length === 1 ? "it" : "them"} again, and make the change on what is there now.`,
+      details: { code: "file-moved", paths: moved },
+    });
+    return;
   }
   const committer = req.headers["x-val-profile-id"];
   const commitSha = proposalCommit(
@@ -4134,6 +4322,122 @@ async function proposalMerge(
 }
 
 /** `/v1/{project}/proposals[/...]`: the routes `ValOpsHttp` reaches. */
+/**
+ * Sketchpads, as valbuild/home keeps them at `/v1/{project}/sketchpads`: in
+ * memory here, with the version check the service does in one statement.
+ * Shapes are `Sketchpad` / `SketchpadSummary` in `@valbuild/shared`, and the
+ * client is `packages/server/src/sketchpads/httpSketchpadStore.ts`.
+ */
+type MockSketchpad = {
+  id: string;
+  page: string | null;
+  title: string | null;
+  text: string;
+  version: number;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string | null;
+  updatedBy: string | null;
+};
+const sketchpads = new Map<string, MockSketchpad>();
+
+async function sketchpadsRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  rest: string,
+): Promise<void> {
+  const profile = req.headers["x-val-profile-id"];
+  const by = typeof profile === "string" ? profile : null;
+  const now = new Date().toISOString();
+  if (rest === "/sketchpads") {
+    if (req.method === "GET") {
+      const archived = url.searchParams.get("archived") ?? "exclude";
+      const page = url.searchParams.get("page");
+      const list = [...sketchpads.values()]
+        .filter((s) => page === null || s.page === page)
+        .filter((s) =>
+          archived === "include"
+            ? true
+            : archived === "only"
+              ? s.archived
+              : !s.archived,
+        )
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .map(({ text, ...summary }) => {
+          void text;
+          return summary;
+        });
+      json(res, 200, { sketchpads: list });
+      return;
+    }
+    if (req.method === "POST") {
+      const body = await readJsonBody<{
+        text?: string;
+        title?: string | null;
+        page?: string | null;
+      }>(req);
+      if (typeof body?.text !== "string") {
+        json(res, 400, { message: "A sketchpad needs a text" });
+        return;
+      }
+      const sketchpad: MockSketchpad = {
+        id: randomUUID(),
+        page: body.page ?? null,
+        title: body.title ?? null,
+        text: body.text,
+        version: 1,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: by,
+        updatedBy: by,
+      };
+      sketchpads.set(sketchpad.id, sketchpad);
+      json(res, 200, { sketchpad });
+      return;
+    }
+  }
+  const id = decodeURIComponent(rest.slice("/sketchpads/".length));
+  const current = sketchpads.get(id);
+  if (!current) {
+    json(res, 404, { message: `No sketchpad ${id}` });
+    return;
+  }
+  if (req.method === "GET") {
+    json(res, 200, { sketchpad: current });
+    return;
+  }
+  if (req.method === "PATCH") {
+    const change = await readJsonBody<{
+      baseVersion?: number;
+      text?: string;
+      title?: string | null;
+      page?: string | null;
+      archived?: boolean;
+    }>(req);
+    if (change?.baseVersion !== current.version) {
+      json(res, 409, { sketchpad: current });
+      return;
+    }
+    const sketchpad: MockSketchpad = {
+      ...current,
+      ...(change.text !== undefined ? { text: change.text } : {}),
+      ...(change.title !== undefined ? { title: change.title } : {}),
+      ...(change.page !== undefined ? { page: change.page } : {}),
+      ...(change.archived !== undefined ? { archived: change.archived } : {}),
+      version: current.version + 1,
+      updatedAt: now,
+      updatedBy: by,
+    };
+    sketchpads.set(id, sketchpad);
+    json(res, 200, { sketchpad });
+    return;
+  }
+  json(res, 405, { message: `${req.method} is not a sketchpad route` });
+}
+
 async function proposalsRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -4429,6 +4733,10 @@ async function proposalsRoute(
       if (quick.delayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, quick.delayMs));
       }
+      if (quick.fail !== null) {
+        json(res, 422, { statusCode: 422, message: quick.fail });
+        return;
+      }
       state.quickPreviewsMade.push({ proposal: proposal.name, inputs });
       json(res, 200, { inputs, files: {} });
       return;
@@ -4532,6 +4840,7 @@ const controlPlane: Handler = async (req, res, url) => {
     runningTurns.clear();
     state = emptyState();
     countedDeployments = [];
+    sketchpads.clear();
     buildBases = new Map();
     /*
      * A reset changes every chain -- every patch is gone -- so it moves each
@@ -4557,14 +4866,48 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { ok: true, enabled: state.publishJobsEnabled });
     return;
   }
+  if (action === "fail-next-seal" && req.method === "POST") {
+    const body = await readJsonBody<{ message?: string }>(req);
+    state.failNextSeal = body?.message ?? null;
+    json(res, 200, { ok: true });
+    return;
+  }
   if (action === "quick-preview" && req.method === "POST") {
     // Val Build makes quick previews for this project, each taking `delayMs`.
-    const body = await readJsonBody<{ enabled?: boolean; delayMs?: number }>(
-      req,
-    );
+    const body = await readJsonBody<{
+      enabled?: boolean;
+      delayMs?: number;
+      fail?: string;
+    }>(req);
     state.quickPreview =
-      body?.enabled === false ? null : { delayMs: body?.delayMs ?? 0 };
+      body?.enabled === false
+        ? null
+        : {
+            delayMs: body?.delayMs ?? 0,
+            fail: typeof body?.fail === "string" ? body.fail : null,
+          };
     json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "server-builds" && req.method === "POST") {
+    // Val Build builds this project's proposals, each taking `delayMs`.
+    const body = await readJsonBody<{
+      enabled?: boolean;
+      delayMs?: number;
+      fail?: string;
+    }>(req);
+    state.serverBuild =
+      body?.enabled === false
+        ? null
+        : {
+            delayMs: body?.delayMs ?? 0,
+            fail: typeof body?.fail === "string" ? body.fail : null,
+          };
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "server-builds" && req.method === "GET") {
+    json(res, 200, { made: state.serverBuildsMade });
     return;
   }
   if (action === "quick-previews" && req.method === "GET") {
@@ -4867,6 +5210,30 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { queued: state.aiScripts.length });
     return;
   }
+  if (action === "proposal-address" && req.method === "POST") {
+    const body = await readJsonBody<{ name?: string; address?: string }>(req);
+    if (
+      !body ||
+      typeof body.name !== "string" ||
+      typeof body.address !== "string"
+    ) {
+      json(res, 400, { message: "name and address are required" });
+      return;
+    }
+    state.proposalAddresses.set(body.name, body.address);
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "ai-hidden-script" && req.method === "POST") {
+    const body = await readJsonBody<AiScript>(req);
+    if (!body || !Array.isArray(body.steps)) {
+      json(res, 400, { message: "An ai script needs a steps array" });
+      return;
+    }
+    state.aiHiddenScripts.push(body);
+    json(res, 200, { queued: state.aiHiddenScripts.length });
+    return;
+  }
   if (action === "ai-session-sha256" && req.method === "POST") {
     const body = await readJsonBody<{ enabled?: boolean }>(req);
     state.aiSessionSha256 = body?.enabled !== false;
@@ -4898,6 +5265,7 @@ const controlPlane: Handler = async (req, res, url) => {
         promptId: turn.promptId,
         waitingOn: turn.waitingOn,
       })),
+      queuedHiddenScripts: state.aiHiddenScripts.length,
     });
     return;
   }
@@ -5131,6 +5499,10 @@ async function handle(
     }
     return;
   }
+  if (rest === "/sketchpads" || rest.startsWith("/sketchpads/")) {
+    await sketchpadsRoute(req, res, url, rest);
+    return;
+  }
   if (rest === "/proposals" || rest.startsWith("/proposals/")) {
     await proposalsRoute(req, res, rest);
     return;
@@ -5281,6 +5653,7 @@ aiWss.on("connection", (socket) => {
           sessionId?: string;
           message?: unknown;
           reportUsage?: boolean;
+          hidden?: boolean;
         },
       ).catch((err) => {
         console.error("[mock-content-host] ai turn failed", err);

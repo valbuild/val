@@ -19,6 +19,7 @@ import {
   isDraft,
   dispatchCodeChanged,
   startRefreshLoop,
+  takeRenders,
   windowCodeChangedReporter,
   type RefreshLoop,
   type ValDraft,
@@ -364,7 +365,14 @@ export const ValNextProvider = (props: {
       },
     });
     refreshLoopRef.current = loop;
+    /*
+     * A render id waits for its version's refresh (`takeRenders`). Here that
+     * is when the refresh is sent, not when it is back: `router.refresh()`
+     * does not say. TanStack's loaders do, so its pages are exact.
+     */
+    const stopTaking = takeRenders(() => refreshLoopRef.current);
     return () => {
+      stopTaking();
       refreshLoopRef.current = null;
       loop.stop();
     };
@@ -552,7 +560,13 @@ export const ValNextProvider = (props: {
 
   React.useEffect(() => {
     if (!mountOverlay) {
-      SET_AUTO_TAG_JSX_ENABLED(false);
+      // Not known to be an editor -- or not known YET: `mountOverlay` is
+      // undefined until its own effect has run. A page rendered from a server
+      // draft is tagged regardless, because its hooks encode edit tags from
+      // the render after hydration on (`useEncodesEditTags`), and only this
+      // turns them into attributes: switched off here, that render left its
+      // tags in the text, untagged, and nothing renders it again.
+      SET_AUTO_TAG_JSX_ENABLED(hasDraft && draftMode === true);
     } else {
       if (draftMode) {
         SET_AUTO_TAG_JSX_ENABLED(true);
@@ -599,7 +613,7 @@ export const ValNextProvider = (props: {
         };
       }
     }
-  }, [mountOverlay, draftMode]);
+  }, [mountOverlay, draftMode, hasDraft]);
 
   React.useEffect(() => {
     if (!mountOverlay) {

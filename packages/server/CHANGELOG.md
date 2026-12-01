@@ -1,5 +1,172 @@
 # @valbuild/server
 
+## 0.159.2
+
+### Patch Changes
+
+- Updated dependencies [[`b80ff2b`](https://github.com/valbuild/val/commit/b80ff2b30bff98d59a65606d73cdbb28f9961a59), [`7036b69`](https://github.com/valbuild/val/commit/7036b69b3e3bb700573fe56bca03eb8d25c40d9d), [`dba72b9`](https://github.com/valbuild/val/commit/dba72b9f406484667fb6ee882ffa28af7f3c38cc)]:
+  - @valbuild/ui@0.159.2
+  - @valbuild/shared@0.159.2
+
+## 0.159.1
+
+### Patch Changes
+
+- [#1147](https://github.com/valbuild/val/pull/1147) [`25d3c60`](https://github.com/valbuild/val/commit/25d3c60fecfcbcd1a48aab1cfc47c8ccc585b151) Thanks [@freekh](https://github.com/freekh)! - **Saving and publishing no longer corrupt text with percent-escapes in it.**
+
+  When Val wrote an edited `.val.ts` file back, it also decoded every `%XX` sequence already in that file, not only in the value you edited. Any string holding a percent-escape was changed, in every module that a save, a publish or a proposal merge rewrote:
+
+  - `/search?q=%2F%20bread` was written as `/search?q=/ bread`;
+  - `?p=%22%2F%22` was written as `?p="/"`, which breaks the file: the build then fails to render. The **Open Val Studio** link in the templates is such a string, so a site made from a template could not publish a change that needed a build.
+
+  **What to do:** upgrade, and look through strings with percent-escapes, such as URLs, in modules you have saved or published since you started using Val. Where one was changed, put the escapes back (a commit's diff shows the change).
+
+## 0.159.0
+
+### Patch Changes
+
+- Updated dependencies [[`24b5675`](https://github.com/valbuild/val/commit/24b56751539aeb1eb6c2e54cc9995ada291fbc22)]:
+  - @valbuild/ui@0.159.0
+  - @valbuild/shared@0.158.4
+
+## 0.158.4
+
+### Patch Changes
+
+- Updated dependencies [[`21aba0d`](https://github.com/valbuild/val/commit/21aba0d74e85644335c86131a9cc0cc0acc8baac), [`c87baac`](https://github.com/valbuild/val/commit/c87baac4730cc27890c93fdac8a98a3eb9c627f9), [`4da57cb`](https://github.com/valbuild/val/commit/4da57cb81aea0ee7b42240d249633dc542540358), [`3a913d9`](https://github.com/valbuild/val/commit/3a913d94fe24fc1aabb1ae6986c6e438415d18d9)]:
+  - @valbuild/ui@0.158.4
+  - @valbuild/shared@0.158.4
+
+## 0.158.3
+
+### Patch Changes
+
+- Updated dependencies [[`19137e8`](https://github.com/valbuild/val/commit/19137e849dbc48ec01e425bf4dcaba33c80635c1)]:
+  - @valbuild/ui@0.158.3
+
+## 0.158.2
+
+### Patch Changes
+
+- [#1126](https://github.com/valbuild/val/pull/1126) [`81875b3`](https://github.com/valbuild/val/commit/81875b32a0dc1fce95734592bcf5848c4eff83db) Thanks [@freekh](https://github.com/freekh)! - **The preview loads once after a browser restart.** Signing in, and turning preview on while signed in, now keep Val and draft mode switched on for as long as you stay signed in. They used to switch off when the browser closed, so after a restart the page in the Studio's preview sat on "connecting" for eight seconds and then loaded again. On Next.js, whose draft-mode cookie Val cannot give an expiry, one quick reload remains. Sessions from before this release pick the change up at the next sign-in.
+
+  - **Val's cookies keep their expiry.** `@valbuild/next` and `@valbuild/tanstack` wrote `Expires` in a form browsers do not read, so every Val cookie, the sign-in included, lasted only until the browser closed. They now write an HTTP date.
+  - `ValServerCallbacks.onEnable` is told when the session runs out (`onEnable(success, { expires })`), and TanStack's `valDraftMode().enable({ expires })` writes it. A custom `draftMode` for `@valbuild/tanstack` can take it too; one that ignores it behaves as before.
+  - **A signed-out Studio no longer asks for remote file settings** after the login dialog is up. The answer could only be "signed out".
+
+- Updated dependencies [[`81875b3`](https://github.com/valbuild/val/commit/81875b32a0dc1fce95734592bcf5848c4eff83db), [`f064c76`](https://github.com/valbuild/val/commit/f064c765d92db45ba4200aa0d412ec12b31d4b6d), [`89bb8c8`](https://github.com/valbuild/val/commit/89bb8c8beb633eb4b5004e15224d0666df2d9b3a), [`ba03e5c`](https://github.com/valbuild/val/commit/ba03e5c90f0456b36f4995ad217e4b694cff4bf5), [`3ede551`](https://github.com/valbuild/val/commit/3ede551c81da3b14ad9fa46792ca9b5470f534c0), [`3ede551`](https://github.com/valbuild/val/commit/3ede551c81da3b14ad9fa46792ca9b5470f534c0), [`89bb8c8`](https://github.com/valbuild/val/commit/89bb8c8beb633eb4b5004e15224d0666df2d9b3a), [`89bb8c8`](https://github.com/valbuild/val/commit/89bb8c8beb633eb4b5004e15224d0666df2d9b3a)]:
+  - @valbuild/ui@0.158.2
+  - @valbuild/shared@0.158.2
+
+## 0.158.1
+
+### Patch Changes
+
+- Updated dependencies [[`c96ed62`](https://github.com/valbuild/val/commit/c96ed62fdf2b74c680d724c65d495d233ee49925)]:
+  - @valbuild/ui@0.158.1
+
+## 0.158.0
+
+### Minor Changes
+
+- [#1064](https://github.com/valbuild/val/pull/1064) [`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe) Thanks [@freekh](https://github.com/freekh)! - See what your hosted site's server is throwing. Val Build now keeps the errors
+  and warnings of sites it hosts — uncaught exceptions, `console.error` and
+  `console.warn`, requests stopped for using too much CPU or memory, and 5xx
+  responses — grouped, for 7 days, with which ones the build that is live now
+  brought. Three ways to read them:
+
+  - **In the Studio**, under Logs in the account panel (your avatar), for a
+    project on Hosted: every request and what it printed, live, with the
+    errors grouped a tab away. It opens where the preview is, or over the
+    Studio on a phone.
+  - **`val errors`** prints them for the project in `val.config`, newest first.
+    `--verbose` adds stacks, `--json` gives Val Build's answer as is, and
+    `--limit` caps how many. It uses your `val login`, or `VAL_API_KEY`.
+  - **The MCP tool `get_site_errors`**, so an agent asked why a page is broken
+    can read what the server said.
+
+  Secrets, tokens and query strings are taken out before anything is kept, and
+  `console.log` is not kept at all.
+
+- [#1064](https://github.com/valbuild/val/pull/1064) [`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe) Thanks [@freekh](https://github.com/freekh)! - See what your hosted site's server did in the last hour, request by request.
+  Val Build now keeps every request a hosted site served for an hour — its path,
+  status, how long it took, how it ended and every line it printed. The Studio
+  shows them under Logs in the account panel; two more things read them:
+
+  - **`val logs`** prints them oldest first, each with the lines it printed
+    under it. `-f` follows: new requests appear as they come (it can take up to a
+    minute for them to start). `--since 30m`, `--level error,warn` and
+    `--search "status:5xx path:/blog/*"` narrow it, `--json` gives Val Build's
+    answer as is, and `--verbose` adds stacks. It uses your `val login`, or
+    `VAL_API_KEY`, like `val errors`.
+  - **The MCP tool `get_logs`**, so an agent can see what happened on the
+    request that failed, not only that something did.
+
+  The search takes words and filters: `status:5xx`, `status:404`, `path:/blog/*`,
+  `method:post`, `level:error`, `build:live` and `is:stopped`. Secrets, tokens
+  and query strings are taken out before anything is kept.
+
+- [#1117](https://github.com/valbuild/val/pull/1117) [`19dec90`](https://github.com/valbuild/val/commit/19dec90192f5344379967cafeaff0edcedcc1666) Thanks [@freekh](https://github.com/freekh)! - The Studio can be added to the home screen. It then opens full screen at `/val`, without the browser's address bar, and starts faster.
+
+  - **Install it from the account panel**, under **This device**: **Install app** on a computer, **Add to home** on a phone. In Chrome, Edge and on Android it opens the browser's install dialog. Safari on iPhone and iPad has no such dialog, so it opens a short illustrated guide to the Share menu instead, showing the icon the app will get.
+  - **Your logo is the icon.** The project's logo from `s.settings()` (`theme.logo`) becomes the app's icon once it is published, if it is an SVG or a square image of at least 144 pixels (512 is best). Otherwise the icon is Val's.
+  - **One app per site.** The Studio and its sign-in live on your site's own domain, so each site gets its own icon, named after its host.
+  - **Faster start.** In the installed app, a service worker scoped to `/val` caches the Studio's own versioned scripts and styles, and keeps the last Studio page so the app still opens without a network. Content, drafts and patches are never cached. The Studio in a browser tab is unchanged.
+  - **Nothing to set up.** The manifest, icons and worker are served by the `/api/val` route your app already has.
+
+### Patch Changes
+
+- Updated dependencies [[`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe), [`19dec90`](https://github.com/valbuild/val/commit/19dec90192f5344379967cafeaff0edcedcc1666)]:
+  - @valbuild/ui@0.158.0
+  - @valbuild/shared@0.158.0
+  - @valbuild/core@0.158.0
+
+## 0.157.0
+
+### Patch Changes
+
+- Updated dependencies [[`3e6c0ad`](https://github.com/valbuild/val/commit/3e6c0ad11c0ef2f118f379c1ed08233a76d78acd), [`3e6c0ad`](https://github.com/valbuild/val/commit/3e6c0ad11c0ef2f118f379c1ed08233a76d78acd)]:
+  - @valbuild/ui@0.157.0
+
+## 0.156.1
+
+### Patch Changes
+
+- [#1082](https://github.com/valbuild/val/pull/1082) [`156b58e`](https://github.com/valbuild/val/commit/156b58e6a268c704db8aac6eb6769e6cca518f2c) Thanks [@freekh](https://github.com/freekh)! - Discarding many changes is now one request, and a discard that only partly succeeds no longer leaves discarded changes on screen.
+
+  When some of the changes could not be discarded, for example because one was part of a publish that was running, the Studio said nothing had been discarded and kept showing changes that were already gone. It now drops the ones that were discarded, keeps the rest, and says how many went through, with **Try again** (or **Cancel publish**) for the ones that are left. **Cancel publish** is offered again when a running publish holds a change: that refusal never reached the Studio before.
+
+  `DELETE /api/val/patches` now takes its ids in the body (`{ "ids": [...] }`), and still accepts the `id` query parameters older Studio tabs send. When it answers 500 because some changes were refused, it now also says which ones it deleted (`deleted`) and the version it moved to (`headVersion`).
+
+- Updated dependencies [[`156b58e`](https://github.com/valbuild/val/commit/156b58e6a268c704db8aac6eb6769e6cca518f2c), [`604d91a`](https://github.com/valbuild/val/commit/604d91a54fbf19e319c39867217caad8bb2f7e8d), [`99b798c`](https://github.com/valbuild/val/commit/99b798ce785c11543891b58b3d53a66339953882)]:
+  - @valbuild/ui@0.156.1
+  - @valbuild/shared@0.156.1
+
+## 0.156.0
+
+### Patch Changes
+
+- [#1106](https://github.com/valbuild/val/pull/1106) [`332c386`](https://github.com/valbuild/val/commit/332c386621f3aab44412307352319e176824160d) Thanks [@freekh](https://github.com/freekh)! - A site's pages no longer load the TypeScript compiler
+
+  `foldContent`, new in `@valbuild/server/internal`, was exported in a way that loaded the TypeScript compiler with that entry, which is also what a site's pages read their content through. It is now loaded only when it is called, so a page a visitor opens evaluates none of it again.
+
+- [#1063](https://github.com/valbuild/val/pull/1063) [`27b87f6`](https://github.com/valbuild/val/commit/27b87f6fadb27ccb9d67c0a07ac560772d4e3ae4) Thanks [@freekh](https://github.com/freekh)! - `@valbuild/server/internal` exports `foldContent`, which writes each module's recorded content back into a project's `.val.ts` files (and a `.jsonValues()` record's `.val.json` entries) the way a save writes them, then checks that every module reads back exactly as recorded. It is what Val Build needs to connect a project it hosts to a repository. A content change Val cannot write into the code that builds it is refused by name.
+
+  Also: a merge whose content cannot be written into a file now says why, instead of `[object Object]`, and a project loaded for a merge whose `tsconfig.json` names its inputs by `include` glob now loads.
+
+- Updated dependencies [[`3955b0e`](https://github.com/valbuild/val/commit/3955b0ec25a2c0759f8323efd88529e6867f17e2), [`0cf24ba`](https://github.com/valbuild/val/commit/0cf24ba78e5e0a86ed594b58ff7f7fb5e7fcc440), [`7c47276`](https://github.com/valbuild/val/commit/7c472766183a425ef022e84d341e666c48a6bc3b)]:
+  - @valbuild/shared@0.156.0
+  - @valbuild/ui@0.156.0
+
+## 0.155.0
+
+### Patch Changes
+
+- Updated dependencies [[`f6c3195`](https://github.com/valbuild/val/commit/f6c31956b4883705ff87e6aa46778d5d48bd38d3), [`36154ff`](https://github.com/valbuild/val/commit/36154ff212e52523a635781c2843e88346a4a90f), [`3a10d09`](https://github.com/valbuild/val/commit/3a10d09525a064844353e23138ba1d49bcf67e16)]:
+  - @valbuild/core@0.155.0
+  - @valbuild/shared@0.155.0
+  - @valbuild/ui@0.155.0
+
 ## 0.154.4
 
 ### Patch Changes

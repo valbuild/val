@@ -14,8 +14,10 @@ import {
   findShellSelection,
   Shell,
   ShellSelection,
+  type ShellInstallTarget,
   type ShellProps,
 } from "./Shell";
+import { leaveProposalOffHomeScreen } from "../../studioApp/studioApp";
 import type { PageWorkspaceProps } from "./canvas/PageWorkspace";
 import {
   CanvasFrame,
@@ -106,6 +108,7 @@ import {
   VAL_ERRORS_ROUTE,
   VAL_HOME_ROUTE,
   VAL_HISTORY_ROUTE,
+  VAL_COMPONENTS_ROUTE,
   VAL_REVIEW_ROUTE,
   scrollToStudioPath,
   useNavigation,
@@ -119,7 +122,7 @@ import { CommitList } from "../../history/CommitList";
 import { useStudioSketchpads } from "../sketchpad/useStudioSketchpads";
 import { PanelEmptyState } from "./FloatingPanel";
 import { useCommitList } from "../../history/useCommitList";
-import { useValConfig } from "../ValFieldProvider";
+import { useSchemas, useValConfig } from "../ValFieldProvider";
 import { RestoreControls } from "../../history/RestoreControls";
 import { RestoreModeProvider } from "../../history/RestoreModeContext";
 import { useDirectedRestore } from "../../history/useDirectedRestore";
@@ -172,7 +175,7 @@ import { useStudioSettings } from "../../hooks/useStudioSettings";
 import { isTourOffered } from "../../hooks/studioSettings";
 import { LocaleFilterProvider } from "../LocaleFilterProvider";
 import { useProposalsBar } from "../proposals/useProposalsBar";
-import { useBuildEpoch } from "./canvas/useServedBuild";
+import { useBuildEpoch, useServingBuild } from "./canvas/useServedBuild";
 import { useCanvasInlineEdit } from "./canvas/useCanvasInlineEdit";
 import { useCanvasTextFields } from "./canvas/useCanvasTextFields";
 import { CanvasInlineRichTextToolbar } from "./canvas/CanvasInlineRichTextToolbar";
@@ -183,9 +186,27 @@ import {
   withQuickPreviewState,
 } from "../proposals/useCodeModeQuickPreview";
 import { useSiteChanges } from "../../proposals/useSiteChanges";
-import { ProposalSiteCompare } from "../../proposals/ProposalSiteCompare";
+import { ReviewPageRoute } from "../../reviewPage/ReviewPageRoute";
+import { CodeChangesConnected } from "../proposals/CodeChangesConnected";
 import { CodeModeStatus } from "../proposals/CodeModeStatus";
 import { AdeptView } from "./AdeptView";
+import { LogsInPreviewsPlace, useLogsTarget } from "./Logs";
+import {
+  ComponentsContent,
+  ComponentsStage,
+} from "../componentsView/ComponentsView";
+import {
+  collectComponents,
+  componentUseAt,
+  hasLinkedComponents,
+} from "../../utils/collectComponents";
+import { OpenInComponentsContext } from "../componentsView/openInComponents";
+import { updateComponentsUrlState } from "../componentsView/componentsUrlState";
+import {
+  ComponentsCodeContext,
+  storeQuickPreviewHere,
+  type ComponentsCode,
+} from "../componentsView/componentsCode";
 import { ContentAnalyticsProvider } from "../../analytics/ContentAnalyticsProvider";
 
 /**
@@ -490,6 +511,17 @@ const ValShellBody = memo(function ValShellBody({
       : (placement: "top-bar" | "column") => (
           <PlanStatusBar status={planStatusValue} placement={placement} />
         );
+  /**
+   * Whether Val Build serves the site, which is what lets it see the site's
+   * requests: Logs, in the account panel, is offered on Hosted only, since on
+   * any other plan it could only ever say there is nothing to see. In dev
+   * too: a developer working locally on a hosted project is the person most
+   * likely to want to know what the live site is doing.
+   */
+  const hosted = studioAccess.access?.limits?.plan === "hosted";
+  /** The account panel's Logs: the whole page in the preview's place. */
+  const [logsOpen, setLogsOpen] = useState(false);
+  const openLogs = useCallback(() => setLogsOpen(true), []);
   const remoteFilesStatusNotice =
     remoteFiles.status === "inactive" && remoteNoticeDismissed ? (
       <UploadsOffChip onClick={() => setRemoteNoticeDismissed(false)} />
@@ -684,6 +716,7 @@ const ValShellBody = memo(function ValShellBody({
     },
   });
   const otherPublishJobs = useOtherPublishJobs();
+  const servingBuild = useServingBuild();
   const publishIndicatorState = usePublishIndicator({
     own: deployState,
     builder:
@@ -696,6 +729,7 @@ const ValShellBody = memo(function ValShellBody({
     jobs: otherPublishJobs,
     deployments: data.deployments,
     studioIsDeployer,
+    servingBuild,
   });
 
   /**
@@ -1227,12 +1261,24 @@ const ValShellBody = memo(function ValShellBody({
    */
   const [canvasLive, setCanvasLive] = useState(false);
   const quickPreview = useCodeModeQuickPreview({
-    pageLive: canvasLive,
+    // The Components view's previews are pages of the site too, and follow
+    // the quick preview as the canvas does: see `componentsCode.ts`
+    pageLive: canvasLive || navigation.isComponentsView,
     buildEpoch,
   });
   const quickId = quickPreview.quickId;
   const setQuickStorer = quickPreview.setStorer;
   const onQuickDocument = quickPreview.onDocument;
+  /*
+   * In the Components view there is no canvas page to store a quick
+   * preview's files, so the Studio stores them itself: same origin, same
+   * worker (`storeQuickPreviewHere`).
+   */
+  useEffect(() => {
+    if (!navigation.isComponentsView) return;
+    setQuickStorer(storeQuickPreviewHere);
+    return () => setQuickStorer(null);
+  }, [navigation.isComponentsView, setQuickStorer]);
   /** Code mode's status asked for the page again. */
   const [codeReloads, setCodeReloads] = useState(0);
 
@@ -1270,6 +1316,7 @@ const ValShellBody = memo(function ValShellBody({
     [assistantPick.codeMode, assistantSelecting, pointedAt],
   );
   const documentKey = `${buildEpoch}:${codeReloads}`;
+
   /**
    * What Content's Select does with a pick. In its "Select & edit" mode a
    * pick of a text puts the caret in it where the page shows it, and only
@@ -1279,6 +1326,25 @@ const ValShellBody = memo(function ValShellBody({
   const [selectMode, setSelectMode] = useSelectModePreference();
   const inlineEditEnabled = selectMode === "edit" && pendingChangesLoaded;
   const inlineEdit = useCanvasInlineEdit({ enabled: inlineEditEnabled });
+  const componentsCode = useMemo<ComponentsCode>(
+    () => ({
+      quickId,
+      documentKey,
+      onDocument: onQuickDocument,
+      selection: canvasSelectionColors,
+      select: { mode: selectMode, onModeChange: setSelectMode },
+      inlineEdit,
+    }),
+    [
+      quickId,
+      documentKey,
+      onQuickDocument,
+      canvasSelectionColors,
+      selectMode,
+      setSelectMode,
+      inlineEdit,
+    ],
+  );
   /*
    * What the page is told of its texts ahead of a click: so that a click
    * on one starts the edit in the click, and an emptied one stays
@@ -1348,6 +1414,36 @@ const ValShellBody = memo(function ValShellBody({
   const { onComponentEdit, dialog: componentEditDialog } =
     useCanvasComponentEdits();
 
+  /**
+   * Open a value in the Components view, at its component and that use: from
+   * the controls over a component in the canvas, and from the icon beside a
+   * linked object's fields. Read on demand, as a click handler should.
+   */
+  const openInComponents = useCallback(
+    (path: SourcePath) => {
+      const use =
+        valSystem === null
+          ? null
+          : componentUseAt(
+              collectComponents(
+                valSystem.system.schemaStore.all(),
+                valSystem.system.sourceStore.allSources(),
+              ),
+              path,
+            );
+      navigation.navigate(VAL_COMPONENTS_ROUTE);
+      updateComponentsUrlState({
+        mode: "components",
+        page: null,
+        block: null,
+        component: use?.component.id ?? null,
+        instance: use?.instance ?? 0,
+        example: null,
+        layout: "one",
+      });
+    },
+    [valSystem, navigation],
+  );
   /**
    * The running site, in a frame.
    *
@@ -1499,6 +1595,7 @@ const ValShellBody = memo(function ValShellBody({
         }}
         onRefreshingChange={onRefreshingChange}
         onCodeChanged={onCodeChanged}
+        onOpenComponent={openInComponents}
         onComponentEdit={(edit) =>
           onComponentEdit(edit, (path) => {
             if (openPickedPath([path])) onPicked(path, { added: true });
@@ -1507,6 +1604,7 @@ const ValShellBody = memo(function ValShellBody({
       />
     );
   }, [
+    openInComponents,
     canvasUrl,
     documentKey,
     focusedPath,
@@ -1643,17 +1741,16 @@ const ValShellBody = memo(function ValShellBody({
    */
   const inProposal = useCurrentProposal() !== null;
   const siteChanges = useSiteChanges(inProposal);
-  const [siteCompareOpen, setSiteCompareOpen] = useState(false);
   /** Review opened on the code changes, from code mode's menu. */
-  const [siteCompareOnCode, setSiteCompareOnCode] = useState(false);
+  const [reviewOnCode, setReviewOnCode] = useState(false);
   const openSiteCompare = useCallback(() => {
-    setSiteCompareOnCode(false);
-    setSiteCompareOpen(true);
-  }, []);
+    setReviewOnCode(false);
+    navigation.navigate(VAL_REVIEW_ROUTE);
+  }, [navigation]);
   const openCodeChanges = useCallback(() => {
-    setSiteCompareOnCode(true);
-    setSiteCompareOpen(true);
-  }, []);
+    setReviewOnCode(true);
+    navigation.navigate(VAL_REVIEW_ROUTE);
+  }, [navigation]);
   const {
     proposals: proposalsBar,
     dialogs: proposalDialogs,
@@ -1671,6 +1768,18 @@ const ValShellBody = memo(function ValShellBody({
     owners: studioAccess.access?.owners ?? NO_OWNERS,
     projectUrl: studioAccess.access?.projectUrl ?? null,
   });
+  /*
+   * Where "Add to home" installs from. A proposal is not added -- its address
+   * is temporary -- so in one the app's tags come off this page and the
+   * button leads to the site's Studio. Held by value: `ShellFrame` is memoized.
+   */
+  const installTarget = useMemo<ShellInstallTarget>(
+    () => (inProposal ? { at: "site", url: proposalSiteUrl } : { at: "here" }),
+    [inProposal, proposalSiteUrl],
+  );
+  useEffect(() => {
+    if (inProposal) leaveProposalOffHomeScreen();
+  }, [inProposal]);
   const floatingNotices = useMemo(
     () =>
       saveFailedNotice === null
@@ -1758,6 +1867,14 @@ const ValShellBody = memo(function ValShellBody({
     ),
     [settingsModule, updates, valBuild],
   );
+  const logsTarget = useLogsTarget(valBuild, hosted);
+  const logsPage =
+    logsOpen && logsTarget !== null ? (
+      <LogsInPreviewsPlace
+        target={logsTarget}
+        onClose={() => setLogsOpen(false)}
+      />
+    ) : undefined;
   const proposals = useMemo(
     () =>
       proposalsBar && inProposal
@@ -1789,6 +1906,22 @@ const ValShellBody = memo(function ValShellBody({
   const { autoPublish, setAutoPublish } = useAutoPublish();
 
   /**
+   * Where Content was before the Components view: what choosing Page in the
+   * Preview switch's menu goes back to.
+   */
+  const lastPagePath = useRef<SourcePath | null>(null);
+  if (!navigation.isComponentsView && navigation.currentSourcePath) {
+    lastPagePath.current = navigation.currentSourcePath;
+  }
+  /** Whether the project links any components: what puts them in the rail. */
+  const schemasForComponents = useSchemas();
+  const hasComponents = useMemo(
+    () =>
+      schemasForComponents.status === "success" &&
+      hasLinkedComponents(schemasForComponents.data),
+    [schemasForComponents],
+  );
+  /**
    * Something in the editor column that is not a selection.
    *
    * The compare and errors views are the whole column and have no row in the
@@ -1803,7 +1936,9 @@ const ValShellBody = memo(function ValShellBody({
     !navigation.isErrorsView &&
     !navigation.isHistoryView &&
     !navigation.isReviewView &&
+    !navigation.isChangesView &&
     !navigation.isAdeptView &&
+    !navigation.isComponentsView &&
     selectionId === null &&
     navigation.currentSourcePath
       ? (navigation.currentSourcePath as SourcePath)
@@ -1812,11 +1947,36 @@ const ValShellBody = memo(function ValShellBody({
     <CompareView />
   ) : navigation.isReviewView ? (
     /*
-     * What is going out, as the whole editor column.
-     *
-     * Beside `/val/compare` rather than replacing it, for now: the two answer
-     * different questions ("what is going out" and "what changed"), and this
-     * one leads to that one by its Compare button.
+     * What is going out, as what would change: the whole editor column. On
+     * the site, pending against published; in a proposal, the proposal
+     * against the site, with its code. See `ReviewPageRoute`.
+     */
+    <ReviewPageRoute
+      siteChanges={siteChanges}
+      siteUrl={proposalSiteUrl}
+      onCode={reviewOnCode}
+      /*
+       * In code mode the code changes keep the view code mode has for them,
+       * with the state of the build and the way to reload the preview.
+       */
+      renderCode={
+        codeChanges !== null
+          ? () => (
+              <CodeChangesConnected
+                name={codeChanges.name}
+                build={withQuickPreviewState(codeChanges.build, quickPreview)}
+                onReload={() => setCodeReloads((count) => count + 1)}
+                // Back to the content, where the Studio was.
+                onEditContent={() => navigation.navigate(VAL_HOME_ROUTE)}
+              />
+            )
+          : undefined
+      }
+    />
+  ) : navigation.isChangesView ? (
+    /*
+     * The pending changes as steps, and the way to take steps back: what
+     * Review's "Changes and revert" leads to.
      */
     <ReviewRoute canPublishSelected={restoreDestination.kind === "proposal"} />
   ) : navigation.isErrorsView ? (
@@ -1834,6 +1994,10 @@ const ValShellBody = memo(function ValShellBody({
   ) : navigation.isAdeptView ? (
     // Unlinked: see VAL_ADEPT_ROUTE.
     <AdeptView />
+  ) : navigation.isComponentsView ? (
+    // EXPERIMENTAL: see VAL_COMPONENTS_ROUTE. The components themselves are
+    // the `stage`, in the preview's place; this is the Content pane beside it.
+    <ComponentsContent />
   ) : unlistedModulePath ? (
     <Module path={unlistedModulePath} showModuleGalleryChild={null} />
   ) : null;
@@ -1930,227 +2094,272 @@ const ValShellBody = memo(function ValShellBody({
           locale={locale}
           location={navigation.currentSourcePath || null}
         >
-          <ValShellLive
-            sketchpad={sketchpads.sketchpad}
-            onSketchPage={sketchpads.onSketchPage}
-            /*
-             * The Sketchpad when it is open. Code mode no longer replaces the
-             * workspace: the canvas is the same in every mode, and code mode's
-             * view is the code changes in the editor's column, beside it.
-             */
-            sketchPane={sketchpads.sketchPane}
-            /*
-             * Code mode's view is the code changes beside the page: the canvas
-             * is held open, and the assistant that changes the page is docked
-             * beside it rather than over it.
-             */
-            // Held open while code mode is on, and while a sketchpad is: the
-            // sketch is about a page, and the preview is where it is shown.
-            canvasPinned={inCodeMode || sketchpads.sketchPane !== undefined}
-            revealPreview={revealPreview}
-            assistantSelect={
-              isAIChatEnabled
-                ? {
-                    pressed: assistantSelecting,
-                    onPressedChange: setAssistantSelecting,
-                    codeMode: assistantPick.codeMode,
-                    // As Content's: a page that has not reported is one
-                    // whose picker is not listening yet. In code mode any
-                    // element can be picked, so a page with no Val fields
-                    // on it -- a new route being built -- is enough once it
-                    // answers.
-                    ...((
-                      assistantPick.codeMode
-                        ? !canvasLive
-                        : canvasPaths.length === 0
+          <OpenInComponentsContext.Provider
+            value={hasComponents ? openInComponents : null}
+          >
+            <ValShellLive
+              sketchpad={sketchpads.sketchpad}
+              onSketchPage={sketchpads.onSketchPage}
+              /*
+               * The Sketchpad when it is open. Code mode no longer replaces the
+               * workspace: the canvas is the same in every mode, and code mode's
+               * view is the code changes in the editor's column, beside it.
+               */
+              sketchPane={sketchpads.sketchPane}
+              /*
+               * Code mode's view is the code changes beside the page: the canvas
+               * is held open, and the assistant that changes the page is docked
+               * beside it rather than over it.
+               */
+              // Held open while code mode is on, and while a sketchpad is: the
+              // sketch is about a page, and the preview is where it is shown.
+              canvasPinned={inCodeMode || sketchpads.sketchPane !== undefined}
+              revealPreview={revealPreview}
+              assistantSelect={
+                isAIChatEnabled
+                  ? {
+                      pressed: assistantSelecting,
+                      onPressedChange: setAssistantSelecting,
+                      codeMode: assistantPick.codeMode,
+                      // As Content's: a page that has not reported is one
+                      // whose picker is not listening yet. In code mode any
+                      // element can be picked, so a page with no Val fields
+                      // on it -- a new route being built -- is enough once it
+                      // answers.
+                      ...((
+                        assistantPick.codeMode
+                          ? !canvasLive
+                          : canvasPaths.length === 0
+                      )
+                        ? {
+                            unavailable:
+                              "Nothing on the page can be selected until the preview has loaded it",
+                          }
+                        : {}),
+                    }
+                  : undefined
+              }
+              previewStatus={
+                codeChanges !== null ? (
+                  <CodeModeStatus
+                    build={withQuickPreviewState(
+                      codeChanges.build,
+                      quickPreview,
+                    )}
+                    onReload={() => setCodeReloads((count) => count + 1)}
+                  />
+                ) : undefined
+              }
+              renderHistory={renderHistory}
+              history={historyParts}
+              logsPage={logsPage}
+              onOpenLogs={logsTarget !== null ? openLogs : undefined}
+              data={data}
+              theme={resolvedTheme}
+              themeStyle={themeStyle}
+              onThemeChange={setTheme}
+              mode={mode}
+              selectionId={overrideEditor ? null : selectionId}
+              onSelectionChange={onSelectionChange}
+              renderEditor={renderEditor}
+              renderSettings={renderSettings}
+              renderExternalPages={renderExternalPages}
+              tourEnabled={demo !== null || isTourOffered(studioSettings)}
+              buildTourSteps={buildDemoTourSteps}
+              autoStartTour={demoTourPending}
+              tourLook={demo !== null ? "ring" : undefined}
+              onTourHighlightPage={setTourPagePath}
+              onTourWrite={demo !== null ? writeForTour : undefined}
+              // Everywhere, not only in the demo: the assistant's guide
+              // (`show_guide`) can wait for a page to be added, and its "Do
+              // it for me" adds it as the New page form would.
+              onTourAddPage={addPageForTour}
+              onTourClose={demo !== null ? writeDemoTourSeen : undefined}
+              renderDemoBanner={
+                demo !== null
+                  ? (startTour) => (
+                      <DemoBanner
+                        script={demoScript}
+                        onStartTour={(tourId) => {
+                          const run =
+                            tourId === undefined ? null : demoTourRun(tourId);
+                          startTour(run ?? undefined);
+                        }}
+                        // The demo's edits live in this page's memory, so a reload
+                        // is a reset: there is nothing stored to clear.
+                        onReset={() => window.location.reload()}
+                      />
                     )
-                      ? {
-                          unavailable:
-                            "Nothing on the page can be selected until the preview has loaded it",
-                        }
-                      : {}),
-                  }
-                : undefined
-            }
-            previewStatus={
-              codeChanges !== null ? (
-                <CodeModeStatus
-                  build={withQuickPreviewState(codeChanges.build, quickPreview)}
-                  onReload={() => setCodeReloads((count) => count + 1)}
-                />
-              ) : undefined
-            }
-            renderHistory={renderHistory}
-            history={historyParts}
-            data={data}
-            theme={resolvedTheme}
-            themeStyle={themeStyle}
-            onThemeChange={setTheme}
-            mode={mode}
-            selectionId={overrideEditor ? null : selectionId}
-            onSelectionChange={onSelectionChange}
-            renderEditor={renderEditor}
-            renderSettings={renderSettings}
-            renderExternalPages={renderExternalPages}
-            tourEnabled={demo !== null || isTourOffered(studioSettings)}
-            buildTourSteps={buildDemoTourSteps}
-            autoStartTour={demoTourPending}
-            tourLook={demo !== null ? "ring" : undefined}
-            onTourHighlightPage={setTourPagePath}
-            onTourWrite={demo !== null ? writeForTour : undefined}
-            onTourAddPage={demo !== null ? addPageForTour : undefined}
-            onTourClose={demo !== null ? writeDemoTourSeen : undefined}
-            renderDemoBanner={
-              demo !== null
-                ? (startTour) => (
-                    <DemoBanner
-                      script={demoScript}
-                      onStartTour={(tourId) => {
-                        const run =
-                          tourId === undefined ? null : demoTourRun(tourId);
-                        startTour(run ?? undefined);
-                      }}
-                      // The demo's edits live in this page's memory, so a reload
-                      // is a reset: there is nothing stored to clear.
-                      onReset={() => window.location.reload()}
-                    />
-                  )
-                : undefined
-            }
-            editorOverride={overrideEditor}
-            notice={editorNotice}
-            floatingNotices={floatingNotices}
-            renderPlanStatus={planStatus}
-            statusNotice={remoteFilesStatusNotice}
-            publishSlot={
-              demo !== null ? <DemoPublishButton /> : <PublishButton />
-            }
-            publishState={publishState}
-            publishIndicator={publishIndicatorState}
-            autoSave={autoPublish}
-            onAutoSaveChange={demo !== null ? undefined : setAutoPublish}
-            selectMode={selectMode}
-            onSelectModeChange={setSelectMode}
-            /*
-             * In a proposal, Review counts what Publish would change on the
-             * site. Outside one it is the pending changes, which move with
-             * every field write: `ValShellLive` counts those.
-             */
-            proposalReviewCount={
-              inProposal
-                ? siteChanges.status === "ready"
-                  ? siteChanges.changeCount
-                  : 0
-                : undefined
-            }
-            portalContainer={portalContainer}
-            isLoading={state.status === "loading"}
-            loadError={state.status === "error" ? state.error : undefined}
-            renderCanvas={renderCanvas}
-            canvasPaths={canvasPaths}
-            onSelectCanvasPath={openPath}
-            selectedCanvasPath={focusedPath}
-            editingCanvasPath={inlineEditingPath}
-            canvasRoute={canvasUrl}
-            onCanvasRouteChange={onCanvasRouteChange}
-            canvasRoutes={canvasRoutes}
-            initialPanel={urlState.initial.panel}
-            locales={projectLocales}
-            locale={locale}
-            onLocaleChange={changeLocale}
-            initialCanvasOpen={urlState.initial.canvasOpen}
-            initialCanvasView={urlState.initial.canvasView}
-            restoreViewState={restoreViewState}
-            initialCanvasTransform={urlState.initial.canvasTransform}
-            onViewStateChange={setViewState}
-            onNewPage={addPage}
-            onDuplicatePage={duplicatePage}
-            onRenamePage={renamePage}
-            // Where the demo cannot relay uploads (see `ValDemoRuntime.uploads`).
-            onUploadMedia={
-              demo !== null && !demo.uploads ? undefined : uploadInto
-            }
-            onPreview={openPreviewTab}
-            // Also as an href, so the menu item is a link that can be copied. The URL
-            // enables preview and redirects, so it is worth sending to someone.
-            previewHref={previewHref}
-            onSelectValidationError={onSelectValidationError}
-            onCompare={inProposal ? openSiteCompare : showReview}
-            // Recent activity rows did nothing: the panel listed them and no handler
-            // was passed. They carry a real source path, so opening one is the same
-            // act as opening a search hit.
-            onSelectActivity={(entry) =>
-              openPath(entry.sourcePath as SourcePath)
-            }
-            getMediaFileUrl={getMediaFileUrl}
-            searchContentResults={contentSearch.results}
-            isSearchingContent={contentSearch.isSearching}
-            searchContentLoad={contentSearch.load}
-            onSearchQueryChange={setSearchQuery}
-            // A content hit is a path inside a module, so it is opened directly.
-            onOpenSearchResult={(result) => openPath(result.id as SourcePath)}
-            onSignOut={onSignOut}
-            accountError={
-              profilesError
-                ? {
-                    message: profilesError.message,
-                    onRetry: profilesError.retry,
-                  }
-                : undefined
-            }
-            aiEnabled={isAIChatEnabled}
-            /*
-             * The real assistant, not a stand-in.
-             *
-             * Mounted only while the panel is open — same as the on-page overlay.
-             * The socket is not: it belongs to `ValProvider`, so closing the panel
-             * does not disconnect, and the conversation comes back because
-             * `AIChatSurface` seeds itself from the session id in the URL.
-             */
-            aiSlot={
-              isAIChatEnabled ? <AIChatSurface className="h-full" /> : undefined
-            }
-            /*
-             * Whether to offer History at all.
-             *
-             * False in FS mode: local dev has git rather than a commit archive, so
-             * there is no published history to list and `/history/commits` answers
-             * `not-supported-in-fs-mode`. The button is hidden rather than leading
-             * to a page whose only content is an apology.
-             *
-             * And false without a resolved branch, for the same reason rather than
-             * a second one: history is listed PER BRANCH, so `HistoryView` has no
-             * request to make and says so. The server names the branch it lists
-             * -- a proposal's, a git mirror's or a managed project's -- so this
-             * is the deployment that has none. Offering the button there is the
-             * dead affordance this comment exists to forbid.
-             */
-            historyEnabled={historyEnabledFor({
-              mode,
-              historyBranch: shellHistoryBranch,
-            })}
-            historyActive={navigation.isHistoryView}
-            onOpenHistory={() => navigation.navigate(VAL_HISTORY_ROUTE)}
-            // In the demo the page has only the Studio's own errors to show (its
-            // server has no full check), so the button is there while it has some.
-            onOpenValidate={
-              demo === null || validateCount > 0 || navigation.isErrorsView
-                ? () => navigation.navigate(VAL_ERRORS_ROUTE)
-                : undefined
-            }
-            {...(upgrade !== null ? { upgrade } : {})}
-            versions={versions}
-            validateActive={navigation.isErrorsView}
-            validateCount={validateCount}
-            onMentionField={(sourcePath) =>
-              insertFieldRef(sourcePath as SourcePath)
-            }
-            // Held until the first load's patches are in — see `PendingChangesGate`.
-            pendingChangesLoaded={pendingChangesLoaded}
-            pendingChangesProgress={pendingChangesProgress}
-            pendingChangesError={pendingChangesError}
-            proposals={proposals}
-          />
+                  : undefined
+              }
+              editorOverride={overrideEditor}
+              stage={
+                navigation.isComponentsView ? (
+                  <ComponentsCodeContext.Provider value={componentsCode}>
+                    <ComponentsStage />
+                  </ComponentsCodeContext.Provider>
+                ) : undefined
+              }
+              previewSource={
+                hasComponents
+                  ? {
+                      current: navigation.isComponentsView
+                        ? "components"
+                        : "page",
+                      onChange: (source) =>
+                        source === "components"
+                          ? navigation.navigate(VAL_COMPONENTS_ROUTE)
+                          : navigation.navigate(
+                              lastPagePath.current ?? VAL_HOME_ROUTE,
+                            ),
+                    }
+                  : undefined
+              }
+              components={
+                hasComponents
+                  ? {
+                      active: navigation.isComponentsView,
+                      onOpen: () => navigation.navigate(VAL_COMPONENTS_ROUTE),
+                    }
+                  : undefined
+              }
+              notice={editorNotice}
+              floatingNotices={floatingNotices}
+              renderPlanStatus={planStatus}
+              statusNotice={remoteFilesStatusNotice}
+              publishSlot={
+                demo !== null ? <DemoPublishButton /> : <PublishButton />
+              }
+              publishState={publishState}
+              publishIndicator={publishIndicatorState}
+              autoSave={autoPublish}
+              onAutoSaveChange={demo !== null ? undefined : setAutoPublish}
+              selectMode={selectMode}
+              onSelectModeChange={setSelectMode}
+              /*
+               * In a proposal, Review counts what Publish would change on the
+               * site. Outside one it is the pending changes, which move with
+               * every field write: `ValShellLive` counts those.
+               */
+              proposalReviewCount={
+                inProposal
+                  ? siteChanges.status === "ready"
+                    ? siteChanges.changeCount
+                    : 0
+                  : undefined
+              }
+              portalContainer={portalContainer}
+              isLoading={state.status === "loading"}
+              loadError={state.status === "error" ? state.error : undefined}
+              renderCanvas={renderCanvas}
+              canvasPaths={canvasPaths}
+              onSelectCanvasPath={openPath}
+              selectedCanvasPath={focusedPath}
+              editingCanvasPath={inlineEditingPath}
+              canvasRoute={canvasUrl}
+              onCanvasRouteChange={onCanvasRouteChange}
+              canvasRoutes={canvasRoutes}
+              initialPanel={urlState.initial.panel}
+              locales={projectLocales}
+              locale={locale}
+              onLocaleChange={changeLocale}
+              initialCanvasOpen={urlState.initial.canvasOpen}
+              initialCanvasView={urlState.initial.canvasView}
+              restoreViewState={restoreViewState}
+              initialCanvasTransform={urlState.initial.canvasTransform}
+              onViewStateChange={setViewState}
+              onNewPage={addPage}
+              onDuplicatePage={duplicatePage}
+              onRenamePage={renamePage}
+              // Where the demo cannot relay uploads (see `ValDemoRuntime.uploads`).
+              onUploadMedia={
+                demo !== null && !demo.uploads ? undefined : uploadInto
+              }
+              onPreview={openPreviewTab}
+              // Also as an href, so the menu item is a link that can be copied. The URL
+              // enables preview and redirects, so it is worth sending to someone.
+              previewHref={previewHref}
+              onSelectValidationError={onSelectValidationError}
+              onCompare={inProposal ? openSiteCompare : showReview}
+              // Recent activity rows did nothing: the panel listed them and no handler
+              // was passed. They carry a real source path, so opening one is the same
+              // act as opening a search hit.
+              onSelectActivity={(entry) =>
+                openPath(entry.sourcePath as SourcePath)
+              }
+              getMediaFileUrl={getMediaFileUrl}
+              searchContentResults={contentSearch.results}
+              isSearchingContent={contentSearch.isSearching}
+              searchContentLoad={contentSearch.load}
+              onSearchQueryChange={setSearchQuery}
+              // A content hit is a path inside a module, so it is opened directly.
+              onOpenSearchResult={(result) => openPath(result.id as SourcePath)}
+              onSignOut={onSignOut}
+              accountError={
+                profilesError
+                  ? {
+                      message: profilesError.message,
+                      onRetry: profilesError.retry,
+                    }
+                  : undefined
+              }
+              aiEnabled={isAIChatEnabled}
+              /*
+               * The real assistant, not a stand-in.
+               *
+               * Mounted only while the panel is open — same as the on-page overlay.
+               * The socket is not: it belongs to `ValProvider`, so closing the panel
+               * does not disconnect, and the conversation comes back because
+               * `AIChatSurface` seeds itself from the session id in the URL.
+               */
+              aiSlot={
+                isAIChatEnabled ? (
+                  <AIChatSurface className="h-full" />
+                ) : undefined
+              }
+              /*
+               * Whether to offer History at all.
+               *
+               * False in FS mode: local dev has git rather than a commit archive, so
+               * there is no published history to list and `/history/commits` answers
+               * `not-supported-in-fs-mode`. The button is hidden rather than leading
+               * to a page whose only content is an apology.
+               *
+               * And false without a resolved branch, for the same reason rather than
+               * a second one: history is listed PER BRANCH, so `HistoryView` has no
+               * request to make and says so. The server names the branch it lists
+               * -- a proposal's, a git mirror's or a managed project's -- so this
+               * is the deployment that has none. Offering the button there is the
+               * dead affordance this comment exists to forbid.
+               */
+              historyEnabled={historyEnabledFor({
+                mode,
+                historyBranch: shellHistoryBranch,
+              })}
+              historyActive={navigation.isHistoryView}
+              onOpenHistory={() => navigation.navigate(VAL_HISTORY_ROUTE)}
+              // In the demo the page has only the Studio's own errors to show (its
+              // server has no full check), so the button is there while it has some.
+              onOpenValidate={
+                demo === null || validateCount > 0 || navigation.isErrorsView
+                  ? () => navigation.navigate(VAL_ERRORS_ROUTE)
+                  : undefined
+              }
+              {...(upgrade !== null ? { upgrade } : {})}
+              versions={versions}
+              installTarget={installTarget}
+              validateActive={navigation.isErrorsView}
+              validateCount={validateCount}
+              onMentionField={(sourcePath) =>
+                insertFieldRef(sourcePath as SourcePath)
+              }
+              // Held until the first load's patches are in — see `PendingChangesGate`.
+              pendingChangesLoaded={pendingChangesLoaded}
+              pendingChangesProgress={pendingChangesProgress}
+              pendingChangesError={pendingChangesError}
+              proposals={proposals}
+            />
+          </OpenInComponentsContext.Provider>
           {proposalDialogs}
           {/*
            * What floats by a text being typed in on the page: its
@@ -2182,26 +2391,6 @@ const ValShellBody = memo(function ValShellBody({
               />,
               portalContainer,
             )}
-          <ProposalSiteCompare
-            changes={siteChanges}
-            siteUrl={proposalSiteUrl}
-            open={siteCompareOpen}
-            onOpenChange={setSiteCompareOpen}
-            portalContainer={portalContainer}
-            code={
-              codeChanges !== null
-                ? {
-                    name: codeChanges.name,
-                    build: withQuickPreviewState(
-                      codeChanges.build,
-                      quickPreview,
-                    ),
-                    onReload: () => setCodeReloads((count) => count + 1),
-                  }
-                : undefined
-            }
-            initialView={siteCompareOnCode ? "code" : undefined}
-          />
           {handoff.state !== null && handoffCardInStudio(handoff.state) && (
             /*
              * A publish this Studio handed to a builder tab, because it cannot

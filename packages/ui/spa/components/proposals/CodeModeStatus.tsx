@@ -41,11 +41,11 @@ export function codeModeStatusText(build: CodeModeBuild): string {
     case "up-to-date":
       return "The preview is up to date.";
     case "behind":
-      return "The code changed since the preview was made. Save to update it.";
+      return "The code changed since the preview was made. It is built by itself once the change settles; Save builds it now.";
     case "previewing":
       return "Showing the change in the preview…";
     case "quick":
-      return "The preview shows the change without a build: what runs on the server is still the last build's. Save to build it.";
+      return "The preview shows the change without a build: what runs on the server is still the last build's. It is being built.";
     case "updating": {
       const step = build.step ? ` ${build.step}.` : "";
       return build.progress === null

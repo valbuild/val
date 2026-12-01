@@ -57,6 +57,10 @@ export function subscribeProposalTypecheck(listener: () => void): () => void {
   return subscribe(listener);
 }
 const snapshot = () => current;
+/** Where the typecheck is now, outside React: `useTypecheckState`'s value. */
+export function proposalTypecheckState(): ProposalTypecheckState {
+  return current;
+}
 
 /** For tests: back to none. */
 export function resetProposalTypecheck() {

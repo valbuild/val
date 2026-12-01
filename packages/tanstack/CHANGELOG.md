@@ -1,5 +1,188 @@
 # @valbuild/tanstack
 
+## 0.159.2
+
+### Patch Changes
+
+- Updated dependencies [[`b80ff2b`](https://github.com/valbuild/val/commit/b80ff2b30bff98d59a65606d73cdbb28f9961a59), [`7036b69`](https://github.com/valbuild/val/commit/7036b69b3e3bb700573fe56bca03eb8d25c40d9d), [`dba72b9`](https://github.com/valbuild/val/commit/dba72b9f406484667fb6ee882ffa28af7f3c38cc)]:
+  - @valbuild/ui@0.159.2
+  - @valbuild/shared@0.159.2
+  - @valbuild/react@0.159.2
+  - @valbuild/server@0.159.2
+  - @valbuild/language-server@0.159.2
+  - @valbuild/mcp@0.159.2
+
+## 0.159.1
+
+### Patch Changes
+
+- Updated dependencies [[`25d3c60`](https://github.com/valbuild/val/commit/25d3c60fecfcbcd1a48aab1cfc47c8ccc585b151)]:
+  - @valbuild/server@0.159.1
+  - @valbuild/language-server@0.159.1
+  - @valbuild/mcp@0.159.1
+
+## 0.159.0
+
+### Patch Changes
+
+- Updated dependencies [[`24b5675`](https://github.com/valbuild/val/commit/24b56751539aeb1eb6c2e54cc9995ada291fbc22)]:
+  - @valbuild/ui@0.159.0
+  - @valbuild/shared@0.158.4
+  - @valbuild/react@0.159.0
+  - @valbuild/server@0.159.0
+  - @valbuild/language-server@0.159.0
+  - @valbuild/mcp@0.159.0
+
+## 0.158.4
+
+### Patch Changes
+
+- Updated dependencies [[`21aba0d`](https://github.com/valbuild/val/commit/21aba0d74e85644335c86131a9cc0cc0acc8baac), [`c87baac`](https://github.com/valbuild/val/commit/c87baac4730cc27890c93fdac8a98a3eb9c627f9), [`4da57cb`](https://github.com/valbuild/val/commit/4da57cb81aea0ee7b42240d249633dc542540358), [`3a913d9`](https://github.com/valbuild/val/commit/3a913d94fe24fc1aabb1ae6986c6e438415d18d9)]:
+  - @valbuild/ui@0.158.4
+  - @valbuild/shared@0.158.4
+  - @valbuild/react@0.158.4
+  - @valbuild/server@0.158.4
+  - @valbuild/language-server@0.158.4
+  - @valbuild/mcp@0.158.4
+
+## 0.158.3
+
+### Patch Changes
+
+- Updated dependencies [[`19137e8`](https://github.com/valbuild/val/commit/19137e849dbc48ec01e425bf4dcaba33c80635c1)]:
+  - @valbuild/ui@0.158.3
+  - @valbuild/react@0.158.3
+  - @valbuild/server@0.158.3
+  - @valbuild/language-server@0.158.3
+  - @valbuild/mcp@0.158.3
+
+## 0.158.2
+
+### Patch Changes
+
+- [#1126](https://github.com/valbuild/val/pull/1126) [`81875b3`](https://github.com/valbuild/val/commit/81875b32a0dc1fce95734592bcf5848c4eff83db) Thanks [@freekh](https://github.com/freekh)! - **The preview loads once after a browser restart.** Signing in, and turning preview on while signed in, now keep Val and draft mode switched on for as long as you stay signed in. They used to switch off when the browser closed, so after a restart the page in the Studio's preview sat on "connecting" for eight seconds and then loaded again. On Next.js, whose draft-mode cookie Val cannot give an expiry, one quick reload remains. Sessions from before this release pick the change up at the next sign-in.
+
+  - **Val's cookies keep their expiry.** `@valbuild/next` and `@valbuild/tanstack` wrote `Expires` in a form browsers do not read, so every Val cookie, the sign-in included, lasted only until the browser closed. They now write an HTTP date.
+  - `ValServerCallbacks.onEnable` is told when the session runs out (`onEnable(success, { expires })`), and TanStack's `valDraftMode().enable({ expires })` writes it. A custom `draftMode` for `@valbuild/tanstack` can take it too; one that ignores it behaves as before.
+  - **A signed-out Studio no longer asks for remote file settings** after the login dialog is up. The answer could only be "signed out".
+
+- [#1120](https://github.com/valbuild/val/pull/1120) [`f064c76`](https://github.com/valbuild/val/commit/f064c765d92db45ba4200aa0d412ec12b31d4b6d) Thanks [@freekh](https://github.com/freekh)! - **Code mode, from the site to the proposal, in one conversation.** When the assistant asks for code mode on the site and you choose a proposal, the proposal's Studio now opens with the conversation open, loads it without first showing an empty chat, and carries on by itself once code mode is on. It carries on once: a reload or a second tab sends nothing more. Only an id travels in the address, never words, so a link cannot make the assistant say anything.
+
+  - **The assistant reads the page it changed.** A tool that changes the page in the preview (a content edit, `write_files`, `quick_preview`, a Build) now answers with a `renderId`, and the page notes which change it shows. `read_page` takes `at` (and `timeout_ms`, 60 seconds by default) to read the page only once it shows that change, through reloads, or says what it shows instead. An `at` that is not a render id is refused.
+  - **The page check says "blocked" by itself** for a change a quick preview cannot show: a page added or removed, or a dependency added. Build the proposal to see those.
+  - **An image the assistant writes is built as an image.** An SVG written with `write_files` and imported from a component no longer breaks the quick preview and the Build.
+  - **A `?panel=ai` link opens the assistant** even while the Studio is still connecting; it used to close it again.
+
+- Updated dependencies [[`81875b3`](https://github.com/valbuild/val/commit/81875b32a0dc1fce95734592bcf5848c4eff83db), [`f064c76`](https://github.com/valbuild/val/commit/f064c765d92db45ba4200aa0d412ec12b31d4b6d), [`89bb8c8`](https://github.com/valbuild/val/commit/89bb8c8beb633eb4b5004e15224d0666df2d9b3a), [`ba03e5c`](https://github.com/valbuild/val/commit/ba03e5c90f0456b36f4995ad217e4b694cff4bf5), [`3ede551`](https://github.com/valbuild/val/commit/3ede551c81da3b14ad9fa46792ca9b5470f534c0), [`3ede551`](https://github.com/valbuild/val/commit/3ede551c81da3b14ad9fa46792ca9b5470f534c0), [`89bb8c8`](https://github.com/valbuild/val/commit/89bb8c8beb633eb4b5004e15224d0666df2d9b3a), [`89bb8c8`](https://github.com/valbuild/val/commit/89bb8c8beb633eb4b5004e15224d0666df2d9b3a)]:
+  - @valbuild/server@0.158.2
+  - @valbuild/ui@0.158.2
+  - @valbuild/shared@0.158.2
+  - @valbuild/react@0.158.2
+  - @valbuild/language-server@0.158.2
+  - @valbuild/mcp@0.158.2
+
+## 0.158.1
+
+### Patch Changes
+
+- Updated dependencies [[`c96ed62`](https://github.com/valbuild/val/commit/c96ed62fdf2b74c680d724c65d495d233ee49925)]:
+  - @valbuild/ui@0.158.1
+  - @valbuild/react@0.158.1
+  - @valbuild/server@0.158.1
+  - @valbuild/language-server@0.158.1
+  - @valbuild/mcp@0.158.1
+
+## 0.158.0
+
+### Patch Changes
+
+- Updated dependencies [[`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe), [`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe), [`19dec90`](https://github.com/valbuild/val/commit/19dec90192f5344379967cafeaff0edcedcc1666)]:
+  - @valbuild/mcp@0.158.0
+  - @valbuild/server@0.158.0
+  - @valbuild/ui@0.158.0
+  - @valbuild/shared@0.158.0
+  - @valbuild/core@0.158.0
+  - @valbuild/language-server@0.158.0
+  - @valbuild/react@0.158.0
+
+## 0.157.0
+
+### Patch Changes
+
+- [#1114](https://github.com/valbuild/val/pull/1114) [`2cc168e`](https://github.com/valbuild/val/commit/2cc168e2866a98f362ec1945df371f1acef23f07) Thanks [@freekh](https://github.com/freekh)! - A page rendered from a server draft (`<ValProvider draft={...}>`) can be edited on the page again. Its text was rendered with Val's edit tags but never marked as editable, so Select & edit found nothing to edit, and the Studio could not point at the page's text.
+- Updated dependencies [[`3e6c0ad`](https://github.com/valbuild/val/commit/3e6c0ad11c0ef2f118f379c1ed08233a76d78acd), [`3e6c0ad`](https://github.com/valbuild/val/commit/3e6c0ad11c0ef2f118f379c1ed08233a76d78acd)]:
+  - @valbuild/ui@0.157.0
+  - @valbuild/react@0.157.0
+  - @valbuild/server@0.157.0
+  - @valbuild/language-server@0.157.0
+  - @valbuild/mcp@0.157.0
+
+## 0.156.1
+
+### Patch Changes
+
+- Updated dependencies [[`156b58e`](https://github.com/valbuild/val/commit/156b58e6a268c704db8aac6eb6769e6cca518f2c), [`604d91a`](https://github.com/valbuild/val/commit/604d91a54fbf19e319c39867217caad8bb2f7e8d), [`99b798c`](https://github.com/valbuild/val/commit/99b798ce785c11543891b58b3d53a66339953882)]:
+  - @valbuild/ui@0.156.1
+  - @valbuild/server@0.156.1
+  - @valbuild/shared@0.156.1
+  - @valbuild/react@0.156.1
+  - @valbuild/language-server@0.156.1
+  - @valbuild/mcp@0.156.1
+
+## 0.156.0
+
+### Patch Changes
+
+- [#1104](https://github.com/valbuild/val/pull/1104) [`3955b0e`](https://github.com/valbuild/val/commit/3955b0ec25a2c0759f8323efd88529e6867f17e2) Thanks [@freekh](https://github.com/freekh)! - A quick preview no longer fails every page check with React's hydration error (React error 418)
+
+  In code mode, a change is first shown as a quick preview: the page the last build's server rendered, run by the proposal's new code. The new code used to _hydrate_ that page after the old markup had been taken out, and React reported the empty page as a hydration failure on every quick preview. The page check read it as the site's own error, and asked the assistant to fix something that was never there.
+
+  Now `ValProvider` has the new code _render_ the site on a quick preview's page instead, as the page is hydrated, so there is nothing to fail. The last build's page stays on screen until the new one replaces it, rather than the page going empty first. Every other page, for every visitor, is hydrated exactly as before, and a real hydration bug is still reported.
+
+  Nothing changes in your project. It takes effect once the site's build is on this version: the quick preview starts from that build's page.
+
+- Updated dependencies [[`332c386`](https://github.com/valbuild/val/commit/332c386621f3aab44412307352319e176824160d), [`27b87f6`](https://github.com/valbuild/val/commit/27b87f6fadb27ccb9d67c0a07ac560772d4e3ae4), [`3955b0e`](https://github.com/valbuild/val/commit/3955b0ec25a2c0759f8323efd88529e6867f17e2), [`0cf24ba`](https://github.com/valbuild/val/commit/0cf24ba78e5e0a86ed594b58ff7f7fb5e7fcc440), [`7c47276`](https://github.com/valbuild/val/commit/7c472766183a425ef022e84d341e666c48a6bc3b)]:
+  - @valbuild/server@0.156.0
+  - @valbuild/shared@0.156.0
+  - @valbuild/ui@0.156.0
+  - @valbuild/language-server@0.156.0
+  - @valbuild/mcp@0.156.0
+  - @valbuild/react@0.156.0
+
+## 0.155.0
+
+### Minor Changes
+
+- [`3a10d09`](https://github.com/valbuild/val/commit/3a10d09525a064844353e23138ba1d49bcf67e16) Thanks [@freekh](https://github.com/freekh)! - `ValImage` in `@valbuild/tanstack` now takes the props `next/image` takes, and published remote images are resized for the screen they are shown on.
+
+  ```tsx
+  <ValImage
+    src={page.hero.image}
+    sizes="(min-width: 1024px) 50vw, 100vw"
+    priority
+    placeholder="blur"
+  />
+  ```
+
+  - **Resized remote images.** A published `s.image().remote()` (or any image with `files: { remote: true }`) gets a `srcset`, and the host that serves it — Val's platform on Cloudflare, or `remote.val.build` — answers each width with the image scaled down in AVIF or WebP. Pass `sizes` for an image CSS shows smaller than it is; without it the `srcset` is 1x and 2x the rendered width.
+  - **`next/image`'s props:** `sizes`, `quality`, `fill`, `priority` / `preload`, `placeholder` / `blurDataURL`, `loader`, `unoptimized` and `overrideSrc`.
+  - **`getValImageProps`**, the counterpart of `next/image`'s `getImageProps`, for a `<picture>`.
+  - **Lazy by default:** `loading="lazy"` and `decoding="async"`, as `next/image` does. Pass `priority` for the largest image above the fold.
+  - Given only a `width` or a `height`, the other now follows the image's aspect ratio.
+
+  Local images and drafts are served as before. A `loader` of your own is used for every image, local ones included.
+
+### Patch Changes
+
+- Updated dependencies [[`f6c3195`](https://github.com/valbuild/val/commit/f6c31956b4883705ff87e6aa46778d5d48bd38d3), [`36154ff`](https://github.com/valbuild/val/commit/36154ff212e52523a635781c2843e88346a4a90f), [`3a10d09`](https://github.com/valbuild/val/commit/3a10d09525a064844353e23138ba1d49bcf67e16)]:
+  - @valbuild/core@0.155.0
+  - @valbuild/shared@0.155.0
+  - @valbuild/ui@0.155.0
+  - @valbuild/language-server@0.155.0
+  - @valbuild/mcp@0.155.0
+  - @valbuild/react@0.155.0
+  - @valbuild/server@0.155.0
+
 ## 0.154.4
 
 ### Patch Changes

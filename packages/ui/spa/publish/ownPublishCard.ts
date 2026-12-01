@@ -1,5 +1,6 @@
 import type { HandoffState } from "../components/shell/PublishHandoff";
 import type { PublishJobsState } from "./publishJobs";
+import { publishFailure } from "./publishFailure";
 
 /**
  * What the overlay's card says about a publish this page made by itself.
@@ -47,7 +48,11 @@ export function ownPublishCard(
     case "failed":
       return {
         requestId,
-        card: { kind: "failed", message: status.message, followed: true },
+        card: {
+          kind: "failed",
+          ...publishFailure(status.message),
+          followed: true,
+        },
       };
     case "cancelled":
     case "nothing-to-publish":

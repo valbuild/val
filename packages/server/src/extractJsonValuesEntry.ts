@@ -1,3 +1,4 @@
+import { printSourceText } from "./printSourceText";
 import path from "path";
 import type { Json, ModuleFilePath } from "@valbuild/core";
 import ts from "typescript";
@@ -161,17 +162,17 @@ export function extractJsonValuesEntry(
  * The text of a source file the TS ops produced, exactly as
  * `ValSourceFileHandler.writeSourceFile` would have written it.
  *
- * The unescape undoes the printer's `\uXXXX` output for non-ASCII. Today the
- * ops splice printed text into `document.text` and this fix only ever prints an
- * ASCII `c.json(() => import("./..."))`, so nothing here is escaped and the
- * unescape is a no-op — but `neverAsciiEscape` is off in the printer, so that is
+ * `printSourceText` undoes the printer's `\uXXXX` output for non-ASCII. Today
+ * the ops splice printed text into `document.text` and this fix only ever
+ * prints an ASCII `c.json(() => import("./..."))`, so nothing here is escaped
+ * and it is a no-op — but `neverAsciiEscape` is off in the printer, so that is
  * a property of what this fix happens to print, not a guarantee. Kept because
  * this replaced a `writeSourceFile` call and the text written must not change.
  *
  * https://github.com/microsoft/TypeScript/issues/36174
  */
 function printSourceFile(sourceFile: ts.SourceFile): string {
-  return unescape(sourceFile.text.replace(/\\u/g, "%u"));
+  return printSourceText(sourceFile.text);
 }
 
 function formatOpsError(

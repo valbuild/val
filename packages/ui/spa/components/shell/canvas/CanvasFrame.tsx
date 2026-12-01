@@ -42,7 +42,9 @@ import { CanvasPreviewStatus } from "./CanvasPreviewNotice";
 import { CANVAS_DEVICE_WIDTHS, CanvasDevice, CanvasPoint } from "./types";
 import {
   INTERACT_ANSWER_MARGIN_MS,
+  PageNoAnswerError,
   PageRefusedError,
+  PageReloadedError,
   sitePathOf,
   trustedApproval,
 } from "./canvasInteraction";
@@ -63,6 +65,7 @@ import {
 } from "../../../stores/react/sourceRelay";
 import type { ModuleVersion } from "@valbuild/shared/internal";
 import { unansweredRequestError, type FrameBridge } from "./canvasCapabilities";
+import { connectRenderTarget } from "../../../proposals/renders";
 import {
   INLINE_TOOLBAR_ATTRIBUTE,
   PREVIEW_VIEW_CONTROL_ATTRIBUTE,
@@ -307,6 +310,11 @@ export type CanvasFrameProps = {
    * page can only ask - see `useCanvasComponentEdits`, which writes it.
    */
   onComponentEdit?: (edit: ValCanvasComponentEdit) => void;
+  /**
+   * EXPERIMENTAL: the editor asked, from the controls over a component on
+   * the page, to see it in the Components view.
+   */
+  onOpenComponent?: (path: SourcePath) => void;
   /** Whether the page says it is re-rendering. See `ValCanvasBridge`. */
   onRefreshingChange?: (isRefreshing: boolean) => void;
   /** Where the page is, as it moves: its path and scroll (`location`). */
@@ -417,6 +425,10 @@ export type PageReader = (options: {
   maxItems?: number;
 }) => Promise<PageSnapshot>;
 
+/** What a read sent to a document that was replaced before it answered says. */
+const PAGE_RELOADED =
+  "The page was replaced (it reloaded or navigated) before it answered, so it was asked nothing.";
+
 /** How long a page is given to answer `readPage`. */
 export const PAGE_READ_TIMEOUT_MS = 5000;
 
@@ -485,6 +497,7 @@ export function CanvasFrame({
   onStatusChange,
   onCodeChanged,
   onComponentEdit,
+  onOpenComponent,
   onLocation,
   scrollTo = null,
   onPageReader,
@@ -671,7 +684,9 @@ export function CanvasFrame({
   /** Why the page will not answer `request`: see `unansweredRequestError`. */
   const unanswered = useCallback((request: CanvasRequest): Error | null => {
     const error = unansweredRequestError(request, bridge.current);
-    return error === null ? null : new Error(error);
+    // A bridge that cannot answer this (not ready, or older than the
+    // Studio): the page is not answering it, whatever is asked.
+    return error === null ? null : new PageNoAnswerError(error);
   }, []);
 
   /**
@@ -826,6 +841,16 @@ export function CanvasFrame({
           lastDocument.current = document;
           documentsSeen.current += 1;
           for (const waiter of Array.from(documentWaiters.current)) waiter();
+          // A read sent to the document that went is never answered: it
+          // ends now, saying so, instead of waiting out its timeout.
+          for (const gone of Array.from(sentToGoneDocument.current)) gone();
+          sentToGoneDocument.current.clear();
+          // A quick preview handed to the document that went: that one
+          // will never answer, and this one has not heard of it. On a
+          // site's first proposal the page reloads (code mode turned on)
+          // just as the Studio hands it over, so without this it waits out
+          // the whole timeout for an answer that cannot come.
+          resendQuickPreviews.current();
         }
         onDocument?.({ quick: heldQuick.current });
         setIsEnabling(false);
@@ -864,7 +889,7 @@ export function CanvasFrame({
         const storing = storings.current.get(message.id);
         if (storing === undefined) return;
         storings.current.delete(message.id);
-        storing(message.error);
+        storing.settle(message.error);
       } else if (message.type === "pageRead") {
         const reading = readings.current.get(message.requestId);
         if (reading === undefined) return;
@@ -872,8 +897,6 @@ export function CanvasFrame({
         reading(message);
       } else if (message.type === "codeChanged") {
         onCodeChanged?.(message.modules);
-      } else if (message.type === "componentEdit") {
-        onComponentEdit?.(message.edit);
       } else if (message.type === "inlineEditStarted") {
         inlineEditing.current = message.path;
         if (onInlineEditStarted?.(message.requestId, message.path) === false) {
@@ -915,11 +938,17 @@ export function CanvasFrame({
         }
         interactions.current.delete(message.requestId);
         interacting.answer(interactOutcomeOf(message.outcome));
+      } else if (message.type === "componentEdit") {
+        onComponentEdit?.(message.edit);
+      } else if (message.type === "openComponent") {
+        onOpenComponent?.(message.path);
       } else if (message.type === "pageScreenshot") {
         const shooting = shootings.current.get(message.requestId);
         if (shooting === undefined) return;
         shootings.current.delete(message.requestId);
         shooting(message);
+      } else if (message.type === "rendered") {
+        // The page wrote the id on itself: `read_page` reads it from there.
       } else {
         pickedHere.current = message.paths[0] ?? null;
         onPick?.(message.paths);
@@ -947,7 +976,16 @@ export function CanvasFrame({
     onDocument,
     onCodeChanged,
     onComponentEdit,
+    onOpenComponent,
   ]);
+
+  /**
+   * What each read waiting for the page does when the document it was sent
+   * to is replaced (a navigation, a reload, a quick preview coming to the
+   * front): it ends at once, as `PageReloadedError`, and the assistant's
+   * tools ask the new document (`runTool`).
+   */
+  const sentToGoneDocument = useRef(new Set<() => void>());
 
   /** `readPage` requests the page has not answered yet, by id. */
   const readings = useRef(
@@ -962,16 +1000,24 @@ export function CanvasFrame({
         const refused = unanswered("readPage");
         if (refused !== null) return reject(refused);
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const gone = () => {
+          clearTimeout(timer);
+          readings.current.delete(requestId);
+          reject(new PageReloadedError(PAGE_RELOADED));
+        };
+        sentToGoneDocument.current.add(gone);
         const timer = setTimeout(() => {
+          sentToGoneDocument.current.delete(gone);
           readings.current.delete(requestId);
           reject(
-            new Error(
+            new PageNoAnswerError(
               "The page did not answer. It may still be loading, or its Val packages may be older than the Studio's and cannot be read from here.",
             ),
           );
         }, PAGE_READ_TIMEOUT_MS);
         readings.current.set(requestId, (answer) => {
           clearTimeout(timer);
+          sentToGoneDocument.current.delete(gone);
           if (answer.snapshot !== null) {
             // What the page read, which the page said in `ready`.
             resolve({ ...answer.snapshot, modules: [...bridgeHolds.current] });
@@ -1012,16 +1058,24 @@ export function CanvasFrame({
         const refused = unanswered("readPageLog");
         if (refused !== null) return reject(refused);
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const gone = () => {
+          clearTimeout(timer);
+          logReadings.current.delete(requestId);
+          reject(new PageReloadedError(PAGE_RELOADED));
+        };
+        sentToGoneDocument.current.add(gone);
         const timer = setTimeout(() => {
+          sentToGoneDocument.current.delete(gone);
           logReadings.current.delete(requestId);
           reject(
-            new Error(
+            new PageNoAnswerError(
               "The page did not answer. It may still be loading: try again in a moment.",
             ),
           );
         }, PAGE_READ_TIMEOUT_MS);
         logReadings.current.set(requestId, (answer) => {
           clearTimeout(timer);
+          sentToGoneDocument.current.delete(gone);
           if (answer.log !== null) resolve(answer.log);
           else
             reject(
@@ -1061,16 +1115,24 @@ export function CanvasFrame({
         const refused = unanswered("screenshotPage");
         if (refused !== null) return reject(refused);
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const gone = () => {
+          clearTimeout(timer);
+          shootings.current.delete(requestId);
+          reject(new PageReloadedError(PAGE_RELOADED));
+        };
+        sentToGoneDocument.current.add(gone);
         const timer = setTimeout(() => {
+          sentToGoneDocument.current.delete(gone);
           shootings.current.delete(requestId);
           reject(
-            new Error(
+            new PageNoAnswerError(
               "The page did not answer. It may still be loading, or its Val packages may be older than the Studio's and cannot take a picture.",
             ),
           );
         }, PAGE_SCREENSHOT_TIMEOUT_MS);
         shootings.current.set(requestId, (answer) => {
           clearTimeout(timer);
+          sentToGoneDocument.current.delete(gone);
           if (answer.screenshot !== null) resolve(answer.screenshot);
           else
             reject(
@@ -1094,8 +1156,20 @@ export function CanvasFrame({
     return () => onPageCamera(null);
   }, [onPageCamera, screenshotPage]);
 
-  /** Quick previews the page has not said it stored, by id. */
-  const storings = useRef(new Map<string, (error?: string) => void>());
+  /**
+   * Quick previews the page has not said it stored, by id, with their files,
+   * so a document that replaces the one they were handed to can be handed
+   * them again (`resendQuickPreviews`).
+   */
+  const storings = useRef(
+    new Map<
+      string,
+      {
+        files: Parameters<QuickPreviewStorer>[1];
+        settle: (error?: string) => void;
+      }
+    >(),
+  );
   const storeQuickPreview = useCallback<QuickPreviewStorer>(
     (id, files) =>
       new Promise<void>((resolve, reject) => {
@@ -1109,15 +1183,35 @@ export function CanvasFrame({
             ),
           );
         }, QUICK_PREVIEW_STORE_TIMEOUT_MS);
-        storings.current.set(id, (error) => {
-          clearTimeout(timer);
-          if (error === undefined) resolve();
-          else reject(new Error(error));
+        storings.current.set(id, {
+          files,
+          settle: (error) => {
+            clearTimeout(timer);
+            if (error === undefined) resolve();
+            else reject(new Error(error));
+          },
         });
         send({ val: VAL_CANVAS_MESSAGE, type: "quickPreview", id, files });
       }),
     [send, unanswered],
   );
+  /**
+   * Hand every quick preview still waiting to the document that just said
+   * `ready`. The wait keeps its first deadline: a reload does not buy more
+   * time. A document that cannot take one ends that wait at once, with why.
+   */
+  const resendQuickPreviews = useRef(() => {});
+  resendQuickPreviews.current = () => {
+    for (const [id, { files, settle }] of Array.from(storings.current)) {
+      const refused = unanswered("quickPreview");
+      if (refused !== null) {
+        storings.current.delete(id);
+        settle(refused.message);
+        continue;
+      }
+      send({ val: VAL_CANVAS_MESSAGE, type: "quickPreview", id, files });
+    }
+  };
   useEffect(() => {
     if (onQuickPreviewStorer === undefined) return;
     onQuickPreviewStorer(storeQuickPreview);
@@ -1830,6 +1924,28 @@ export function CanvasFrame({
   const holds = state.status === "ready" ? state.holds : NO_HOLDS;
   const holdsVersions =
     state.status === "ready" ? state.holdsVersions : NO_HELD_VERSIONS;
+  /**
+   * The page in the preview, as the target of render ids
+   * (`proposals/renders.ts`): each document that is live and says it writes
+   * them is sent every id it can show. A page this Studio relays nothing to
+   * (a proposal's, reading its own drafts) is told no version to wait for:
+   * nothing here tells it when its content moves.
+   */
+  const rendersHere =
+    state.status === "ready" &&
+    bridgeAnswers(bridge.current?.capabilities, "render");
+  useEffect(() => {
+    if (!rendersHere) return;
+    return connectRenderTarget((id, seq) =>
+      send({
+        val: VAL_CANVAS_MESSAGE,
+        type: "render",
+        id,
+        seq: relaySources ? seq : null,
+      }),
+    );
+  }, [rendersHere, documentEpoch, relaySources, send]);
+
   useValCatchUp(isLive, documentEpoch, {
     update: relaySources ? sendSourceUpdate : null,
     holds: () => holds,
@@ -1959,7 +2075,7 @@ export function CanvasFrame({
 }
 
 /** The page, through `/api/val/enable`: sets the cookie, then lands on the page. */
-function enableUrlOf(frameSrc: string): string {
+export function enableUrlOf(frameSrc: string): string {
   const redirectTo = new URL(frameSrc, window.origin).toString();
   return `/api/val/enable?redirect_to=${encodeURIComponent(redirectTo)}`;
 }

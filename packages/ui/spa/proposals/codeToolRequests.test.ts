@@ -93,7 +93,6 @@ function depsAsTheStudio(): CodeToolDeps {
       cancel: () => false,
     },
     typecheck: () => Promise.reject(new Error("no typecheck in this test")),
-    offerProposal: () => {},
     // Formatting and linting run in the page, on files already read.
     formatCode: async (text) => ({ status: "formatted", text: `${text}\n` }),
     lintCode: async (_project, paths) => ({

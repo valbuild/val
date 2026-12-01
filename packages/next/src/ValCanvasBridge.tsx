@@ -1,30 +1,34 @@
 "use client";
 
 import React from "react";
-import { Internal, type ModuleFilePath, type SourcePath } from "@valbuild/core";
+import { Internal, type ModuleFilePath } from "@valbuild/core";
 import {
   BRIDGE_CAPABILITIES,
   DEFAULT_CANVAS_SELECTION,
   DEFAULT_CANVAS_SELECTION_SOFT,
+  EMPTY_TEXT_RULES,
+  holdKeys,
+  installPageLog,
+  interactWithPage,
   isOnValCanvasControls,
   VAL_CANVAS_EDITING_ATTRIBUTE,
   VAL_CANVAS_SELECTION_PROPERTY,
   VAL_COMPONENT_ATTRIBUTE,
   VAL_COMPONENT_DRAGGING_ATTRIBUTE,
-  EMPTY_TEXT_RULES,
-  holdKeys,
-  installPageLog,
-  interactWithPage,
   isValCanvasStudioMessage,
   markEmptyTextFields,
   QUICK_PREVIEW_SERVICE_WORKER_PATH,
   readPageSnapshot,
+  markRendered,
+  VAL_RENDER_EVENT,
+  VAL_RENDER_SHOWN_EVENT,
   replayKeys,
   screenshotPage,
   restoreScroll,
   startElementPicking,
-  startInlineEditing,
   storeQuickPreview,
+  startInlineEditFirst as startFirst,
+  findElementByValPath as findByPath,
   watchPageLocation,
   VAL_CANVAS_MESSAGE,
   isCodeChangedDetail,
@@ -220,6 +224,24 @@ export function ValCanvasBridge({
     // already displaying.
     window.parent.postMessage(message, "*");
   }, []);
+
+  /** The page shows the change `id`: written on it, and the Studio told. */
+  const rendered = React.useCallback(
+    (id: string) => {
+      markRendered(document, id);
+      post({ val: VAL_CANVAS_MESSAGE, type: "rendered", id });
+    },
+    [post],
+  );
+  React.useEffect(() => {
+    const shown = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return;
+      const id: unknown = Reflect.get(Object(event.detail), "id");
+      if (typeof id === "string") rendered(id);
+    };
+    window.addEventListener(VAL_RENDER_SHOWN_EVENT, shown);
+    return () => window.removeEventListener(VAL_RENDER_SHOWN_EVENT, shown);
+  }, [rendered]);
 
   /**
    * The last payload posted, as a string.
@@ -717,6 +739,24 @@ export function ValCanvasBridge({
         );
         return;
       }
+      if (message.type === "render") {
+        // Which change the page shows, written on it for `read_page`
+        // (`renderMark.ts`). Only from the Studio: an id from anywhere else
+        // would let another window say what the page shows.
+        if (event.source !== window.parent) return;
+        if (event.origin !== window.location.origin) return;
+        const id = message.id;
+        // The provider takes it when its server-read content has to reach
+        // `seq` first, and says when it has (`VAL_RENDER_SHOWN_EVENT`).
+        const taken = !window.dispatchEvent(
+          new CustomEvent(VAL_RENDER_EVENT, {
+            detail: { id, seq: message.seq },
+            cancelable: true,
+          }),
+        );
+        if (!taken) rendered(id);
+        return;
+      }
       if (message.type === "confirmed") {
         // How far the server holds the editor's changes: what the provider
         // re-reads its server-rendered content on. Relayed like the two above.
@@ -736,7 +776,7 @@ export function ValCanvasBridge({
     };
     window.addEventListener("message", listener);
     return () => window.removeEventListener("message", listener);
-  }, [scan, post]);
+  }, [scan, post, rendered]);
 
   // What the hooks could not read for its schema: the Studio says the code
   // changed, with a reload. What was refused before the bridge mounted, then
@@ -1196,89 +1236,6 @@ function isScrollable(el: Element): boolean {
 }
 
 const NO_PATHS: ReadonlySet<string> = new Set();
-
-/**
- * Start editing the first of `candidates` an element on the page shows and
- * nothing else: the picked element when it carries the candidate's path,
- * else the first element that does. `null` when none can be.
- *
- * What `editInline` does, and what a click does by itself when the Studio has
- * said ahead of it what the element's texts hold (`textFields`): one way to
- * start, whichever asked.
- */
-function startFirst(
-  candidates: readonly InlineEditCandidate[],
-  pick: { element: Element; x: number; y: number } | null,
-  options: {
-    color: string;
-    reply: (answer: ValCanvasPageMessage) => void;
-  },
-): { editing: InlineEditing; path: SourcePath } | null {
-  const { reply } = options;
-  for (const candidate of candidates) {
-    const picked =
-      pick !== null &&
-      pick.element.isConnected &&
-      pathOn(pick.element, candidate.path) !== null
-        ? pick.element
-        : null;
-    const element = picked ?? findByPath(candidate.path);
-    if (element === null) continue;
-    const path = pathOn(element, candidate.path);
-    if (path === null) continue;
-    const editing = startInlineEditing(element, candidate, {
-      // Where the click was, when it was on this element.
-      at: picked !== null && pick !== null ? { x: pick.x, y: pick.y } : null,
-      color: options.color,
-      onChange: (value) =>
-        reply({
-          val: VAL_CANVAS_MESSAGE,
-          type: "inlineEdit",
-          path,
-          value,
-        }),
-      onEnd: () =>
-        reply({ val: VAL_CANVAS_MESSAGE, type: "inlineEditEnded", path }),
-      onSelection: (selection, rect, caret) =>
-        reply({
-          val: VAL_CANVAS_MESSAGE,
-          type: "inlineEditSelection",
-          path,
-          selection,
-          rect,
-          caret,
-        }),
-    });
-    if (editing !== null) return { editing, path };
-  }
-  return null;
-}
-
-function findByPath(path: string): Element | null {
-  const elements = document.querySelectorAll("[data-val-path]");
-  for (const el of Array.from(elements)) {
-    if (pathOn(el, path) !== null) return el;
-  }
-  return null;
-}
-
-/**
- * `path` as `element` carries it, or null when it does not.
- *
- * Compared as strings: the split returns branded `SourcePath`s and what came
- * back over `postMessage` is a plain string, which is the same value. What is
- * returned is the element's own, so it is a `SourcePath` without anyone
- * having to say so.
- */
-function pathOn(element: Element, path: string): SourcePath | null {
-  const attribute = element.getAttribute("data-val-path");
-  if (!attribute) return null;
-  return (
-    Internal.splitJoinedSourcePaths(attribute).find(
-      (candidate) => candidate === path,
-    ) ?? null
-  );
-}
 
 /** What `screenshotPage` answers: the picture, or why it could not be taken. */
 async function screenshotReply(

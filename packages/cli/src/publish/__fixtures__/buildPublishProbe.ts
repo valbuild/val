@@ -90,7 +90,7 @@ type Report = {
   uploadedLayerRev: string | null;
   /** Whether the source artifact holds the project's own route file. */
   sourceHasRoute: boolean;
-  /** Whether the source artifact holds a stylesheet -- it must not. */
+  /** Whether the source artifact holds a stylesheet: it does, when the tab can compile it. */
   sourceHasStylesheet: boolean;
   /** Whether the stylesheet was compiled into the site's CSS all the same. */
   cssHasRule: boolean;

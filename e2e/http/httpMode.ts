@@ -120,6 +120,27 @@ function sessionCookieFor(
   };
 }
 
+/**
+ * Every cookie a sign-in leaves: `val_session`, and beside it `val_enable`
+ * and TanStack's `val_draft_mode`, all running out together (`/callback` in
+ * `ValServer.ts`; `signInCookies.test.ts` pins that).
+ *
+ * Not what {@link sessionCookieFor} gives: most specs here were written
+ * against `val_session` alone, and some of them go through turning preview
+ * on, which a context with all three never has to.
+ */
+function signInCookiesFor(
+  target: HttpTarget,
+  user: UserKey,
+): ReturnType<typeof sessionCookieFor>[] {
+  const session = sessionCookieFor(target, user);
+  return [
+    session,
+    { ...session, name: "val_enable", value: "true", httpOnly: false },
+    { ...session, name: "val_draft_mode", value: "1" },
+  ];
+}
+
 /** A browser context already logged in as one of the two users. */
 async function contextAsFor(
   target: HttpTarget,
@@ -360,10 +381,18 @@ export type MockAiToolCall = {
   arguments: unknown;
   result: unknown;
   isError: boolean;
+  /** Played for a hidden prompt (the page check), not for the chat. */
+  hidden: boolean;
 };
 
 export type MockAiState = {
-  prompts: { sessionId: string | null; text: string; imageKeys: string[] }[];
+  prompts: {
+    sessionId: string | null;
+    text: string;
+    imageKeys: string[];
+    /** Sent by the Studio for itself (the page check, a commit summary). */
+    hidden: boolean;
+  }[];
   toolCalls: MockAiToolCall[];
   sessions: { id: string; name: string | null }[];
   images: {
@@ -385,12 +414,13 @@ export type MockAiState = {
     promptId: string;
     waitingOn: { name: string; onPerson: boolean } | null;
   }[];
+  queuedHiddenScripts: number;
 };
 
 async function control<T>(
   target: HttpTarget,
   action: string,
-  init?: { method: "POST"; body?: unknown },
+  init?: { method: "POST" | "PUT"; body?: unknown },
 ): Promise<T> {
   const res = await fetch(
     `http://localhost:${target.mockPort}/__test__/${action}`,
@@ -449,6 +479,9 @@ function mockOf(target: HttpTarget) {
      * does not build. It bundles nothing -- a quick preview with no files is
      * the served build's browser half -- which is all a spec about WHEN one
      * is made, and how the canvas takes it, needs.
+     *
+     * `fail`: every quick preview is refused with this, as Val Build
+     * refuses staged code that does not bundle.
      */
     /**
      * Code mode on the site: `</>` there, and the assistant's card, open
@@ -463,11 +496,59 @@ function mockOf(target: HttpTarget) {
       });
     },
 
-    async quickPreviews(options: { delayMs?: number } = {}): Promise<void> {
+    async quickPreviews(
+      options: { delayMs?: number; fail?: string } = {},
+    ): Promise<void> {
       await control(target, "quick-preview", {
         method: "POST",
-        body: { enabled: true, delayMs: options.delayMs ?? 0 },
+        body: {
+          enabled: true,
+          delayMs: options.delayMs ?? 0,
+          ...(options.fail !== undefined ? { fail: options.fail } : {}),
+        },
       });
+    },
+
+    /**
+     * The files the site's live build was made from, as a publish leaves the
+     * platform holding them (`GET /v1/project-source`): what the assistant's
+     * code tools read, search and edit. `null`: never published.
+     */
+    async projectSource(files: Record<string, string> | null): Promise<void> {
+      await control(target, "project-source", {
+        method: "PUT",
+        body: { files },
+      });
+    },
+
+    /**
+     * Make Val Build build this project's proposals (`POST /build` with
+     * `{ inputs }`), each taking `delayMs`: off by default, so a Build is made
+     * in the tab. Nothing is bundled; the proposal is answered built --
+     * or, with `fail`, its build failed with that message, as content
+     * records a build of code that does not build.
+     */
+    async serverBuilds(
+      options: { delayMs?: number; fail?: string } = {},
+    ): Promise<void> {
+      await control(target, "server-builds", {
+        method: "POST",
+        body: {
+          enabled: true,
+          delayMs: options.delayMs ?? 0,
+          ...(options.fail !== undefined ? { fail: options.fail } : {}),
+        },
+      });
+    },
+
+    /** Every build Val Build was asked for and finished. */
+    async serverBuildsMade(): Promise<{ proposal: string; inputs: string }[]> {
+      return (
+        await control<{ made: { proposal: string; inputs: string }[] }>(
+          target,
+          "server-builds",
+        )
+      ).made;
     },
 
     /** Every quick preview Val Build was asked for and made. */
@@ -491,6 +572,17 @@ function mockOf(target: HttpTarget) {
       await control(target, "publish-jobs", {
         method: "POST",
         body: { enabled },
+      });
+    },
+
+    /**
+     * The next publish job fails at its seal with `message`, as content fails
+     * one whose step kept failing on the platform's side.
+     */
+    async failNextSeal(message: string): Promise<void> {
+      await control(target, "fail-next-seal", {
+        method: "POST",
+        body: { message },
       });
     },
 
@@ -577,6 +669,30 @@ function mockOf(target: HttpTarget) {
       await control(target, "ai-script", { method: "POST", body: script });
     },
 
+    /**
+     * Queue what the assistant does for the next prompt the Studio sends for
+     * itself (`hidden: true`): the page check, or a commit summary. These have
+     * a queue of their own, so they never take a turn queued for the chat.
+     * Nothing queued, a hidden prompt is answered with a message saying so.
+     */
+    /**
+     * The address `name` is served at, as home answers once it is made:
+     * the Studio goes there to open it. Unset, proposals have none.
+     */
+    async proposalAddress(name: string, address: string): Promise<void> {
+      await control(target, "proposal-address", {
+        method: "POST",
+        body: { name, address },
+      });
+    },
+
+    async hiddenScript(script: AiScript): Promise<void> {
+      await control(target, "ai-hidden-script", {
+        method: "POST",
+        body: script,
+      });
+    },
+
     /** What the assistant was asked, what it called, and what it was answered. */
     aiState(): Promise<MockAiState> {
       return control<MockAiState>(target, "ai-state");
@@ -627,6 +743,7 @@ export type Mock = ReturnType<typeof mockOf>;
  */
 export function httpTarget(target: HttpTarget): {
   sessionCookie: (user: UserKey) => ReturnType<typeof sessionCookieFor>;
+  signInCookies: (user: UserKey) => ReturnType<typeof signInCookiesFor>;
   contextAs: (browser: Browser, user: UserKey) => Promise<BrowserContext>;
   openHttpStudio: (page: Page, route?: string) => Promise<void>;
   mock: Mock;
@@ -634,6 +751,7 @@ export function httpTarget(target: HttpTarget): {
   const mock = mockOf(target);
   return {
     sessionCookie: (user) => sessionCookieFor(target, user),
+    signInCookies: (user) => signInCookiesFor(target, user),
     contextAs: (browser, user) => contextAsFor(target, browser, user),
     openHttpStudio: (page, route) =>
       openHttpStudioOn(target, mock, page, route),
@@ -651,7 +769,7 @@ export const PROPOSAL_APP: HttpTarget = {
 };
 
 /** The proxy-mode suites' helpers, bound to {@link PROXY_APP}. */
-export const { sessionCookie, contextAs, openHttpStudio, mock } =
+export const { sessionCookie, signInCookies, contextAs, openHttpStudio, mock } =
   httpTarget(PROXY_APP);
 
 // #endregion

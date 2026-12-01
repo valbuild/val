@@ -1,10 +1,7 @@
 import type { ServerBuildProgress } from "@valbuild/shared/publish";
 import { proposalBuildProgress } from "./proposalBuildProgress";
-import type { StudioDeployState } from "../publish/useStudioDeploy";
-
-const idle: StudioDeployState = { status: "idle" };
 const onServer = (progress: ServerBuildProgress | null | undefined) =>
-  proposalBuildProgress({ kind: "on-server", since: 0, progress }, idle);
+  proposalBuildProgress({ kind: "on-server", since: 0, progress });
 
 describe("a build on Val Build, as the Studio shows it", () => {
   test("without anything said, it is building, with no percent", () => {

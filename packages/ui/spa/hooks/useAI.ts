@@ -25,6 +25,18 @@ const ops = new JSONOps();
  */
 const FOLLOW_UP_SETTLE_MS = 500;
 import { useValSystem } from "../stores/react/SystemContext";
+import { mintRender } from "../proposals/renders";
+import {
+  codeModeContinuation,
+  continuationOf,
+  markContinued,
+  wasContinued,
+  withoutContinuation,
+} from "../proposals/continueHandoff";
+
+/** How long a carried conversation waits for code mode before it gives up. */
+const CONTINUE_WAIT_MS = 2 * 60_000;
+import { savedSeqOf } from "../stores/savedSeq";
 import { takeToolNotices, withToolNotices } from "../proposals/toolNotices";
 import { createTurnTimer, describeTurnTiming } from "./turnTiming";
 import { usePageCheckSession } from "./usePageCheckSession";
@@ -210,7 +222,6 @@ import {
 } from "../proposals/useProposalTypecheck";
 import {
   proposalCodeChanged,
-  requestProposal,
   proposalBuildControl,
   setAssistantWorking,
   useProposalBuild,
@@ -221,8 +232,20 @@ import {
   openSiteCodeMode,
   requestCodeModeMenu,
   turnOnCodeMode,
+  whenCodeModeOn,
 } from "../proposals/codeMode";
 import type { CodeModeRequest } from "../components/CodeModeRequestCard";
+import {
+  SHOW_GUIDE_TOOL,
+  ShowGuideArgs,
+  createGuideCall,
+  guideResult,
+  guideTargetsOnScreen,
+  guideTourSteps,
+  type GuideCall,
+} from "../components/shell/assistantGuide";
+import { useShellTour } from "../components/shell/shellTour";
+import type { GuideCardActions } from "../components/AIChatToolActivities";
 import { isInCodeMode } from "./assistantPersona";
 import {
   readProjectContext,
@@ -234,7 +257,7 @@ import {
 } from "../proposals/projectMap";
 import { assistantSystemPrompt } from "./assistantSystemPrompt";
 import { capToolResult, cappedToolResult } from "./capToolResult";
-import { valueAtPath } from "./sourceAtPath";
+import { patchPathHint, valueAtPath } from "./sourceAtPath";
 import { allSchemaAnswer } from "./allSchemaAnswer";
 
 const GET_ALL_SCHEMA_TOOL: AITool = {
@@ -1097,7 +1120,7 @@ export function useAI(
        */
       writesPersonsWebSearchAnswer?: boolean,
     ): Promise<
-      | { status: "patch-synced"; patchId: PatchId }
+      | { status: "patch-synced"; patchId: PatchId; renderId: string }
       | { status: "patch-error"; message: string }
     > => {
       if (valSystem === null) {
@@ -1139,7 +1162,16 @@ export function useAI(
       if (res.status !== "created") {
         return { status: "patch-error", message: res.message };
       }
-      return { status: "patch-synced", patchId: res.record.patchId };
+      return {
+        status: "patch-synced",
+        patchId: res.record.patchId,
+        // The page shows it once it shows what its save makes: see
+        // `proposals/renders.ts`, and `read_page`'s `at`.
+        renderId: mintRender({
+          inputs: null,
+          seq: savedSeqOf(valSystem.system, res.record.patchId),
+        }),
+      };
     },
     [valSystem],
   );
@@ -1261,7 +1293,15 @@ export function useAI(
     setAssistantWorking(isStreaming);
     return () => setAssistantWorking(false);
   }, [isStreaming]);
-  const [isLoadingSession, setIsLoadingSession] = useState(false);
+  /*
+   * A chat opened on a conversation (`?session=`, as the `</>` menu takes
+   * one to a proposal) is loading it from the first render: the load waits
+   * for the assistant to connect, and until then an empty chat with its
+   * suggestions said the conversation was gone, then filled in.
+   */
+  const [isLoadingSession, setIsLoadingSession] = useState(
+    () => opts?.initialSessionId != null,
+  );
   const [sessions, setSessions] = useState<AISession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
@@ -1464,6 +1504,15 @@ export function useAI(
   const pendingQuestionsRef = useRef<Map<string, string>>(new Map());
   // The `request_code_mode` cards shown, by tool call: what each asked.
   const codeModeRequestsRef = useRef<Map<string, CodeModeRequest>>(new Map());
+  /**
+   * The shell's guided tour, which `show_guide` runs. Null outside a shell,
+   * where the tool is not offered at all.
+   */
+  const shellTour = useShellTour();
+  const shellTourRef = useRef(shellTour);
+  shellTourRef.current = shellTour;
+  // The `show_guide` cards open, by tool call. See `GuideCall`.
+  const guidesRef = useRef<Map<string, GuideCall>>(new Map());
   // Prompts whose turn has searched the web: see `webSearchGate.ts`.
   const webSearchedPromptsRef = useRef<Set<string>>(new Set());
   // Tool calls held for the person, by tool call, and which gate holds each:
@@ -1562,6 +1611,29 @@ export function useAI(
             result: withToolNotices(toolResult.result, notices),
           });
         });
+    };
+    /**
+     * A code-mode tool's answer (`tools/toolOutcome.ts`), sent, and its row
+     * in the chat ended by how it went: the one place that happens, so a
+     * failed call shows as failed whichever tool it was.
+     */
+    const answerToolCall = (
+      messageId: string,
+      toolCallId: string,
+      answer: { result: unknown; isError: boolean; images?: string[] },
+    ): void => {
+      sendToolResult({
+        type: "ai_tool_result",
+        toolCallId,
+        result: answer.result,
+        ...(answer.isError ? { isError: true } : {}),
+        ...(answer.images !== undefined ? { images: answer.images } : {}),
+      });
+      if (answer.isError) {
+        chatRef.current?.errorToolCall(messageId, toolCallId);
+      } else {
+        chatRef.current?.completeToolCall(messageId, toolCallId);
+      }
     };
     const handler = (message: AIServerMessage) => {
       if (message.type === "ai_steer_status") {
@@ -1938,6 +2010,61 @@ export function useAI(
             // Waits on the person, as a question does: answered by the card.
             pendingQuestionsRef.current.set(message.toolCallId, message.id);
           }
+        } else if (message.name === "show_guide") {
+          const refuse = (error: string) => {
+            sendToolResult({
+              type: "ai_tool_result",
+              toolCallId: message.toolCallId,
+              result: { success: false, error },
+              isError: true,
+            });
+            chatRef.current?.errorToolCall(message.id, message.toolCallId);
+          };
+          const parsed = ShowGuideArgs.safeParse(message.arguments);
+          if (!parsed.success) {
+            refuse(`Malformed arguments: ${z.prettifyError(parsed.error)}`);
+            return;
+          }
+          const built = guideTourSteps(parsed.data);
+          if ("error" in built) {
+            refuse(built.error);
+            return;
+          }
+          const chat = chatRef.current;
+          if (shellTourRef.current === null || chat === null) {
+            refuse(
+              "A guide cannot be shown here. Explain the steps in words instead.",
+            );
+            return;
+          }
+          const messageId = message.id;
+          const toolCallId = message.toolCallId;
+          const call = createGuideCall({
+            title: parsed.data.title,
+            why: parsed.data.why,
+            steps: built.steps,
+            onChange: (request) =>
+              chatRef.current?.setGuideRequest(messageId, toolCallId, request),
+            onAnswer: (request) => {
+              guidesRef.current.delete(toolCallId);
+              pendingQuestionsRef.current.delete(toolCallId);
+              const sent = sendWsMessage({
+                type: "ai_tool_result",
+                toolCallId,
+                result: { success: true, ...guideResult(request) },
+              });
+              if (!sent) {
+                failUndeliveredQuestion(messageId);
+                return;
+              }
+              chatRef.current?.completeToolCall(messageId, toolCallId);
+            },
+          });
+          guidesRef.current.set(toolCallId, call);
+          chat.setGuideRequest(messageId, toolCallId, call.request());
+          // Waits on the person, as a question does: answered by the card,
+          // or by the tour ending.
+          pendingQuestionsRef.current.set(toolCallId, messageId);
         } else if (message.name === "ask_user_question") {
           pendingQuestionsRef.current.set(message.toolCallId, message.id);
           // Do NOT send ai_tool_result. Wait for the user to submit or cancel
@@ -2177,11 +2304,22 @@ export function useAI(
               patch,
             );
             if (validationResult && "status" in validationResult) {
-              Internal.log.error("Patch status not valid", validationResult);
+              // The assistant's mistake, answered to it and shown in the
+              // chat: nothing for the site's developer to act on.
+              Internal.log.debug("Patch status not valid", validationResult);
+              // The engines say only that a path is not there: which step,
+              // and what is there instead, lets a model correct it at once.
+              const hint = patchPathHint(moduleSourceData, patch);
               sendToolResult({
                 type: "ai_tool_result",
                 toolCallId: message.toolCallId,
-                result: { success: false, error: validationResult.message },
+                result: {
+                  success: false,
+                  error:
+                    hint === null
+                      ? validationResult.message
+                      : `${validationResult.message}. ${hint}`,
+                },
                 isError: true,
               });
               chatRef.current?.errorToolCall(message.id, message.toolCallId);
@@ -2224,6 +2362,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: res.patchId,
+                  renderId: res.renderId,
                   message: "Patch applied successfully.",
                 },
               });
@@ -2238,11 +2377,9 @@ export function useAI(
               chatRef.current?.errorToolCall(message.id, message.toolCallId);
             }
           };
-          exec().then(() => {
-            if (chatRef.current) {
-              chatRef.current.completeToolCall(message.id, message.toolCallId);
-            }
-          });
+          // Every way out of `exec` answers the call itself, as done or as
+          // failed: completing it again here turned every refusal into a tick.
+          void exec();
         } else if (message.name === "add_session_image_to_gallery") {
           const toolName = message.name;
           const args = message.arguments as {
@@ -2489,6 +2626,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: patchRes.patchId,
+                  renderId: patchRes.renderId,
                   // The entry's key, which is a ref in a remote gallery.
                   filePath: entryKey,
                   message: "Image converted to patch successfully.",
@@ -2627,6 +2765,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: patchRes.patchId,
+                  renderId: patchRes.renderId,
                   filePath: args.file_path,
                   message: "Image removed from gallery successfully.",
                 },
@@ -2694,6 +2833,14 @@ export function useAI(
               valSourcePath: currentSourcePath,
               browserPathname,
               ...(routeSourcePath ? { routeSourcePath } : {}),
+              // What show_guide can point at now. See `guideTargetsOnScreen`.
+              ...(shellTourRef.current !== null
+                ? {
+                    guideTargets: guideTargetsOnScreen(
+                      shellTourRef.current.targetsOnScreen(),
+                    ),
+                  }
+                : {}),
             },
           });
           chatRef.current?.completeToolCall(message.id, message.toolCallId);
@@ -2837,15 +2984,7 @@ export function useAI(
             // carried none reads the one waiting by the composer.
             pointedAt: lastPointedAtRef.current ?? page?.pointedAt ?? null,
             noPage: NO_PREVIEW,
-          }).then(({ result, isError }) => {
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
-            });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
-          });
+          }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === INTERACT_PAGE_TOOL.name) {
           const { toolCallId, id: messageId } = message;
           const chat = chatRef.current;
@@ -2874,34 +3013,15 @@ export function useAI(
                     pendingQuestionsRef.current.set(toolCallId, messageId);
                     reportWaitingOnPerson(toolCallId);
                   },
-            answer: ({ result, isError }) => {
-              sendToolResult({
-                type: "ai_tool_result",
-                toolCallId,
-                result,
-                ...(isError ? { isError: true } : {}),
-              });
-              if (isError) {
-                chatRef.current?.errorToolCall(messageId, toolCallId);
-              } else {
-                chatRef.current?.completeToolCall(messageId, toolCallId);
-              }
-            },
+            answer: ({ result, isError }) =>
+              answerToolCall(messageId, toolCallId, { result, isError }),
           });
         } else if (message.name === READ_PAGE_LOG_TOOL.name) {
           const { toolCallId, id: messageId } = message;
           void runReadPageLog(message.arguments, {
             readPageLog: pageRef.current?.readPageLog() ?? null,
             noPage: NO_PREVIEW,
-          }).then(({ result, isError }) => {
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
-            });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
-          });
+          }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === "screenshot_page") {
           const toolCallId = message.toolCallId;
           const messageId = message.id;
@@ -2917,29 +3037,30 @@ export function useAI(
               }
               return upload(file);
             },
-          }).then(({ result, isError, images }) => {
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
-              ...(images !== undefined ? { images } : {}),
-            });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
-          });
+          }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === "quick_preview") {
           // Shown in the shell's canvas, which registered it.
           const toolCallId = message.toolCallId;
           const messageId = message.id;
+          const proposalName = currentProposalRef.current?.name ?? null;
           void runQuickPreviewTool(quickPreviewRunner()).then(
-            ({ result, isError }) => {
-              sendToolResult({
-                type: "ai_tool_result",
-                toolCallId,
-                result,
-                ...(isError ? { isError: true } : {}),
+            async ({ result, isError }) => {
+              // The quick preview of what is staged: see `proposals/renders.ts`.
+              const renderId =
+                proposalName !== null && !isError
+                  ? mintRender({
+                      inputs: await codeClients.proposals
+                        .get(proposalName)
+                        .then((proposal) => proposal.staged?.inputs ?? null)
+                        .catch(() => null),
+                      seq: null,
+                    })
+                  : null;
+              answerToolCall(messageId, toolCallId, {
+                result:
+                  renderId === null ? result : { ...Object(result), renderId },
+                isError,
               });
-              chatRef.current?.completeToolCall(messageId, toolCallId);
             },
           );
         } else if (isCodeTool(message.name)) {
@@ -3010,13 +3131,12 @@ export function useAI(
                 current: now === status.inputs,
               };
             },
-            offerProposal: requestProposal,
             ...studioCodeToolDeps(codeClients, {
               proposal: currentProposalRef.current,
               nameOf: (id) => profilesRef.current[id]?.fullName ?? null,
               system: () => valSystemRef.current?.system ?? null,
             }),
-          }).then(({ result, isError }) => {
+          }).then(async ({ result, isError }) => {
             if (
               (toolName === "write_files" ||
                 toolName === "edit_file" ||
@@ -3027,10 +3147,25 @@ export function useAI(
             ) {
               proposalCodeChanged();
             }
+            const staged = stagedCode(toolName, toolArgs, { result, isError });
+            /*
+             * What the page will show once it is of these staged files -- a
+             * quick preview of them, or a build that has them: the render id
+             * `read_page`'s `at` waits for (`proposals/renders.ts`).
+             */
+            const renderId =
+              proposalName !== null &&
+              !isError &&
+              (staged || toolName === "build_proposal")
+                ? mintRender({
+                    inputs: await stagedInputs().catch(() => null),
+                    seq: null,
+                  })
+                : null;
             // Checked beside the conversation, not in it: what the checks
             // find reaches the assistant on a later tool answer. Only once
             // files were staged: a lint that only looked changed nothing.
-            if (stagedCode(toolName, toolArgs, { result, isError })) {
+            if (staged) {
               if (proposalName !== null) {
                 scheduleBackgroundChecks(proposalName, {
                   client: codeClients.proposals,
@@ -3042,13 +3177,11 @@ export function useAI(
                 pageCheckRef.current.codeChanged();
               }
             }
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
+            answerToolCall(messageId, toolCallId, {
+              result:
+                renderId === null ? result : { ...Object(result), renderId },
+              isError,
             });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
           });
         } else if (message.name === "show_compare_view") {
           navigate("/val/compare");
@@ -3232,6 +3365,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: patchRes.patchId,
+                  renderId: patchRes.renderId,
                   message:
                     toolName === "duplicate_source"
                       ? "Duplicated successfully."
@@ -3569,6 +3703,10 @@ export function useAI(
           if (questionMessageId === message.id) {
             pendingQuestionsRef.current.delete(toolCallId);
             codeModeRequestsRef.current.delete(toolCallId);
+            // A guide of the stopped turn: offered, it can no longer be
+            // started; showing, it closes. Its answer has nobody to go to.
+            guidesRef.current.get(toolCallId)?.retire(shellTourRef.current);
+            guidesRef.current.delete(toolCallId);
           }
         }
         if (activeIdRef.current === message.id) {
@@ -3821,6 +3959,7 @@ export function useAI(
                   : { kind: "site" }
                 : null,
               pageCheck: pageChecked,
+              guides: shellTourRef.current !== null,
               projectInstructions: projectContext?.instructions ?? null,
               projectMap: projectContext?.mapText ?? null,
             }),
@@ -3828,6 +3967,8 @@ export function useAI(
               withWebSearchWaits(
                 [
                   ...ALL_TOOLS,
+                  // Only where there is a tour to run it in: the shell.
+                  ...(shellTourRef.current !== null ? [SHOW_GUIDE_TOOL] : []),
                   ...(sketchpadsOn ? SKETCHPAD_TOOLS : []),
                   // In the Studio: the page in its preview. Without
                   // `screenshot_page` for now: see `SCREENSHOT_PAGE_TOOL`.
@@ -3983,6 +4124,16 @@ export function useAI(
     }
     const sent = sendWsMessage({ type: "ai_cancel", id });
     if (!sent) {
+      // Its guides too, as the `ai_cancelled` branch retires them.
+      for (const [toolCallId, turnId] of Array.from(
+        pendingQuestionsRef.current.entries(),
+      )) {
+        const call = guidesRef.current.get(toolCallId);
+        if (turnId !== id || call === undefined) continue;
+        call.retire(shellTourRef.current);
+        guidesRef.current.delete(toolCallId);
+        pendingQuestionsRef.current.delete(toolCallId);
+      }
       // Same reasoning as the `ai_cancelled` branch: settle it, do not fail it.
       if (activeIdRef.current !== id) {
         chatRef.current?.startAssistantMessage(id);
@@ -4230,7 +4381,7 @@ export function useAI(
         requestCodeModeMenu();
         answerCodeModeRequest(toolCallId, "asking", {
           success: false,
-          note: "The person was shown the proposals to open in code mode. The change is made in the one they choose, whose Studio opens with code mode on. Tell them that, and stop here.",
+          note: "The person was shown the proposals to open in code mode. The change is made in the one they choose, whose Studio opens with code mode on and this conversation in it, which carries on there by itself. Tell them to choose one, and stop here.",
         });
         return;
       }
@@ -4268,6 +4419,22 @@ export function useAI(
     [answerCodeModeRequest],
   );
 
+  /** A `show_guide` card's buttons. See `GuideRequestCard`. */
+  const guideActions = useMemo<GuideCardActions>(
+    () => ({
+      start: (toolCallId) => {
+        const tour = shellTourRef.current;
+        if (tour !== null) guidesRef.current.get(toolCallId)?.start(tour);
+      },
+      decline: (toolCallId) => guidesRef.current.get(toolCallId)?.decline(),
+      stop: (toolCallId) => {
+        const tour = shellTourRef.current;
+        if (tour !== null) guidesRef.current.get(toolCallId)?.stop(tour);
+      },
+    }),
+    [],
+  );
+
   // Reject any pending ask_user_question tool calls. ask_user_question sets
   // timeoutMs: null, so the server waits indefinitely for a result — if we
   // navigate away from the session without answering, that conversation would
@@ -4284,6 +4451,11 @@ export function useAI(
         });
       }
       refuseHeldPageRequests();
+      // A tour the assistant started belongs to that conversation.
+      for (const call of guidesRef.current.values()) {
+        call.retire(shellTourRef.current);
+      }
+      guidesRef.current.clear();
       pendingQuestionsRef.current.clear();
       codeModeRequestsRef.current.clear();
       gatedCallsRef.current.clear();
@@ -4361,7 +4533,7 @@ export function useAI(
   );
 
   const loadSession = useCallback(
-    async (sessionId: string): Promise<void> => {
+    async (sessionId: string): Promise<ServerMessage[] | null> => {
       // The chat on screen, picked again while its own turn runs: it is
       // open already. Reading it again would replace the running turn with
       // the transcript the server has so far, which does not have it.
@@ -4369,7 +4541,7 @@ export function useAI(
         sessionId === sessionIdRef.current &&
         inFlightPromptIdRef.current !== null
       ) {
-        return;
+        return null;
       }
       leaveRunningTurn();
       rejectPendingQuestions("User switched to a different session.");
@@ -4388,12 +4560,14 @@ export function useAI(
         );
         takeServerMessages(sessionId, res.messages);
         onSessionBornRef.current?.(sessionId);
+        return res.messages;
       } catch (err) {
         Internal.log.debug("Failed to load session messages, clearing:", err);
         sessionIdRef.current = null;
         setCurrentSessionId(null);
         chatRef.current?.clearMessages();
         onSessionClearedRef.current?.();
+        return null;
       } finally {
         setIsLoadingSession(false);
       }
@@ -4540,7 +4714,31 @@ export function useAI(
     hasLoadedSessionsRef.current = true;
     getSessions({ limit: 1 }).catch(() => {});
     if (initialSessionIdRef.current != null) {
-      loadSession(initialSessionIdRef.current);
+      const loading = loadSession(initialSessionIdRef.current);
+      /*
+       * A conversation the `</>` menu carried here to code mode carries on by
+       * itself, at most once (`continueHandoff.ts`): once code mode is on,
+       * and only while the conversation still ends on the request for it.
+       */
+      const handoff =
+        typeof window === "undefined"
+          ? null
+          : continuationOf(window.location.href);
+      if (handoff !== null && !wasContinued(handoff)) {
+        void loading.then(async (messages) => {
+          if (messages === null) return;
+          const proposal = await whenCodeModeOn(CONTINUE_WAIT_MS);
+          markContinued(handoff);
+          window.history.replaceState(
+            window.history.state,
+            "",
+            withoutContinuation(window.location.href),
+          );
+          if (proposal === null) return;
+          const text = codeModeContinuation(messages, proposal.displayName);
+          if (text !== null) chatRef.current?.sendUserMessage(text);
+        });
+      }
     }
   }, [isChatEnabled, isWsConnected]);
 
@@ -4566,6 +4764,7 @@ export function useAI(
     /** A `request_code_mode` card's buttons. See `CodeModeRequestCard`. */
     enableCodeMode,
     declineCodeMode,
+    guideActions,
     /** In a proposal: who is in the chat, and whose turn runs. See Flow H. */
     shared,
     /**

@@ -141,8 +141,8 @@ const needsTanstackApp =
  */
 const needsHttpApp =
   willRun("chromium-http") ||
-  // A proposal's specs also start on the site: `</>` there is how a site-code
-  // proposal is opened (`e2e/proposal/codeModeFromSite.spec.ts`).
+  // `codeModeFromSite.spec.ts` and `chatFromSiteCode.spec.ts` start on the
+  // site and end in the proposal.
   willRun("chromium-proposal") ||
   willRun("tanstack-http") ||
   willRun("http-warmup") ||

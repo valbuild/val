@@ -114,6 +114,34 @@ describe("the merge, on projects as data", () => {
     expect(merged.code).toEqual([]);
   });
 
+  test("a string with percent escapes is written as it was, beside a merged schema and field", () => {
+    // `prepareEscapes.test.ts` is the same through `prepare`: `?p=%22%2F%22`
+    // must not be decoded to `?p="/"`, which is code and builds to NaN.
+    const HREF = "/val/~/src/routes/_site.index.val.ts?p=%22%2F%22&canvas=1";
+    const looseLink = s
+      .object({ title: s.string(), href: s.string() })
+      ["executeSerialize"]();
+    const LOOSE_LINK = "s.object({ title: s.string(), href: s.string() })";
+    const tightLink = s
+      .object({ title: s.string().maxLength(12), href: s.string() })
+      ["executeSerialize"]();
+    const TIGHT_LINK =
+      "s.object({ title: s.string().maxLength(12), href: s.string() })";
+    const merged = mergeFromSite({
+      base: project(looseLink, LOOSE_LINK, { title: "Sale", href: HREF }),
+      site: project(looseLink, LOOSE_LINK, {
+        title: "Spring sale",
+        href: HREF,
+      }),
+      proposal: project(tightLink, TIGHT_LINK, { title: "Sale", href: HREF }),
+      resolutions: [],
+    });
+    expect(merged).toMatchObject({ status: "merged", code: [FILE] });
+    if (merged.status !== "merged") return;
+    expect(merged.files[FILE]).toContain(`"Spring sale"`);
+    expect(merged.files[FILE]).toContain(`"${HREF}"`);
+  });
+
   test("the schema check reads the serialized schema's rules", () => {
     const site = project(loose, LOOSE, { title: "The great spring sale" });
     const proposal = project(tight, TIGHT, { title: "Sale" });

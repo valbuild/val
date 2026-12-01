@@ -20,8 +20,10 @@ export function usePublishIndicator(input: {
   jobs: readonly ObservedJob[];
   deployments: ShellDeployment[] | undefined;
   studioIsDeployer: boolean;
+  servingBuild: boolean;
 }): PublishIndicator {
-  const { own, builder, jobs, deployments, studioIsDeployer } = input;
+  const { own, builder, jobs, deployments, studioIsDeployer, servingBuild } =
+    input;
   /** The last time the moment below arrived. */
   const [tick, setTick] = useState(() => Date.now());
   const { indicator, nextAt } = useMemo(() => {
@@ -32,10 +34,11 @@ export function usePublishIndicator(input: {
       jobs,
       deployments,
       studioIsDeployer,
+      servingBuild,
       now,
     });
     return { indicator, nextAt: nextIndicatorChangeAt(indicator, jobs, now) };
-  }, [own, builder, jobs, deployments, studioIsDeployer, tick]);
+  }, [own, builder, jobs, deployments, studioIsDeployer, servingBuild, tick]);
   useEffect(() => {
     if (nextAt === null) return;
     const timer = setTimeout(

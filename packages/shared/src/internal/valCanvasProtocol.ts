@@ -102,6 +102,113 @@ export const DEFAULT_CANVAS_SELECTION = "#079455";
 export const DEFAULT_CANVAS_SELECTION_SOFT = "rgba(7, 148, 85, 0.4)";
 
 /**
+ * The requests a page can be asked, each answered with a message of its own
+ * (`readPage` with `pageRead`, and so on), and the names a bridge lists in
+ * `ready`'s `capabilities`. A capability is named after its request, so the
+ * list needs no second vocabulary.
+ *
+ * ## `interact`: one request, a capability per action
+ *
+ * Using the page (`pageInteraction.ts`, the assistant's `interact_page`) is
+ * ONE request, `interact`, carrying a {@link PageAction}, answered with one
+ * `interacted`. But it is listed as a capability PER ACTION --
+ * `interact:click`, `interact:type`, `interact:press`, `interact:settle`,
+ * `interact:release` --
+ * and not as `interact` alone.
+ *
+ * Because actions will be added, and a bridge's version is the site's, not
+ * the Studio's. A capability named `interact` would say a bridge answers the
+ * request, not which actions it knows: a Studio that adds `interact:scroll`
+ * would send it to a bridge that knows `interact`, and the bridge could only
+ * say "unknown action" -- or, being older than the check, say nothing, which
+ * is the timeout this list exists to prevent. Named per action, an older
+ * bridge simply does not list the new one, and the Studio says at once which
+ * package to update, as for every other request.
+ *
+ * So adding an action costs: a member of `PageAction`, its name in
+ * `PAGE_ACTION_KINDS` and in {@link BRIDGE_CAPABILITIES}, the
+ * code that does it in `interactWithPage`, and the words for the "update"
+ * error in the Studio (`canvasCapabilities.ts`, which the compiler holds to
+ * this union). The message, its guard and both bridges stay as they are:
+ * the bridges hand every action to `interactWithPage` unread.
+ *
+ * Opening another page and changing the width are not actions: the Studio
+ * does those to the frame -- its `src`, its width, as the address bar and
+ * the device switch do -- and then asks the page to `settle`.
+ */
+export type CanvasRequest =
+  | "readPage"
+  | "screenshotPage"
+  | "readPageLog"
+  | "quickPreview"
+  | "editInline"
+  /** Writes a `render` id on the page once it shows the change. */
+  | "render"
+  | InteractCapability;
+
+/** An action of `interact`, as a capability: see {@link CanvasRequest}. */
+export type InteractCapability = `interact:${PageActionKind}`;
+
+/** The capability that answers `action`. */
+export function interactCapability(kind: PageActionKind): InteractCapability {
+  return `interact:${kind}`;
+}
+
+/**
+ * Every request a bridge of THIS release answers: what both bindings send in
+ * `ready`. A request is added here in the same change that answers it in
+ * both bridges -- `canvasBridgePageInspection.test.tsx` in each binding holds
+ * it.
+ */
+export const BRIDGE_CAPABILITIES: readonly CanvasRequest[] = [
+  "readPage",
+  "screenshotPage",
+  "readPageLog",
+  "quickPreview",
+  "editInline",
+  "render",
+  // Written out, not mapped from `PAGE_ACTION_KINDS`: this module is read
+  // while `pageInteraction.ts` is still loading (it imports the inspection,
+  // which imports this). `pageInteraction.test.ts` holds the two equal.
+  "interact:settle",
+  "interact:click",
+  "interact:type",
+  "interact:press",
+  "interact:release",
+];
+
+/**
+ * What a bridge answered before bridges said what they answer. A `ready`
+ * without `capabilities` is from such a bridge: it is asked these as before
+ * -- and waited for, since it may still be loading -- and never asked
+ * anything else, which it would never answer.
+ */
+export const ANSWERED_BEFORE_CAPABILITIES: readonly CanvasRequest[] = [
+  "readPage",
+  "screenshotPage",
+  "quickPreview",
+];
+
+/**
+ * Whether a page that said `ready` with these `capabilities` answers
+ * `request`. `undefined` is a bridge from before the list existed.
+ */
+export function bridgeAnswers(
+  capabilities: readonly string[] | undefined,
+  request: CanvasRequest,
+): boolean {
+  return (capabilities ?? ANSWERED_BEFORE_CAPABILITIES).includes(request);
+}
+
+/** Which binding the page's bridge is, and its version: see `ready`. */
+export type CanvasBridgeInfo = {
+  /** The package the site installed: `@valbuild/next`, `@valbuild/tanstack`. */
+  package: string;
+  /** Its version, where it knows it. */
+  version: string | null;
+};
+
+/**
  * An edit to a list of components, asked for on the page itself.
  *
  * `ValComponentEditor` renders a list of objects with the components their
@@ -186,110 +293,6 @@ export function isValCanvasComponentEdit(
   if (edit.op === "remove" || edit.op === "insert") return isIndex(edit.index);
   return false;
 }
-
-/**
- * The requests a page can be asked, each answered with a message of its own
- * (`readPage` with `pageRead`, and so on), and the names a bridge lists in
- * `ready`'s `capabilities`. A capability is named after its request, so the
- * list needs no second vocabulary.
- *
- * ## `interact`: one request, a capability per action
- *
- * Using the page (`pageInteraction.ts`, the assistant's `interact_page`) is
- * ONE request, `interact`, carrying a {@link PageAction}, answered with one
- * `interacted`. But it is listed as a capability PER ACTION --
- * `interact:click`, `interact:type`, `interact:press`, `interact:settle`,
- * `interact:release` --
- * and not as `interact` alone.
- *
- * Because actions will be added, and a bridge's version is the site's, not
- * the Studio's. A capability named `interact` would say a bridge answers the
- * request, not which actions it knows: a Studio that adds `interact:scroll`
- * would send it to a bridge that knows `interact`, and the bridge could only
- * say "unknown action" -- or, being older than the check, say nothing, which
- * is the timeout this list exists to prevent. Named per action, an older
- * bridge simply does not list the new one, and the Studio says at once which
- * package to update, as for every other request.
- *
- * So adding an action costs: a member of `PageAction`, its name in
- * `PAGE_ACTION_KINDS` and in {@link BRIDGE_CAPABILITIES}, the
- * code that does it in `interactWithPage`, and the words for the "update"
- * error in the Studio (`canvasCapabilities.ts`, which the compiler holds to
- * this union). The message, its guard and both bridges stay as they are:
- * the bridges hand every action to `interactWithPage` unread.
- *
- * Opening another page and changing the width are not actions: the Studio
- * does those to the frame -- its `src`, its width, as the address bar and
- * the device switch do -- and then asks the page to `settle`.
- */
-export type CanvasRequest =
-  | "readPage"
-  | "screenshotPage"
-  | "readPageLog"
-  | "quickPreview"
-  | "editInline"
-  | InteractCapability;
-
-/** An action of `interact`, as a capability: see {@link CanvasRequest}. */
-export type InteractCapability = `interact:${PageActionKind}`;
-
-/** The capability that answers `action`. */
-export function interactCapability(kind: PageActionKind): InteractCapability {
-  return `interact:${kind}`;
-}
-
-/**
- * Every request a bridge of THIS release answers: what both bindings send in
- * `ready`. A request is added here in the same change that answers it in
- * both bridges -- `canvasBridgePageInspection.test.tsx` in each binding holds
- * it.
- */
-export const BRIDGE_CAPABILITIES: readonly CanvasRequest[] = [
-  "readPage",
-  "screenshotPage",
-  "readPageLog",
-  "quickPreview",
-  "editInline",
-  // Written out, not mapped from `PAGE_ACTION_KINDS`: this module is read
-  // while `pageInteraction.ts` is still loading (it imports the inspection,
-  // which imports this). `pageInteraction.test.ts` holds the two equal.
-  "interact:settle",
-  "interact:click",
-  "interact:type",
-  "interact:press",
-  "interact:release",
-];
-
-/**
- * What a bridge answered before bridges said what they answer. A `ready`
- * without `capabilities` is from such a bridge: it is asked these as before
- * -- and waited for, since it may still be loading -- and never asked
- * anything else, which it would never answer.
- */
-export const ANSWERED_BEFORE_CAPABILITIES: readonly CanvasRequest[] = [
-  "readPage",
-  "screenshotPage",
-  "quickPreview",
-];
-
-/**
- * Whether a page that said `ready` with these `capabilities` answers
- * `request`. `undefined` is a bridge from before the list existed.
- */
-export function bridgeAnswers(
-  capabilities: readonly string[] | undefined,
-  request: CanvasRequest,
-): boolean {
-  return (capabilities ?? ANSWERED_BEFORE_CAPABILITIES).includes(request);
-}
-
-/** Which binding the page's bridge is, and its version: see `ready`. */
-export type CanvasBridgeInfo = {
-  /** The package the site installed: `@valbuild/next`, `@valbuild/tanstack`. */
-  package: string;
-  /** Its version, where it knows it. */
-  version: string | null;
-};
 
 /** What the page tells the studio. */
 export type ValCanvasPageMessage =
@@ -487,6 +490,15 @@ export type ValCanvasPageMessage =
     }
   | {
       /**
+       * The page shows the change `id` (`render`), and has written it on
+       * itself for `read_page` (`renderMark.ts`).
+       */
+      val: typeof VAL_CANVAS_MESSAGE;
+      type: "rendered";
+      id: string;
+    }
+  | {
+      /**
        * What `readPageLog` asked for: what the page logged as going wrong
        * (`pageLog.ts`), or why it could not be read.
        */
@@ -550,6 +562,17 @@ export type ValCanvasPageMessage =
       val: typeof VAL_CANVAS_MESSAGE;
       type: "componentEdit";
       edit: ValCanvasComponentEdit;
+    }
+  | {
+      /**
+       * EXPERIMENTAL: open the component at `path` - an item of a list
+       * `ValComponentEditor` renders - in the Studio's Components view, from
+       * the controls drawn over it on the page. A studio that predates it
+       * ignores it.
+       */
+      val: typeof VAL_CANVAS_MESSAGE;
+      type: "openComponent";
+      path: SourcePath;
     }
   | {
       /**
@@ -684,6 +707,21 @@ export type ValCanvasStudioMessage =
        */
       val: typeof VAL_CANVAS_MESSAGE;
       type: "confirmed";
+      seq: number | null;
+    }
+  | {
+      /**
+       * The page shows the change `id` once it shows the server's content at
+       * `seq` (`null`: as it is once connected): write `id` on the page then
+       * (`markRendered`), for `read_page` to wait for (`renderMark.ts`).
+       *
+       * Sent once the change can be on this document: an edit once the
+       * server holds it, a quick preview or a Build once this document is
+       * it. Asked only of a bridge whose `ready` lists `render`.
+       */
+      val: typeof VAL_CANVAS_MESSAGE;
+      type: "render";
+      id: string;
       seq: number | null;
     }
   | {
@@ -965,6 +1003,8 @@ export function isValCanvasPageMessage(
       typeof (data as { requestId?: unknown }).requestId === "string") ||
     (message.type === "pageLogRead" &&
       typeof (data as { requestId?: unknown }).requestId === "string") ||
+    (message.type === "rendered" &&
+      typeof Reflect.get(Object(data), "id") === "string") ||
     (message.type === "interacted" &&
       typeof (data as { requestId?: unknown }).requestId === "string") ||
     (message.type === "quickPreviewStored" &&
@@ -974,6 +1014,8 @@ export function isValCanvasPageMessage(
       isModulePathList((data as { modules?: unknown }).modules)) ||
     (message.type === "componentEdit" &&
       isValCanvasComponentEdit((data as { edit?: unknown }).edit)) ||
+    (message.type === "openComponent" &&
+      typeof (data as { path?: unknown }).path === "string") ||
     (message.type === "inlineEditStarted" &&
       (typeof (data as { requestId?: unknown }).requestId === "string" ||
         (data as { requestId?: unknown }).requestId === null) &&
@@ -1435,7 +1477,11 @@ export function isValCanvasStudioMessage(
     message.type === "focusInlineEdit" ||
     (message.type === "confirmed" &&
       ((data as { seq?: unknown }).seq === null ||
-        typeof (data as { seq?: unknown }).seq === "number"))
+        typeof (data as { seq?: unknown }).seq === "number")) ||
+    (message.type === "render" &&
+      typeof Reflect.get(Object(data), "id") === "string" &&
+      (Reflect.get(Object(data), "seq") === null ||
+        typeof Reflect.get(Object(data), "seq") === "number"))
   );
 }
 

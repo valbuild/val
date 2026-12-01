@@ -27,6 +27,24 @@ export function useServedBuild(): string | null {
 }
 
 /**
+ * Whether the server names a build it serves at all. A boolean, so a reader
+ * renders when that flips and not on every new build: the shell reads it.
+ */
+export function useServingBuild(): boolean {
+  const manifest = useValSystem()?.system.manifest;
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      manifest?.onServedBuild(listener) ?? NOTHING_TO_UNSUBSCRIBE,
+    [manifest],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => (manifest?.servedBuild() ?? null) !== null,
+    () => false,
+  );
+}
+
+/**
  * Which document of the page the preview should hold, as far as the build
  * goes: `0` to begin with, and one more each time the served build moves
  * from one build to ANOTHER.

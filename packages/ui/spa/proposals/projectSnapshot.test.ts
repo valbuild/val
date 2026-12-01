@@ -138,7 +138,6 @@ const service = (
     seq: () => state.heard,
     now: () => state.now,
   });
-  const offered = { times: 0 };
   const never = (): never => {
     throw new Error("not a tool of this test");
   };
@@ -154,14 +153,10 @@ const service = (
       cancel: () => false,
     },
     typecheck: never,
-    offerProposal: () => {
-      offered.times++;
-    },
   });
   return {
     state,
     clients,
-    offered,
     run: (tool: string, args: unknown, on: "proposal" | "site" = "proposal") =>
       runCodeTool(tool, args, deps(on === "site" ? null : { name: NAME })),
     /** What was asked since this was last called. */
@@ -228,7 +223,7 @@ describe("the project the code tools read, held in the tab", () => {
 
     const written = await s.run("edit_file", edit("one", "1"), "site");
     expect(written.isError).toBe(true);
-    expect(s.offered.times).toBe(1);
+    expect(JSON.stringify(written.result)).toMatch(/request_code_mode/);
     expect(s.asked()).toEqual([]);
   });
 
@@ -375,7 +370,13 @@ describe("the project the code tools read, held in the tab", () => {
     const failed = await s.run("edit_file", edit("one", "1"));
     expect(failed).toEqual({
       isError: true,
-      result: { success: false, error: "Content is down." },
+      result: {
+        success: false,
+        code: "server-error",
+        retry: "now",
+        details: { status: 500 },
+        error: "Val's server answered 500: Content is down.",
+      },
     });
     s.asked();
     await s.run("read_file", { path: HERO });
@@ -409,7 +410,6 @@ describe("the project the code tools read, held in the tab", () => {
         cancel: () => false,
       },
       typecheck: async () => ({ status: "nothing-staged" }),
-      offerProposal: () => {},
       codeMode: async () => {
         asks.codeMode++;
         return { on: true };
@@ -423,6 +423,8 @@ describe("the project the code tools read, held in the tab", () => {
       isError: true,
       result: {
         success: false,
+        code: "code-mode-off",
+        retry: "ask-person",
         error: expect.stringMatching(
           /^Code mode is off in this proposal: Kari Nordmann turned it off 5 minutes ago, so its code cannot be changed now\. Nothing was written\. .*request_code_mode/,
         ),

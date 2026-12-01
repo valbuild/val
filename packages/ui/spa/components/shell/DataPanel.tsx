@@ -13,6 +13,13 @@ export type DataPanelProps = {
   breakpoint: ShellBreakpoint;
   data: ShellDataModule[];
   selectedId: string | null;
+  /**
+   * A module a guided tour is about, by id: the directories it is in are
+   * opened, as they are for the selection. See `tourReveal.ts`.
+   */
+  revealId?: string | null;
+  /** A new number for every ask, so the same module asked for again is opened. */
+  revealNonce?: number;
   onSelect: (module: ShellDataModule) => void;
   onClose: () => void;
   /** Mobile destination switcher, rendered below the panel header. */
@@ -129,6 +136,8 @@ export function DataPanel({
   breakpoint,
   data,
   selectedId,
+  revealId = null,
+  revealNonce = 0,
   onSelect,
   onClose,
   navSwitcher,
@@ -168,6 +177,22 @@ export function DataPanel({
       return next;
     });
   }, [selectedAncestors]);
+
+  // And the module a guided tour is pointing at, the same way.
+  const revealAncestors = useMemo(
+    () => ancestorsOf(tree, revealId).join("\u0000"),
+    [tree, revealId],
+  );
+  useEffect(() => {
+    if (!revealAncestors) return;
+    const reopen = revealAncestors.split("\u0000");
+    setCollapsed((current) => {
+      if (!reopen.some((id) => current.has(id))) return current;
+      const next = new Set(current);
+      for (const id of reopen) next.delete(id);
+      return next;
+    });
+  }, [revealAncestors, revealNonce]);
 
   const toggle = (id: string) =>
     setCollapsed((current) => {
@@ -220,6 +245,7 @@ export function DataPanel({
           depth={depth}
           selected={selectedId === node.id}
           title={node.module.moduleFilePath}
+          tourTarget={`module:${node.module.moduleFilePath}`}
           onClick={() => onSelect(node.module)}
           leading={<Braces size={13} className="text-fg-secondary-alt" />}
           label={node.module.name}

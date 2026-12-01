@@ -1,3 +1,4 @@
+import { Internal } from "@valbuild/core";
 import { proposalProject } from "@valbuild/shared/publish";
 import type {
   ProposalsClient,
@@ -346,9 +347,19 @@ export function createProjectSnapshot(
       // vouches for nothing it was not made from.
       const sentFrom = held;
       const wasCurrent = isCurrent(proposal);
+      /*
+       * What these files were made from, for content to check under its
+       * lock: a path someone else staged or saved since is refused, not
+       * overwritten. Only from what this tab holds of the proposal: a write
+       * of nothing read checks nothing.
+       */
+      const basedOn =
+        held !== null && held.name === proposal
+          ? basedOnOf(held.own, Object.keys(files))
+          : undefined;
       let answer: ProposalStagedAnswer;
       try {
-        answer = await stageFiles(proposal, files, message);
+        answer = await stageFiles(proposal, files, message, basedOn);
       } catch (error) {
         stagings++;
         if (held !== null && held.name === proposal) held = null;
@@ -400,4 +411,31 @@ function isPlainPath(path: string): boolean {
       .split("/")
       .some((part) => part === "" || part === "." || part === "..")
   );
+}
+
+/**
+ * What a staging of `paths` was made from, as content checks it
+ * (valbuild/home `FilesBody.basedOn`): each path's own text, by
+ * {@link stagedTextSha}, or `null` where the proposal has none of its own --
+ * a delete included, which content holds without a text.
+ */
+export function basedOnOf(
+  own: Record<string, string | null>,
+  paths: string[],
+): Record<string, string | null> {
+  return Object.fromEntries(
+    paths.map((path) => {
+      const text = own[path];
+      return [path, typeof text === "string" ? stagedTextSha(text) : null];
+    }),
+  );
+}
+
+/**
+ * How content names a file's text (valbuild/home `blobSha`): sha256 of its
+ * JSON. Computed here in JavaScript, not with `crypto.subtle`, which an
+ * insecure context does not have.
+ */
+export function stagedTextSha(text: string): string {
+  return Internal.getSHA256Hash(new TextEncoder().encode(JSON.stringify(text)));
 }

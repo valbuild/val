@@ -1,4 +1,6 @@
+import { useLoginRequiredOnRefusedSave } from "../hooks/useLoginRequiredOnRefusedSave";
 import { createRequestPublish } from "../publish/requestPublish";
+import { discardFailureNotice } from "./discardFailureNotice";
 import {
   createStudioJobClient,
   isTransientPublishError,
@@ -34,6 +36,8 @@ import {
   type ObservedJob,
 } from "../publish/publishIndicator";
 import { PUBLISH_TAB_ID } from "../publish/tabId";
+import { publishFailure } from "../publish/publishFailure";
+import { FailureDetails } from "./shell/PublishHandoff";
 import { canBuildHere } from "../publish/handoff";
 import { toast } from "./designSystem/sonner";
 import { describeChangesWithoutModule } from "../utils/describeChangesWithoutModule";
@@ -132,6 +136,10 @@ import { ValOverlayEmitter } from "../stores/react/ValOverlayEmitter";
 import { directFileUploadSettings } from "../stores/react/directFileUploadSettings";
 import { createValSystem } from "../stores/react/createValSystem";
 import { ValRemoteProvider } from "./ValRemoteProvider";
+import {
+  useRemoteSettings,
+  type RemoteFilesState,
+} from "../hooks/useRemoteSettings";
 import { AIChatActionsProvider } from "./AIChatActionsContext";
 import { useAssistantAvailabilityOf } from "../hooks/useAssistantAvailability";
 import { useThemeSettingsOf } from "../hooks/useThemeSettings";
@@ -145,10 +153,6 @@ import {
   AITool,
 } from "../hooks/useAIWebSocket";
 import { concatModulePath } from "../utils/sourcePath";
-import {
-  REMOTE_SETTINGS_RETRY_MS,
-  shouldRetryRemoteSettings,
-} from "../utils/remoteSettingsRetry";
 
 export type { AITool };
 
@@ -315,30 +319,7 @@ type ValContextValue = {
   profiles: Record<AuthorId, Profile>;
   deployments: ValEnrichedDeployment[];
   observedCommitShas: Set<string>;
-  remoteFiles:
-    | {
-        status: "ready";
-        publicProjectId: string;
-        coreVersion: string;
-        buckets: string[];
-        remoteHost?: string;
-      }
-    | {
-        status: "loading" | "not-asked";
-      }
-    | {
-        status: "inactive";
-        message: string;
-        reason:
-          | "unknown-error"
-          | "project-not-configured"
-          | "api-key-missing"
-          | "pat-error"
-          | "error-could-not-get-settings"
-          | "no-internet-connection"
-          | "unauthorized-personal-access-token-error"
-          | "unauthorized";
-      };
+  remoteFiles: RemoteFilesState;
   subscribeToWsMessages: (handler: AIMessageHandler) => () => void;
   sendWsMessage: (data: AIClientMessage) => boolean;
   isWsConnected: boolean;
@@ -522,7 +503,6 @@ export function ValProvider({
     authenticationState,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     setAuthenticationLoadingIfNotAuthenticated,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     setIsAuthenticated,
     serviceUnavailable,
     subscribePublishJobs,
@@ -844,6 +824,12 @@ export function ValProvider({
     };
   }, [system]);
 
+  // A session that ran out with the Studio open: its first refused save asks
+  // the person to log in, as a refused `/stat` does. See the hook.
+  useLoginRequiredOnRefusedSave(system, () =>
+    setIsAuthenticated("login-required"),
+  );
+
   /** See {@link ValHoldsValue.publishingPatchIds}. */
   const heldByContentRef = useRef<ReadonlySet<string>>(new Set());
   const subscribeToChain = useCallback(
@@ -1002,11 +988,6 @@ export function ValProvider({
     }
   }, [stat]);
 
-  const [remoteFiles, setRemoteFiles] = useState<
-    ValContextValue["remoteFiles"]
-  >({
-    status: "not-asked",
-  });
   const [requiresRemoteFiles, setRequiresRemoteFiles] = useState(false);
   // Read from the local `system` rather than through `useSchemas()`: the context
   // that hook reads is provided by this component's own return value.
@@ -1048,67 +1029,11 @@ export function ValProvider({
       setRequiresRemoteFiles(requiresRemoteFiles);
     }
   }, [schemas]);
-  useEffect(() => {
-    if (!requiresRemoteFiles) return;
-    let retries = 0;
-    let stopped = false;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    function retryLater(status: number | null) {
-      if (stopped || !shouldRetryRemoteSettings(status, retries)) return;
-      timeout = setTimeout(loadRemoteSettings, REMOTE_SETTINGS_RETRY_MS);
-    }
-    function loadRemoteSettings() {
-      retries++;
-      client("/remote/settings", "GET", {})
-        .then((res) => {
-          if (stopped) return;
-          if (res.status === 200) {
-            setRemoteFiles({
-              status: "ready",
-              coreVersion: res.json.coreVersion,
-              buckets: res.json.remoteFileBuckets.map(
-                (bucket) => bucket.bucket,
-              ),
-              publicProjectId: res.json.publicProjectId,
-              ...(res.json.remoteHost !== undefined
-                ? { remoteHost: res.json.remoteHost }
-                : {}),
-            });
-            return;
-          }
-          if ("errorCode" in res.json && res.json.errorCode) {
-            setRemoteFiles({
-              status: "inactive",
-              reason: res.json.errorCode,
-              message: res.json.message,
-            });
-          } else {
-            setRemoteFiles({
-              status: "inactive",
-              reason: "unknown-error",
-              message: "An unknown error has occurred",
-            });
-          }
-          retryLater(res.status);
-        })
-        .catch((err) => {
-          if (stopped) return;
-          Internal.log.error("Error getting remote settings", err);
-          setRemoteFiles({
-            status: "inactive",
-            reason: "unknown-error",
-            message: "An unknown error has occurred",
-          });
-          retryLater(null);
-        });
-    }
-    setRemoteFiles({ status: "loading" });
-    loadRemoteSettings();
-    return () => {
-      stopped = true;
-      if (timeout !== undefined) clearTimeout(timeout);
-    };
-  }, [requiresRemoteFiles]);
+  const remoteFiles = useRemoteSettings(
+    client,
+    requiresRemoteFiles,
+    authenticationState,
+  );
 
   /**
    * Intake and `/stat` are `ValStoreProvider`'s, below.
@@ -1428,9 +1353,19 @@ export function ValProvider({
         );
       }
     };
+    // In the person's terms, with what content wrote for the log folded away.
+    const told = publishFailure(status.message);
     toast.error("Could not publish", {
       id,
-      description: status.message,
+      description:
+        told.details === undefined ? (
+          told.message
+        ) : (
+          <>
+            {told.message}
+            <FailureDetails details={told.details} />
+          </>
+        ),
       // Until it is acted on: nothing else says this publish is not live.
       duration: Infinity,
       ...(status.actions.includes("try-again")
@@ -2118,55 +2053,67 @@ export function useDeletePatches() {
         Internal.log.error("cannot discard: no store system is mounted");
         return;
       }
-      // In batches of 100: the ids go into the request URL as query params, and
-      // a chain long enough to matter is long enough to exceed a URL limit.
-      for (let i = 0; i < patchIds.length; i += 100) {
-        const batch = patchIds.slice(i, i + 100);
-        const discard = () =>
-          val.system.discard(batch).then((res) => {
-            if (res.status === "discarded") return;
-            if (res.publishJobId === undefined) {
-              val.system.status.reportError("Not discarded", res.message);
-              return;
-            }
-            const publishJobId = res.publishJobId;
-            /*
-             * A publish holds the change. Discarding it from under the publish
-             * would publish a page without the change it was built with, so
-             * the server refuses -- and the two ways on are to let the publish
-             * end, or to stop it. "Cancel publish" stops it and then does the
-             * discard that was asked for, so the button finishes the job
-             * rather than leading to the same refusal again.
-             */
-            toast.error("Being published right now", {
-              id: `discard-held:${publishJobId}`,
-              description: res.message,
+      /*
+       * One discard for the whole list: `discardPatches` sends it as one
+       * request. This used to fire batches of 100 in parallel, which made one
+       * click into several outcomes and several toasts.
+       */
+      const discard = (asked: PatchId[]): Promise<void> =>
+        val.system.discard(asked).then((res) => {
+          if (res.status === "discarded") return;
+          // What went is already forgotten; the notice and its action are
+          // about what is left.
+          const notice = discardFailureNotice(asked, res);
+          if (notice.remaining.length === 0) return;
+          const publishJobId = res.publishJobId;
+          if (notice.action === "retry" || publishJobId === undefined) {
+            toast.error(notice.title, {
+              id: "discard-failed",
+              description: notice.description,
               duration: Infinity,
               action: {
-                label: "Cancel publish",
-                onClick: () => {
-                  void createStudioJobClient({ api: "/api/val" })
-                    .cancel(publishJobId)
-                    .then((cancelled) => {
-                      if (cancelled) return discard();
-                      val.system.status.reportError(
-                        "The publish could not be cancelled",
-                        "It is already going live. Discard the change once it is published.",
-                      );
-                    })
-                    .catch((e: unknown) =>
-                      val.system.status.reportError(
-                        "The publish could not be cancelled",
-                        e instanceof Error ? e.message : String(e),
-                      ),
-                    );
-                },
+                label: "Try again",
+                onClick: () => void discard(notice.remaining),
               },
-              cancel: { label: "Wait", onClick: () => {} },
             });
+            return;
+          }
+          /*
+           * A publish holds the change. Discarding it from under the publish
+           * would publish a page without the change it was built with, so
+           * the server refuses -- and the two ways on are to let the publish
+           * end, or to stop it. "Cancel publish" stops it and then discards
+           * what is left, so the button finishes the job rather than leading
+           * to the same refusal again.
+           */
+          toast.error(notice.title, {
+            id: `discard-held:${publishJobId}`,
+            description: notice.description,
+            duration: Infinity,
+            action: {
+              label: "Cancel publish",
+              onClick: () => {
+                void createStudioJobClient({ api: "/api/val" })
+                  .cancel(publishJobId)
+                  .then((cancelled) => {
+                    if (cancelled) return discard(notice.remaining);
+                    val.system.status.reportError(
+                      "The publish could not be cancelled",
+                      "It is already going live. Discard the change once it is published.",
+                    );
+                  })
+                  .catch((e: unknown) =>
+                    val.system.status.reportError(
+                      "The publish could not be cancelled",
+                      e instanceof Error ? e.message : String(e),
+                    ),
+                  );
+              },
+            },
+            cancel: { label: "Wait", onClick: () => {} },
           });
-        void discard();
-      }
+        });
+      void discard(patchIds);
     },
     [val],
   );

@@ -8,6 +8,7 @@ import React, {
   useState,
 } from "react";
 import { VAL_AI_SESSION_STORAGE_KEY } from "@valbuild/shared/internal";
+import { COMPONENTS_URL_PARAMS } from "./componentsView/componentsUrlState";
 import {
   applyHistoryParams,
   NO_HISTORY,
@@ -61,6 +62,14 @@ export const VAL_HISTORY_ROUTE = "/val/history";
  */
 export const VAL_REVIEW_ROUTE = "/val/review";
 /**
+ * The pending changes as steps, and the way to take steps back.
+ *
+ * A route of its own, beside Review: Review shows what would change and
+ * changes nothing; this is the list a revert is made from. Two questions, two
+ * addresses, and a link from every change in the first to the second.
+ */
+export const VAL_CHANGES_ROUTE = "/val/changes";
+/**
  * adept, tried out: lockfiles, upgrades and type bundles for this project.
  *
  * Linked from nowhere on purpose. It is for the people building adept, until
@@ -68,6 +77,19 @@ export const VAL_REVIEW_ROUTE = "/val/review";
  * reached by typing the address.
  */
 export const VAL_ADEPT_ROUTE = "/val/adept";
+/**
+ * EXPERIMENTAL: every component the project links to its content
+ * (`s.object(...).component(...)`), and every place each one is used. See
+ * `ComponentsView`. What it shows is in the query (`componentsUrlState.ts`),
+ * so a component, a use of it and a screen width can be sent as a link.
+ */
+export const VAL_COMPONENTS_ROUTE = "/val/components";
+
+function isComponentsPath(pathname: string): boolean {
+  return (
+    pathname === VAL_COMPONENTS_ROUTE || pathname === VAL_COMPONENTS_ROUTE + "/"
+  );
+}
 
 /**
  * The Studio's start: nothing selected, and the "Pick something to edit"
@@ -82,7 +104,9 @@ type ValStandaloneRoute =
   | typeof VAL_COMPARE_ROUTE
   | typeof VAL_ERRORS_ROUTE
   | typeof VAL_HISTORY_ROUTE
-  | typeof VAL_REVIEW_ROUTE;
+  | typeof VAL_REVIEW_ROUTE
+  | typeof VAL_CHANGES_ROUTE
+  | typeof VAL_COMPONENTS_ROUTE;
 
 type NavigateParams = {
   scrollToPath?: SourcePath | ModuleFilePath;
@@ -133,7 +157,9 @@ type ValRouterContextValue = {
   isErrorsView: boolean;
   isHistoryView: boolean;
   isReviewView: boolean;
+  isChangesView: boolean;
   isAdeptView: boolean;
+  isComponentsView: boolean;
   errorFields: SourcePath[];
   /**
    * The history view's state, parsed from the query.
@@ -205,7 +231,13 @@ function reviewCompareOf(
  * `compare` is the review page's open compare dialog: carried, it would reopen
  * the dialog on whatever review visit came next.
  */
-const ROUTE_OWNED_PARAMS = ["p", "error-field", "field", REVIEW_COMPARE_PARAM];
+const ROUTE_OWNED_PARAMS = [
+  "p",
+  "error-field",
+  "field",
+  REVIEW_COMPARE_PARAM,
+  ...COMPONENTS_URL_PARAMS,
+];
 
 const STUDIO_PATH_ATTR = "data-val-studio-path";
 
@@ -306,7 +338,9 @@ export function ValRouter({
   const [isErrorsView, setIsErrorsView] = useState(false);
   const [isHistoryView, setIsHistoryView] = useState(false);
   const [isReviewView, setIsReviewView] = useState(false);
+  const [isChangesView, setIsChangesView] = useState(false);
   const [isAdeptView, setIsAdeptView] = useState(false);
+  const [isComponentsView, setIsComponentsView] = useState(false);
   const [errorFields, setErrorFields] = useState<SourcePath[]>([]);
   // Read `?session=` synchronously on the first render: consumers capture this
   // value once on mount (see initialSessionIdRef in AIChatSurface), so populating
@@ -342,6 +376,7 @@ export function ValRouter({
         location.pathname === VAL_ADEPT_ROUTE ||
           location.pathname === VAL_ADEPT_ROUTE + "/",
       );
+      setIsComponentsView(isComponentsPath(location.pathname));
       setSessionParamState(new URLSearchParams(location.search).get("session"));
       setHistoryState(parseHistoryParams(location.search));
       setReviewCompareState(
@@ -357,6 +392,7 @@ export function ValRouter({
         setIsErrorsView(false);
         setIsHistoryView(false);
         setIsReviewView(false);
+        setIsChangesView(false);
         setErrorFields([]);
         setSourcePath("" as SourcePath);
         setReady(true);
@@ -372,6 +408,7 @@ export function ValRouter({
         setIsCompareView(false);
         setIsHistoryView(false);
         setIsReviewView(false);
+        setIsChangesView(false);
         setErrorFields(
           new URLSearchParams(location.search).getAll(
             "error-field",
@@ -389,6 +426,7 @@ export function ValRouter({
         setIsCompareView(false);
         setIsErrorsView(false);
         setIsReviewView(false);
+        setIsChangesView(false);
         setErrorFields([]);
         setSourcePath("" as SourcePath);
         setReady(true);
@@ -396,12 +434,28 @@ export function ValRouter({
       }
       if (
         location.pathname === VAL_ADEPT_ROUTE ||
-        location.pathname === VAL_ADEPT_ROUTE + "/"
+        location.pathname === VAL_ADEPT_ROUTE + "/" ||
+        isComponentsPath(location.pathname)
       ) {
         setIsCompareView(false);
         setIsErrorsView(false);
         setIsHistoryView(false);
         setIsReviewView(false);
+        setIsChangesView(false);
+        setErrorFields([]);
+        setSourcePath("" as SourcePath);
+        setReady(true);
+        return;
+      }
+      if (
+        location.pathname === VAL_CHANGES_ROUTE ||
+        location.pathname === VAL_CHANGES_ROUTE + "/"
+      ) {
+        setIsChangesView(true);
+        setIsReviewView(false);
+        setIsCompareView(false);
+        setIsErrorsView(false);
+        setIsHistoryView(false);
         setErrorFields([]);
         setSourcePath("" as SourcePath);
         setReady(true);
@@ -409,6 +463,7 @@ export function ValRouter({
       }
       if (isReviewPath(location.pathname)) {
         setIsReviewView(true);
+        setIsChangesView(false);
         setIsCompareView(false);
         setIsErrorsView(false);
         setIsHistoryView(false);
@@ -421,6 +476,7 @@ export function ValRouter({
       setIsErrorsView(false);
       setIsHistoryView(false);
       setIsReviewView(false);
+      setIsChangesView(false);
       setErrorFields([]);
       const valPathIndex = location.pathname.indexOf(VAL_CONTENT_VIEW_ROUTE);
       if (valPathIndex > -1) {
@@ -492,10 +548,18 @@ export function ValRouter({
       const isErrors = path === VAL_ERRORS_ROUTE;
       const isHistory = path === VAL_HISTORY_ROUTE;
       const isReview = path === VAL_REVIEW_ROUTE;
+      const isChanges = path === VAL_CHANGES_ROUTE;
       const isHome = path === VAL_HOME_ROUTE;
+      const isComponents = path === VAL_COMPONENTS_ROUTE;
       /** A whole view, so there is no module path to append. */
       const isStandalone =
-        isCompare || isErrors || isHistory || isReview || isHome;
+        isCompare ||
+        isErrors ||
+        isHistory ||
+        isReview ||
+        isChanges ||
+        isHome ||
+        isComponents;
       const errorFieldsQuery =
         isErrors && params?.errorFields && params.errorFields.length > 0
           ? "?" +
@@ -511,9 +575,13 @@ export function ValRouter({
             ? VAL_HISTORY_ROUTE
             : isReview
               ? VAL_REVIEW_ROUTE
-              : isHome
-                ? VAL_HOME_ROUTE
-                : `${VAL_CONTENT_VIEW_ROUTE}${path}`;
+              : isChanges
+                ? VAL_CHANGES_ROUTE
+                : isHome
+                  ? VAL_HOME_ROUTE
+                  : isComponents
+                    ? VAL_COMPONENTS_ROUTE
+                    : `${VAL_CONTENT_VIEW_ROUTE}${path}`;
       /**
        * Carry the studio's own state across the navigation.
        *
@@ -585,9 +653,17 @@ export function ValRouter({
       const isErrors = path === VAL_ERRORS_ROUTE;
       const isHistory = path === VAL_HISTORY_ROUTE;
       const isReview = path === VAL_REVIEW_ROUTE;
+      const isChanges = path === VAL_CHANGES_ROUTE;
       const isHome = path === VAL_HOME_ROUTE;
+      const isComponents = path === VAL_COMPONENTS_ROUTE;
       const isStandalone =
-        isCompare || isErrors || isHistory || isReview || isHome;
+        isCompare ||
+        isErrors ||
+        isHistory ||
+        isReview ||
+        isChanges ||
+        isHome ||
+        isComponents;
       const finalTo = hrefOf(path, params);
       const focused =
         !isStandalone && params?.scrollToPath !== path
@@ -597,7 +673,9 @@ export function ValRouter({
       setIsErrorsView(isErrors);
       setIsHistoryView(isHistory);
       setIsReviewView(isReview);
+      setIsChangesView(isChanges);
       setIsAdeptView(false);
+      setIsComponentsView(isComponents);
       setErrorFields(isErrors ? (params?.errorFields ?? []) : []);
       setReviewCompareState(reviewCompareOf(isReview, params));
       setSourcePath(isStandalone ? ("" as SourcePath) : (path as SourcePath));
@@ -710,7 +788,9 @@ export function ValRouter({
         isErrorsView,
         isHistoryView,
         isReviewView,
+        isChangesView,
         isAdeptView,
+        isComponentsView,
         errorFields,
         history,
         setHistory,
@@ -736,7 +816,9 @@ export function useNavigation() {
     isErrorsView,
     isHistoryView,
     isReviewView,
+    isChangesView,
     isAdeptView,
+    isComponentsView,
     errorFields,
   } = useContext(ValRouterContext);
   return {
@@ -749,7 +831,9 @@ export function useNavigation() {
     isErrorsView,
     isHistoryView,
     isReviewView,
+    isChangesView,
     isAdeptView,
+    isComponentsView,
     errorFields,
   };
 }

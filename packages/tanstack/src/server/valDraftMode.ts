@@ -23,8 +23,16 @@ const ENABLED = "1";
 export type ValDraftMode = {
   /** Whether this request is previewing unpublished content. */
   isEnabled(): Promise<boolean>;
-  /** Turn preview on for this browser. Called by `/api/val/draft/enable`. */
-  enable(): Promise<void>;
+  /**
+   * Turn preview on for this browser. Called by `/api/val/draft/enable`,
+   * `/api/val/enable` and signing in.
+   *
+   * `expires` is when the session it was turned on for runs out. Without it
+   * the cookie goes with the browser, and after a restart a signed-in editor's
+   * canvas loaded its page twice: once with draft mode off, and again to turn
+   * it on.
+   */
+  enable(options?: { expires?: Date }): Promise<void>;
   /** Turn preview off again. Called by `/api/val/draft/disable`. */
   disable(): Promise<void>;
 };
@@ -53,7 +61,7 @@ export function valDraftMode(): ValDraftMode {
         return false;
       }
     },
-    async enable() {
+    async enable(options) {
       const { setCookie, getRequest } =
         await import("@tanstack/react-start/server");
       setCookie(VAL_DRAFT_MODE_COOKIE, ENABLED, {
@@ -64,6 +72,7 @@ export function valDraftMode(): ValDraftMode {
         // localhost, and a Secure cookie is silently dropped there — which
         // looks exactly like draft mode refusing to turn on.
         secure: isSecureRequest(getRequest),
+        ...(options?.expires !== undefined ? { expires: options.expires } : {}),
       });
     },
     async disable() {

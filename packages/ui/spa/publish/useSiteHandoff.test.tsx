@@ -541,7 +541,7 @@ test("a re-open the browser allows says it is opening", () => {
   }
 });
 
-test("a handed-off publish that fails says why, in content's words", async () => {
+test("a handed-off publish that fails says why in the person's terms, with content's words under Details", async () => {
   const opened: string[] = [];
   jest.spyOn(window, "open").mockImplementation((url) => {
     opened.push(String(url));
@@ -584,7 +584,9 @@ test("a handed-off publish that fails says why, in content's words", async () =>
     );
     expect(result.current.state).toEqual({
       kind: "failed",
-      message: "verify failed 3 times: a page failed to render",
+      message:
+        "Your changes were not published: Val could not check the new version of the site before putting it live. Nothing on the site changed, and your changes are kept.",
+      details: "verify failed 3 times: a page failed to render",
       followed: true,
     });
   } finally {
