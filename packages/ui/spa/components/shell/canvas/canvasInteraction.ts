@@ -64,6 +64,31 @@ export class PageRefusedError extends Error {
   }
 }
 
+/**
+ * The page in the canvas gave no answer in time: still loading, stuck, or a
+ * bridge too old to know the request. The tools answer `page-not-answering`
+ * (`tools/toolOutcome.ts`).
+ */
+export class PageNoAnswerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PageNoAnswerError";
+  }
+}
+
+/**
+ * The document a request went to was replaced before it answered (a
+ * navigation, a reload, a quick preview coming to the front): it never
+ * will. Asking the document that replaced it is the way on, and the tools
+ * do that once (`page-reloaded`).
+ */
+export class PageReloadedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PageReloadedError";
+  }
+}
+
 /** Text from the page, cut to `length`. */
 export function clampPageText(text: string, length: number): string {
   return text.length > length ? `${text.slice(0, length - 1)}…` : text;
