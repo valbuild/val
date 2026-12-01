@@ -160,3 +160,11 @@ describe("the prompt in code mode", () => {
     expect(withBoth).toContain("read_file AGENTS.md for it.");
   });
 });
+
+describe("code mode's rule for styles", () => {
+  test("says to use the project's classes and tokens, not an inline style; only in code mode", () => {
+    const rule = "never an inline `style` for something a class can say";
+    expect(assistantSystemPrompt(codeMode)).toContain(rule);
+    expect(assistantSystemPrompt(editor)).not.toContain(rule);
+  });
+});
