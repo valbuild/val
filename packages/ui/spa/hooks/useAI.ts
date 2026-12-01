@@ -25,7 +25,7 @@ const ops = new JSONOps();
  */
 const FOLLOW_UP_SETTLE_MS = 500;
 import { useValSystem } from "../stores/react/SystemContext";
-import { mintRender } from "../proposals/renders";
+import { latestRender, mintRender } from "../proposals/renders";
 import {
   codeModeContinuation,
   continuationOf,
@@ -2983,6 +2983,7 @@ export function useAI(
             // carried none reads the one waiting by the composer.
             pointedAt: lastPointedAtRef.current ?? page?.pointedAt ?? null,
             noPage: NO_PREVIEW,
+            latestRender,
           }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === INTERACT_PAGE_TOOL.name) {
           const { toolCallId, id: messageId } = message;

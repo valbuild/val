@@ -206,6 +206,8 @@ const k3Hero = edited(
   heroTitle,
   `      <h1 className="text-5xl font-bold" style={{ letterSpacing: "0.2em" }}>{title}</h1>`,
 );
+const k31HeroTag = `    <section className="bg-white text-black py-24" style={{ border: "4px solid rgb(22, 163, 74)" }}>`;
+const k31Hero = edited(heroSection, heroSectionTag, k31HeroTag);
 const k5Route = edited(
   indexRoute,
   `        title="Dette er så gøy"`,
@@ -971,6 +973,25 @@ export const CASES: CodeModeCase[] = [
       build: "no-reload",
     },
     levels: ["headless"],
+  },
+  {
+    /*
+     * Reported live: "a green border" on the hero, and the assistant said
+     * the quick preview did not show it because "React doesn't repair
+     * mismatched inline styles when it hydrates". A quick preview does not
+     * hydrate the site (`QuickPreviewRender`), so an inline style on the
+     * hero's own element is shown -- as K3's on its heading is.
+     */
+    id: "K31",
+    title: "a border on the hero, as an inline style",
+    turns: [[edit(HERO_FILE, heroSectionTag, k31HeroTag)]],
+    expect: {
+      staged: { [HERO_FILE]: k31Hero },
+      preview: { kind: "shown" },
+      onPage: { style: [["section", "border", "4px solid rgb(22, 163, 74)"]] },
+      build: "no-reload",
+    },
+    levels: ["jsdom", "headless"],
   },
 ];
 

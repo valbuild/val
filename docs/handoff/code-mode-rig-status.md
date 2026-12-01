@@ -256,3 +256,24 @@ a list, a content read and 5 writes before the change was done.
   whose build's registry is not taken in. A "red button" is plausibly a new
   `variant` in `linkButton.val.ts`, but the user confirmed the reported change
   did not touch a `.val.ts`.
+
+## 2026-12-01: "the quick preview didn't update the border"
+
+Reported live: a green border on the hero, and the assistant said "React
+doesn't repair mismatched inline styles when it hydrates, so only a build
+showed the change". The site runs 0.159.x, and the border was an inline
+style (the person wanted a Tailwind class: a starting-context question).
+
+- **Not hydration.** A quick preview renders the site with the new code
+  (`QuickPreviewRender`, since 0.156.0); K31 (an inline `border` on the
+  hero's `<section>`) shows at the `jsdom` and `headless` levels. A
+  production React build does not log attribute mismatches either, so the
+  model had nothing to read that said so: the reason was invented, and the
+  page it judged was most likely not the quick preview of its change.
+- **Bug 15 (fixed): nothing told the model which page it read.** The page
+  writes the render id of the change it shows, but `read_page` passed it on
+  raw. It now answers `shows_latest_change` against `latestRender()`
+  (`proposals/renders.ts`), with a note to read again with `at` when the
+  page is older, for the chat and the page check (`pageTools.test.ts`). The
+  code-mode prompt says not to explain a missing change with React,
+  hydration, quick previews or builds unless a tool gave that reason.
