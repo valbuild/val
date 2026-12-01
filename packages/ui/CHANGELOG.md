@@ -1,5 +1,31 @@
 # @valbuild/ui
 
+## 0.158.4
+
+### Patch Changes
+
+- [#1142](https://github.com/valbuild/val/pull/1142) [`21aba0d`](https://github.com/valbuild/val/commit/21aba0d74e85644335c86131a9cc0cc0acc8baac) Thanks [@freekh](https://github.com/freekh)! - The assistant's code-mode tools say what went wrong, and no longer hang or lose work:
+
+  - A failed tool answer now carries a `code` (`network`, `timeout`, `signed-out`, `code-mode-off`, `inputs-moved`, `proposal-moved`, `page-reloaded`, …) and a `retry` hint beside its message, so the assistant can tell "try again" from "fix the code" from "ask the person". The failed call's row in the chat shows as failed.
+  - Code tools and `quick_preview` give up with `timeout` instead of waiting forever when nothing answers. A read that got no answer, or that the page reloaded under, is made once more by itself.
+  - A page that reloads while `read_page` is reading it is asked again at once, instead of failing after 5 seconds.
+  - A code change is no longer written over a change someone else made to the same file since the assistant read it — another tab's change, or a content edit saved just before the write. The write is refused with `proposal-moved`, and the assistant reads the file again. This needs Val's hosting to check what a staging was made from (valbuild/home); with an older content service nothing changes.
+  - With debug on (`localStorage["val:debug"] = "1"`), the turn trace counts failed tool calls by their code.
+
+- [#1130](https://github.com/valbuild/val/pull/1130) [`c87baac`](https://github.com/valbuild/val/commit/c87baac4730cc27890c93fdac8a98a3eb9c627f9) Thanks [@freekh](https://github.com/freekh)! - The guided tour draws its box around what it is pointing at again
+
+  The Studio's own tour dims the screen and should outline the button or panel each step is about, but the outline was never drawn: the dimming replaced it. On a dark Studio that left nothing to show where to look. Each step now has a clear line in the project's accent colour around what it points at, on phones and on wider screens.
+
+  On a phone, the Review step now points at the small arrow next to Publish, which is where Review is there, and the last step points at your account, which is where the tour is kept. Both used to point at nothing.
+
+- [#1136](https://github.com/valbuild/val/pull/1136) [`4da57cb`](https://github.com/valbuild/val/commit/4da57cb81aea0ee7b42240d249633dc542540358) Thanks [@freekh](https://github.com/freekh)! - Everything a tour points at is opened for it first
+
+  When a step of the guided tour, or a guide from the assistant, points at something inside a closed menu or panel, the Studio now opens it before outlining it: Review in the sheet behind the arrow on a phone, New page in Pages, a page inside a collapsed folder, a data file, a field on a page that is not open, the language picker, the page preview. Something scrolled out of sight or under the top bar is scrolled into view. A step that asks you to open something yourself still leaves that to you.
+
+  Settings at the foot of the desktop rail can now be pointed at too.
+
+- [#1131](https://github.com/valbuild/val/pull/1131) [`3a913d9`](https://github.com/valbuild/val/commit/3a913d94fe24fc1aabb1ae6986c6e438415d18d9) Thanks [@freekh](https://github.com/freekh)! - Settings → Updates says when **Minor versions** and **Full update** are on hold. Val Build pauses them for every project when the newest versions of the packages Val is built on break a site made from a template, and offers them again once a Val release supports those versions. The Studio shows Val Build's note in their place, instead of saying the site is up to date. Security fixes are not affected.
+
 ## 0.158.3
 
 ### Patch Changes
