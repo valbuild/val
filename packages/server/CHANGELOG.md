@@ -1,5 +1,13 @@
 # @valbuild/server
 
+## 0.159.2
+
+### Patch Changes
+
+- Updated dependencies [[`b80ff2b`](https://github.com/valbuild/val/commit/b80ff2b30bff98d59a65606d73cdbb28f9961a59), [`7036b69`](https://github.com/valbuild/val/commit/7036b69b3e3bb700573fe56bca03eb8d25c40d9d), [`dba72b9`](https://github.com/valbuild/val/commit/dba72b9f406484667fb6ee882ffa28af7f3c38cc)]:
+  - @valbuild/ui@0.159.2
+  - @valbuild/shared@0.159.2
+
 ## 0.159.1
 
 ### Patch Changes

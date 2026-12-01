@@ -1,5 +1,13 @@
 # @valbuild/language-server
 
+## 0.159.2
+
+### Patch Changes
+
+- Updated dependencies [[`dba72b9`](https://github.com/valbuild/val/commit/dba72b9f406484667fb6ee882ffa28af7f3c38cc)]:
+  - @valbuild/shared@0.159.2
+  - @valbuild/server@0.159.2
+
 ## 0.159.1
 
 ### Patch Changes
