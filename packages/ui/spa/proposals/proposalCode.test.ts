@@ -859,6 +859,8 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
       isError: true,
       result: {
         success: false,
+        code: "code-mode-off",
+        retry: "ask-person",
         error: expect.stringMatching(
           /^Code mode is off in this proposal: Kari Nordmann turned it off 5 minutes ago, so its code cannot be changed now\. .*request_code_mode/,
         ),
@@ -1038,8 +1040,13 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
               files: { ...OWN, "src/components/Hero.tsx": HERO },
               staged: staged(),
             }),
+            // As content refuses one: a 409 with its words.
             stageFiles: async () => {
-              throw new Error("Build the proposal, then save.");
+              throw new ProposalsApiError(
+                409,
+                "Build the proposal, then save.",
+                { message: "Build the proposal, then save." },
+              );
             },
           },
           ...over,
@@ -1057,7 +1064,12 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
       ] as const) {
         expect(await runCodeTool(tool, input, refusing())).toEqual({
           isError: true,
-          result: { success: false, error: "Build the proposal, then save." },
+          result: {
+            success: false,
+            code: "conflict",
+            retry: "now",
+            error: "Build the proposal, then save.",
+          },
         });
       }
     });
@@ -1411,7 +1423,12 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
       }),
     );
     expect(failed).toEqual({
-      result: { success: false, error: "Could not build: x" },
+      result: {
+        success: false,
+        code: "build-failed",
+        retry: "never",
+        error: "Could not build: x",
+      },
       isError: true,
     });
   });
@@ -1907,7 +1924,12 @@ describe("buildProposalOnServer: Val Build builds it", () => {
         now,
         sleep,
       }),
-    ).toEqual({ status: "failed", message: "Not signed in" });
+    ).toEqual({
+      status: "failed",
+      message: "Not signed in",
+      // What it failed on, for the assistant's tools to tell apart.
+      cause: expect.any(ProposalsApiError),
+    });
   });
 
   test("any other refusal of the build fails at once, in content's words", async () => {
@@ -1928,6 +1950,7 @@ describe("buildProposalOnServer: Val Build builds it", () => {
       status: "failed",
       message:
         "The proposal's files changed while it was being built. Build it again.",
+      cause: expect.any(ProposalsApiError),
     });
   });
 

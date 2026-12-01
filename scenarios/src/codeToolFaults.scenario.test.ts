@@ -78,59 +78,50 @@ describe("code tools when something fails, against Val's server", () => {
     return { world, proposal, editor };
   };
 
-  test.failing(
-    "F1 the network drops a read once: read again by itself, and say so",
-    async () => {
-      const { world, proposal, editor } = await open();
-      const assistant = proposal.assistant(editor);
-      world.network.drop({
-        path: "/api/val/proposals-api",
-        from: "assistant:editor",
-        times: 1,
-      });
-      const answer = await assistant.run("read_file", { path: HERO_FILE });
-      expect(answer.isError).toBe(false);
-      expect(answer.result).toMatchObject({ retried: { code: "network" } });
-    },
-  );
+  test("F1 the network drops a read once: read again by itself, and say so", async () => {
+    const { world, proposal, editor } = await open();
+    const assistant = proposal.assistant(editor);
+    world.network.drop({
+      path: "/api/val/proposals-api",
+      from: "assistant:editor",
+      times: 1,
+    });
+    const answer = await assistant.run("read_file", { path: HERO_FILE });
+    expect(answer.isError).toBe(false);
+    expect(answer.result).toMatchObject({ retried: { code: "network" } });
+  });
 
-  test.failing(
-    "F2 the network drops a write: network, and read before trying again",
-    async () => {
-      const { world, proposal, editor } = await open();
-      const assistant = proposal.assistant(editor);
-      // Read first, so the write's own request is the one that drops.
-      await assistant.run("read_file", { path: HERO_FILE });
-      world.network.drop({
-        method: "POST",
-        path: "/api/val/proposals-api",
-        from: "assistant:editor",
-      });
-      expectFailure(
-        await assistant.run("write_files", {
-          files: { [HERO_FILE]: heroText.replace("Hero</h1>", "Hi</h1>") },
-        }),
-        "network",
-        "after-reading",
-      );
-    },
-  );
+  test("F2 the network drops a write: network, and read before trying again", async () => {
+    const { world, proposal, editor } = await open();
+    const assistant = proposal.assistant(editor);
+    // Read first, so the write's own request is the one that drops.
+    await assistant.run("read_file", { path: HERO_FILE });
+    world.network.drop({
+      method: "POST",
+      path: "/api/val/proposals-api",
+      from: "assistant:editor",
+    });
+    expectFailure(
+      await assistant.run("write_files", {
+        files: { [HERO_FILE]: heroText.replace("Hero</h1>", "Hi</h1>") },
+      }),
+      "network",
+      "after-reading",
+    );
+  });
 
-  test.failing(
-    "F3 code mode turned off by someone else: code-mode-off, for the person",
-    async () => {
-      const { proposal, editor } = await open();
-      const assistant = proposal.assistant(editor);
-      await proposal.codeMode(false);
-      expectFailure(
-        await assistant.run("write_files", {
-          files: { [HERO_FILE]: heroText.replace("Hero</h1>", "Hi</h1>") },
-        }),
-        "code-mode-off",
-        "ask-person",
-      );
-    },
-  );
+  test("F3 code mode turned off by someone else: code-mode-off, for the person", async () => {
+    const { proposal, editor } = await open();
+    const assistant = proposal.assistant(editor);
+    await proposal.codeMode(false);
+    expectFailure(
+      await assistant.run("write_files", {
+        files: { [HERO_FILE]: heroText.replace("Hero</h1>", "Hi</h1>") },
+      }),
+      "code-mode-off",
+      "ask-person",
+    );
+  });
 
   test.failing(
     "F4 the proposal moved under a write: another Studio's staging is not lost",
