@@ -61,17 +61,21 @@ import { studioCodeToolDeps } from "../proposals/studioCodeTools";
 import type {
   AIChatHandle,
   AskUserQuestionAnswer,
+  ChatMessage,
   ChatMessageAttachment,
   SendContext,
 } from "../components/AIChat";
 import type { ProposalParticipant } from "../components/proposals/types";
-import { toolCallDetail } from "../components/aiToolCallWriting";
+import {
+  toolCallDetail,
+  toolCallDetailOfArguments,
+} from "../components/aiToolCallWriting";
 import {
   applyWatchedEvent,
-  toChatMessages,
   runningAsker,
   someoneElseAdded,
 } from "./sharedChat";
+import { CodeModeCardResult, chatMessagesOf } from "./transcriptMessages";
 import { AskUserQuestionArgs } from "./askUserQuestion";
 import {
   needsWebSearchConfirmation,
@@ -819,9 +823,40 @@ export function useAI(
     aiAuthError,
     aiGetSessions,
     aiGetSessionMessages,
+    aiGetSessionTranscript,
     aiSetSessionName,
     aiSessionImagesToPatchFile,
   } = useAIContext();
+  /**
+   * A chat as the content service has it: its messages, which the shared
+   * chat's bookkeeping reads (`takeServerMessages`), and what to show of it
+   * (`chatMessagesOf`): its transcript, in the order it happened, when there
+   * is one. A transcript that cannot be read is not a chat that cannot be:
+   * the messages are shown instead.
+   */
+  const readChat = useCallback(
+    async (
+      sessionId: string,
+    ): Promise<{ messages: ServerMessage[]; shown: ChatMessage[] }> => {
+      const [res, transcript] = await Promise.all([
+        aiGetSessionMessages(sessionId),
+        aiGetSessionTranscript(sessionId).catch((err: unknown) => {
+          Internal.log.debug("Could not read the chat's transcript:", err);
+          return null;
+        }),
+      ]);
+      return {
+        messages: res.messages,
+        shown: chatMessagesOf(
+          sessionId,
+          transcript,
+          res.messages,
+          participantOfRef.current,
+        ),
+      };
+    },
+    [aiGetSessionMessages, aiGetSessionTranscript],
+  );
   const valSystem = useValSystem();
   // For the socket's handlers, which outlive a render: the system as it is now.
   const valSystemRef = useRef(valSystem);
@@ -1688,17 +1723,11 @@ export function useAI(
           participantOf: participantOfRef.current,
           setTurnBy,
           turnEnded: (joinedMidway) => {
-            aiGetSessionMessages(sessionId)
+            readChat(sessionId)
               .then((res) => {
                 if (sessionIdRef.current !== sessionId) return;
                 if (joinedMidway) {
-                  chatRef.current?.loadMessages(
-                    toChatMessages(
-                      sessionId,
-                      res.messages,
-                      participantOfRef.current,
-                    ),
-                  );
+                  chatRef.current?.loadMessages(res.shown);
                 }
                 takeServerMessages(sessionId, res.messages);
               })
@@ -1961,6 +1990,7 @@ export function useAI(
             message.toolCallId,
             message.name,
             askQuestions,
+            toolCallDetailOfArguments(message.arguments),
           );
         }
         if (message.name === "request_code_mode") {
@@ -4336,10 +4366,15 @@ export function useAI(
       if (messageId === undefined || request === undefined) return;
       const moved: CodeModeRequest = { ...request, state: next };
       chatRef.current?.setCodeModeRequest(messageId, toolCallId, moved);
+      // The card as it was left goes with the answer, so the chat opened
+      // again draws it the same (`transcriptMessages.ts`).
+      const card: z.infer<typeof CodeModeCardResult> = {
+        codeModeCard: { state: next, where: request.where },
+      };
       const sent = sendWsMessage({
         type: "ai_tool_result",
         toolCallId,
-        result,
+        result: { ...result, ...card },
         ...(result.success ? {} : { isError: true }),
       });
       if (!sent) {
@@ -4554,10 +4589,8 @@ export function useAI(
       chatRef.current?.clearMessages();
       setIsLoadingSession(true);
       try {
-        const res = await aiGetSessionMessages(sessionId);
-        chatRef.current?.loadMessages(
-          toChatMessages(sessionId, res.messages, participantOfRef.current),
-        );
+        const res = await readChat(sessionId);
+        chatRef.current?.loadMessages(res.shown);
         takeServerMessages(sessionId, res.messages);
         onSessionBornRef.current?.(sessionId);
         return res.messages;
@@ -4574,7 +4607,7 @@ export function useAI(
     },
     [
       chatRef,
-      aiGetSessionMessages,
+      readChat,
       rejectPendingQuestions,
       takeServerMessages,
       lockModel,
@@ -4649,8 +4682,22 @@ export function useAI(
           viewerIdRef.current,
         )
       ) {
+        // Only now the transcript: a read every few seconds is for the
+        // messages, and most find nothing new.
+        const transcript = await aiGetSessionTranscript(sid).catch(
+          (err: unknown) => {
+            Internal.log.debug("Could not read the chat's transcript:", err);
+            return null;
+          },
+        );
+        if (stopped || sessionIdRef.current !== sid) return;
         chatRef.current?.loadMessages(
-          toChatMessages(sid, res.messages, participantOfRef.current),
+          chatMessagesOf(
+            sid,
+            transcript,
+            res.messages,
+            participantOfRef.current,
+          ),
         );
       }
       takeServerMessages(sid, res.messages);
@@ -4664,6 +4711,7 @@ export function useAI(
     currentSessionId,
     watchedSessionId,
     aiGetSessionMessages,
+    aiGetSessionTranscript,
     chatRef,
     takeServerMessages,
   ]);

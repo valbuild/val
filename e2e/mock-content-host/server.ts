@@ -43,6 +43,7 @@
  *   GET    /v1/{project}/ai/sessions
  *   PATCH  /v1/{project}/ai/sessions/{sessionId}
  *   GET    /v1/{project}/ai/sessions/{sessionId}/messages
+ *   GET    /v1/{project}/ai/sessions/{sessionId}/transcript
  *   POST   /v1/{project}/patches/{patchId}/files/from-session-file
  *   GET    /v1/{project}/ai/images                    (fs mode mirrors the bytes)
  *   GET    /v1/{project}/commits                      (history: a branch's commits)
@@ -418,7 +419,75 @@ type MockAiSession = {
      */
     toolCalls?: { toolCallId: string; name: string; isError: boolean }[];
   }[];
+  /**
+   * The chat as `/ai/sessions/{id}/transcript` reports it: what was asked and
+   * what the assistant said and did, in the order it happened (valbuild/home
+   * `ai/transcript.ts`, read from the chat's log). Written as home writes its
+   * log: a step's text and calls with the round of tools after it, so text
+   * streamed since the last round is not in it yet.
+   */
+  transcript: MockTranscriptEntry[];
+  /** The next `seq` of {@link transcript}. */
+  transcriptSeq: number;
 };
+
+/**
+ * An entry of {@link MockAiSession.transcript}, as home sends it
+ * (`AITranscriptEntry` in `@valbuild/shared`).
+ */
+type MockTranscriptEntry =
+  | {
+      kind: "user";
+      seq: number;
+      turnId: string;
+      from: "person";
+      messageId: string;
+      content: string;
+      authorId: null;
+    }
+  | {
+      kind: "text";
+      seq: number;
+      turnId: string;
+      iteration: number;
+      text: string;
+      partial: boolean;
+    }
+  | {
+      kind: "tool_call";
+      seq: number;
+      turnId: string;
+      iteration: number;
+      toolCallId: string;
+      name: string;
+      arguments: unknown;
+    }
+  | {
+      kind: "tool_result";
+      seq: number;
+      turnId: string;
+      iteration: number;
+      toolCallId: string;
+      name: string;
+      isError: boolean;
+      output: string;
+      truncated: false;
+    }
+  | {
+      kind: "turn_ended";
+      seq: number;
+      turnId: string;
+      reason: "done" | "cancelled" | "disconnected";
+      outputTokens: number | null;
+      elapsedMs: number;
+    };
+
+/** An entry without its `seq`, which the chat's log hands out. */
+type MockTranscriptDraft = MockTranscriptEntry extends infer E
+  ? E extends MockTranscriptEntry
+    ? Omit<E, "seq">
+    : never
+  : never;
 
 type State = {
   /** Insertion-ordered: this is the patch chain. */
@@ -2303,6 +2372,8 @@ const aiRenameSession: Handler = async (req, res, url) => {
       createdAt: nowIso(),
       updatedAt: nowIso(),
       messages: [],
+      transcript: [],
+      transcriptSeq: 1,
     });
   }
   json(res, 200, {});
@@ -2315,6 +2386,21 @@ const aiRenameSession: Handler = async (req, res, url) => {
  * session id is restored — from the URL on load, and every time the assistant
  * panel is reopened, since closing it unmounts the chat.
  */
+/**
+ * `GET /v1/{project}/ai/sessions/{id}/transcript`
+ *
+ * The chat in the order it happened, as home reads it from the chat's log:
+ * what the Studio draws a chat from when it is opened again. Every chat here
+ * began with its log, so it is always `complete`.
+ */
+const aiSessionTranscript: Handler = (req, res, url) => {
+  const sessionId = url.pathname.split("/").at(-2) ?? "";
+  json(res, 200, {
+    complete: true,
+    entries: state.aiSessions.get(sessionId)?.transcript ?? [],
+  });
+};
+
 const aiSessionMessages: Handler = (req, res, url) => {
   const sessionId = url.pathname.split("/").at(-2) ?? "";
   json(res, 200, {
@@ -2645,15 +2731,59 @@ async function playClaimedTurn(
       createdAt: nowIso(),
       updatedAt: nowIso(),
       messages: [],
+      transcript: [],
+      transcriptSeq: 1,
     };
     state.aiSessions.set(sessionId, session);
   }
+  const startedAt = Date.now();
+  const turnId = randomUUID();
+  /**
+   * The turn's part of the chat's log, held until the next save as home's
+   * `TurnLog` holds it: a step's text and calls are written with the round
+   * of tools after it (`saveCheckpoint`), and the rest when the turn ends.
+   */
+  const held: MockTranscriptDraft[] = [];
+  const chatSession = session;
+  const save = () => {
+    for (const entry of held.splice(0)) {
+      chatSession.transcript.push({
+        ...entry,
+        seq: chatSession.transcriptSeq++,
+      });
+    }
+  };
+  let iteration = 1;
+  /** The step's text so far: an entry of its own once the step is over. */
+  let stepText = "";
+  const endStep = () => {
+    if (stepText !== "") {
+      held.push({
+        kind: "text",
+        turnId,
+        iteration,
+        text: stepText,
+        partial: false,
+      });
+    }
+    stepText = "";
+  };
   const asked: MockAiSession["messages"][number] = {
     role: "user",
     content: promptTextOf(prompt.message),
     toolCalls: [],
   };
   session.messages.push(asked);
+  held.push({
+    kind: "user",
+    turnId,
+    from: "person",
+    messageId: randomUUID(),
+    content: asked.content,
+    authorId: null,
+  });
+  // The question is saved before the model is asked.
+  save();
   const script = (prompt.hidden === true
     ? state.aiHiddenScripts
     : state.aiScripts
@@ -2673,6 +2803,7 @@ async function playClaimedTurn(
     if (signal.aborted) break;
     if (step.type === "text") {
       written += step.text;
+      stepText += step.text;
       send({ type: "ai_streaming", id: messageId, chunk: step.text });
       continue;
     }
@@ -2720,6 +2851,15 @@ async function playClaimedTurn(
       },
     );
     const calledAt = Date.now();
+    endStep();
+    held.push({
+      kind: "tool_call",
+      turnId,
+      iteration,
+      toolCallId,
+      name: step.name,
+      arguments: args,
+    });
     send({
       type: "ai_tool_call",
       id: messageId,
@@ -2777,6 +2917,19 @@ async function playClaimedTurn(
       name: step.name,
       isError: answer.isError,
     });
+    held.push({
+      kind: "tool_result",
+      turnId,
+      iteration,
+      toolCallId,
+      name: step.name,
+      isError: answer.isError,
+      output: JSON.stringify(answer.result),
+      truncated: false,
+    });
+    // The round of tools is over: saved, and the next text is a new step.
+    save();
+    iteration += 1;
     // At the top, or under `result` where the Studio added notices to the
     // answer (`withToolNotices`).
     const renderId: unknown =
@@ -2802,6 +2955,26 @@ async function playClaimedTurn(
     if (written !== "") {
       session.messages.push({ role: "assistant", content: written });
     }
+    if (stepText !== "") {
+      held.push({
+        kind: "text",
+        turnId,
+        iteration,
+        text: stepText,
+        partial: true,
+      });
+    }
+    held.push({
+      kind: "turn_ended",
+      turnId,
+      reason:
+        (signal.reason as TurnStop) === "cancelled"
+          ? "cancelled"
+          : "disconnected",
+      outputTokens: script.outputTokens ?? null,
+      elapsedMs: Date.now() - startedAt,
+    });
+    save();
     // Only Stop is answered: a closed socket has nobody to tell, and a turn
     // taken over is the next prompt's to answer.
     if ((signal.reason as TurnStop) === "cancelled") {
@@ -2816,6 +2989,17 @@ async function playClaimedTurn(
   }
   const response = script.response ?? "Done.";
   session.messages.push({ role: "assistant", content: response });
+  // The reply is the last step's text: what streamed in it, then the rest.
+  stepText += response;
+  endStep();
+  held.push({
+    kind: "turn_ended",
+    turnId,
+    reason: "done",
+    outputTokens: script.outputTokens ?? null,
+    elapsedMs: Date.now() - startedAt,
+  });
+  save();
   send({ type: "ai_streaming", id: messageId, chunk: response });
   send({
     type: "ai_response",
@@ -5481,6 +5665,13 @@ async function handle(
   }
   if (/^\/ai\/sessions\/[^/]+\/messages$/.test(rest) && req.method === "GET") {
     aiSessionMessages(req, res, url);
+    return;
+  }
+  if (
+    /^\/ai\/sessions\/[^/]+\/transcript$/.test(rest) &&
+    req.method === "GET"
+  ) {
+    aiSessionTranscript(req, res, url);
     return;
   }
   if (req.method === "PUT" && rest.startsWith("/remote/files/")) {

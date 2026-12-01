@@ -29,10 +29,20 @@ function transcript(page: Page) {
   return page.locator("#val-shadow-root").getByTestId("ai-transcript");
 }
 
-/** The transcript as it reads, top to bottom, whitespace collapsed. */
+/**
+ * The transcript as it reads, top to bottom, whitespace collapsed.
+ *
+ * But for one number: how long a turn took. Live it is the browser's clock,
+ * from the question sent to the answer in; opened again it is the content
+ * service's, from the question in to the answer out, which is the same turn
+ * a few milliseconds shorter -- and so, now and then, a second less.
+ */
 async function readTranscript(page: Page): Promise<string> {
   const text = await transcript(page).innerText();
-  return text.replace(/\s+/g, " ").trim();
+  return text
+    .replace(/\s+/g, " ")
+    .replace(/\b\d+s ·/g, "Ns ·")
+    .trim();
 }
 
 /** Reload, and open the assistant again if the reload closed it. */
@@ -61,6 +71,7 @@ const TURN = {
     { type: "tool" as const, name: "get_all_schema" },
   ],
   response: "There are three tags.",
+  outputTokens: 120,
 };
 
 test("after a turn: the reloaded chat reads exactly as it did", async ({
@@ -71,6 +82,8 @@ test("after a turn: the reloaded chat reads exactly as it did", async ({
   await send(page, "How many tags are there?");
   await toolCalls(3);
   await expect(transcript(page)).toContainText("There are three tags.");
+  // Settled: the line under the reply has counted up to the turn's total.
+  await expect(transcript(page)).toContainText("120 output tokens");
   const before = await readTranscript(page);
 
   await reloadChat(page);
@@ -79,7 +92,7 @@ test("after a turn: the reloaded chat reads exactly as it did", async ({
   expect(await readTranscript(page)).toEqual(before);
 });
 
-test("mid-turn: what had happened is still on screen after the reload", async ({
+test("mid-turn: what the service has saved is on screen after the reload, in order", async ({
   page,
 }) => {
   await openChatStudio(page);
@@ -87,22 +100,22 @@ test("mid-turn: what had happened is still on screen after the reload", async ({
     steps: [
       { type: "text", text: "Let me look at the schemas." },
       { type: "tool", name: "get_all_schema" },
-      { type: "text", text: "Now the content of the tags." },
-      // Reloaded in here.
+      // Reloaded in here: the round of tools is over, and saved.
       { type: "pause", ms: 20_000 },
+      { type: "text", text: "Now the content of the tags." },
     ],
     response: "There are three tags.",
   });
   await send(page, "How many tags are there?");
   await toolCalls(1);
-  await expect(transcript(page)).toContainText("Now the content of the tags.");
+  await expect(transcript(page)).toContainText("Reading schemas");
 
   await reloadChat(page);
 
   const after = transcript(page);
   await expect(after).toContainText("How many tags are there?");
-  // The text, the tool it ran, and the text after it, in that order.
+  // The text, then the tool it ran: where it ran, not above the text.
   await expect(after).toContainText(
-    /Let me look at the schemas\.\s*Reading schemas[\s\S]*Now the content of the tags\./,
+    /Let me look at the schemas\.\s*Reading schemas/,
   );
 });
