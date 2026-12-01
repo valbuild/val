@@ -71,3 +71,89 @@ test.describe("pointing at the page", () => {
     await expect(chip).toHaveCount(0);
   });
 });
+
+/**
+ * A phone: the Select picks on a TAP, and the tap's click must not follow.
+ *
+ * A tap is picked from its pointer events (iOS sends no click for a tap on
+ * something nothing listens to), and the Select is once, so the pick turns it
+ * off. The click the browser sends after the tap arrives after that -- and it
+ * used to be the page's: picking the hero's link followed it, and the preview
+ * went somewhere else.
+ */
+test.describe("pointing at the page on a phone", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test("tapping a link picks it, and the preview stays where it was", async ({
+    page,
+  }) => {
+    await openStudio(
+      page,
+      "/val/~/src/routes/_site.index.val.ts?p=%22%2F%22&canvas=1",
+    );
+    const frame = page.locator('iframe[title^="Preview of"]');
+    await expect(frame).toBeVisible({ timeout: 60_000 });
+    const preview = page.frameLocator('iframe[title^="Preview of"]');
+    const cta = preview.getByRole("link", { name: "Read the docs" });
+    await expect(cta).toBeVisible({ timeout: 60_000 });
+    const frameUrl = () =>
+      frame.evaluate((el: HTMLIFrameElement) =>
+        el.contentWindow === null ? null : el.contentWindow.location.pathname,
+      );
+    const before = await frameUrl();
+
+    await page
+      .getByRole("navigation", { name: "Workspace panes" })
+      .getByRole("button", { name: "Assistant", exact: true })
+      .tap();
+    await page
+      .getByRole("button", {
+        name: "Point the assistant at something on the page",
+      })
+      .tap();
+    await expect(cta).toBeVisible();
+    /*
+     * The tap, in the order iOS sends it: the pointer events, which pick,
+     * and then -- once the pick has turned the Select off -- the click.
+     * Chromium's own tap clicks straight after `touchend`, before the
+     * Studio has had its say, so it never showed this.
+     */
+    const dispatch = (type: string) =>
+      cta.evaluate((el, type) => {
+        const at = el.getBoundingClientRect();
+        const init = {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          clientX: at.left + 4,
+          clientY: at.top + 4,
+        };
+        el.dispatchEvent(
+          type === "click"
+            ? new MouseEvent(type, init)
+            : new PointerEvent(type, { ...init, pointerType: "touch" }),
+        );
+      }, type);
+    await dispatch("pointerdown");
+    await dispatch("pointerup");
+
+    const chip = page.locator("[data-val-pointed-at]");
+    await expect(chip, "the pick did not reach the composer").toBeAttached();
+    await expect(
+      page.getByRole("button", {
+        name: "Stop pointing the assistant",
+      }),
+      "the pick turns the Select off",
+    ).toHaveCount(0);
+    await dispatch("click");
+    // Long enough for a followed link to have started loading.
+    await page.waitForTimeout(1000);
+    expect(await frameUrl(), "the tap that picked also followed the link").toBe(
+      before,
+    );
+  });
+});

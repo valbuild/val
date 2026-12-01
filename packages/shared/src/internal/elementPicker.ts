@@ -136,6 +136,39 @@ export type ElementPickerOptions = {
 };
 
 /**
+ * The click a browser sends after a tap, a moment after the tap's pointer
+ * events, is the tap's -- and the tap was a pick, so it is not the page's.
+ *
+ * Without this it is the page's, because by the time it arrives nothing is
+ * left to stop it: the Studio's Select is once, so the pick turns it off, and
+ * that reaches the page as `active` going false and then as the picker being
+ * stopped. A round trip through the Studio is quicker than iOS's click, so
+ * picking a link -- the hero's "Open Val Studio" -- also followed it, and
+ * the preview went to the Studio.
+ *
+ * So it is swallowed from the window, before anything of the page's sees it,
+ * by a listener of its own that outlives the picker: once, and only for as
+ * long as a tap's click may still arrive. `touchend` is cancelled too, which
+ * stops a browser that honours it from sending the mouse events and the
+ * click at all -- a page that opens a menu on `mousedown` never hears of the
+ * tap either.
+ */
+function swallowClickOfTap(win: Window): void {
+  const swallow = (event: Event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    win.removeEventListener(event.type, swallow, true);
+    if (event.type === "click") win.clearTimeout(timer);
+  };
+  win.addEventListener("touchend", swallow, { capture: true, passive: false });
+  win.addEventListener("click", swallow, true);
+  const timer = win.setTimeout(() => {
+    win.removeEventListener("touchend", swallow, true);
+    win.removeEventListener("click", swallow, true);
+  }, TAP_CLICK_MS);
+}
+
+/**
  * Listens on `root` (capturing, so the page's own handlers never see a pick)
  * and returns what stops it.
  */
@@ -168,8 +201,6 @@ export function attachElementPicker(
    * reports as `pointercancel` or as distance, and picks nothing.
    */
   let down: { x: number; y: number; at: number } | null = null;
-  /** When a tap last picked: the click a browser may still send is the same tap. */
-  let tappedAt = -Infinity;
   const onPointerDown = (event: PointerEvent) => {
     down =
       event.pointerType !== "mouse" && options.active()
@@ -189,7 +220,7 @@ export function attachElementPicker(
     if (element === null) return;
     event.preventDefault();
     event.stopPropagation();
-    tappedAt = Date.now();
+    if (win !== null) swallowClickOfTap(win);
     options.onHover(element);
     options.onPick(element);
   };
@@ -199,8 +230,6 @@ export function attachElementPicker(
     if (element === null) return;
     event.preventDefault();
     event.stopPropagation();
-    // Already picked by the tap this click comes from.
-    if (Date.now() - tappedAt < TAP_CLICK_MS) return;
     options.onPick(element);
   };
   // Pressing the modifier with the pointer still: outline what is under it

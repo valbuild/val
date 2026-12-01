@@ -165,6 +165,43 @@ describe("attachElementPicker", () => {
     expect(picked).toHaveLength(1);
   });
 
+  test("the click after a tap is still not the page's, once the pick has turned Select off", () => {
+    // The Studio's Select is once: the pick turns it off, which reaches the
+    // page as `active` going false and then as the picker being stopped --
+    // a round trip that can land before the browser's click for the tap.
+    const root = page(`<a href="#studio">Open Val Studio</a>`);
+    const link = root.querySelector("a")!;
+    const pageClicks: Event[] = [];
+    link.addEventListener("click", (event) => pageClicks.push(event));
+    let active = true;
+    const picked: Element[] = [];
+    const detach = attachElementPicker(root, {
+      modifier: "alt",
+      active: () => active,
+      onHover: () => {},
+      onPick: (element) => {
+        picked.push(element);
+        active = false;
+      },
+    });
+    touch(link, "pointerdown");
+    touch(link, "pointerup");
+    expect(picked).toEqual([link]);
+    expect(click(link)).toBe(false);
+    expect(pageClicks).toEqual([]);
+
+    active = true;
+    touch(link, "pointerdown");
+    touch(link, "pointerup");
+    active = false;
+    detach();
+    expect(click(link)).toBe(false);
+    expect(pageClicks).toEqual([]);
+    // Only that one: the next click is the page's again.
+    expect(click(link)).toBe(true);
+    expect(pageClicks).toHaveLength(1);
+  });
+
   test("a touch that scrolls picks nothing", () => {
     const root = page(`<p>Long page</p>`);
     const paragraph = root.querySelector("p")!;
