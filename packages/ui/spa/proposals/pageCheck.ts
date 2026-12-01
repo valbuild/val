@@ -149,130 +149,24 @@ export function pageCheckReported(
 /**
  * Why a change was not on the page to check -- so it was not looked for:
  *
- * - `failed`: its quick preview could not be made or shown.
- * - `off`: Val Build makes no quick previews for this project.
- * - `no-quick-preview`: none can be shown here (no canvas to show it in).
- * - `timeout`: its quick preview was not in front within `waitedMs`.
+ * - `off`: Val Build does not build this project, so no build of the change
+ *   is on a page the check can read.
+ * - `timeout`: its build was not in front within `waitedMs`.
  *
- * In all four the page in the preview is the last build, which the change
- * is not in: reading it can only find the change missing.
+ * In both the page in the preview is a build the change is not in: reading
+ * it can only find the change missing.
  */
 export type PageNotShown =
-  | { reason: "failed"; message: string }
   | { reason: "off" }
-  | { reason: "no-quick-preview" }
-  | { reason: "timeout"; waitedMs: number }
-  /** A quick preview is in front, but this kind of change is not on it. */
-  | { reason: "needs-build"; change: QuickPreviewCannotShow };
-
-/** A change a quick preview cannot show: see {@link quickPreviewCannotShow}. */
-export type QuickPreviewCannotShow = {
-  kind: "new-route" | "removed-route" | "dependency" | "schema" | "module";
-  /** The routes' or modules' files, or the dependencies' names. */
-  paths: string[];
-};
-
-const CONTENT_MODULE = /\.val\.[jt]sx?$/;
-const MODULES_FILE = /(^|\/)val\.modules\.[jt]sx?$/;
-
-/** A route of the site: TanStack's file routes, and Next's app pages. */
-function isRouteFile(path: string): boolean {
-  if (/\.val\.[jt]sx?$/.test(path)) return false;
-  if (/^src\/routes\/.+\.[jt]sx?$/.test(path)) return true;
-  return /^(src\/)?app\/(.+\/)?(page|route)\.[jt]sx?$/.test(path);
-}
-
-function dependenciesOf(packageJson: string | undefined): Map<string, string> {
-  const found = new Map<string, string>();
-  if (packageJson === undefined) return found;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(packageJson);
-  } catch {
-    return found;
-  }
-  for (const field of ["dependencies", "devDependencies"]) {
-    const deps: unknown = Reflect.get(Object(parsed), field);
-    if (typeof deps !== "object" || deps === null) continue;
-    for (const [name, version] of Object.entries(deps)) {
-      if (typeof version === "string") found.set(name, version);
-    }
-  }
-  return found;
-}
-
-/**
- * What of a staged change a quick preview cannot show, from the staged files
- * (`null` for a deleted one) and the site's: decided here, never asked of the
- * model, which would judge a page the change is not on.
- *
- * A quick preview runs the change's code for the browser in the LAST build,
- * whose server still answers: a route it adds is a 404 there, one it removes
- * is still served, a dependency it adds or moves is in no layer the page
- * can load, and the content the page is given is read with the modules that
- * build has -- so a content module's schema or content it changes, and a
- * module it adds to or takes from `val.modules.ts`, are not what the page
- * reads. All of them are on the page once the proposal is built. A module
- * nothing registers is read by nothing, so it is no reason.
- */
-export function quickPreviewCannotShow(
-  staged: Record<string, string | null>,
-  site: Record<string, string>,
-): QuickPreviewCannotShow | null {
-  const added: string[] = [];
-  const removed: string[] = [];
-  for (const [path, text] of Object.entries(staged)) {
-    if (!isRouteFile(path)) continue;
-    if (text !== null && !(path in site)) added.push(path);
-    if (text === null && path in site) removed.push(path);
-  }
-  if (added.length > 0) return { kind: "new-route", paths: added };
-  if (removed.length > 0) return { kind: "removed-route", paths: removed };
-  const packageJson = staged["package.json"];
-  if (typeof packageJson === "string") {
-    const before = dependenciesOf(site["package.json"]);
-    const moved = [...dependenciesOf(packageJson)]
-      .filter(([name, version]) => before.get(name) !== version)
-      .map(([name]) => name);
-    if (moved.length > 0) return { kind: "dependency", paths: moved };
-  }
-  const changed = (path: string) => path in site && staged[path] !== site[path];
-  const modulesFiles = Object.keys(staged).filter(
-    (path) => MODULES_FILE.test(path) && changed(path),
-  );
-  if (modulesFiles.length > 0) return { kind: "module", paths: modulesFiles };
-  const modules = Object.keys(staged).filter(
-    (path) => CONTENT_MODULE.test(path) && changed(path),
-  );
-  if (modules.length > 0) return { kind: "schema", paths: modules };
-  return null;
-}
+  | { reason: "timeout"; waitedMs: number };
 
 /** What the person and the assistant are told for each. */
 function notShownSummary(why: PageNotShown): string {
   switch (why.reason) {
-    case "failed":
-      return `The page was not checked: the change could not be shown in a quick preview, so it is on the page once the proposal is built. The quick preview said: ${why.message}`;
     case "off":
-      return "The page was not checked: this project makes no quick previews, so the change is on the page once the proposal is built.";
-    case "needs-build": {
-      const { kind, paths } = why.change;
-      const what =
-        kind === "new-route"
-          ? `it adds a page (${paths.join(", ")}), which the site's server does not serve until it is built`
-          : kind === "removed-route"
-            ? `it removes a page (${paths.join(", ")}), which the site's server serves until it is built`
-            : kind === "dependency"
-              ? `it adds or changes a dependency (${paths.join(", ")}), which the quick preview cannot load`
-              : kind === "module"
-                ? `it changes which content modules the site has (${paths.join(", ")}), and the site's server reads content with the modules it was built with`
-                : `it changes a content module (${paths.join(", ")}), and the site's server reads that content as it was built`;
-      return `The page was not checked: ${what}. Build the proposal to see it.`;
-    }
-    case "no-quick-preview":
-      return "The page was not checked: no quick preview can be shown here, so the change is on the page once the proposal is built.";
+      return "The page was not checked: this project is not built by Val Build, so the change is not on a page the check can read.";
     case "timeout":
-      return `The page was not checked: the quick preview of the change was not on the page within ${Math.round(why.waitedMs / 1000)} seconds.`;
+      return `The page was not checked: the change was not built and in the preview within ${Math.round(why.waitedMs / 1000)} seconds.`;
   }
 }
 
@@ -293,6 +187,25 @@ export function pageCheckNotShown(
   };
   lastReport = { name, inputs, report, told: false };
   set({ status: "done", name, inputs, report, notShown: why.reason });
+}
+
+/**
+ * The staged files `inputs` did not build: the change is what is wrong, so
+ * it is a `fail`, in the builder's words, without a model -- and the
+ * follow-ups send the assistant to fix it.
+ */
+export function pageCheckBuildFailed(
+  name: string,
+  inputs: string | null,
+  message: string,
+): void {
+  const report: PageCheckReport = {
+    status: "fail",
+    summary: `The change does not build, so it is on no page: ${message}`,
+    findings: [{ message }],
+  };
+  lastReport = { name, inputs, report, told: false };
+  set({ status: "done", name, inputs, report });
 }
 
 /** It ended without reporting. */

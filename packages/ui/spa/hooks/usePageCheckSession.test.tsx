@@ -2,13 +2,15 @@
 import { act, renderHook } from "@testing-library/react";
 import type { PageSnapshot } from "@valbuild/shared/internal";
 import {
-  PAGE_CHECK_PREVIEW_WAIT_MS,
+  PAGE_CHECK_BUILD_POLL_MS,
+  PAGE_CHECK_BUILD_WAIT_MS,
   usePageCheckSession,
 } from "./usePageCheckSession";
+import { setStagedPreview } from "../proposals/quickPreviewControl";
 import {
-  setQuickPreviewRunner,
-  setStagedPreview,
-} from "../proposals/quickPreviewControl";
+  markServerOff,
+  resetServerBuildsForTests,
+} from "../proposals/serverFirst";
 import type {
   AIClientMessage,
   AIModel,
@@ -89,14 +91,18 @@ const page: Pick<AssistantPage, "readPage" | "readPageLog"> = {
   readPageLog: () => null,
 };
 
+/**
+ * What content says of the proposal's build, as a test moves it: Val Build's
+ * build of the staged files pending, then served (`buildRequired` false) or
+ * failed.
+ */
+type ServerBuild = ProposalJson["serverBuild"];
+
 function render(
   ws = socket(),
   withPage = true,
   staged = STAGED,
-  code: {
-    files?: Record<string, string | null>;
-    site?: Record<string, string>;
-  } = {},
+  build: { serverBuild?: ServerBuild } = {},
 ) {
   const hook = renderHook(() =>
     usePageCheckSession({
@@ -107,13 +113,19 @@ function render(
       chatSessionId: () => "chat-1",
       model: MODEL,
       proposals: {
-        get: async () => ({ ...proposal, staged }),
+        get: async () => ({
+          ...proposal,
+          staged,
+          ...(build.serverBuild !== undefined
+            ? { serverBuild: build.serverBuild }
+            : {}),
+        }),
         files: async () => ({
-          files: code.files ?? { "src/Hero.tsx": "<h1>Spring</h1>" },
+          files: { "src/Hero.tsx": "<h1>Spring</h1>" },
           staged: STAGED,
         }),
       },
-      siteSource: async () => code.site ?? {},
+      siteSource: async () => ({}),
     }),
   );
   return { ws, hook };
@@ -164,29 +176,23 @@ describe("the page check's session", () => {
     });
   });
 
-  test("it looks at the page once the staged files are in front, not while the quick preview is still on its way", async () => {
-    // The shell shows quick previews here: there is something to wait for.
-    const unregister = setQuickPreviewRunner(async () => ({
-      status: "shown",
-      ms: 0,
-      timings: [],
-    }));
-    try {
-      const { ws, hook } = render(socket(), true, {
-        ...STAGED,
-        buildRequired: true,
-      });
-      hook.result.current.verify(null);
-      await flush();
-      // Asked for, with the page still the last build's: nothing is sent.
-      expect(ws.prompts()).toHaveLength(0);
-      // The page says it is the quick preview of these files.
-      act(() => setStagedPreview({ inputs: INPUTS, status: "shown" }));
-      await flush();
-      expect(ws.prompts()).toHaveLength(1);
-    } finally {
-      unregister();
-    }
+  test("it looks at the page once the build of the staged files is in front, not while it is being made", async () => {
+    const staged = { ...STAGED, buildRequired: true };
+    const { ws, hook } = render(socket(), true, staged);
+    hook.result.current.verify(null);
+    await flush();
+    // Being built: nothing is sent.
+    expect(ws.prompts()).toHaveLength(0);
+    // Built and served, and the canvas shows it.
+    staged.buildRequired = false;
+    await act(async () => {
+      await new Promise((resolve) =>
+        setTimeout(resolve, PAGE_CHECK_BUILD_POLL_MS + 50),
+      );
+    });
+    act(() => setStagedPreview({ inputs: INPUTS, status: "served" }));
+    await flush();
+    expect(ws.prompts()).toHaveLength(1);
   });
 
   test("its tools are answered here, a note from the assistant rides on the next answer, and its report reaches the assistant", async () => {
@@ -360,168 +366,161 @@ test("with no preview, verify says so and spends nothing", () => {
  * change, and says so to the model; otherwise it says, without the model,
  * that the page was not checked and why.
  */
-describe("a page check of a change the preview does not show", () => {
-  const BUILD_REQUIRED = { ...STAGED, buildRequired: true };
-  let unregister: () => void = () => {};
+/**
+ * Code mode builds the proposal by itself once a change settles
+ * (`docs/handoff/code-mode-auto-build-plan.md`), and the check reads the
+ * BUILT page, at the proposal's address: the server and the browser both of
+ * the change. A quick preview is the browser half over the last build's
+ * server, and the check no longer reads it or guesses what it cannot show.
+ */
+describe("a page check of a change that is being built", () => {
+  let staged = { ...STAGED, buildRequired: true };
   beforeEach(() => {
     setStagedPreview(null);
     resetPageCheck();
     resetBackgroundLint();
     resetProposalTypecheck();
-    // The shell shows quick previews here.
-    unregister = setQuickPreviewRunner(async () => ({
-      status: "shown",
-      ms: 0,
-      timings: [],
-    }));
+    staged = { ...STAGED, buildRequired: true };
   });
   afterEach(() => {
-    unregister();
     jest.useRealTimers();
   });
 
-  test("it waits as long as Val Build takes to make the quick preview, and the page to load it", async () => {
-    jest.useFakeTimers();
-    const { ws, hook } = render(socket(), true, BUILD_REQUIRED);
-    hook.result.current.verify(null);
-    // Val Build builds the quick preview (45 seconds is not unusual), and
-    // the page in the preview loads it (`useQuickPreview` gives it 30).
+  /** Val Build served the build of the staged files, and the canvas shows it. */
+  async function built(inputs = INPUTS) {
+    staged.buildRequired = false;
+    staged.inputs = inputs;
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(75_000);
+      await jest.advanceTimersByTimeAsync(PAGE_CHECK_BUILD_POLL_MS);
+    });
+    act(() => setStagedPreview({ inputs, status: "served" }));
+    await flush();
+  }
+
+  test("it waits while Val Build builds it, and reads the page once the build is in front", async () => {
+    jest.useFakeTimers();
+    const { ws, hook } = render(socket(), true, staged);
+    hook.result.current.verify(null);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
     });
     expect(ws.prompts()).toHaveLength(0);
-    act(() => setStagedPreview({ inputs: INPUTS, status: "shown" }));
-    await flush();
-    expect(ws.prompts()).toHaveLength(1);
-  });
-
-  test("once the quick preview is in front, the check is told the page is the change", async () => {
-    const { ws, hook } = render(socket(), true, BUILD_REQUIRED);
-    hook.result.current.verify(null);
-    await flush();
-    act(() => setStagedPreview({ inputs: INPUTS, status: "shown" }));
-    await flush();
+    await built();
     const [prompt] = ws.prompts();
     expect(prompt?.message).toContain(
-      "The page in the preview is a quick preview of exactly these files: the change is on it.",
+      "The page in the preview is the proposal's build of exactly these files: the change is on it, on the server and in the browser.",
     );
   });
 
+  test("a quick preview in front is not the build: it is not read", async () => {
+    jest.useFakeTimers();
+    const { ws, hook } = render(socket(), true, staged);
+    hook.result.current.verify(null);
+    await flush();
+    act(() => setStagedPreview({ inputs: INPUTS, status: "shown" }));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5_000);
+    });
+    expect(ws.prompts()).toHaveLength(0);
+  });
+
   /*
-   * K18 in `e2e/proposal/codeModeCases.ts`'s plan: the assistant writes
-   * again while the first change's quick preview is on its way. Val Build
-   * refuses a quick preview of files that are no longer staged, so the first
-   * never comes to the front: the newer one does. The check is of what is
-   * staged, so it reads the newer one, rather than waiting out its whole
-   * wait for a preview that will never come and calling the change unshown.
+   * K18: the assistant writes again while the first change is being built.
+   * Content serves no build of files that are no longer staged, so the
+   * check follows the staging, within the same wait.
    */
   test("a newer change staged while it waits is the one it reads", async () => {
     jest.useFakeTimers();
     const NEWER = "b".repeat(64);
-    const staged = { ...BUILD_REQUIRED };
     const { ws, hook } = render(socket(), true, staged);
     hook.result.current.verify(null);
     await flush();
-    expect(ws.prompts()).toHaveLength(0);
-    // The next write lands, and its quick preview comes to the front.
     staged.inputs = NEWER;
-    act(() => setStagedPreview({ inputs: NEWER, status: "shown" }));
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(1_000);
+      await jest.advanceTimersByTimeAsync(PAGE_CHECK_BUILD_POLL_MS);
     });
+    await built(NEWER);
     expect(ws.prompts()).toHaveLength(1);
     expect(pageCheckOf(NAME)).toMatchObject({ inputs: NEWER });
   });
 
-  test("a quick preview of other files, while the staging has not moved, is not the change", async () => {
-    const { ws, hook } = render(socket(), true, BUILD_REQUIRED);
-    hook.result.current.verify(null);
-    await flush();
-    act(() => setStagedPreview({ inputs: "c".repeat(64), status: "shown" }));
-    await flush();
-    expect(ws.prompts()).toHaveLength(0);
-    act(() => setStagedPreview({ inputs: INPUTS, status: "shown" }));
-    await flush();
-    expect(ws.prompts()).toHaveLength(1);
-    expect(pageCheckOf(NAME)).toMatchObject({ inputs: INPUTS });
-  });
-
-  test("a change its quick preview could not show is not looked for on the page", async () => {
-    const { ws, hook } = render(socket(), true, BUILD_REQUIRED);
-    hook.result.current.verify(null);
-    await flush();
-    act(() =>
-      setStagedPreview({
+  test("a change that does not build fails the check, in the builder's words, without a model", async () => {
+    jest.useFakeTimers();
+    const { ws, hook } = render(socket(), true, staged, {
+      serverBuild: {
+        state: "failed",
         inputs: INPUTS,
-        status: "failed",
-        message: "The page with the quick preview did not load.",
-      }),
-    );
-    await flush();
-
+        error: "src/Hero.tsx (3:12): Unterminated string constant.",
+      },
+    });
+    hook.result.current.verify(null);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(PAGE_CHECK_BUILD_POLL_MS);
+    });
     // No model is asked to judge a page the change is not on...
     expect(ws.prompts()).toHaveLength(0);
-    // ...the person is told the page was not checked, and why...
+    // ...the change is what is wrong, so it is a finding to fix.
     expect(pageCheckOf(NAME)).toMatchObject({
       status: "done",
       inputs: INPUTS,
-      notShown: "failed",
       report: {
-        status: "blocked",
+        status: "fail",
         summary:
-          "The page was not checked: the change could not be shown in a quick preview, so it is on the page once the proposal is built. The quick preview said: The page with the quick preview did not load.",
-        findings: [],
+          "The change does not build, so it is on no page: src/Hero.tsx (3:12): Unterminated string constant.",
+        findings: [
+          { message: "src/Hero.tsx (3:12): Unterminated string constant." },
+        ],
       },
     });
-    // ...and so is the assistant, which is not sent to fix it.
     expect(await takeToolNotices(NAME, async () => INPUTS)).toMatchObject({
-      page_check: { status: "blocked" },
+      page_check: { status: "fail" },
     });
-    // The next check can run.
     expect(hook.result.current.verify(null)).toEqual({ status: "started" });
   });
 
-  test("a project with no quick previews is not looked at until it is built", async () => {
-    const { ws, hook } = render(socket(), true, BUILD_REQUIRED);
-    hook.result.current.verify(null);
-    await flush();
-    act(() => setStagedPreview({ inputs: INPUTS, status: "off" }));
-    await flush();
-    expect(ws.prompts()).toHaveLength(0);
-    expect(pageCheckOf(NAME)).toMatchObject({
-      status: "done",
-      notShown: "off",
-      report: {
-        status: "blocked",
-        summary:
-          "The page was not checked: this project makes no quick previews, so the change is on the page once the proposal is built.",
-      },
-    });
-  });
-
-  test("where no quick preview can be shown, the last build is not checked for the change", async () => {
-    unregister();
-    const { ws, hook } = render(socket(), true, BUILD_REQUIRED);
-    hook.result.current.verify(null);
-    await flush();
-    expect(ws.prompts()).toHaveLength(0);
-    expect(pageCheckOf(NAME)).toMatchObject({
-      status: "done",
-      notShown: "no-quick-preview",
-      report: {
-        status: "blocked",
-        summary:
-          "The page was not checked: no quick preview can be shown here, so the change is on the page once the proposal is built.",
-      },
-    });
-  });
-
-  test("a quick preview that never says so does not hold the check for good, and the page is not judged without it", async () => {
+  test("a failed build of OTHER files is not this change's", async () => {
     jest.useFakeTimers();
-    const { ws, hook } = render(socket(), true, BUILD_REQUIRED);
+    const { ws, hook } = render(socket(), true, staged, {
+      serverBuild: { state: "failed", inputs: "c".repeat(64), error: "x" },
+    });
     hook.result.current.verify(null);
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(PAGE_CHECK_PREVIEW_WAIT_MS);
+      await jest.advanceTimersByTimeAsync(5_000);
+    });
+    // Still waiting for this change's build: nothing said, nothing sent.
+    expect(ws.prompts()).toHaveLength(0);
+    expect(pageCheckOf(NAME)).toEqual({ status: "idle" });
+    await built();
+    expect(ws.prompts()).toHaveLength(1);
+  });
+
+  test("a project Val Build does not build is not looked at", async () => {
+    markServerOff("build");
+    try {
+      const { ws, hook } = render(socket(), true, staged);
+      hook.result.current.verify(null);
+      await flush();
+      expect(ws.prompts()).toHaveLength(0);
+      expect(pageCheckOf(NAME)).toMatchObject({
+        status: "done",
+        notShown: "off",
+        report: {
+          status: "blocked",
+          summary:
+            "The page was not checked: this project is not built by Val Build, so the change is not on a page the check can read.",
+        },
+      });
+    } finally {
+      resetServerBuildsForTests();
+    }
+  });
+
+  test("a build that is not in front within the wait does not hold the check for good", async () => {
+    jest.useFakeTimers();
+    const { ws, hook } = render(socket(), true, staged);
+    hook.result.current.verify(null);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(PAGE_CHECK_BUILD_WAIT_MS);
     });
     expect(ws.prompts()).toHaveLength(0);
     expect(pageCheckOf(NAME)).toMatchObject({
@@ -529,7 +528,7 @@ describe("a page check of a change the preview does not show", () => {
       notShown: "timeout",
       report: {
         status: "blocked",
-        summary: `The page was not checked: the quick preview of the change was not on the page within ${PAGE_CHECK_PREVIEW_WAIT_MS / 1000} seconds.`,
+        summary: `The page was not checked: the change was not built and in the preview within ${PAGE_CHECK_BUILD_WAIT_MS / 1000} seconds.`,
       },
     });
     expect(hook.result.current.verify(null)).toEqual({ status: "started" });
@@ -543,93 +542,5 @@ describe("a page check of a change the preview does not show", () => {
     expect(prompt?.message).toContain(
       "The page in the preview is the site's build, which has these files.",
     );
-  });
-});
-
-/**
- * G2 in `docs/handoff/code-mode-test-rig-plan.md`: a change a quick preview
- * cannot show, decided by the product from what is staged, not by the model.
- *
- * A quick preview runs the change's code for the browser in the last build.
- * The last build's server is the one answering, so a route the change adds
- * is not served (its link goes to a 404), one it removes still is, and a
- * dependency it adds is in no layer the page can load. The page in front is
- * then not the change, whatever it shows, and a model asked to judge it
- * passes or fails something nobody can see yet.
- *
- * The product decides these (`quickPreviewCannotShow`): no model is asked.
- */
-describe("a page check of a change a quick preview cannot show (G2)", () => {
-  const BUILD_REQUIRED = { ...STAGED, buildRequired: true };
-  const SITE = {
-    "package.json": `{ "dependencies": { "react": "^19.2.8" } }\n`,
-    "src/routes/index.tsx": "export const Route = {};\n",
-    "src/routes/about.tsx": "export const Route = {};\n",
-  };
-  let unregister: () => void = () => {};
-  beforeEach(() => {
-    setStagedPreview(null);
-    resetPageCheck();
-    resetBackgroundLint();
-    resetProposalTypecheck();
-    unregister = setQuickPreviewRunner(async () => ({
-      status: "shown",
-      ms: 0,
-      timings: [],
-    }));
-  });
-  afterEach(() => unregister());
-
-  /** The check, once the quick preview of the staged files is in front. */
-  async function checkOf(files: Record<string, string | null>) {
-    const { ws, hook } = render(socket(), true, BUILD_REQUIRED, {
-      files,
-      site: SITE,
-    });
-    hook.result.current.verify(null);
-    await flush();
-    act(() => setStagedPreview({ inputs: INPUTS, status: "shown" }));
-    await flush();
-    return { ws, check: pageCheckOf(NAME) };
-  }
-
-  test.each([
-    [
-      "a route it adds",
-      {
-        "src/routes/pricing.tsx": "export const Route = {};\n",
-        "src/routes/index.tsx": "export const Route = { pricing: true };\n",
-      },
-    ],
-    ["a route it removes", { "src/routes/about.tsx": null }],
-    [
-      "a dependency it adds",
-      {
-        "package.json": `{ "dependencies": { "react": "^19.2.8", "date-fns": "^4.1.0" } }\n`,
-      },
-    ],
-  ])(
-    "%s: blocked, by the product, with a Build as the way to see it",
-    async (_kind, files) => {
-      const { ws, check } = await checkOf(files);
-      // No model is asked to judge a page the change is not on...
-      expect(ws.prompts()).toHaveLength(0);
-      // ...and the person and the assistant are told it needs a Build.
-      expect(check).toMatchObject({
-        status: "done",
-        report: { status: "blocked", findings: [] },
-      });
-      expect(check.status === "done" ? check.report.summary : "").toMatch(
-        /built|Build/,
-      );
-    },
-  );
-
-  test("a change to a component, with the same quick preview, is checked on the page", async () => {
-    // The control: it is the kind of change, not the quick preview, that blocks.
-    const { ws } = await checkOf({
-      "src/components/Hero.tsx": "<h1>Spring</h1>",
-    });
-    expect(ws.prompts()).toHaveLength(1);
   });
 });

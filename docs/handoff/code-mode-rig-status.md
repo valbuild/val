@@ -179,3 +179,43 @@ whose @rolldown/browser has the same digest>`, or every tab publish fails
   scripted turn (5e''') styling its class -- so the marker is off. The 11
   failures are Compare in Review (5, `crossOriginIsolated=true`) and Publish
   selected (6, `admin/proxy` answering 401), neither about stylesheets.
+
+## 2026-12-01: code mode builds by itself, and the page check reads the build
+
+The plan is `code-mode-auto-build-plan.md` (approved by the user, with
+their decisions in it). In short:
+
+- **The automatic Build.** `autoBuildNext` (`proposals/autoBuild.ts`) says
+  when: once the assistant's turn has ended and the staging has been quiet
+  for 1.5 s, after its quick preview answered (so Val Build takes the
+  quick preview's build), at most 10 s later without it. Once per staged
+  files: a failed Build is not retried, the next change is built.
+  `useCodeModeAutoBuild` runs it from `useProposalsBar`, through the same
+  Build a press makes, but on Val Build only (`onlyOnValBuild`): nothing is
+  built in the tab. A dependency change asks for the lockfile first, then is
+  built once the dependencies are.
+- **The page check reads the built page.** `pageOf` polls the proposal:
+  served (`buildRequired` false, and the canvas showing it, `served`), or
+  its build failed (`serverBuild.state === "failed"` for the staged inputs),
+  which is the change's fault: a `fail` with the builder's message, without
+  a model (`pageCheckBuildFailed`). `quickPreviewCannotShow`, its kinds and
+  the `judgment` level are gone; so is K26's known bug.
+- **The canvas** drops a quick preview once its files become built, also
+  where the server names no build (`servedBuild`).
+- **Dependencies:** `dependencyProgress.ts` and `DependencyProgressBar`
+  above the composer say what Val Build is doing and roughly how long
+  ("usually about"), and what to do when it could not.
+- **Measured** (held loop): quick preview ~1.6–2.2 s; a Build after it of
+  the same files ~2.4 s, against ~3.8 s with no quick preview before it; a
+  dependency change ~9 s with the packages built before, ~48 s with warm
+  caches, minutes cold.
+- **Tests changed because the product did:** the page check's
+  quick-preview tests in `usePageCheckSession.test.tsx` and
+  `pageCheck.test.ts`; `codeModeBuild.spec.ts` and `codeModeTasks.spec.ts`,
+  which pressed Build after the "behind" hammer (now the Build happens by
+  itself); `pageCheckScripts.spec.ts` turns server builds on, as the check
+  now runs after a build. The headless runner builds every case on Val
+  Build (`buildOnValBuild`, the mock's `serverBuilds({ fail })`).
+- **Left:** home's H1 (`code: "inputs-moved"`) and H2 (`/preparation` for
+  a code-mode proposal, for the install's numbers), as the plan orders
+  them; then a release.

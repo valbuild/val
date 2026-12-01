@@ -107,31 +107,23 @@ test("make the hero dark: search, read, edit, then look at it in a quick preview
   expect(logLines(log)).toEqual([]);
 });
 
-test("make the hero dark, then Build: built, and the Studio is not reloaded", async ({
+test("make the hero dark: built by itself, and the Studio is not reloaded", async ({
   page,
 }) => {
   await arriveInCodeMode(page);
   const studio = page.locator("#val-shadow-root");
+  const reloads = await watchForReload(page);
   const calls = await turn(page, "Make the hero dark", DARK_HERO);
   for (const call of calls) answered(call);
 
-  const build = studio.getByRole("button", { name: /^Save/ }).first();
-  await expect(build).toHaveAttribute(
-    "title",
-    "The preview is behind the latest changes. Press to update it.",
-    { timeout: 30_000 },
-  );
-  const reloads = await watchForReload(page);
-  await build.click();
+  // Code mode builds the settled change by itself on Val Build
+  // (`docs/handoff/code-mode-auto-build-plan.md`): nobody presses Build.
   await expect
     .poll(async () => (await mock.serverBuildsMade()).length, {
       timeout: 60_000,
-      message: "Val Build was never asked to build the proposal",
+      message: "code mode did not build the change by itself",
     })
     .toBe(1);
-  await expect(
-    page.getByText("Built: the preview shows the change"),
-  ).toBeVisible({ timeout: 60_000 });
   await page.waitForTimeout(8_000);
 
   expect(await reloads()).toEqual([]);
@@ -141,11 +133,11 @@ test("make the hero dark, then Build: built, and the Studio is not reloaded", as
   ).toHaveAttribute("title", "Publishes the proposal to the site");
 });
 
-test("add a section: a new component, the route rendering it, a quick preview, and Build", async ({
+test("add a section: a new component, the route rendering it, a quick preview, and the Build", async ({
   page,
 }) => {
   await arriveInCodeMode(page);
-  const studio = page.locator("#val-shadow-root");
+  const reloads = await watchForReload(page);
   const SECTION = "src/components/sections/Contact.tsx";
 
   const calls = await turn(page, "Add a contact section under the hero", [
@@ -194,19 +186,14 @@ test("add a section: a new component, the route rendering it, a quick preview, a
   ]);
   answered(lint);
   answered(quick);
-  await quickPreviewInFront(page);
 
-  const build = studio.getByRole("button", { name: /^Save/ }).first();
-  await expect(build).toHaveAttribute(
-    "title",
-    "The preview is behind the latest changes. Press to update it.",
-    { timeout: 30_000 },
-  );
-  const reloads = await watchForReload(page);
-  await build.click();
-  await expect(
-    page.getByText("Built: the preview shows the change"),
-  ).toBeVisible({ timeout: 60_000 });
+  // Then the change is built by itself, once the turn has ended.
+  await expect
+    .poll(async () => (await mock.serverBuildsMade()).length, {
+      timeout: 60_000,
+      message: "code mode did not build the change by itself",
+    })
+    .toBe(1);
   await page.waitForTimeout(8_000);
   expect(await reloads()).toEqual([]);
 });

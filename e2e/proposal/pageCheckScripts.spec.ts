@@ -30,6 +30,10 @@ test.beforeEach(async () => {
   await mock.reset();
   await mock.proposal(MOCK_PROPOSAL);
   await mock.quickPreviews({ delayMs: 300 });
+  // The page check reads the BUILT page: code mode builds the change by
+  // itself on Val Build, and the check starts once that build is in front
+  // (`docs/handoff/code-mode-auto-build-plan.md`).
+  await mock.serverBuilds({ delayMs: 300 });
 });
 
 test("a page check started by a change does not take the chat's next turn", async ({

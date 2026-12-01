@@ -63,6 +63,8 @@ export function useProposalBuild(client?: ProposalsClient): {
   state: ProposalBuildState;
   /** `null` off a proposal: nothing to build. */
   build: (() => Promise<ProposalBuildOutcome>) | null;
+  /** Code mode's automatic Build: on Val Build, or not at all. */
+  buildOnValBuild: (() => Promise<ProposalBuildOutcome>) | null;
   /** How far the running build is, in words; `null` when none runs. */
   progress: ProposalBuildProgress | null;
   /** Stop the running build: see {@link cancelProposalBuild}. */
@@ -84,6 +86,10 @@ export function useProposalBuild(client?: ProposalsClient): {
     () => startProposalBuild({ name, proposals, deploy }),
     [deploy, name, proposals],
   );
+  const buildOnValBuild = useCallback(
+    () => startProposalBuild({ name, proposals, deploy, onlyOnValBuild: true }),
+    [deploy, name, proposals],
+  );
   const progress: ProposalBuildProgress | null = !state.building
     ? null
     : state.inTab !== null
@@ -97,6 +103,7 @@ export function useProposalBuild(client?: ProposalsClient): {
   return {
     state,
     build: name === null ? null : build,
+    buildOnValBuild: name === null ? null : buildOnValBuild,
     progress,
     cancel: cancelProposalBuild,
   };

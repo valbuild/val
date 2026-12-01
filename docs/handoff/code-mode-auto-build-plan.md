@@ -79,14 +79,15 @@ is `code-mode-auto-build-timing.mjs`, beside this note.
 
 ## Where the debounce lives, and what "settled" means
 
-In the Studio, beside the quick preview's own scheduler: a new
-`useCodeModeAutoBuild` next to `useCodeModeQuickPreview`
-(`packages/ui/spa/components/proposals/`), fed by the same staged state
-(`build.staged`, re-read on `changed`, `seq` and `buildEpoch`), and calling
-the one Build every press already goes through (`startProposalBuild` →
-`runProposalBuild` → `buildProposalOnServer`), so the button, the
-assistant's `build_proposal` and the automatic one are one Build
-(`proposalBuildStore` joins a running one).
+In the Studio, in the proposals bar (`useProposalsBar`), which already reads
+the proposal, follows its dependencies while content works on them, and
+holds the press's own Build (`runBuild` → `startProposalBuild` →
+`buildProposalOnServer`). The rule is a pure function,
+`autoBuildNext` (`packages/ui/spa/proposals/autoBuild.ts`), and
+`useCodeModeAutoBuild` runs it in time; the button, the assistant's
+`build_proposal` and the automatic one are one Build (`proposalBuildStore`
+joins a running one). (Planned beside `useCodeModeQuickPreview`; moved to
+where the proposal's code state already is.)
 
 **Settled** means all of these:
 

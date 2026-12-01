@@ -25,6 +25,13 @@ export function startProposalBuild(input: {
   name: string | null;
   proposals: ProposalsClient;
   deploy: StudioDeploy;
+  /**
+   * Code mode's automatic Build: on Val Build or not at all. Where it does
+   * not build the project, nothing is built in this page or in a builder
+   * tab nobody asked for, and nothing is an error (`cancelled`): the Build
+   * button still builds as it does.
+   */
+  onlyOnValBuild?: boolean;
 }): Promise<ProposalBuildOutcome> {
   const { name, proposals, deploy } = input;
   return runProposalBuild(({ signal, progress }) => {
@@ -63,6 +70,14 @@ export function startProposalBuild(input: {
             signal,
           });
     if (name === null) return inThisPage();
+    const here: () => Promise<ProposalBuildOutcome> =
+      input.onlyOnValBuild === true
+        ? async () => ({
+            status: "failed",
+            message: NOT_ON_VAL_BUILD,
+            cancelled: true,
+          })
+        : inThisPage;
     return serverFirst(
       () =>
         buildProposalOnServer({
@@ -74,10 +89,14 @@ export function startProposalBuild(input: {
           },
           signal,
         }),
-      inThisPage,
+      here,
     );
   });
 }
+
+/** Why code mode's automatic Build did not build: said nowhere as an error. */
+export const NOT_ON_VAL_BUILD =
+  "Val Build does not build this project, so code mode does not build changes by itself.";
 
 /** How a build is deployed when it is made in this page: the Studio's own deploy. */
 type StudioDeploy = UseStudioDeploy["deploy"];

@@ -501,12 +501,20 @@ function mockOf(target: HttpTarget) {
     /**
      * Make Val Build build this project's proposals (`POST /build` with
      * `{ inputs }`), each taking `delayMs`: off by default, so a Build is made
-     * in the tab. Nothing is bundled; the proposal is answered built.
+     * in the tab. Nothing is bundled; the proposal is answered built --
+     * or, with `fail`, its build failed with that message, as content
+     * records a build of code that does not build.
      */
-    async serverBuilds(options: { delayMs?: number } = {}): Promise<void> {
+    async serverBuilds(
+      options: { delayMs?: number; fail?: string } = {},
+    ): Promise<void> {
       await control(target, "server-builds", {
         method: "POST",
-        body: { enabled: true, delayMs: options.delayMs ?? 0 },
+        body: {
+          enabled: true,
+          delayMs: options.delayMs ?? 0,
+          ...(options.fail !== undefined ? { fail: options.fail } : {}),
+        },
       });
     },
 

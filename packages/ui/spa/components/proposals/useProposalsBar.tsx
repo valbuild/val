@@ -1,3 +1,9 @@
+import { useCodeModeAutoBuild } from "./useCodeModeAutoBuild";
+import {
+  dependencyProgressOf,
+  reportDependencyProgress,
+} from "../../proposals/dependencyProgress";
+import { serverKnownOff } from "../../proposals/serverFirst";
 import { RotateCcw } from "lucide-react";
 import {
   useCallback,
@@ -613,6 +619,46 @@ export function useProposalsBar({
         : { name: here.name, displayName: currentJson.displayName, on: codeOn },
     );
   }, [here, currentJson, codeOn]);
+
+  /*
+   * Code mode builds the proposal by itself once a change has settled
+   * (`proposals/autoBuild.ts`): the Build a press makes, without its toast,
+   * and the lockfile first where the dependencies changed. The page check
+   * then reads the built page.
+   */
+  /*
+   * Where a change's dependencies are, for the chat to say while the
+   * person waits (`DependencyProgressBar`): from when each step began.
+   */
+  const progressStep = useRef<{ key: string; since: number } | null>(null);
+  useEffect(() => {
+    const key = codeOn && here !== null ? JSON.stringify(code) : "";
+    if (progressStep.current?.key !== key) {
+      progressStep.current = { key, since: Date.now() };
+    }
+    reportDependencyProgress(
+      codeOn && here !== null
+        ? dependencyProgressOf(code, progressStep.current.since)
+        : { state: "idle" },
+    );
+  }, [codeOn, here, code]);
+
+  useCodeModeAutoBuild(
+    {
+      codeMode: here !== null && codeOn,
+      working: proposalBuild.state.assistantWorking,
+      serverBuildsOff: serverKnownOff("build"),
+      code,
+      stagedInputs: here !== null ? stagedInputs : null,
+    },
+    {
+      build: async () =>
+        proposalBuild.buildOnValBuild === null
+          ? null
+          : proposalBuild.buildOnValBuild(),
+      computeLockfile,
+    },
+  );
 
   /** Save; the reason it did not, or null when it did. */
   const save = useCallback(async (): Promise<string | null> => {
