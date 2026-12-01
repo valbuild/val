@@ -12,11 +12,7 @@ import {
   layerRevOf,
   resolveArtifactsDir,
 } from "./artifacts";
-import {
-  BuiltArtifacts,
-  buildArtifacts,
-  typecheckReport,
-} from "./buildArtifacts";
+import { BuiltArtifacts, buildArtifacts } from "./buildArtifacts";
 import {
   PublishClient,
   UploadError,
@@ -56,8 +52,8 @@ export type PublishOptions = {
   /** Verify, and stop before the pointer moves. */
   dryRun?: boolean;
   /**
-   * Typecheck the project as it is built (default true). Reported, never
-   * refused on: see `buildArtifacts`.
+   * Typecheck the project before it is built (default true). A type error
+   * stops the publish: see `buildArtifacts`.
    */
   typecheck?: boolean;
   env?: NodeJS.ProcessEnv;
@@ -109,6 +105,19 @@ export type PublishResult =
   | { status: "error"; message: string };
 
 /**
+ * Whether a publish uploads a build made elsewhere rather than building the
+ * checkout: `--artifacts`, or the directory it defaults to. One answer for
+ * every step that has to know, so a check of the install is skipped exactly
+ * when nothing is built from it.
+ */
+export function isPrebuilt(root: string, artifacts: string | undefined) {
+  return (
+    artifacts !== undefined ||
+    fs.existsSync(path.join(root, DEFAULT_ARTIFACTS_DIR))
+  );
+}
+
+/**
  * Publish a build through content.val.build.
  *
  * Declare what the build is made of, upload the artifacts content does not
@@ -138,9 +147,7 @@ export async function runPublish(
    * what a CI runner has, and `.val/` is never committed, so a fresh checkout
    * always builds.
    */
-  const prebuilt =
-    options.artifacts !== undefined ||
-    fs.existsSync(path.join(root, DEFAULT_ARTIFACTS_DIR));
+  const prebuilt = isPrebuilt(root, options.artifacts);
   if (!prebuilt && !fs.existsSync(path.join(root, "package.json"))) {
     return {
       status: "error",
@@ -241,7 +248,6 @@ export async function runPublish(
       }
       built = build;
       for (const warning of build.warnings) log(`warn: ${warning}`);
-      for (const line of typecheckReport(build.typecheck)) log(line);
       const fromBuild = await collectPrebuilt(root, build.dir, log);
       if (fromBuild.status === "error") return fromBuild;
       collected = fromBuild.collected;
