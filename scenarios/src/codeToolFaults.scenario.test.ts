@@ -1,5 +1,6 @@
 import { initVal } from "@valbuild/core";
 import { createWorld, type World } from "./world/createWorld";
+import { openCodeModeProposal } from "./world/codeMode";
 import type { CodeToolAnswer } from "../../packages/ui/spa/proposals/proposalCode";
 
 // See `smoke.scenario.test.ts` and the README for these two.
@@ -27,6 +28,7 @@ jest.mock("../../packages/ui/spa/validation/schemaValidationBridge", () =>
 
 const { s, c, config } = initVal({});
 const HOME = "/content/home.val.ts";
+const HOME_FILE = "content/home.val.ts";
 const HERO_FILE = "src/components/Hero.tsx";
 const home = c.define(HOME, s.object({ title: s.string() }), {
   title: "Hello",
@@ -123,46 +125,80 @@ describe("code tools when something fails, against Val's server", () => {
     );
   });
 
-  test.failing(
-    "F4 the proposal moved under a write: another Studio's staging is not lost",
-    async () => {
-      const { world, proposal, editor } = await open();
-      const mine = proposal.assistant(editor);
-      await mine.run("read_file", { path: HERO_FILE });
-      // Hold this chat's staging after its read, while the other Studio's
-      // assistant stages the same file.
-      world.network.hold({
-        method: "POST",
-        path: "/api/val/proposals-api/",
-        from: "assistant:editor",
-      });
-      const editing = mine.run("edit_file", {
-        path: HERO_FILE,
-        old_string: "<h1>Hero</h1>",
-        new_string: "<h1>Mine</h1>",
-      });
-      // The world's clock moves on until the edit's staging is the one held.
-      await world.settle();
-      expect(
-        world.network.log.filter((each) => each.status === "held"),
-      ).toHaveLength(1);
-      // Another tab's staging: through the proposals client its assistant
-      // stages with. Not through a second `assistant.run`, whose writes this
-      // one process would queue behind the held one (`runCodeTool`'s chain is
-      // per proposal, and two tabs do not share it).
-      await proposal.client.stageFiles(
-        proposal.name,
-        { [HERO_FILE]: `${heroText}export const theirs = true;\n` },
-        "Theirs",
-      );
-      world.network.release();
-      await world.settle();
-      const answer = await editing;
+  test("F4 the proposal moved under a write: another Studio's staging is not lost", async () => {
+    const { world, proposal, editor } = await open();
+    const mine = proposal.assistant(editor);
+    await mine.run("read_file", { path: HERO_FILE });
+    // Hold this chat's staging after its read, while the other Studio's
+    // assistant stages the same file.
+    world.network.hold({
+      method: "POST",
+      path: "/api/val/proposals-api/",
+      from: "assistant:editor",
+    });
+    const editing = mine.run("edit_file", {
+      path: HERO_FILE,
+      old_string: "<h1>Hero</h1>",
+      new_string: "<h1>Mine</h1>",
+    });
+    // The world's clock moves on until the edit's staging is the one held.
+    await world.settle();
+    expect(
+      world.network.log.filter((each) => each.status === "held"),
+    ).toHaveLength(1);
+    // Another tab's staging: through the proposals client its assistant
+    // stages with. Not through a second `assistant.run`, whose writes this
+    // one process would queue behind the held one (`runCodeTool`'s chain is
+    // per proposal, and two tabs do not share it).
+    await proposal.client.stageFiles(
+      proposal.name,
+      { [HERO_FILE]: `${heroText}export const theirs = true;\n` },
+      "Theirs",
+    );
+    world.network.release();
+    await world.settle();
+    const answer = await editing;
 
-      const files = await proposal.client.files(proposal.name);
-      expect(files.files[HERO_FILE]).toContain("theirs");
-      if (answer.isError)
-        expectFailure(answer, "proposal-moved", "after-reading");
-    },
-  );
+    const files = await proposal.client.files(proposal.name);
+    expect(files.files[HERO_FILE]).toContain("theirs");
+    if (answer.isError)
+      expectFailure(answer, "proposal-moved", "after-reading");
+  });
+
+  test("F5 a person's content edit, saved just before a code write made from the file without it, is kept: the write is refused, and lands once read again", async () => {
+    const opened = await openCodeModeProposal({
+      config,
+      modules: [home],
+      moduleText: { [HOME]: homeText },
+      code: { [HERO_FILE]: heroText },
+    });
+    world = opened.world;
+    const { proposal, editor, assistant } = opened;
+    const comment = {
+      path: HOME_FILE,
+      old_string: 'import { c, s } from "../val.config";',
+      new_string: 'import { c, s } from "../val.config";\n// The home page.',
+    };
+    expect(
+      (await assistant.run("read_file", { path: HOME_FILE })).result,
+    ).toMatchObject({ text: expect.stringContaining('"Hello"') });
+    // The person edits the module's content: pending, until a code write
+    // saves it first (Val's server, `beforeProposalCodeWrite`).
+    await editor.edit(home, ["title"], "Spring");
+    await world.settle();
+
+    const refused = await assistant.run("edit_file", comment);
+    expectFailure(refused, "proposal-moved", "after-reading");
+    const saved = await proposal.client.files(proposal.name);
+    expect(saved.files[HOME_FILE]).toContain('"Spring"');
+    expect(saved.files[HOME_FILE]).not.toContain("The home page");
+
+    // Read again, as the answer asks, and the same edit lands on the edit.
+    await assistant.run("read_file", { path: HOME_FILE });
+    const written = await assistant.run("edit_file", comment);
+    expect(written.isError).toBe(false);
+    const after = await proposal.client.files(proposal.name);
+    expect(after.files[HOME_FILE]).toContain('"Spring"');
+    expect(after.files[HOME_FILE]).toContain("The home page");
+  });
 });

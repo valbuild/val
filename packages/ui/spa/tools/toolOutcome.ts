@@ -296,6 +296,13 @@ function httpFailure(
         { kind },
       );
     }
+    if (serverCode === "file-moved") {
+      return failure(
+        "proposal-moved",
+        `${own} Someone else changed it in the proposal since you read it; their change is kept.`,
+        { kind, details: { paths: movedPathsOf(body) } },
+      );
+    }
     if (serverCode === "someone-pushed") {
       return failure("someone-pushed", own, { kind });
     }
@@ -323,6 +330,25 @@ function isNetworkError(error: unknown): boolean {
   return (
     error instanceof TypeError &&
     /fetch|load failed|network/i.test(error.message)
+  );
+}
+
+/** The paths a `file-moved` refusal names. */
+function movedPathsOf(body: unknown): string[] {
+  if (typeof body !== "object" || body === null || !("details" in body)) {
+    return [];
+  }
+  const details = body.details;
+  if (
+    typeof details !== "object" ||
+    details === null ||
+    !("paths" in details) ||
+    !Array.isArray(details.paths)
+  ) {
+    return [];
+  }
+  return details.paths.filter(
+    (path): path is string => typeof path === "string",
   );
 }
 

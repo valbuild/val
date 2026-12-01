@@ -336,36 +336,33 @@ describe("changing code (edit_file, write_files)", () => {
     );
   });
 
-  test.failing(
-    "the proposal moved under the call: another tab's change to the file is not lost",
-    async () => {
-      // Another tab stages the same file after this edit read it and before
-      // its staging is sent.
-      net.fault(
-        { method: "POST", route: PROPOSAL_FILES, times: 1 },
-        {
-          kind: "before",
-          run: async () => {
-            await net.asAnotherTab("POST", PROPOSAL_FILES, {
-              files: {
-                "src/components/Hero.tsx":
-                  "export const Hero = () => <h1>Hello</h1>;\nexport const Theirs = 1;\n",
-              },
-            });
-          },
+  test("the proposal moved under the call: another tab's change to the file is not lost", async () => {
+    // Another tab stages the same file after this edit read it and before
+    // its staging is sent.
+    net.fault(
+      { method: "POST", route: PROPOSAL_FILES, times: 1 },
+      {
+        kind: "before",
+        run: async () => {
+          await net.asAnotherTab("POST", PROPOSAL_FILES, {
+            files: {
+              "src/components/Hero.tsx":
+                "export const Hero = () => <h1>Hello</h1>;\nexport const Theirs = 1;\n",
+            },
+          });
         },
-      );
-      const answer = await runCodeTool(EDIT.name, EDIT.args, deps);
-      const files = await net.asAnotherTab("GET", PROPOSAL_FILES);
-      expect(files.body).toMatchObject({
-        files: {
-          "src/components/Hero.tsx": expect.stringContaining("Theirs"),
-        },
-      });
-      if (answer.isError)
-        expectFailure(answer, "proposal-moved", "after-reading");
-    },
-  );
+      },
+    );
+    const answer = await runCodeTool(EDIT.name, EDIT.args, deps);
+    const files = await net.asAnotherTab("GET", PROPOSAL_FILES);
+    expect(files.body).toMatchObject({
+      files: {
+        "src/components/Hero.tsx": expect.stringContaining("Theirs"),
+      },
+    });
+    if (answer.isError)
+      expectFailure(answer, "proposal-moved", "after-reading");
+  });
 });
 
 describe("formatting and linting", () => {

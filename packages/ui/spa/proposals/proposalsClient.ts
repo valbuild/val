@@ -699,11 +699,18 @@ export type ProposalsClient = {
    * `docs/hosted-publishing.md`, step 7.
    */
   files(name: string): Promise<z.infer<typeof FilesAnswer>>;
-  /** Stage files in it: change the project's code there. `null` deletes. */
+  /**
+   * Stage files in it: change the project's code there. `null` deletes.
+   * `basedOn`: what each path was read as when these were made from it
+   * (`stagedTextSha` of the proposal's own text, `null` for none of its
+   * own); content refuses the staging (409 `file-moved`) when one has
+   * changed since, rather than overwrite someone else's change.
+   */
   stageFiles(
     name: string,
     files: Record<string, string | null>,
     message?: string,
+    basedOn?: Record<string, string | null>,
   ): Promise<z.infer<typeof StagedAnswer>>;
   /**
    * Onto the site as it is now: its base build becomes the site's, and its
@@ -895,11 +902,12 @@ export function createProposalsClient(options: {
       MergeChecksAnswer.parse(await call(`${at(name)}/merge-checks`, "GET")),
     files: async (name) =>
       FilesAnswer.parse(await call(`${at(name)}/files`, "GET")),
-    stageFiles: async (name, files, message) => {
+    stageFiles: async (name, files, message, basedOn) => {
       const answer = StagedAnswer.parse(
         await call(`${at(name)}/files`, "POST", {
           files,
           ...(message !== undefined ? { message } : {}),
+          ...(basedOn !== undefined ? { basedOn } : {}),
         }),
       );
       // Announced from here, so every staging this Studio makes is: what
