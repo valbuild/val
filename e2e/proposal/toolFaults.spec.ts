@@ -129,32 +129,31 @@ test.fail(
   },
 );
 
-test.fail(
-  "B3 signed out mid-turn: a code tool says signed-out",
-  async ({ page }) => {
-    await openCodeMode(page);
-    // Val's relay answers 401 once the session has run out.
-    await page.route("**/api/val/proposals-api/**", (route) =>
-      route.fulfill({
-        status: 401,
-        contentType: "application/json",
-        body: JSON.stringify({ message: "Unauthorized" }),
-      }),
-    );
-    const [write] = await turn(page, "Change the hero", [
-      {
-        name: "write_files",
-        arguments: {
-          files: {
-            "src/components/sections/HeroSection.tsx": "export default 1;\n",
-          },
+test("B3 signed out mid-turn: a code tool says signed-out", async ({
+  page,
+}) => {
+  await openCodeMode(page);
+  // Val's relay answers 401 once the session has run out.
+  await page.route("**/api/val/proposals-api/**", (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ message: "Unauthorized" }),
+    }),
+  );
+  const [write] = await turn(page, "Change the hero", [
+    {
+      name: "write_files",
+      arguments: {
+        files: {
+          "src/components/sections/HeroSection.tsx": "export default 1;\n",
         },
       },
-    ]);
-    expect(write.isError).toBe(true);
-    expect(failure(write.result)).toMatchObject({
-      code: "signed-out",
-      retry: "ask-person",
-    });
-  },
-);
+    },
+  ]);
+  expect(write.isError).toBe(true);
+  expect(failure(write.result)).toMatchObject({
+    code: "signed-out",
+    retry: "ask-person",
+  });
+});
