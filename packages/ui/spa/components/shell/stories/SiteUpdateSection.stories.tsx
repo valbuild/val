@@ -83,6 +83,58 @@ export const UpToDate: Story = {
   },
 };
 
+const held = {
+  title: "Minor versions and Full update are on hold",
+  message:
+    "Some of the newest versions of the packages Val is built on don't work with Val yet. A Val update that supports them is on its way, and these updates will be offered again once it's out. Security fixes are not affected.",
+};
+
+/**
+ * Val Build's daily update check is red: Minor versions and Full update are
+ * on hold for every project, and the note takes their place.
+ */
+export const OnHold: Story = {
+  args: {
+    upgrade: settings({
+      status: "checked",
+      at: Date.now(),
+      check: {
+        state: "checked",
+        checkedAt: "2026-11-30T10:00:00Z",
+        available: false,
+        cves: { vulnerable: 0, fixable: 0, severity: null, packages: [] },
+        latest: { packages: [], val: null },
+        majors: { packages: [] },
+        held,
+      },
+    }),
+  },
+};
+
+/** On hold, with Security fixes still offered. */
+export const OnHoldWithSecurityFixes: Story = {
+  args: {
+    upgrade: settings({
+      status: "checked",
+      at: Date.now(),
+      check: {
+        state: "checked",
+        checkedAt: "2026-11-30T10:00:00Z",
+        available: true,
+        cves: {
+          vulnerable: 1,
+          fixable: 1,
+          severity: "high",
+          packages: [{ name: "vite", version: "8.1.0", severity: "high" }],
+        },
+        latest: { packages: [], val: null },
+        majors: { packages: [] },
+        held,
+      },
+    }),
+  },
+};
+
 export const Checking: Story = {
   args: { upgrade: settings({ status: "checking" }) },
 };
