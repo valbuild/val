@@ -573,7 +573,21 @@ export type PickedSources = {
   importedBy?: string[];
   /** The files that write the element's classes as it has them. */
   classesIn?: string[];
+  /**
+   * In code mode, `pickedElementFiles`: the components it is rendered
+   * inside, nearest first -- for a button, the row it is in and the
+   * section that row is in.
+   */
+  renderedIn?: string[];
+  /** In code mode: the stylesheets with a rule for one of its classes. */
+  stylesIn?: string[];
+  /** In code mode: the text of those files, so they need no read_file. */
+  files?: PickedFile[];
+  /** Files it names that did not fit `MAX_PICKED_FILES_CHARS`. */
+  notIncluded?: string[];
 };
+
+export type PickedFile = { path: string; text: string };
 
 const MAX_PICKED_FILES = 4;
 /** A class alone names a file only when it is this particular. */
@@ -650,4 +664,212 @@ export function pickedElementSources(
   const classesIn = filesWritingClasses(picked.classes, project);
   if (classesIn.length > 0) sources.classesIn = classesIn;
   return sources;
+}
+
+/**
+ * At most this much of a picked message is the text of files. A first
+ * change to how something looks reads the element's component, the ones
+ * around it and the stylesheet, one reply after another, since each names
+ * the next. Given up front they cost this once (and a cached read after),
+ * where each reply they save re-sends the whole prompt.
+ */
+export const MAX_PICKED_FILES_CHARS = 16_000;
+/** A component chain longer than this has reached the page around it. */
+const MAX_CHAIN_FILES = 6;
+const MAX_STYLE_FILES = 3;
+const STYLE_FILE = /\.(?:css|scss|sass|less)$/;
+/** A class a stylesheet can name as written: not `gap-[calc(1rem)]`. */
+const PLAIN_CLASS = /^[A-Za-z_][\w-]*$/;
+
+function codeFiles(project: Record<string, string>): string[] {
+  return Object.keys(withoutLockfiles(project))
+    .filter(
+      (path) =>
+        !SKIPPED_DIRECTORY.test(path) &&
+        !GENERATED_FILE.test(path) &&
+        PLAIN_PATH.test(path),
+    )
+    .sort();
+}
+
+/** The project files `path` imports. */
+function projectImportsOf(
+  path: string,
+  project: Record<string, string>,
+  aliases: [string, string][],
+): Set<string> {
+  const text = project[path];
+  const found = new Set<string>();
+  if (text === undefined || text.length > MAX_PARSED_CHARS) return found;
+  for (const specifier of importsOf(text)) {
+    const target = resolveImport(specifier, path, project, aliases);
+    if (target !== null) found.add(target);
+  }
+  return found;
+}
+
+/**
+ * The components a picked element is rendered in, nearest first: the files
+ * that write the classes of the elements around it (`ancestors`).
+ *
+ * The DOM says what is inside what; it does not say which file wrote each
+ * element, so a run of classes found in several files is kept only for the
+ * files that a component further out imports -- the `Cluster` the hero
+ * renders, not the `Header` that writes the same classes. And where a
+ * component reaches the next one through a file that writes no classes of
+ * its own (`HeroSection` -> `LinkButton` -> `Button`), that file is put
+ * between them.
+ */
+function renderChain(
+  picked: PickedElement,
+  project: Record<string, string>,
+  aliases: [string, string][],
+): string[] {
+  const levels = [
+    picked.classes,
+    ...(picked.ancestors ?? []).map((ancestor) => ancestor.classes),
+  ].map((classes) => filesWritingClasses(classes, project));
+  const imports = new Map<string, Set<string>>();
+  const importsOfFile = (path: string): Set<string> => {
+    const held = imports.get(path);
+    if (held !== undefined) return held;
+    const found = projectImportsOf(path, project, aliases);
+    imports.set(path, found);
+    return found;
+  };
+  /** `out` imports `file`, itself or through one file that is not a `.val`. */
+  const reaches = (out: string, file: string): boolean => {
+    const direct = importsOfFile(out);
+    if (direct.has(file)) return true;
+    return [...direct].some(
+      (between) => !VAL_FILE.test(between) && importsOfFile(between).has(file),
+    );
+  };
+  // Outermost first, so an ambiguous level can ask the level around it. Only
+  // the nearest: a layout further out imports half the site.
+  const kept: string[][] = levels.map(() => []);
+  let around: string[] = [];
+  for (let level = levels.length - 1; level >= 0; level--) {
+    const files = levels[level] ?? [];
+    const chosen =
+      files.length === 1
+        ? files
+        : files.filter((file) => around.some((out) => reaches(out, file)));
+    kept[level] = chosen;
+    if (chosen.length > 0) around = chosen;
+  }
+  const chain: string[] = [];
+  for (const file of kept.flat()) {
+    if (!chain.includes(file)) chain.push(file);
+  }
+  // A file between two of the chain: imported by one further out, importing
+  // the inner one, when nothing in the chain imports the inner one itself.
+  // Anything in it: the DOM puts a component's own wrapper (`Container`)
+  // further out than its children, so the file that imports it can come
+  // before it.
+  const bridged: string[] = [];
+  for (let at = 0; at < chain.length; at++) {
+    const inner = chain[at];
+    if (inner === undefined) continue;
+    bridged.push(inner);
+    const further = chain.slice(at + 1);
+    if (
+      chain.some((other) => other !== inner && importsOfFile(other).has(inner))
+    ) {
+      continue;
+    }
+    for (const out of further) {
+      const between = [...importsOfFile(out)]
+        .sort()
+        .find(
+          (file) =>
+            !chain.includes(file) &&
+            !bridged.includes(file) &&
+            !VAL_FILE.test(file) &&
+            importsOfFile(file).has(inner),
+        );
+      if (between !== undefined) {
+        bridged.push(between);
+        break;
+      }
+    }
+  }
+  return bridged.slice(0, MAX_CHAIN_FILES);
+}
+
+/** The stylesheets with a rule for one of the classes, as `.button` names it. */
+function stylesheetsFor(
+  classes: string[],
+  project: Record<string, string>,
+): string[] {
+  const plain = [...new Set(classes)].filter((name) => PLAIN_CLASS.test(name));
+  if (plain.length === 0) return [];
+  const rule = new RegExp(`\\.(?:${plain.join("|")})(?![\\w-])`);
+  return codeFiles(project)
+    .filter((path) => STYLE_FILE.test(path))
+    .filter((path) => {
+      const text = project[path];
+      return (
+        text !== undefined && text.length <= MAX_PARSED_CHARS && rule.test(text)
+      );
+    })
+    .slice(0, MAX_STYLE_FILES);
+}
+
+/**
+ * What code mode adds to a picked element, beyond `pickedElementSources`:
+ * the components it is rendered in and the stylesheets that style it, and
+ * the text of all of them, so the first reply can be the edit rather than
+ * the reads that find them. The files come from the tab's copy of the
+ * project, which `read_file` reads too, so this costs no request. Whole
+ * files, closest first, within `MAX_PICKED_FILES_CHARS`: a file that does
+ * not fit is named, never cut.
+ */
+export function pickedElementFiles(
+  picked: PickedElement,
+  sources: PickedSources,
+  project: Record<string, string>,
+  map: ProjectMap,
+  maxChars: number = MAX_PICKED_FILES_CHARS,
+): PickedSources {
+  const aliases = importAliases(project);
+  const chain = renderChain(picked, project, aliases);
+  const classesIn = sources.classesIn ?? [];
+  // A layout is around every page, so it is around every element: its text
+  // says nothing about this one. An element the layout itself draws, a
+  // header written in it, is named by `classesIn`.
+  const layouts = new Set(
+    map.routes.filter((route) => route.layout).map((route) => route.file),
+  );
+  const renderedIn = chain.filter(
+    (file) => !classesIn.includes(file) && !layouts.has(file),
+  );
+  const stylesIn = stylesheetsFor(
+    [
+      ...picked.classes,
+      ...(picked.ancestors ?? []).flatMap((ancestor) => ancestor.classes),
+    ],
+    project,
+  );
+  const named = [...new Set([...classesIn, ...renderedIn, ...stylesIn])];
+  const files: PickedFile[] = [];
+  const notIncluded: string[] = [];
+  let left = maxChars;
+  for (const path of named) {
+    const text = project[path];
+    if (text === undefined) continue;
+    if (text.length <= left) {
+      files.push({ path, text });
+      left -= text.length;
+    } else {
+      notIncluded.push(path);
+    }
+  }
+  return {
+    ...sources,
+    ...(renderedIn.length > 0 ? { renderedIn } : {}),
+    ...(stylesIn.length > 0 ? { stylesIn } : {}),
+    ...(files.length > 0 ? { files } : {}),
+    ...(notIncluded.length > 0 ? { notIncluded } : {}),
+  };
 }

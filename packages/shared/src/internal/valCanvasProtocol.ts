@@ -1308,7 +1308,22 @@ function isPickedElement(value: unknown): value is PickedElement {
     typeof element.selector === "string" &&
     Array.isArray(element.classes) &&
     element.classes.every((item) => typeof item === "string") &&
-    (element.valPath === undefined || typeof element.valPath === "string")
+    (element.valPath === undefined || typeof element.valPath === "string") &&
+    (element.ancestors === undefined ||
+      (Array.isArray(element.ancestors) &&
+        element.ancestors.every(isPickedAncestor)))
+  );
+}
+
+function isPickedAncestor(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "tag" in value &&
+    typeof value.tag === "string" &&
+    "classes" in value &&
+    Array.isArray(value.classes) &&
+    value.classes.every((item: unknown) => typeof item === "string")
   );
 }
 

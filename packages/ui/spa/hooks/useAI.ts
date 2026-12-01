@@ -252,6 +252,7 @@ import {
   type ProjectContext,
 } from "../proposals/projectContext";
 import {
+  pickedElementFiles,
   pickedElementSources,
   type PickedSources,
 } from "../proposals/projectMap";
@@ -1242,15 +1243,29 @@ export function useAI(
       : null;
   }, []);
   /**
-   * Where a picked element is in the code, in code mode: the model reads
-   * those files instead of searching for them (`pickedElementSources`).
+   * Where a picked element is in the code: the model reads those files
+   * instead of searching for them (`pickedElementSources`). In code mode,
+   * also the components around it and its stylesheets, with their text
+   * (`pickedElementFiles`): a change to how it looks needs them, and
+   * finding them one by one is most of a first change's replies.
    */
   const pickedSourcesOf = useCallback(
     (pointedAt: PickedElement | null): PickedSources => {
       const context = projectContextNow();
-      return pointedAt !== null && context !== null
-        ? pickedElementSources(pointedAt, context.project, context.map)
-        : {};
+      if (pointedAt === null || context === null) return {};
+      const sources = pickedElementSources(
+        pointedAt,
+        context.project,
+        context.map,
+      );
+      const inCodeMode = isInCodeMode(
+        hostedRef.current,
+        currentProposalRef.current?.name ?? null,
+        codeModeState().proposal,
+      );
+      return inCodeMode
+        ? pickedElementFiles(pointedAt, sources, context.project, context.map)
+        : sources;
     },
     [projectContextNow],
   );
