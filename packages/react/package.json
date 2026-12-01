@@ -1,6 +1,6 @@
 {
   "name": "@valbuild/react",
-  "version": "0.158.4",
+  "version": "0.159.0",
   "private": false,
   "description": "Val - React internal helpers",
   "repository": {
