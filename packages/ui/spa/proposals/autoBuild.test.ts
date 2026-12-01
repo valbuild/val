@@ -91,11 +91,10 @@ describe("when code mode builds the proposal by itself", () => {
     });
   });
 
-  test("not while a Build runs, or one failed, or its tab is waiting", () => {
+  test("not while a Build runs, or one failed", () => {
     const codes: ProposalCodeState[] = [
       { state: "building" },
       { state: "failed", error: "It does not bundle." },
-      { state: "blocked" },
     ];
     for (const code of codes) {
       expect({ code, next: autoBuildNext({ ...settled, code }) }).toEqual({

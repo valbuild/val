@@ -14,7 +14,7 @@ import { NAME } from "./__fixtures__/countingFetch";
 import { createProposalsClient } from "./proposalsClient";
 import { proposalBuildControl, resetProposalBuild } from "./proposalBuildStore";
 import { startProposalBuild } from "./startProposalBuild";
-import { resetServerBuildsForTests } from "./serverFirst";
+import { resetServerBuildsForTests } from "./serverOff";
 import {
   installFaultyFetch,
   type FaultyFetch,
@@ -407,15 +407,7 @@ describe("building (build_proposal)", () => {
       {
         ...deps,
         build: proposalBuildControl(() =>
-          startProposalBuild({
-            name: NAME,
-            proposals,
-            deploy: () => {
-              throw new Error(
-                "Val Build builds it: nothing is deployed from here.",
-              );
-            },
-          }),
+          startProposalBuild({ name: NAME, proposals }),
         ),
       },
     );
@@ -434,6 +426,30 @@ describe("building (build_proposal)", () => {
       },
     );
     expectFailure(await build(), "inputs-moved", "now");
+  });
+
+  /*
+   * Val Build builds every hosted project's proposals, so the Studio no
+   * longer builds one itself (in the page, or in a builder tab) when content
+   * says it does not: it says so, with what to do, and nothing is built.
+   */
+  test("Val Build does not build the project (409 server-builds-off): says so, and builds nothing here", async () => {
+    net.fault(
+      { method: "POST", route: BUILD },
+      {
+        kind: "answer",
+        status: 409,
+        body: {
+          message: "Val Build does not build this project.",
+          details: { code: "server-builds-off" },
+        },
+      },
+    );
+    const answer = await build();
+    expect(answer.isError).toBe(true);
+    expect(JSON.stringify(answer.result)).toContain(
+      "Ask Val support to turn on builds for this project",
+    );
   });
 
   test("signed out: signed-out", async () => {

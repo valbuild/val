@@ -153,8 +153,8 @@ import {
   createProposalsClient,
   type ProposalsClient,
 } from "../../../packages/ui/spa/proposals/proposalsClient";
+import { startProposalBuild } from "../../../packages/ui/spa/proposals/startProposalBuild";
 import {
-  buildProposal,
   runCodeTool,
   type CodeToolAnswer,
   type CodeToolDeps,
@@ -511,9 +511,9 @@ export type ProposalAt = {
   buildOnTheirPush(sha: string): Promise<BuildOnPushOutcome>;
   /**
    * Build the proposal and serve the build at its address, as the Studio's
-   * Build does (`buildProposal`). The bundler is the world's edge: nothing
-   * is bundled, and the build is "uploaded" as it is handed the files, which
-   * it records in `built`. Then `redeploy` serves it.
+   * Build does (`startProposalBuild`): Val Build builds it. The content host
+   * is the world's edge: it bundles nothing, and records that the staged
+   * files are built, which `built` records too. Then `redeploy` serves it.
    */
   build(): Promise<ProposalBuildOutcome>;
   /**
@@ -526,7 +526,7 @@ export type ProposalAt = {
   buildOnValBuild(options?: {
     fail?: string;
   }): ReturnType<typeof buildProposalOnServer<ProposalJson>>;
-  /** The files each `build` handed the bundler, oldest first. */
+  /** The staged files each `build` was of, oldest first. */
   built: Record<string, string | null>[];
   /** The product's client for content's proposals API, through the app. */
   client: ProposalsClient;
@@ -2000,16 +2000,19 @@ export async function createWorld(options: WorldOptions): Promise<World> {
         if (!turnedOn.ok) throw new Error(`server-builds: ${turnedOn.status}`);
         return buildProposalOnServer({ name, client });
       },
-      build: () =>
-        buildProposal({
-          name,
-          client,
-          canBuildHere: () => true,
-          deploy: async (files) => {
-            built.push(files);
-            return { status: "uploaded", publishId: randomUUID() };
+      build: async () => {
+        // Val Build builds every hosted project's proposals.
+        const on = await fetch(
+          `${host.contentHost.url}/__test__/server-builds`,
+          {
+            method: "POST",
+            body: JSON.stringify({ delayMs: 0 }),
           },
-        }),
+        );
+        if (!on.ok) throw new Error(`Could not turn on builds: ${on.status}`);
+        built.push((await client.files(name)).files);
+        return startProposalBuild({ name, proposals: client });
+      },
       async redeploy(options) {
         // The platform built what is staged, and serves that build.
         const built = await fetch(

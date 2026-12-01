@@ -7,7 +7,7 @@ import type {
 } from "./useAIWebSocket";
 import type { AssistantPage } from "../components/shell/canvas/AssistantPage";
 import { waitForStagedPreview } from "../proposals/quickPreviewControl";
-import { serverKnownOff } from "../proposals/serverFirst";
+import { serverKnownOff } from "../proposals/serverOff";
 import type { ProposalJson } from "../proposals/proposalsClient";
 import type { ProposalsClient } from "../proposals/proposalsClient";
 import type { ProjectReadDeps } from "../proposals/proposalCode";

@@ -70,12 +70,11 @@ export function autoBuildNext(facts: AutoBuildFacts): AutoBuildNext {
     case "lockfile":
       if (code.computing || code.error !== null) return { action: "none" };
       return quiet > 0 ? { action: "wait", ms: quiet } : { action: "lockfile" };
-    // Running, failed, waiting on a tab, or on the dependencies: content
+    // Running, failed, or waiting on the dependencies: content
     // builds the dependencies by itself, and the proposal is read again
     // while it does, which moves this to `required` once they are built.
     case "building":
     case "failed":
-    case "blocked":
     case "dependencies-building":
     case "dependencies-failed":
       return { action: "none" };

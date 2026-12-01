@@ -35,21 +35,13 @@ import type {
 /** What a build of the proposal came to, with the proposal as content answers it. */
 export type ProposalBuildOutcome = Outcome<ProposalJson>;
 export {
-  buildProposal,
   buildProposalOnServer,
-  withoutLockfiles,
-  SERVE_POLL_MS,
-  SERVE_WAIT_MS,
-  type ProposalBuildStep,
   type ServerBuildStep,
 } from "@valbuild/shared/publish";
-import type {
-  ProposalBuildStep as InPageStep,
-  ServerBuildStep as OnServerStep,
-} from "@valbuild/shared/publish";
+import type { ServerBuildStep } from "@valbuild/shared/publish";
 
-/** A step of a proposal's build, made in this page or by Val Build. */
-export type StudioBuildStep = InPageStep | OnServerStep;
+/** A step of a proposal's build, which Val Build makes. */
+export type StudioBuildStep = ServerBuildStep;
 
 /**
  * A proposal's CODE: the project's files, changed in a proposal and built for
@@ -58,7 +50,7 @@ export type StudioBuildStep = InPageStep | OnServerStep;
  * The Studio's assistant changes them -- that is the one thing that puts files
  * in a proposal (decided 2026-10-14) -- through the tools here, and the
  * proposal's address shows the change once it is built: the Build button, or
- * the assistant's `build_proposal`, which are one function (`buildProposal`).
+ * the assistant's `build_proposal`, which are one function (`startProposalBuild`).
  *
  * Off a proposal nothing is written. The site's files change when a proposal
  * is merged, never directly, which is what keeps "build only when files are

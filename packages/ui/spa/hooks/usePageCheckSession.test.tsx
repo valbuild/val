@@ -10,7 +10,7 @@ import { setStagedPreview } from "../proposals/quickPreviewControl";
 import {
   markServerOff,
   resetServerBuildsForTests,
-} from "../proposals/serverFirst";
+} from "../proposals/serverOff";
 import type {
   AIClientMessage,
   AIModel,

@@ -5,13 +5,12 @@ import type { StudioStylesReport } from "./__fixtures__/studioStylesProbe";
 /**
  * A change made in code mode has the styles it asks for: a Tailwind class
  * the change adds, and the live site never had, is styled on the page in a
- * quick preview and after a Build.
+ * Build.
  *
  * The site is published with `val publish` and then changed as code mode
  * changes it (report 4: the secondary button gets a red border), and the
- * change is built the two ways the Studio builds one in its tab --
- * `buildQuickPreview`, and `runStudioDeploy` as `buildProposal` calls it --
- * over the source content has from that publish, with the real builder. See
+ * change is built as the Studio's tab builds one (`runStudioDeploy`), over
+ * the source content has from that publish, with the real builder. See
  * the probe beside this file for what is real and what is the edge.
  *
  * Two sites, because they fail differently: one linking its stylesheet with
@@ -26,8 +25,8 @@ import type { StudioStylesReport } from "./__fixtures__/studioStylesProbe";
  * compiling the class whenever it HAS the stylesheet, so a failure here is
  * the stored source and not the probe.
  *
- * A Build made by Val Build rather than the tab, and a quick preview made
- * there, are valbuild/home's, and not seen here.
+ * A proposal's Build and quick preview are Val Build's (valbuild/home
+ * `docs/plans/server-builds.md`), and not seen here.
  *
  * The build runs in a child process because `@rolldown/browser` is ESM-only
  * and jest runs CommonJS here.
@@ -72,7 +71,7 @@ describe.each(["linked", "bareImport"] as const)("a site %s", (site) => {
   });
 
   describe("control: built over a source that kept its stylesheet", () => {
-    test.each(["quickPreview", "build"] as const)(
+    test.each(["build"] as const)(
       "a %s styles the new class and the old",
       (way) => {
         const styles = report().withStylesheet[way];
@@ -85,14 +84,11 @@ describe.each(["linked", "bareImport"] as const)("a site %s", (site) => {
   });
 
   describe("built over the source as `val publish` stores it", () => {
-    test.each(["quickPreview", "build"] as const)(
-      "a %s styles the new class",
-      (way) => {
-        const styles = report().stored[way];
-        expect(styles.message).toBeNull();
-        expect(styles.newClass).toBe(true);
-      },
-    );
+    test.each(["build"] as const)("a %s styles the new class", (way) => {
+      const styles = report().stored[way];
+      expect(styles.message).toBeNull();
+      expect(styles.newClass).toBe(true);
+    });
   });
 });
 
@@ -102,11 +98,6 @@ describe("a site linking its stylesheet, as the source is stored", () => {
    * and a Build never ships the page without the classes it already had --
    * the incident valbuild/val#1112 guards against from the other side.
    */
-  test("a quick preview of the change builds", () => {
-    expect(probe.linked.stored.quickPreview.message).toBeNull();
-    expect(probe.linked.stored.quickPreview.status).toBe("built");
-  });
-
   test("a Build of it keeps the classes the site had", () => {
     expect(probe.linked.stored.build.status).toBe("uploaded");
     expect(probe.linked.stored.build.oldClass).toBe(true);

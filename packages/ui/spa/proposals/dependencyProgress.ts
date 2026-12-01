@@ -66,7 +66,6 @@ export function dependencyProgressOf(
       return { state: "failed", details: code.error, fixable: true };
     case "required":
     case "building":
-    case "blocked":
     case "failed":
       return { state: "idle" };
   }

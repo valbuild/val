@@ -8,7 +8,7 @@ import {
   runQuickPreviewTool,
   type CodeToolAnswer,
 } from "../../proposals/proposalCode";
-import { resetServerBuildsForTests } from "../../proposals/serverFirst";
+import { resetServerBuildsForTests } from "../../proposals/serverOff";
 import { NAME } from "../../proposals/__fixtures__/countingFetch";
 import {
   installFaultyFetch,
@@ -134,10 +134,30 @@ describe("quick_preview", () => {
     expectFailure(await runTool(), "signed-out", "ask-person");
   });
 
-  // Not a cell: when Val Build says it makes no quick previews here
-  // (`server-builds-off`), an ASKED quick preview is built in the tab
-  // (`serverFirst`), so the tool does not fail. Only an automatic one is
-  // skipped, and that is no tool's answer.
+  /*
+   * Val Build makes every hosted project's quick previews, so nothing is
+   * bundled in the tab when it says it does not: an ASKED quick preview
+   * fails, saying so. (An automatic one is skipped, and that is no tool's
+   * answer.)
+   */
+  test("Val Build makes no quick previews here (409 server-builds-off): fails, saying so", async () => {
+    net.fault(
+      { method: "POST", route: QUICK_PREVIEW },
+      {
+        kind: "answer",
+        status: 409,
+        body: {
+          message: "Val Build does not build this project.",
+          details: { code: "server-builds-off" },
+        },
+      },
+    );
+    const answer = await runTool();
+    expect(answer.isError).toBe(true);
+    expect(JSON.stringify(answer.result)).toContain(
+      "Ask Val support to turn on builds for this project",
+    );
+  });
 
   test("Val Build never answers: timeout, within the tool's deadline", async () => {
     net.fault({ method: "POST", route: QUICK_PREVIEW }, { kind: "hang" });

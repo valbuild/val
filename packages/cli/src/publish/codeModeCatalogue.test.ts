@@ -12,7 +12,7 @@ import type {
 
 /**
  * The code-mode catalogue at the `build` level: each case's change built by
- * the Studio's own quick preview and Build, with the real builder, over the
+ * the builder a publish runs (`runStudioDeploy`), with the real builder, over the
  * site as `val publish` stored it. What is asserted is what the page would be
  * handed: the build was made (or failed, where the case's code cannot
  * bundle), and its code and its CSS carry what the case puts on the page.
@@ -65,10 +65,6 @@ function expectBuilt(c: CodeModeCase, built: BuiltReport, made: string) {
 describe.each(casesAt("build"))("$id $title", (c) => {
   const run = knownToFailAt(c, "build") ? test.failing : test;
   const label = c.knownBug ? ` (KNOWN BUG: ${c.knownBug.what})` : "";
-
-  run(`a quick preview hands the page the change${label}`, () => {
-    expectBuilt(c, probe[c.id].quickPreview, "built");
-  });
 
   run(`a Build hands the page the change${label}`, () => {
     if (c.expect.build === "fails") {

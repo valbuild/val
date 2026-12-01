@@ -3,15 +3,14 @@
  */
 import { startProposalBuild } from "./startProposalBuild";
 import { createProposalsClient } from "./proposalsClient";
-import { resetServerBuildsForTests, serverKnownOff } from "./serverFirst";
+import { resetServerBuildsForTests, serverKnownOff } from "./serverOff";
 import { proposalBuildState } from "./proposalBuildStore";
 
 /**
  * Code mode's automatic Build is Val Build's only
  * (`docs/handoff/code-mode-auto-build-plan.md`): where Val Build does not
- * build the project, nothing is built in this page or a builder tab nobody
- * asked for, and nothing is shown as an error -- the Build button still
- * builds as it did.
+ * build the project, nothing is built, and nothing is shown as an error. The
+ * Build button says why instead (`SERVER_BUILDS_OFF_MESSAGE`).
  */
 const NAME = "0123456789abcdef0123";
 const INPUTS = "a".repeat(64);
@@ -52,15 +51,12 @@ function proposals() {
 beforeEach(() => resetServerBuildsForTests());
 
 test("only on Val Build: where it does not build, nothing is built here, and nothing is an error", async () => {
-  const deploy = jest.fn();
   const outcome = await startProposalBuild({
     name: NAME,
     proposals: proposals(),
-    deploy,
     onlyOnValBuild: true,
   });
   expect(outcome).toMatchObject({ status: "failed", cancelled: true });
-  expect(deploy).not.toHaveBeenCalled();
   expect(serverKnownOff("build")).toBe(true);
   expect(proposalBuildState()).toMatchObject({ building: false, error: null });
 });

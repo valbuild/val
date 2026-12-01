@@ -12,9 +12,9 @@
  *   `packages/shared/src/typecheck/codeModeCatalogue.test.ts`: the Studio's
  *   proposal typecheck, for every case that says what it comes to.
  * - `build`: `packages/cli/src/publish/codeModeCatalogue.test.ts`. The site
- *   published by `val publish`, the change built by the Studio's own
- *   `buildQuickPreview` and `runStudioDeploy` with the real builder: what
- *   the page would be given -- its code and its CSS.
+ *   published by `val publish`, the change built by `runStudioDeploy` with
+ *   the real builder: what the page would be given -- its code and its CSS.
+ *   (A proposal's quick preview and Build are Val Build's, in valbuild/home.)
  * - `jsdom`: `packages/tanstack/src/quickPreviewCatalogue.test.tsx`. The
  *   case's page server-rendered by the site's code, then taken over by the
  *   changed code through `QuickPreviewRender`, as a quick preview's page

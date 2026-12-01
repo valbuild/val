@@ -711,7 +711,7 @@ describe("what a tab remembers of its own ending", () => {
     expect(
       storeHandoffIntent(
         "h5",
-        { kind: "build-proposal", name: "0123456789abcdef0123" },
+        { kind: "press", requestId: "r9", tab: "site-tab", after: null },
         store,
       ),
     ).toBe(true);

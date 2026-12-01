@@ -1,24 +1,13 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import {
-  buildQuickPreview,
-  createStudioPublishClient,
-} from "@valbuild/shared/publish";
 import type { QuickPreviewStorer } from "../shell/canvas/CanvasFrame";
 import type { ProposalsClient } from "../../proposals/proposalsClient";
-import {
-  holdingBuilder,
-  loadBuilder,
-  routeTreeGenerator,
-} from "../../publish/loadBuilder";
-import { canBuildHere } from "../../publish/handoff";
-import { quickPreviewInTab } from "../../proposals/buildInTab";
 import { quickPreviewOnServer } from "../../proposals/quickPreviewOnServer";
 import { setStagedPreview } from "../../proposals/quickPreviewControl";
 import {
   markServerOff,
-  serverFirst,
+  SERVER_BUILDS_OFF_MESSAGE,
   serverKnownOff,
-} from "../../proposals/serverFirst";
+} from "../../proposals/serverOff";
 import { randomUUID } from "../../utils/randomUUID";
 import { reportQuickPreviewToTurnTrace } from "../../hooks/aiTurnTrace";
 import type {
@@ -33,9 +22,10 @@ import type {
  * says. Kept for code mode's preview, which is to take it next; the design
  * tab that used it is gone.
  *
- * Bundled by Val Build where it builds the project (`quickPreviewOnServer`),
- * so the page needs no cross-origin isolation and no builder tab; here, or in
- * a builder tab, where it does not yet.
+ * Bundled by Val Build (`quickPreviewOnServer`), so the page needs no
+ * cross-origin isolation and no builder tab. Nothing is bundled here: a
+ * project Val Build does not build gets no quick preview, and one asked for
+ * says so (`SERVER_BUILDS_OFF_MESSAGE`).
  */
 
 export type QuickPreviewState =
@@ -56,11 +46,6 @@ export function useQuickPreview(
   const [state, setState] = useState<QuickPreviewState>({ status: "idle" });
   const [shownId, setShownId] = useState<string | null>(null);
   const [last, setLast] = useState<QuickPreviewResult | null>(null);
-  /** Bundled in a builder tab: `blocked` while the browser has not let it open. */
-  const [inTab, setInTab] = useState<{
-    blocked: boolean;
-    step: string | null;
-  } | null>(null);
   const storer = useRef<QuickPreviewStorer | null>(null);
   const setStorer = useCallback((store: QuickPreviewStorer | null) => {
     storer.current = store;
@@ -94,9 +79,8 @@ export function useQuickPreview(
   }, []);
 
   /**
-   * `auto`: one started by itself after a change, and only
-   * where Val Build makes it -- never a bundle here or a builder tab nobody
-   * asked for. It says nothing when there is nothing to do (Val Build off,
+   * `auto`: one started by itself after a change. It says nothing when there
+   * is nothing to do (Val Build off,
    * what is staged shown already) and nothing when it fails: the person did
    * not ask, and a change half-way through an edit is often one that does
    * not build. A change while one runs is shown after it, never dropped.
@@ -180,8 +164,6 @@ export function useQuickPreview(
       };
       setState({ status: "running", step: stepNow.label, startedAt });
       const work = (async (): Promise<QuickPreviewResult> => {
-        const publish = createStudioPublishClient({ api: "/api/val" });
-        const generateRouteTree = routeTreeGenerator();
         let first = true;
         const onStep = (label: string) => {
           // The first step is the one already running.
@@ -191,39 +173,22 @@ export function useQuickPreview(
           }
           if (label !== stepNow.label) step(label);
         };
-        const built = auto
-          ? await quickPreviewOnServer(name, proposals, onStep, known)
-          : await serverFirst(
-              () => quickPreviewOnServer(name, proposals, onStep),
-              // Safari, an iPhone: bundled in a builder tab, as a build is there.
-              () =>
-                canBuildHere()
-                  ? holdingBuilder(() =>
-                      buildQuickPreview({
-                        name,
-                        proposals,
-                        siteSource: () => publish.projectSource(),
-                        siteTarget: () => publish.buildTarget(),
-                        loadBuilder,
-                        ...(generateRouteTree !== null
-                          ? { generateRouteTree }
-                          : {}),
-                        onStep,
-                      }),
-                    )
-                  : quickPreviewInTab(name, {
-                      onTab: (inTab) => {
-                        setInTab(inTab);
-                        if (inTab?.step) onStep(inTab.step);
-                        else if (inTab?.blocked)
-                          onStep("Waiting for the builder tab");
-                      },
-                    }),
-              "quick-preview",
-            );
+        const built = await quickPreviewOnServer(
+          name,
+          proposals,
+          onStep,
+          known,
+        );
         if (built.status === "off") {
           markServerOff("quick-preview");
-          return { status: "skipped", reason: "off", timings: end() };
+          // Asked for: said, with what to do. Automatic: quiet, as before.
+          return auto
+            ? { status: "skipped", reason: "off", timings: end() }
+            : {
+                status: "failed",
+                message: SERVER_BUILDS_OFF_MESSAGE,
+                timings: end(),
+              };
         }
         if (built.status === "failed") {
           return {
@@ -235,11 +200,7 @@ export function useQuickPreview(
               : {}),
           };
         }
-        // A builder tab's quick preview says nothing of what it was made of
-        const builtInputs =
-          "inputs" in built && typeof built.inputs === "string"
-            ? built.inputs
-            : null;
+        const builtInputs = built.inputs;
         if (builtInputs !== null) ofInputs = builtInputs;
         if (
           auto &&
@@ -358,7 +319,6 @@ export function useQuickPreview(
       dismiss,
       isShown,
       forgetShown,
-      blocked: inTab?.blocked === true,
     }),
     [
       state,
@@ -370,7 +330,6 @@ export function useQuickPreview(
       dismiss,
       isShown,
       forgetShown,
-      inTab,
     ],
   );
 }

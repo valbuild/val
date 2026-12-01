@@ -1,9 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import {
-  useCurrentProposal,
-  useStudioDeployState,
-} from "../components/ValProvider";
-import { openBuilder as openBuilderTab } from "./buildInTab";
+import { useCurrentProposal } from "../components/ValProvider";
 import type { ProposalBuildOutcome } from "./proposalCode";
 import { startProposalBuild } from "./startProposalBuild";
 import {
@@ -14,7 +10,6 @@ import { createProposalsClient, type ProposalsClient } from "./proposalsClient";
 import {
   cancelProposalBuild,
   proposalBuildState,
-  setProposalBuildState as set,
   subscribeProposalBuild,
   type ProposalBuildState,
 } from "./proposalBuildStore";
@@ -43,21 +38,12 @@ export {
 } from "./proposalBuildStore";
 
 /**
- * Open the builder tab the browser did not let open: from a tap, which it
- * allows. See `buildInTab`.
- */
-export function openBuilder(): void {
-  if (openBuilderTab()) set({ inTab: { blocked: false, step: null } });
-}
-
-/**
  * The build of the proposal this Studio is open in.
  *
  * Val Build builds it (`buildProposalOnServer`): no bundler in this page, no
  * builder tab, and the same on an iPhone. Every project on Val's hosting is
- * built there (valbuild/home `docs/plans/server-builds.md`); this page or a
- * builder tab builds it only when content says Val Build does not build the
- * project (`serverFirst`), which today means one switched off by hand.
+ * built there (valbuild/home `docs/plans/server-builds.md`); one it does not
+ * build is said to be one, and nothing is built (`SERVER_BUILDS_OFF_MESSAGE`).
  */
 export function useProposalBuild(client?: ProposalsClient): {
   state: ProposalBuildState;
@@ -76,30 +62,28 @@ export function useProposalBuild(client?: ProposalsClient): {
     proposalBuildState,
   );
   const here = useCurrentProposal();
-  const { deploy, state: deployState } = useStudioDeployState();
   const proposals = useMemo(
     () => client ?? createProposalsClient({ api: "/api/val" }),
     [client],
   );
   const name = here?.name ?? null;
   const build = useCallback(
-    () => startProposalBuild({ name, proposals, deploy }),
-    [deploy, name, proposals],
+    () =>
+      name === null
+        ? Promise.resolve<ProposalBuildOutcome>({ status: "nothing-staged" })
+        : startProposalBuild({ name, proposals }),
+    [name, proposals],
   );
   const buildOnValBuild = useCallback(
-    () => startProposalBuild({ name, proposals, deploy, onlyOnValBuild: true }),
-    [deploy, name, proposals],
+    () =>
+      name === null
+        ? Promise.resolve<ProposalBuildOutcome>({ status: "nothing-staged" })
+        : startProposalBuild({ name, proposals, onlyOnValBuild: true }),
+    [name, proposals],
   );
   const progress: ProposalBuildProgress | null = !state.building
     ? null
-    : state.inTab !== null
-      ? {
-          label: state.inTab.blocked
-            ? "Waiting for the builder tab"
-            : (state.inTab.step ?? "Opening the builder tab"),
-          percent: state.inTab.percent ?? null,
-        }
-      : proposalBuildProgress(state.step, deployState);
+    : proposalBuildProgress(state.step);
   return {
     state,
     build: name === null ? null : build,
