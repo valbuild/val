@@ -217,19 +217,14 @@ The estimate is admin's `TYPICAL_MS` (its `dependencies: 75_000`), shown as
 
 ## The tab path, where Val Build makes no builds
 
-`server-builds-off` (409) has meant "build in the tab" since server builds
-came: the in-tab build is about 20 s and holds a builder (a
-cross-origin-isolated page, or a builder tab on Safari). Server builds are
-on for every hosted project since 2026-11-08, so this is a project not
-hosted on Val Build, or a fallback.
-
-Proposed: **no automatic Build in the tab.** Where builds are off, code mode
-works as today: the quick preview (the tab's, where it can be made) and a
-Build on the button. The page check then reads the quick preview, and for
-the changes it cannot show it says "Build to check this", without a guess.
-That keeps a small part of today's path (`waitForStagedPreview`), but not
-`quickPreviewCannotShow`: a quick preview that is not of a built page is
-said to be one, and the check's verdict says so.
+**Decided (2026-12-01): there is none for this.** Every hosted project's
+proposals are built by Val Build (server builds on for all since
+2026-11-08), so the automatic Build is a server build only. The in-tab
+builds and Safari's builder tab are left-overs, and a separate session
+removes them (`session_01RT854SaUhtsuGpf4b1t6Cj`, asking the user first
+what goes). Where content still answers `server-builds-off`, the
+automatic Build does nothing, and the page check says it could not check
+the page because the project is not built by Val Build.
 
 ## The Save/Build button
 
@@ -310,13 +305,14 @@ Nothing in V1 needs H1 or H2 to work: without H1 the Studio still sees the
 moved files (by the inputs); without H2 the dependency UI shows its states
 without the install's numbers.
 
-## Open questions for the user
+## Decided (2026-12-01)
 
-1. The quiet time `AUTO_BUILD_QUIET_MS` (1.5 s proposed) and whether to
-   build mid-turn after a long pause in the assistant's writes.
-2. The tab path: no automatic Build where Val Build does not build
-   (proposed), or one anyway (~20 s each, holding a builder)?
-3. A failed Build of the change: `fail` without a model (proposed), so the
-   follow-ups fix it, or leave it to the page check's model?
-4. Storage: every settled turn now stores a build (artifacts in S3, a row).
-   Fine as it is, or prune a proposal's superseded builds?
+The user approved this plan, with:
+
+1. **When:** once the assistant's turn has ended and the staging has been
+   quiet for 1.5 s (`AUTO_BUILD_QUIET_MS`), after the quick preview
+   answered. Never mid-turn.
+2. **The tab path:** none; server builds only (above).
+3. **A failed Build of the change:** `fail`, without a model, with the
+   builder's message, so the follow-ups have the assistant fix it.
+4. **Storage** of a build per settled turn: not raised; as it is.
