@@ -39,7 +39,7 @@ export async function quickPreviewOnServer(
     try {
       inputs = (await client.get(name)).staged?.inputs ?? null;
     } catch (error) {
-      return { status: "failed", message: messageOf(error) };
+      return { status: "failed", message: messageOf(error), cause: error };
     }
   }
   if (inputs === null) {
@@ -55,7 +55,7 @@ export async function quickPreviewOnServer(
     return { status: "built", files: answer.files, inputs: answer.inputs };
   } catch (error) {
     if (quickPreviewOff(error)) return { status: "off" };
-    return { status: "failed", message: messageOf(error) };
+    return { status: "failed", message: messageOf(error), cause: error };
   }
 }
 

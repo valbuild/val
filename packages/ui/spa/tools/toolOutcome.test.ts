@@ -129,6 +129,17 @@ describe("classifyError", () => {
     expect(failed.message).toContain("Ada");
   });
 
+  test("code that does not build (422) is the tool's own failure: change what was sent", () => {
+    const failed = classifyError(
+      refused(422, { message: "The proposal's code does not build." }),
+      { kind: "reads", unprocessable: "quick-preview-failed" },
+    );
+    expect(failed).toMatchObject({
+      code: "quick-preview-failed",
+      retry: "change-args",
+    });
+  });
+
   test("an unknown 409 keeps the server's code", () => {
     expect(
       classifyError(refused(409, { details: { code: "committing" } }), {

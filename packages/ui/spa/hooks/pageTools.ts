@@ -23,6 +23,13 @@ import {
   PageRefusedError,
 } from "../components/shell/canvas/canvasInteraction";
 import type { CanvasDevice } from "../components/shell/canvas/types";
+import {
+  failure,
+  success,
+  toAnswer,
+  type ToolOutcome,
+} from "../tools/toolOutcome";
+import { runTool } from "../tools/runTool";
 
 /**
  * The page in the Studio's preview, as the assistant's tools see it: the
@@ -227,10 +234,13 @@ export type PageToolAnswer = {
   images?: string[];
 };
 
-const failed = (error: string): PageToolAnswer => ({
-  result: { success: false, error },
-  isError: true,
-});
+/** A page tool's answer, through the one runner every code-mode tool has: see `runTool`. */
+function runPageRead(
+  read: () => Promise<ToolOutcome>,
+): Promise<PageToolAnswer> {
+  // A page read bounds its own wait (`PAGE_READ_TIMEOUT_MS`, `timeout_ms`).
+  return runTool(read, { kind: "reads", deadlineMs: null }).then(toAnswer);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -259,17 +269,27 @@ export type ReadPageDeps = {
  * canvas bridge (`readPageSnapshot`), so the assistant can see it the way the
  * person does.
  */
-export async function runReadPage(
+export function runReadPage(
   args: unknown,
   deps: ReadPageDeps,
 ): Promise<PageToolAnswer> {
+  return runPageRead(() => readPageOutcome(args, deps));
+}
+
+async function readPageOutcome(
+  args: unknown,
+  deps: ReadPageDeps,
+): Promise<ToolOutcome> {
   const input = isRecord(args) ? args : {};
-  if (deps.readPage === null) return failed(deps.noPage ?? NO_PREVIEW);
+  if (deps.readPage === null) {
+    return failure("no-preview", deps.noPage ?? NO_PREVIEW);
+  }
   let selector =
     typeof input["selector"] === "string" ? input["selector"] : undefined;
   if (input["picked"] === true) {
     if (deps.pointedAt === null) {
-      return failed(
+      return failure(
+        "invalid-args",
         "Nothing is picked in the preview. Read the whole page, or ask the person to point you at the element with the Select in your header.",
       );
     }
@@ -282,7 +302,8 @@ export async function runReadPage(
   const at = typeof input["at"] === "string" ? input["at"] : null;
   // Anything else would read as earlier than every page, and be read at once.
   if (at !== null && !isRenderId(at)) {
-    return failed(
+    return failure(
+      "invalid-args",
       `at must be a renderId a tool answered with (like r-mx0abc-3), and '${at.slice(0, 40)}' is not one. Read without at to see the page as it is now.`,
     );
   }
@@ -295,13 +316,15 @@ export async function runReadPage(
     deps.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const read = deps.readPage;
-  try {
+  {
     const readOnce = () =>
       read({
         ...(selector !== undefined ? { selector } : {}),
         ...(maxItems !== undefined ? { maxItems } : {}),
       });
-    let snapshot: PageSnapshot | null = null;
+    /** Why the last read of the page failed, while waiting for `at`. */
+    let failedWith: string | null = null;
+    let snapshot: PageSnapshot;
     if (at === null) {
       snapshot = await readOnce();
     } else {
@@ -312,28 +335,24 @@ export async function runReadPage(
        * yet", and the next read asks the page that came.
        */
       const until = now() + timeoutMs;
-      let lastError: string | null = null;
       for (;;) {
-        try {
-          snapshot = await readOnce();
-          lastError = null;
-        } catch (error) {
-          snapshot = null;
-          lastError = error instanceof Error ? error.message : String(error);
-        }
-        if (
-          snapshot !== null &&
-          rendersAtLeast(snapshot.renderId ?? null, at)
-        ) {
+        const page = await readOnce().catch((error: unknown) => {
+          failedWith = error instanceof Error ? error.message : String(error);
+          return null;
+        });
+        if (page !== null) failedWith = null;
+        if (page !== null && rendersAtLeast(page.renderId ?? null, at)) {
+          snapshot = page;
           break;
         }
         if (now() >= until) {
-          return failed(
+          return failure(
+            "not-shown-yet",
             `The page does not show ${at} yet: after ${Math.round(timeoutMs / 1000)} seconds it ` +
-              (snapshot === null
-                ? `could not be read (${lastError ?? "no answer"}). `
-                : snapshot.renderId !== undefined
-                  ? `still shows ${snapshot.renderId}, from before it. `
+              (page === null
+                ? `could not be read (${failedWith ?? "no answer"}). `
+                : page.renderId !== undefined
+                  ? `still shows ${page.renderId}, from before it. `
                   : "has not said which change it shows (its Val packages may be older than the Studio's). ") +
               "Do not judge the change from this page. Read again with a longer timeout_ms, or check whether the quick preview or build failed.",
           );
@@ -345,21 +364,16 @@ export async function runReadPage(
       snapshot.log !== undefined
         ? snapshot.log.errors + snapshot.log.failedRequests
         : 0;
-    return {
-      result: {
-        success: true,
-        ...snapshot,
-        ...(logged > 0
-          ? {
-              log_note:
-                "The page logged errors or failed requests: read_page_log says what.",
-            }
-          : {}),
-      },
-      isError: false,
-    };
-  } catch (error) {
-    return failed(error instanceof Error ? error.message : String(error));
+    return success({
+      success: true,
+      ...snapshot,
+      ...(logged > 0
+        ? {
+            log_note:
+              "The page logged errors or failed requests: read_page_log says what.",
+          }
+        : {}),
+    });
   }
 }
 
@@ -381,13 +395,22 @@ export type ScreenshotPageDeps = {
  * the model with the answer. `read_page` gives the words and boxes; this is
  * for what they cannot say -- a colour, an overlap, a button that wrapped.
  */
-export async function runScreenshotPage(
+export function runScreenshotPage(
   args: unknown,
   deps: ScreenshotPageDeps,
 ): Promise<PageToolAnswer> {
+  return runPageRead(() => screenshotOutcome(args, deps));
+}
+
+async function screenshotOutcome(
+  args: unknown,
+  deps: ScreenshotPageDeps,
+): Promise<ToolOutcome> {
   const input = isRecord(args) ? args : {};
-  if (deps.screenshotPage === null) return failed(deps.noPage ?? NO_PREVIEW);
-  try {
+  if (deps.screenshotPage === null) {
+    return failure("no-preview", deps.noPage ?? NO_PREVIEW);
+  }
+  {
     const shot = await deps.screenshotPage({
       fullPage: input["full_page"] === true,
     });
@@ -397,8 +420,8 @@ export async function runScreenshotPage(
     const { key } = await deps.uploadImage(
       new File([bytes], "page.jpg", { type: "image/jpeg" }),
     );
-    return {
-      result: {
+    return success(
+      {
         success: true,
         width: shot.width,
         height: shot.height,
@@ -408,11 +431,8 @@ export async function runScreenshotPage(
           : {}),
         image: "attached",
       },
-      isError: false,
-      images: [key],
-    };
-  } catch (error) {
-    return failed(error instanceof Error ? error.message : String(error));
+      [key],
+    );
   }
 }
 
@@ -437,44 +457,48 @@ export const PAGE_LOG_PROVENANCE =
  * `read_page_log`: what the page in the preview logged as going wrong
  * (`pageLog.ts`), read by the page itself through the canvas bridge.
  */
-export async function runReadPageLog(
+export function runReadPageLog(
   args: unknown,
   deps: ReadPageLogDeps,
 ): Promise<PageToolAnswer> {
+  return runPageRead(() => readPageLogOutcome(args, deps));
+}
+
+async function readPageLogOutcome(
+  args: unknown,
+  deps: ReadPageLogDeps,
+): Promise<ToolOutcome> {
   const input = isRecord(args) ? args : {};
-  if (deps.readPageLog === null) return failed(deps.noPage ?? NO_PREVIEW);
+  if (deps.readPageLog === null) {
+    return failure("no-preview", deps.noPage ?? NO_PREVIEW);
+  }
   const levelsArg = input["levels"];
   const levels = Array.isArray(levelsArg)
     ? levelsArg.filter(
         (level): level is PageLogLevel => level === "error" || level === "warn",
       )
     : undefined;
-  try {
+  {
     const log = await deps.readPageLog({
       sinceNavigation: input["since_navigation"] !== false,
       ...(levels !== undefined && levels.length > 0 ? { levels } : {}),
     });
-    return {
-      result: {
-        success: true,
-        path: log.path,
-        since_navigation: log.sinceNavigation,
-        started_at: log.startedAt,
-        ...(log.entries.length === 0
-          ? { note: "Nothing went wrong that the page could hear." }
-          : { about: PAGE_LOG_PROVENANCE }),
-        ...(log.dropped > 0
-          ? {
-              dropped: log.dropped,
-              dropped_note: "Older entries were pushed out to make room.",
-            }
-          : {}),
-        entries: log.entries,
-      },
-      isError: false,
-    };
-  } catch (error) {
-    return failed(error instanceof Error ? error.message : String(error));
+    return success({
+      success: true,
+      path: log.path,
+      since_navigation: log.sinceNavigation,
+      started_at: log.startedAt,
+      ...(log.entries.length === 0
+        ? { note: "Nothing went wrong that the page could hear." }
+        : { about: PAGE_LOG_PROVENANCE }),
+      ...(log.dropped > 0
+        ? {
+            dropped: log.dropped,
+            dropped_note: "Older entries were pushed out to make room.",
+          }
+        : {}),
+      entries: log.entries,
+    });
   }
 }
 
@@ -519,8 +543,32 @@ export async function runInteractPage(
   args: unknown,
   deps: InteractPageDeps,
 ): Promise<PageToolAnswer & { approval?: PageApproval }> {
+  let approval: PageApproval | undefined;
+  // It acts on the page: never made again by itself.
+  const outcome = await runTool(
+    () =>
+      interactOutcome(args, deps, (asked) => {
+        approval = asked;
+      }),
+    { kind: "writes", deadlineMs: null },
+  );
+  return {
+    ...toAnswer(outcome),
+    ...(approval !== undefined ? { approval } : {}),
+  };
+}
+
+async function interactOutcome(
+  args: unknown,
+  deps: InteractPageDeps,
+  needsApproval: (approval: PageApproval) => void,
+): Promise<ToolOutcome> {
   const input = isRecord(args) ? args : {};
-  if (deps.interactPage === null) return failed(deps.noPage ?? NO_PREVIEW);
+  if (deps.interactPage === null) {
+    return failure("no-preview", deps.noPage ?? NO_PREVIEW, {
+      kind: "writes",
+    });
+  }
   const answered = deps.answered;
   // The requests an earlier run held: what the answer is about.
   const released =
@@ -541,28 +589,26 @@ export async function runInteractPage(
     ) {
       // The same action, on the element the person allowed it on.
       if (request.action.kind !== answered.approval.action) {
-        return failed(
+        return failure(
+          "invalid-args",
           "This call is not the one the person allowed: do the action again to ask again.",
         );
       }
       request = { ...request, approved: answered.approval.fingerprint };
     }
   }
-  if ("error" in request) return failed(request.error);
+  if ("error" in request) return failure("invalid-args", request.error);
   try {
     const answer = await deps.interactPage(request);
     if (answer.status === "needs-approval") {
-      return {
-        result: {
-          success: false,
-          error:
-            answer.approval.kind === "action"
-              ? "Waiting for the person to allow this action on the page: nothing was done yet."
-              : "The page tried to send data to the site's server: held unsent, waiting for the person to allow it.",
-        },
-        isError: true,
-        approval: answer.approval,
-      };
+      needsApproval(answer.approval);
+      return failure(
+        "not-allowed",
+        answer.approval.kind === "action"
+          ? "Waiting for the person to allow this action on the page: nothing was done yet."
+          : "The page tried to send data to the site's server: held unsent, waiting for the person to allow it.",
+        { retry: "ask-person" },
+      );
     }
     // A click or Enter/Space the page did without asking -- sent without
     // the person's Allow, and answered as done -- is not a bridge of this
@@ -571,8 +617,10 @@ export async function runInteractPage(
       request.action.kind === "click" ||
       (request.action.kind === "press" && ASKING_KEYS.has(request.action.key));
     if (asks && request.approved === undefined) {
-      return failed(
+      return failure(
+        "page-refused",
         "The site's Val bridge did this without asking the person first, which it must: its answer was not used. Update @valbuild/next or @valbuild/tanstack, whichever the site uses, to the Studio's version.",
+        { retry: "never" },
       );
     }
     const { interaction, navigated } = answer;
@@ -601,64 +649,57 @@ export async function runInteractPage(
       (reason) => BUSY_WORDS[reason] ?? reason,
     );
     const blocked = interaction.blocked ?? [];
-    return {
-      result: {
-        success: true,
-        did: clampPageText(did, PAGE_TEXT_LENGTH * 2),
-        settled: interaction.settled,
-        waited_ms: interaction.waitedMs,
-        ...(interaction.settled
-          ? {}
-          : {
-              not_settled: `The page had not settled when it was read, after ${Math.round(interaction.waitedMs / 1000)} seconds: ${busy.length > 0 ? busy.join(", ") : "it was still busy"}. This is the page as it was then, and it may still change: read_page again in a moment before concluding.`,
-            }),
-        ...(interaction.pendingRequests > 0
-          ? { pending_requests: interaction.pendingRequests }
-          : {}),
-        url: text(after.url),
-        ...(after.title !== undefined ? { title: text(after.title) } : {}),
-        changed:
-          Object.keys(changed).length > 0
-            ? changed
-            : "neither the address nor the title",
-        ...(navigated
-          ? {
-              navigated:
-                "The page loaded a new document: what it shows and logged is all from after the action.",
-            }
-          : {}),
-        ...(blocked.length > 0
-          ? {
-              blocked: blocked.slice(0, 10).map((request) => ({
-                method: clampPageText(request.method, 10),
-                url: text(request.url),
-              })),
-              blocked_note:
-                "The page tried to send data to another site, to leave it, or to send a body that could not be copied as it was: refused, never sent.",
-            }
-          : {}),
-        about: PAGE_DATA_PROVENANCE,
-        page: snapshot,
-        log: interaction.log,
-        ...(interaction.log.length === 0
-          ? { log_note: "Nothing went wrong that the page could hear." }
-          : {}),
-      },
-      isError: false,
-    };
+    return success({
+      success: true,
+      did: clampPageText(did, PAGE_TEXT_LENGTH * 2),
+      settled: interaction.settled,
+      waited_ms: interaction.waitedMs,
+      ...(interaction.settled
+        ? {}
+        : {
+            not_settled: `The page had not settled when it was read, after ${Math.round(interaction.waitedMs / 1000)} seconds: ${busy.length > 0 ? busy.join(", ") : "it was still busy"}. This is the page as it was then, and it may still change: read_page again in a moment before concluding.`,
+          }),
+      ...(interaction.pendingRequests > 0
+        ? { pending_requests: interaction.pendingRequests }
+        : {}),
+      url: text(after.url),
+      ...(after.title !== undefined ? { title: text(after.title) } : {}),
+      changed:
+        Object.keys(changed).length > 0
+          ? changed
+          : "neither the address nor the title",
+      ...(navigated
+        ? {
+            navigated:
+              "The page loaded a new document: what it shows and logged is all from after the action.",
+          }
+        : {}),
+      ...(blocked.length > 0
+        ? {
+            blocked: blocked.slice(0, 10).map((request) => ({
+              method: clampPageText(request.method, 10),
+              url: text(request.url),
+            })),
+            blocked_note:
+              "The page tried to send data to another site, to leave it, or to send a body that could not be copied as it was: refused, never sent.",
+          }
+        : {}),
+      about: PAGE_DATA_PROVENANCE,
+      page: snapshot,
+      log: interaction.log,
+      ...(interaction.log.length === 0
+        ? { log_note: "Nothing went wrong that the page could hear." }
+        : {}),
+    });
   } catch (error) {
     if (error instanceof PageRefusedError) {
       // The page's words, about its own elements: said whose they are.
-      return {
-        result: {
-          success: false,
-          error: error.message,
-          about: PAGE_DATA_PROVENANCE,
-        },
-        isError: true,
-      };
+      return failure("page-refused", error.message, {
+        extra: { about: PAGE_DATA_PROVENANCE },
+      });
     }
-    return failed(error instanceof Error ? error.message : String(error));
+    // Anything else, the runner says what it was (`classifyError`).
+    throw error;
   }
 }
 

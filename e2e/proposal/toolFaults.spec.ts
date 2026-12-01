@@ -35,9 +35,6 @@ test.beforeEach(async () => {
   await mock.quickPreviews({ delayMs: 300 });
 });
 
-// `test.fail`: a cell that fails today, before the runner (the plan,
-// section 7). Each step that makes one pass turns it back into `test`.
-
 function failure(result: unknown): Record<string, unknown> {
   return Object(result);
 }
@@ -83,78 +80,77 @@ async function reloadOnNextRead(page: Page): Promise<void> {
   });
 }
 
-test.fail(
-  "B1 read_page while the page reloads: read again from the new page, and say so",
-  async ({ page }) => {
-    await openCodeMode(page);
-    await reloadOnNextRead(page);
-    const [read] = await turn(page, "What is on the page?", [
-      { name: "read_page" },
-    ]);
-    expect(read.isError, JSON.stringify(read.result)).toBe(false);
-    expect(read.result).toMatchObject({ retried: { code: "page-reloaded" } });
-  },
-);
+test("B1 read_page while the page reloads: read again from the new page, and say so", async ({
+  page,
+}) => {
+  await openCodeMode(page);
+  await reloadOnNextRead(page);
+  const [read] = await turn(page, "What is on the page?", [
+    { name: "read_page" },
+  ]);
+  expect(read.isError, JSON.stringify(read.result)).toBe(false);
+  expect(read.result).toMatchObject({ retried: { code: "page-reloaded" } });
+});
 
-test.fail(
-  "B2 quick_preview when the staging moved under it: inputs-moved",
-  async ({ page }) => {
-    await openCodeMode(page);
-    await page.route("**/api/val/proposals-api/*/quick-preview", (route) =>
-      route.fulfill({
-        status: 409,
-        contentType: "application/json",
-        body: JSON.stringify({
-          message: "The staged files changed since this was asked for.",
-          details: { code: "inputs-moved" },
-        }),
+test("B2 quick_preview when the staging moved under it: inputs-moved", async ({
+  page,
+}) => {
+  await openCodeMode(page);
+  await page.route("**/api/val/proposals-api/*/quick-preview", (route) =>
+    route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({
+        message: "The staged files changed since this was asked for.",
+        details: { code: "inputs-moved" },
       }),
-    );
-    const [, preview] = await turn(page, "Show it", [
-      {
-        name: "write_files",
-        arguments: {
-          files: {
-            "src/components/sections/HeroSection.tsx": `export default function HeroSection() {\n  return <section><h1>Faults</h1></section>;\n}\n`,
-          },
+    }),
+  );
+  const [, preview] = await turn(page, "Show it", [
+    {
+      name: "write_files",
+      arguments: {
+        files: {
+          "src/components/sections/HeroSection.tsx": `export default function HeroSection() {\n  return <section><h1>Faults</h1></section>;\n}\n`,
         },
       },
-      { name: "quick_preview" },
-    ]);
-    expect(preview.isError).toBe(true);
-    expect(failure(preview.result)).toMatchObject({
-      code: "inputs-moved",
-      retry: "now",
-    });
-  },
-);
+    },
+    { name: "quick_preview" },
+  ]);
+  expect(preview.isError).toBe(true);
+  expect(failure(preview.result)).toMatchObject({
+    code: "inputs-moved",
+    retry: "now",
+  });
+});
 
-test.fail(
-  "B3 signed out mid-turn: a code tool says signed-out",
-  async ({ page }) => {
-    await openCodeMode(page);
-    // Val's relay answers 401 once the session has run out.
-    await page.route("**/api/val/proposals-api/**", (route) =>
-      route.fulfill({
-        status: 401,
-        contentType: "application/json",
-        body: JSON.stringify({ message: "Unauthorized" }),
-      }),
-    );
-    const [write] = await turn(page, "Change the hero", [
-      {
-        name: "write_files",
-        arguments: {
-          files: {
-            "src/components/sections/HeroSection.tsx": "export default 1;\n",
-          },
+test("B3 signed out mid-turn: a code tool says signed-out", async ({
+  page,
+}) => {
+  await openCodeMode(page);
+  // Val's relay answers 401 once the session has run out.
+  await page.route("**/api/val/proposals-api/**", (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ message: "Unauthorized" }),
+    }),
+  );
+  const [write] = await turn(page, "Change the hero", [
+    {
+      name: "write_files",
+      arguments: {
+        files: {
+          "src/components/sections/HeroSection.tsx": "export default 1;\n",
         },
       },
-    ]);
-    expect(write.isError).toBe(true);
-    expect(failure(write.result)).toMatchObject({
-      code: "signed-out",
-      retry: "ask-person",
-    });
-  },
-);
+    },
+  ]);
+  expect(write.isError).toBe(true);
+  expect(failure(write.result)).toMatchObject({
+    code: "signed-out",
+    retry: "ask-person",
+  });
+  // Its row in the chat ends as failed, not as done.
+  await expect(page.locator("#val-shadow-root")).toContainText("1 failed");
+});
