@@ -1,5 +1,23 @@
 # @valbuild/ui
 
+## 0.159.2
+
+### Patch Changes
+
+- [#1150](https://github.com/valbuild/val/pull/1150) [`b80ff2b`](https://github.com/valbuild/val/commit/b80ff2b30bff98d59a65606d73cdbb28f9961a59) Thanks [@freekh](https://github.com/freekh)! - **Code mode builds your change by itself.** Once the assistant has finished a turn and the change has settled, the Studio asks Val Build to build the proposal, so the preview shows the change on the server as well as in the browser, without pressing Build. The quick preview still shows the change within seconds first, and the Build reuses its work.
+
+  - **The page check reads the built page**, not the quick preview, so it no longer has to guess which changes a quick preview cannot show (new or removed pages, dependencies, content schemas, server code). A change that does not build is reported as a problem to fix, in the builder's own words.
+  - **Adding packages says what is happening.** While Val Build works out the versions and installs them, a line above the message box says which step it is on and roughly how long it usually takes, and offers **Fix it** if they could not be installed.
+  - Only on projects Val Build builds: elsewhere nothing changes, and the Build button works as before.
+
+- [#1152](https://github.com/valbuild/val/pull/1152) [`7036b69`](https://github.com/valbuild/val/commit/7036b69b3e3bb700573fe56bca03eb8d25c40d9d) Thanks [@freekh](https://github.com/freekh)! - While Val Build installs the packages a code change adds, the Studio now shows how far it has got: how many packages are installed and downloaded, how many jobs are ahead of it, or which step of building the dependencies it is on.
+
+- [#1148](https://github.com/valbuild/val/pull/1148) [`dba72b9`](https://github.com/valbuild/val/commit/dba72b9f406484667fb6ee882ffa28af7f3c38cc) Thanks [@freekh](https://github.com/freekh)! - The Studio no longer builds a proposal itself. Val Build builds every hosted project's proposals and quick previews, so the builder tab Safari and iPhones opened for a proposal's Build or quick preview is gone, and so is building one in the page. If Val Build says it does not build a project, Build and an asked-for quick preview now say so, keep the proposal as it is, and say what to do, instead of building in the browser.
+
+  Publishing is unchanged: a publish that needs a build is still built in the Studio's tab, and in a builder tab where the page cannot build.
+
+  `buildProposal` and `buildQuickPreview` are removed from `@valbuild/shared/publish`; `buildProposalOnServer` is how a proposal is built.
+
 ## 0.159.0
 
 ### Patch Changes
