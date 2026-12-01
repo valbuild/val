@@ -74,4 +74,12 @@ one's files.
   on task 1. `read_file` could answer with the project files the file
   imports, so the second reply reads the rest.
 - **The first message after code mode comes on** can be sent before the
-  project has been read, and then has no map.
+  project has been read, and then has no map. Measured 2026-12-01: for the
+  turn carried over from the site (`continueHandoff.ts`) it was not "can"
+  but ALWAYS -- it is sent the moment code mode is on, which is when the
+  read starts -- and its prompt then told the model to find the files with
+  `search_code` and `list_files`. Reported live as 5 reads, 4 searches, a
+  list and a content read before a hero style change: the "before" column's
+  shape, not "after"'s 3. The hand-off now waits for the read
+  (`PROJECT_CONTEXT_WAIT_MS`, `codeModeFirstTurnContext.spec.ts`); a message
+  the person types still does not.

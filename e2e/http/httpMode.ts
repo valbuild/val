@@ -392,6 +392,8 @@ export type MockAiState = {
     imageKeys: string[];
     /** Sent by the Studio for itself (the page check, a commit summary). */
     hidden: boolean;
+    /** The system prompt it went with. */
+    systemPrompt: string | null;
   }[];
   toolCalls: MockAiToolCall[];
   sessions: { id: string; name: string | null }[];
@@ -490,11 +492,15 @@ function mockOf(target: HttpTarget) {
      * The files the site's live build was made from, as a publish leaves the
      * platform holding them (`GET /v1/project-source`): what the assistant's
      * code tools read, search and edit. `null`: never published.
+     * `delayMs`: how long each read of them takes to answer.
      */
-    async projectSource(files: Record<string, string> | null): Promise<void> {
+    async projectSource(
+      files: Record<string, string> | null,
+      options?: { delayMs?: number },
+    ): Promise<void> {
       await control(target, "project-source", {
         method: "PUT",
-        body: { files },
+        body: { files, delayMs: options?.delayMs ?? 0 },
       });
     },
 

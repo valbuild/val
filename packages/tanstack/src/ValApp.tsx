@@ -8,6 +8,8 @@ import { ValScript } from "./ValScript";
 import type { ValDemoOptions, ValDemoRuntime } from "@valbuild/shared/internal";
 import { startDemoRelay } from "./demo/demoRelayHost";
 import { VERSION } from "./version";
+import { useRouter } from "@tanstack/react-router";
+import { LoadStudioRoutesAhead } from "./studioRoutes";
 
 /**
  * How often the embedded Studio announces itself to the opener.
@@ -65,6 +67,9 @@ export const ValApp = ({
   demo?: boolean | ValDemoOptions;
 }) => {
   const route = "/api/val"; // TODO: make configurable
+  /** Absent where `ValApp` is rendered outside TanStack's provider. */
+  const routerHere: unknown = useRouter({ warn: false });
+  const inRouter = routerHere !== null && routerHere !== undefined;
   const [inMessageMode, setInMessageMode] = useState<boolean>();
   const isClientSIde = inMessageMode === undefined;
   // Not before `children` are rendered, which is not on the first render: the
@@ -260,6 +265,7 @@ export const ValApp = ({
         src={`${route}/static${UIVersion ? `/${UIVersion}` : ""}${VAL_APP_PATH}`}
       />
       <div id={VAL_APP_ID} ref={container}></div>
+      {inRouter && <LoadStudioRoutesAhead />}
       {children}
     </>
   );
