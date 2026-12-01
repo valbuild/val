@@ -23,7 +23,10 @@
  *   checks bar, Build, and no reload. The mock's quick preview bundles
  *   nothing, so the canvas shows the example app, not the case's site.
  * - `platform`: valbuild/home's `platform/scripts/loop.ts`, the one place a
- *   real build is drawn by a real browser on the real platform.
+ *   real build is drawn by a real browser on the real platform. It runs
+ *   the site as `codeModePlatformSite.ts` makes it runnable there (a
+ *   document shell and Val around the same files); that every platform
+ *   case's turns fit it is `packages/cli/src/publish/codeModePlatformSite.test.ts`.
  *
  * A case with `knownBug` runs as `test.failing` (jest) / `test.fail`
  * (Playwright) at the levels the bug is seen at, so it turns red when fixed:
