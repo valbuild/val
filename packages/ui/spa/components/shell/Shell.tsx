@@ -2567,6 +2567,9 @@ const ShellFrame = memo(function ShellFrame({
                     aria-label="More for these changes"
                     aria-pressed={openPanel === "changes"}
                     onClick={() => togglePanel("changes")}
+                    // Review is behind this on a phone, where the top bar has
+                    // no Review button: the tour's Review step points here.
+                    data-val-tour="review"
                     className="grid h-8 w-7 shrink-0 place-items-center rounded-md text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
                   >
                     <ChevronDown size={15} />

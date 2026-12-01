@@ -4,11 +4,33 @@ import { buildLands, ok, openCodeModeProposal } from "./world/codeMode";
 import { resetCodeMode } from "../../packages/ui/spa/proposals/codeMode";
 import { resetStagedCode } from "../../packages/ui/spa/proposals/stagedCode";
 import {
+  backgroundLintOf,
+  resetBackgroundLint,
+} from "../../packages/ui/spa/proposals/backgroundLint";
+import {
+  pageCheckOf,
+  resetPageCheck,
+} from "../../packages/ui/spa/proposals/pageCheck";
+import {
+  checksFollowUpState,
+  resetChecksFollowUp,
+} from "../../packages/ui/spa/proposals/checksFollowUp";
+import {
+  resetProposalTypecheck,
+  proposalTypecheckState,
+} from "../../packages/ui/spa/proposals/useProposalTypecheck";
+import {
+  checksBarProps,
+  type CheckStatus,
+  type ChecksBarViewProps,
+} from "../../packages/ui/spa/proposals/checksBarProps";
+import {
   quickPreviewCannotShow,
   type QuickPreviewCannotShow,
 } from "../../packages/ui/spa/proposals/pageCheck";
 import {
   CASES,
+  type CaseLevel,
   type CodeModeCase,
   casesAt,
   knownToFailAt,
@@ -68,6 +90,10 @@ afterEach(async () => {
   world = null;
   resetCodeMode();
   resetStagedCode();
+  resetBackgroundLint();
+  resetPageCheck();
+  resetChecksFollowUp();
+  resetProposalTypecheck();
 });
 
 describe.each(casesAt("headless"))("$id $title", (k) => {
@@ -130,6 +156,31 @@ describe.each(casesAt("headless"))("$id $title", (k) => {
       });
     }
 
+    // I9: the checks bar ends where the case says, as the Studio builds
+    // its props from the checks' own stores. The background lint the write
+    // starts, and the page check's start: whether the change is on the
+    // page, decided by the product. What a started check then says is the
+    // model's, so not asserted; the typecheck is not run here (see
+    // `packages/shared/src/typecheck/codeModeCatalogue.test.ts`).
+    await assistant.lintInBackground();
+    const began = await assistant.pageCheck(
+      k.expect.preview.kind === "fails"
+        ? { status: "failed", message: "The change does not bundle." }
+        : { status: "shown" },
+    );
+    const bar = checksBarProps(
+      {
+        typecheck: proposalTypecheckState(),
+        lint: backgroundLintOf(opened.proposal.name),
+        page: pageCheckOf(opened.proposal.name),
+        followUp: checksFollowUpState(),
+      },
+      opened.proposal.name,
+      "yes",
+      { onFixIt: noop, retryPageCheck: noop, retryChecks: noop },
+    );
+    expect({ began, ...barData(bar) }).toEqual(expectedBar(k));
+
     // I5/I6: a Build lands, and the Studio does not reload for it.
     if (k.expect.build === "no-reload") {
       await buildLands(world);
@@ -152,10 +203,26 @@ describe.each(CASES)("$id $title", (k) => {
   });
 });
 
+/**
+ * K20, Build after any of the changes: every case says what its Build comes
+ * to, and that is checked somewhere. A Build that should land without a
+ * reload is checked here (`headless`) and in the browser; one that should
+ * fail, and every case's, by the real builder (`build`,
+ * `packages/cli/src/publish/codeModeCatalogue.test.ts`). A case at none of
+ * those has a Build nobody checks.
+ */
+test("K20: every case's Build is checked at a level that builds it", () => {
+  const unchecked = CASES.filter((k) => {
+    const builtBy: CaseLevel[] =
+      k.expect.build === "fails" ? ["build"] : ["headless", "browser", "build"];
+    return !builtBy.some((level) => k.levels.includes(level));
+  }).map((k) => k.id);
+  expect({ unchecked }).toEqual({ unchecked: [] });
+});
+
 /** What the page check said a quick preview cannot show, in the catalogue's words. */
 function blockedWhy(judged: QuickPreviewCannotShow | null): string | null {
-  if (judged === null) return null;
-  return judged.kind === "removed-route" ? "new-route" : judged.kind;
+  return judged?.kind ?? null;
 }
 
 function expectedBlock(preview: CodeModeCase["expect"]["preview"]) {
@@ -169,4 +236,43 @@ function problemsOf(result: unknown): number {
   const count: unknown = Reflect.get(Object(result), "count");
   if (typeof count === "number") return count;
   throw new Error(`a lint answer with no problems: ${JSON.stringify(result)}`);
+}
+
+function noop() {}
+
+/** What the checks bar shows, without its buttons' functions. */
+function barData(bar: ChecksBarViewProps) {
+  return {
+    lint: bar.lint,
+    page: bar.page.status === "failed" ? notShownChip(bar.page) : bar.page,
+    pageRetry: bar.pageRetry.status,
+  };
+}
+
+/** A page chip that says the change was not on the page: only how it starts. */
+function notShownChip(page: Extract<CheckStatus, { status: "failed" }>) {
+  return {
+    status: page.status,
+    message: page.message.startsWith("The page was not checked: ")
+      ? "The page was not checked: …"
+      : page.message,
+  };
+}
+
+/** The bar a case should end with (I9). */
+function expectedBar(k: CodeModeCase) {
+  const lint = k.expect.lint ?? "ok";
+  const shown = k.expect.preview.kind === "shown";
+  return {
+    began: shown ? "started" : "reported",
+    lint:
+      lint === "ok"
+        ? { status: "ok" }
+        : { status: "problems", count: lint.problems },
+    // Started: the model reads the page. Not shown: the product says so.
+    page: shown
+      ? { status: "running" }
+      : { status: "failed", message: "The page was not checked: …" },
+    pageRetry: shown ? "available" : "not-shown",
+  };
 }

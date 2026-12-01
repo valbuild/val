@@ -31,6 +31,9 @@ const SHEET_BELOW = 640;
 const REMEASURE_MS = 250;
 /** The spotlight's dimming. */
 const SCRIM = "rgb(0 0 0 / 0.55)";
+/** The soft band just outside the line around a target, in both looks. */
+const HALO =
+  "color-mix(in srgb, var(--border-brand-secondary) 22%, transparent)";
 
 function sameBox(a: Box | null, b: Box | null): boolean {
   if (a === null || b === null) return a === b;
@@ -972,8 +975,7 @@ export function StudioTour({
               width: target.width + 8,
               height: target.height + 8,
               outline: "2px solid var(--border-brand-secondary)",
-              boxShadow:
-                "0 0 0 6px color-mix(in srgb, var(--border-brand-secondary) 22%, transparent)",
+              boxShadow: `0 0 0 6px ${HALO}`,
             }}
           >
             <div
@@ -999,15 +1001,20 @@ export function StudioTour({
           data-val-tour-dim={target ? "spotlight" : "all"}
           className={cn(
             "absolute pointer-events-none transition-[top,left,width,height] duration-200",
-            target
-              ? "rounded-md ring-2 ring-border-brand-secondary"
-              : "inset-0 rounded-none",
+            target ? "rounded-md" : "inset-0 rounded-none",
           )}
           /*
            * With nothing to point at, the scrim is the element's own FILL.
            * It was the same shadow as the spotlight's, and the shadow of a box
            * as big as the shell falls entirely outside the shell: nothing was
            * dimmed at all, on any screen.
+           *
+           * With a target, the line around it is an OUTLINE, not Tailwind's
+           * `ring-2`. A ring is a box-shadow, and the scrim is a box-shadow on
+           * the same element: the inline one replaced the ring's, so the
+           * spotlight never drew its line at all. On a dark Studio the only
+           * sign of the target was a hole in a scrim over a near-black
+           * screen, which is to say nothing. The halo is the ring look's.
            */
           style={
             target
@@ -1016,7 +1023,8 @@ export function StudioTour({
                   left: target.left - 4,
                   width: target.width + 8,
                   height: target.height + 8,
-                  boxShadow: `0 0 0 9999px ${SCRIM}`,
+                  outline: "2px solid var(--border-brand-secondary)",
+                  boxShadow: `0 0 0 6px ${HALO}, 0 0 0 9999px ${SCRIM}`,
                 }
               : { background: SCRIM }
           }

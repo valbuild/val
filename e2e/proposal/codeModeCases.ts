@@ -13,8 +13,15 @@
  *   published by `val publish`, the change built by the Studio's own
  *   `buildQuickPreview` and `runStudioDeploy` with the real builder: what
  *   the page would be given -- its code and its CSS.
+ * - `jsdom`: `packages/tanstack/src/quickPreviewCatalogue.test.tsx`. The
+ *   case's page server-rendered by the site's code, then taken over by the
+ *   changed code through `QuickPreviewRender`, as a quick preview's page
+ *   is: the change on the page (text, markup, inline style), and nothing
+ *   in its log (no React #418).
  * - `browser`: `e2e/proposal/codeModeCatalogue.spec.ts`. A real Studio and
- *   page: the canvas, the quick preview, the page log, the checks bar.
+ *   page: the tools, the quick preview in the canvas, the page log, the
+ *   checks bar, Build, and no reload. The mock's quick preview bundles
+ *   nothing, so the canvas shows the example app, not the case's site.
  * - `platform`: valbuild/home's `platform/scripts/loop.ts`, the one place a
  *   real build is drawn by a real browser on the real platform.
  *
@@ -52,6 +59,7 @@ export type ToolStep = { name: string; arguments: Record<string, unknown> };
 export type CaseLevel =
   | "judgment"
   | "headless"
+  | "jsdom"
   | "build"
   | "browser"
   | "platform";
@@ -68,14 +76,25 @@ export type PreviewOutcome =
   | { kind: "shown" }
   | {
       kind: "blocked";
-      why: "new-route" | "dependency" | "schema" | "module" | "server-code";
+      why:
+        | "new-route"
+        | "removed-route"
+        | "dependency"
+        | "schema"
+        | "module"
+        | "server-code";
     }
   | { kind: "fails"; why: "bundle" };
 
 export type CodeModeCase = {
   id: string;
   title: string;
-  /** Files the site has before the change, over `styledSiteCode`. */
+  /**
+   * The site's framework: `tanstack` (the default) starts from
+   * `styledSiteCode`, `next` from `nextSiteCode`.
+   */
+  framework?: "tanstack" | "next";
+  /** Files the site has before the change, over its framework's site. */
   site?: Record<string, string>;
   /** The turns, in order, each the tool calls of one scripted turn. */
   turns: ToolStep[][];
@@ -90,7 +109,19 @@ export type CodeModeCase = {
      * CSS the page's stylesheet has to have (as it appears in the CSS:
      * escaped selectors, `#rrggbb` colours).
      */
-    onPage?: { text?: string[]; css?: string[] };
+    onPage?: {
+      text?: string[];
+      css?: string[];
+      /** Selectors that match on the page. */
+      markup?: string[];
+      /** Inline style an element has: `selector`, the style's property, its value. */
+      style?: Array<[selector: string, property: string, value: string]>;
+    };
+    /**
+     * Errors the change itself causes on the page (I4): each is text the
+     * page log's error has. Any other error on the page is a bug.
+     */
+    pageErrors?: string[];
     /** `ok`, or the number of problems the check reports. */
     typecheck?: "ok" | { errors: number };
     lint?: "ok" | { problems: number };
@@ -297,6 +328,89 @@ const k25Root = edited(
   `  head: () => ({\n    meta: [{ name: "description", content: "Nettsider som er enkle å endre" }],\n    links: [{ rel: "stylesheet", href: appCss }],\n  }),`,
 );
 
+/** K26: a server function the home route's loader calls. */
+const GREETING_FILE = "src/server/greeting.ts";
+const greeting = `import { createServerFn } from "@tanstack/react-start";
+
+export const getGreeting = createServerFn({ method: "GET" }).handler(async () => {
+  return "Hei fra serveren";
+});
+`;
+const k26Greeting = edited(
+  greeting,
+  `return "Hei fra serveren";`,
+  `return "Hei igjen fra serveren";`,
+);
+const greetingRoute = `import { createFileRoute } from "@tanstack/react-router";
+import HeroSection from "../components/sections/HeroSection";
+import { getGreeting } from "../server/greeting";
+
+export const Route = createFileRoute("/")({
+  loader: () => getGreeting(),
+  component: Home,
+});
+
+function Home() {
+  const greeting = Route.useLoaderData();
+  return (
+    <main>
+      <HeroSection title={greeting} intro="Vi lager nettsider som er enkle å endre." />
+    </main>
+  );
+}
+`;
+
+/** K28: what the whole site is laid out in, not only its head (K25). */
+const k28Root = edited(
+  styledSiteCode[ROOT_ROUTE_FILE] ?? "",
+  `  component: () => <Outlet />,`,
+  `  component: () => (\n    <>\n      <header>Nettsider AS</header>\n      <Outlet />\n    </>\n  ),`,
+);
+
+/**
+ * K29, K30: a Next.js site's app router, as `examples/next` writes it. Only
+ * where nothing is TanStack's: the jsdom and build levels are TanStack's.
+ */
+const NEXT_PAGE_FILE = "app/page.tsx";
+const NEXT_ABOUT_FILE = "app/om-oss/page.tsx";
+const nextSiteCode: Record<string, string> = {
+  "package.json": `{
+  "name": "code-mode-next-site",
+  "private": true,
+  "dependencies": {
+    "@valbuild/next": "^0.158.0",
+    "next": "^16.0.0",
+    "react": "^19.2.8"
+  }
+}
+`,
+  "app/layout.tsx": `export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="no">
+      <body>{children}</body>
+    </html>
+  );
+}
+`,
+  [NEXT_PAGE_FILE]: `export default function Page() {
+  return (
+    <main>
+      <h1>Dette er så gøy</h1>
+    </main>
+  );
+}
+`,
+};
+const k29Page = edited(
+  nextSiteCode[NEXT_PAGE_FILE] ?? "",
+  `<h1>Dette er så gøy</h1>`,
+  `<h1>Dette er enda gøyere</h1>`,
+);
+const nextAbout = `export default function About() {
+  return <main><h1>Om oss</h1></main>;
+}
+`;
+
 /**
  * K12, K13: a content module of the site, and the list that registers it --
  * which names `content/home.val.ts` too, the module every headless world
@@ -339,19 +453,16 @@ const k13Modules = edited(
   { def: () => import("./src/content/footer.val") },`,
 );
 
-/**
- * A class the live site has no rule for, as Tailwind writes the rule's selector.
- *
- * Fixed at the build level: `val publish` now stores the source with its
- * stylesheets when the tab can compile them (`storedSource` in
- * packages/cli/src/publish/buildArtifacts.ts). Still marked in the browser and
- * on the platform until those runs show it fixed there too: the platform's
- * builds need a release, and a project published since.
+/*
+ * The stylesheet bug (a class a change adds had no style: the stored source
+ * had no stylesheet, so the build shipped the live one) was marked on K2,
+ * K7, K17 and K22 at the browser and platform levels until it was shown
+ * fixed there. Fixed by valbuild/val#1112 (`val publish`) and
+ * valbuild/home#435 (home's publisher, and Val Build on
+ * `@valbuild/tanstack-build` 0.158.2): on 0.158.x the loop's 5e', 5e'' and
+ * 5e''' and the journeys' colour checks pass. The browser level never could
+ * see it: the mock's quick preview bundles nothing.
  */
-const TAILWIND_CSS_BUG = {
-  what: "a class the change adds has no style: the stored source has no stylesheet, so the build ships the live one (see packages/cli/src/publish/studioStyles.test.ts)",
-  levels: ["browser", "platform"],
-} satisfies CodeModeCase["knownBug"];
 
 export const CASES: CodeModeCase[] = [
   {
@@ -361,12 +472,12 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [HERO_FILE]: k1Hero },
       preview: { kind: "shown" },
-      onPage: { css: [".bg-black"] },
+      onPage: { markup: ["section.bg-black"], css: [".bg-black"] },
       typecheck: "ok",
       lint: "ok",
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser", "platform"],
+    levels: ["jsdom", "headless", "build", "browser", "platform"],
   },
   {
     id: "K2",
@@ -383,13 +494,15 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [BUTTON_FILE]: k2Button },
       preview: { kind: "shown" },
-      onPage: { css: [".border-red-500\\!"] },
+      onPage: {
+        markup: ['a[class~="border-red-500!"]'],
+        css: [".border-red-500\\!"],
+      },
       typecheck: "ok",
       lint: "ok",
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser", "platform"],
-    knownBug: TAILWIND_CSS_BUG,
+    levels: ["jsdom", "headless", "build", "browser", "platform"],
   },
   {
     id: "K3",
@@ -406,9 +519,10 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [HERO_FILE]: k3Hero },
       preview: { kind: "shown" },
+      onPage: { style: [["h1", "letterSpacing", "0.2em"]] },
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser"],
+    levels: ["jsdom", "headless", "build", "browser"],
   },
   {
     id: "K4",
@@ -432,7 +546,7 @@ export const CASES: CodeModeCase[] = [
     },
     // Not the Tailwind bug: the stylesheet is among the proposal's files, so
     // the tab has it and compiles it.
-    levels: ["headless", "build", "browser", "platform"],
+    levels: ["jsdom", "headless", "build", "browser", "platform"],
   },
   {
     id: "K5",
@@ -454,7 +568,7 @@ export const CASES: CodeModeCase[] = [
       lint: "ok",
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser", "platform"],
+    levels: ["jsdom", "headless", "build", "browser", "platform"],
   },
   {
     id: "K6",
@@ -471,10 +585,10 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [HERO_FILE]: k6Hero },
       preview: { kind: "shown" },
-      onPage: { text: ["Les mer"] },
+      onPage: { markup: ["header[data-k6] > h1"], text: ["Les mer"] },
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser"],
+    levels: ["jsdom", "headless", "build", "browser"],
   },
   {
     id: "K7",
@@ -493,13 +607,16 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [BADGE_FILE]: badge, [HERO_FILE]: k7Hero },
       preview: { kind: "shown" },
-      onPage: { text: ["Ny"], css: [".bg-emerald-600"] },
+      onPage: {
+        markup: ["span.bg-emerald-600"],
+        text: ["Ny"],
+        css: [".bg-emerald-600"],
+      },
       typecheck: "ok",
       lint: "ok",
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser", "platform"],
-    knownBug: TAILWIND_CSS_BUG,
+    levels: ["jsdom", "headless", "build", "browser", "platform"],
   },
   {
     id: "K8",
@@ -546,7 +663,7 @@ export const CASES: CodeModeCase[] = [
       preview: { kind: "shown" },
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser"],
+    levels: ["jsdom", "headless", "build", "browser"],
   },
   {
     id: "K10",
@@ -569,7 +686,7 @@ export const CASES: CodeModeCase[] = [
       preview: { kind: "shown" },
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser"],
+    levels: ["jsdom", "headless", "build", "browser"],
   },
   {
     id: "K11",
@@ -625,10 +742,12 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [HERO_FILE]: k14Hero },
       preview: { kind: "shown" },
+      // The type error is a runtime error too: a string has no toFixed.
+      pageErrors: ["toFixed is not a function"],
       typecheck: { errors: 1 },
       build: "no-reload",
     },
-    levels: ["headless", "browser"],
+    levels: ["jsdom", "headless", "browser"],
   },
   {
     id: "K15",
@@ -640,7 +759,7 @@ export const CASES: CodeModeCase[] = [
       lint: { problems: 1 },
       build: "no-reload",
     },
-    levels: ["headless", "browser"],
+    levels: ["jsdom", "headless", "browser"],
   },
   {
     id: "K16",
@@ -649,6 +768,8 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [HERO_FILE]: k16Hero },
       preview: { kind: "fails", why: "bundle" },
+      // Val's lint parses the file it lints: the parse error is its problem.
+      lint: { problems: 1 },
       build: "fails",
     },
     levels: ["headless", "build", "browser", "platform"],
@@ -683,13 +804,13 @@ export const CASES: CodeModeCase[] = [
       },
       preview: { kind: "shown" },
       onPage: {
+        markup: ["section.bg-slate-900"],
         text: ["Vi lager nettsider som alle kan endre."],
         css: [".bg-slate-900"],
       },
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser"],
-    knownBug: TAILWIND_CSS_BUG,
+    levels: ["jsdom", "headless", "build", "browser"],
   },
   {
     id: "K21",
@@ -699,16 +820,15 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [HERO_FILE]: k1Hero },
       preview: { kind: "shown" },
-      onPage: { css: [".bg-black"] },
+      onPage: { markup: ["section.bg-black"], css: [".bg-black"] },
       build: "no-reload",
     },
-    levels: ["build", "platform"],
-    // Fixed at the build level (see TAILWIND_CSS_BUG); still marked on the
-    // platform until it is shown fixed there.
-    knownBug: {
-      what: 'the stored source has no stylesheet, so `import "../styles.css"` does not resolve and the build fails',
-      levels: ["platform"],
-    },
+    levels: ["jsdom", "build", "platform"],
+    // Fixed by the change that fixed the stylesheet bug (see above). Shown
+    // fixed on the platform on 2026-11-30: the loop (`--dir`) over
+    // template-tanstack-full with `import "../styles.css"` in `_site.tsx`
+    // instead of its `?url` link, where every stylesheet and build check
+    // passed (Val Build's, the quick preview's, the assistant's turn's).
   },
   {
     id: "K22",
@@ -727,11 +847,10 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [THEME_FILE]: k22Theme, [HERO_FILE]: k22Hero },
       preview: { kind: "shown" },
-      onPage: { css: ["#654321", ".bg-brand"] },
+      onPage: { markup: ["section.bg-brand"], css: ["#654321", ".bg-brand"] },
       build: "no-reload",
     },
-    levels: ["headless", "build", "platform"],
-    knownBug: TAILWIND_CSS_BUG,
+    levels: ["jsdom", "headless", "build", "platform"],
   },
   {
     id: "K23",
@@ -740,9 +859,10 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [LOGO_FILE]: logoSvg, [HERO_FILE]: k23Hero },
       preview: { kind: "shown" },
+      onPage: { markup: ["img[data-k23]"] },
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser"],
+    levels: ["jsdom", "headless", "build", "browser"],
   },
   {
     id: "K24",
@@ -755,7 +875,7 @@ export const CASES: CodeModeCase[] = [
       onPage: { text: ["Alias"] },
       build: "no-reload",
     },
-    levels: ["headless", "build", "browser"],
+    levels: ["jsdom", "headless", "build", "browser"],
   },
   {
     id: "K25",
@@ -766,13 +886,101 @@ export const CASES: CodeModeCase[] = [
       preview: { kind: "shown" },
       build: "no-reload",
     },
-    levels: ["headless", "build"],
+    levels: ["jsdom", "headless", "build"],
+  },
+  {
+    id: "K26",
+    title: "change what a server function answers",
+    site: { [GREETING_FILE]: greeting, [ROUTE_FILE]: greetingRoute },
+    turns: [
+      [
+        edit(
+          GREETING_FILE,
+          `return "Hei fra serveren";`,
+          `return "Hei igjen fra serveren";`,
+        ),
+      ],
+    ],
+    expect: {
+      staged: { [GREETING_FILE]: k26Greeting },
+      preview: { kind: "blocked", why: "server-code" },
+      build: "no-reload",
+    },
+    levels: ["headless"],
+    knownBug: {
+      what: "the page check judges a change to server code as if a quick preview showed it, while the last build's server still answers (G2's shape: quickPreviewCannotShow has no server-code kind)",
+      levels: ["judgment", "headless"],
+    },
+  },
+  {
+    id: "K27",
+    title: "remove a route, and the link to it",
+    site: { [ABOUT_ROUTE]: k8Route, [ROUTE_FILE]: k8Index },
+    turns: [
+      [
+        write({ [ABOUT_ROUTE]: null }),
+        edit(ROUTE_FILE, `      <a href="/about">Om oss</a>\n`, ""),
+      ],
+    ],
+    expect: {
+      staged: { [ABOUT_ROUTE]: null, [ROUTE_FILE]: indexRoute },
+      preview: { kind: "blocked", why: "removed-route" },
+      build: "no-reload",
+    },
+    levels: ["headless", "build", "browser"],
+  },
+  {
+    id: "K28",
+    title: "change the markup of the root layout",
+    turns: [[write({ [ROOT_ROUTE_FILE]: k28Root })]],
+    expect: {
+      staged: { [ROOT_ROUTE_FILE]: k28Root },
+      preview: { kind: "shown" },
+      onPage: { text: ["Nettsider AS"], markup: ["header + main"] },
+      typecheck: "ok",
+      lint: "ok",
+      build: "no-reload",
+    },
+    levels: ["jsdom", "headless", "build", "browser"],
+  },
+  {
+    id: "K29",
+    title: "Next.js: change the text of an app-router page",
+    framework: "next",
+    turns: [
+      [
+        edit(
+          NEXT_PAGE_FILE,
+          `<h1>Dette er så gøy</h1>`,
+          `<h1>Dette er enda gøyere</h1>`,
+        ),
+      ],
+    ],
+    expect: {
+      staged: { [NEXT_PAGE_FILE]: k29Page },
+      preview: { kind: "shown" },
+      build: "no-reload",
+    },
+    levels: ["headless"],
+  },
+  {
+    id: "K30",
+    title: "Next.js: a new app-router page",
+    framework: "next",
+    turns: [[write({ [NEXT_ABOUT_FILE]: nextAbout })]],
+    expect: {
+      staged: { [NEXT_ABOUT_FILE]: nextAbout },
+      preview: { kind: "blocked", why: "new-route" },
+      build: "no-reload",
+    },
+    levels: ["headless"],
   },
 ];
 
 /** The site a case starts from. */
 export function siteOf(c: CodeModeCase): Record<string, string> {
-  return { ...styledSiteCode, ...c.site };
+  const base = c.framework === "next" ? nextSiteCode : styledSiteCode;
+  return { ...base, ...c.site };
 }
 
 /** The cases that run at a level. */
