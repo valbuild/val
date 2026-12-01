@@ -5,8 +5,10 @@
  * reads this file and drives the product's own code with it:
  *
  * - `headless`: `scenarios/src/codeModeCatalogue.scenario.test.ts`. The
- *   tools as `useAI` runs them, Val's real server, the Studio's stores; a
- *   Build lands and the Studio does not reload. Its typecheck is
+ *   tools as `useAI` runs them, Val's real server, the Studio's stores; the
+ *   change built on Val Build as code mode builds it by itself, the page
+ *   check of the built page, the checks bar; a Build lands and the Studio
+ *   does not reload. Its typecheck is
  *   `packages/shared/src/typecheck/codeModeCatalogue.test.ts`: the Studio's
  *   proposal typecheck, for every case that says what it comes to.
  * - `build`: `packages/cli/src/publish/codeModeCatalogue.test.ts`. The site
@@ -53,27 +55,21 @@ import {
 /** One tool call of a scripted turn, as the assistant sends it. */
 export type ToolStep = { name: string; arguments: Record<string, unknown> };
 
-/**
- * Where a case runs (see the top of this file). `judgment` is not chosen per
- * case: every case is judged, by the page check's own decision of what a
- * quick preview can show (`quickPreviewCannotShow`), beside the headless
- * runner. It is a level so that a bug seen only there can say so.
- */
-export type CaseLevel =
-  | "judgment"
-  | "headless"
-  | "jsdom"
-  | "build"
-  | "browser"
-  | "platform";
+/** Where a case runs (see the top of this file). */
+export type CaseLevel = "headless" | "jsdom" | "build" | "browser" | "platform";
 
 /**
- * What the quick preview of the change should come to.
+ * What the quick preview of the change should come to: the browser half of
+ * the change, over the last build's server.
  *
  * - `shown`: the page in the preview shows the change.
- * - `blocked`: a quick preview cannot show it (`why`), and the product -- not
- *   the model -- has to say so (G2 in the plan).
- * - `fails`: the change does not bundle; the preview fails and says why.
+ * - `blocked`: a quick preview cannot show it (`why`). Code mode builds the
+ *   change by itself once it settles, and the page check reads that built
+ *   page, never the quick preview, so nothing has to decide this
+ *   (`docs/handoff/code-mode-auto-build-plan.md`); it says what a person
+ *   sees in the seconds before the Build lands.
+ * - `fails`: the change does not bundle; the preview fails and says why,
+ *   and so does its Build.
  */
 export type PreviewOutcome =
   | { kind: "shown" }
@@ -909,11 +905,9 @@ export const CASES: CodeModeCase[] = [
       preview: { kind: "blocked", why: "server-code" },
       build: "no-reload",
     },
+    // Was a known bug (the page check judged the quick preview, which runs
+    // the last build's server): the page check reads the built page now.
     levels: ["headless"],
-    knownBug: {
-      what: "the page check judges a change to server code as if a quick preview showed it, while the last build's server still answers (G2's shape: quickPreviewCannotShow has no server-code kind)",
-      levels: ["judgment", "headless"],
-    },
   },
   {
     id: "K27",

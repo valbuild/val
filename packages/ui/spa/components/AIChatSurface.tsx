@@ -16,6 +16,10 @@ import { AiSetup } from "./shell/AiSetup";
 import { ShareChatLink } from "./proposals/ShareChatLink";
 import { useAssistantPage } from "./shell/canvas/AssistantPage";
 import { ChecksBar, FIX_IT_MESSAGE } from "./ChecksBar";
+import {
+  DependencyProgressBar,
+  FIX_DEPENDENCIES_MESSAGE,
+} from "./proposals/DependencyProgressBar";
 
 /**
  * The assistant, wired.
@@ -168,13 +172,20 @@ function ConnectedChat({ className }: { className?: string }) {
       onCaptureSendContext={captureSendContext}
       aboveComposer={
         checks !== null ? (
-          <ChecksBar
-            proposalName={checks.proposalName}
-            onFixIt={() => chatRef.current?.sendUserMessage(FIX_IT_MESSAGE)}
-            retryPageCheck={checks.retryPageCheck}
-            pageCheckCanRun={checks.pageCheckCanRun}
-            retryChecks={checks.retryChecks}
-          />
+          <>
+            <DependencyProgressBar
+              onFixIt={() =>
+                chatRef.current?.sendUserMessage(FIX_DEPENDENCIES_MESSAGE)
+              }
+            />
+            <ChecksBar
+              proposalName={checks.proposalName}
+              onFixIt={() => chatRef.current?.sendUserMessage(FIX_IT_MESSAGE)}
+              retryPageCheck={checks.retryPageCheck}
+              pageCheckCanRun={checks.pageCheckCanRun}
+              retryChecks={checks.retryChecks}
+            />
+          </>
         ) : undefined
       }
       pointedAt={page?.pointedAt ?? null}

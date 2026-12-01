@@ -22,9 +22,9 @@ import {
  * address with `?val_code_mode=on` (`withCodeModeParam`), which turns code
  * mode on there. The coding session is the mock's scripted turn (no model):
  * one `write_files` of a component, as the reported session changed
- * `HeroSection.tsx`. Then Build, as a person presses it: the main button,
- * which saves and updates the preview, in the hammer state while the preview
- * is behind the staged code.
+ * `HeroSection.tsx`. Then the Build: code mode makes it by itself once the
+ * change settles (`docs/handoff/code-mode-auto-build-plan.md`), as a press
+ * of the main button used to -- the same Build (`startProposalBuild`).
  *
  * Val Build builds it (`mock.serverBuilds()`), as it builds every project on
  * Val's hosting. The mock bundles nothing, and the address goes on serving
@@ -52,7 +52,7 @@ test.beforeEach(async () => {
   await mock.serverBuilds({ delayMs: 1_500 });
 });
 
-test("Build after a coding session builds the proposal without reloading the Studio", async ({
+test("a coding session is built by itself, without reloading the Studio", async ({
   page,
 }) => {
   await arriveInCodeMode(page);
@@ -74,32 +74,19 @@ test("Build after a coding session builds the proposal without reloading the Stu
     ],
     response: "Done.",
   });
+  const reloads = await watchForReload(page);
   await send(page, "Make the hero dark");
   const [write] = await toolCalls(1);
   expect(write.isError, JSON.stringify(write.result)).toBe(false);
 
-  // The preview is behind the staged code: the main button builds.
-  const build = studio.getByRole("button", { name: /^Save/ }).first();
-  await expect(build).toHaveAttribute(
-    "title",
-    "The preview is behind the latest changes. Press to update it.",
-    { timeout: 30_000 },
-  );
-
-  const reloads = await watchForReload(page);
-  await build.click();
-
-  // Val Build built it...
+  // Code mode builds the settled change by itself on Val Build
+  // (`docs/handoff/code-mode-auto-build-plan.md`): nobody presses Build.
   await expect
     .poll(async () => (await mock.serverBuildsMade()).length, {
       timeout: 60_000,
-      message: "Val Build was never asked to build the proposal",
+      message: "code mode did not build the change by itself",
     })
     .toBe(1);
-  // ...and the Studio says so, in the page it was pressed in.
-  await expect(
-    page.getByText("Built: the preview shows the change"),
-  ).toBeVisible({ timeout: 60_000 });
   // Past the grace after which a Studio that cannot take a build in place
   // reloads (`STUDIO_RELOAD_GRACE_MS`, 3 s), with the poll's round trip.
   await page.waitForTimeout(8_000);
@@ -176,7 +163,6 @@ test("Build whose code the Studio cannot import in place reloads the Studio once
   );
 
   await arriveInCodeMode(page);
-  const studio = page.locator("#val-shadow-root");
   await mock.aiScript({
     steps: [
       {
@@ -196,12 +182,6 @@ test("Build whose code the Studio cannot import in place reloads the Studio once
   const [write] = await toolCalls(1);
   expect(write.isError, JSON.stringify(write.result)).toBe(false);
 
-  const build = studio.getByRole("button", { name: /^Save/ }).first();
-  await expect(build).toHaveAttribute(
-    "title",
-    "The preview is behind the latest changes. Press to update it.",
-    { timeout: 30_000 },
-  );
   /** What happened, in order: the build's code asked for, and reloads. */
   const happened: string[] = [];
   page.on("response", (res) => {
@@ -212,10 +192,13 @@ test("Build whose code the Studio cannot import in place reloads the Studio once
     }
   });
   page.on("domcontentloaded", () => happened.push("reload"));
-  await build.click();
-  await expect(
-    page.getByText("Built: the preview shows the change"),
-  ).toBeVisible({ timeout: 60_000 });
+  // Built by itself, as code mode builds a settled change.
+  await expect
+    .poll(async () => (await mock.serverBuildsMade()).length, {
+      timeout: 60_000,
+      message: "code mode did not build the change by itself",
+    })
+    .toBe(1);
   // Nothing reloaded for the build itself.
   expect(happened).toEqual([]);
   built = true;
