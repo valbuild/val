@@ -127,7 +127,7 @@ export { valApiHandler, fetchValDraft };
 `;
 
 const valApiRoute = `import { createFileRoute } from "@tanstack/react-router";
-import { valApiHandler } from "../../val/server";
+import { valApiHandler } from "../../val/val.server";
 
 export const Route = createFileRoute("/api/val/$")({
   server: {
@@ -233,7 +233,9 @@ export const PLATFORM_FILES: Record<string, string> = {
   "val.config.ts": valConfig,
   "val.modules.ts": valModules,
   "content/home.val.ts": homeModule,
-  "src/val/server.ts": valServer,
+  // Where the platform's build wires it (`VAL_SERVER_PATH` in
+  // @valbuild/tanstack-build): only there does it serve a proposal's address.
+  "src/val/val.server.ts": valServer,
   "src/routes/api/val.$.ts": valApiRoute,
   "src/routes/val/route.tsx": studioRoute,
   "src/routes/val/index.tsx": studioIndex,
