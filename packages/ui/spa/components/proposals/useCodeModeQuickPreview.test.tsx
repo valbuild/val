@@ -6,7 +6,10 @@ import {
   useCodeModeQuickPreview,
   withQuickPreviewState,
 } from "./useCodeModeQuickPreview";
-import { quickPreviewRunner } from "../../proposals/quickPreviewControl";
+import {
+  quickPreviewRunner,
+  stagedPreview,
+} from "../../proposals/quickPreviewControl";
 import { runQuickPreviewTool } from "../../proposals/proposalCode";
 import { proposalCodeChanged } from "../../proposals/useProposalBuild";
 import { resetServerBuildsForTests } from "../../proposals/serverOff";
@@ -175,6 +178,32 @@ describe("the quick preview in code mode", () => {
     expect(result.current.shown).toBe(true);
     act(() => result.current.onDocument({ quick: null }));
     expect(result.current.shown).toBe(false);
+  });
+
+  /*
+   * Code mode builds the change by itself, and the page check reads the
+   * built page (`docs/handoff/code-mode-auto-build-plan.md`). Where the
+   * server names no build (`servedBuild`), `buildEpoch` never moves: the
+   * proposal saying the staged files are built is what puts the canvas on
+   * the build, and what says the build is in front (`served`).
+   */
+  test("the staged files becoming built put the build in the canvas, without a new build's name", async () => {
+    const { result, store } = renderQuickPreview({
+      pageLive: true,
+      buildEpoch: 0,
+    });
+    await waitFor(() => expect(store).toHaveBeenCalled(), { timeout: 3000 });
+    await waitFor(() => expect(result.current.quickId).not.toBeNull());
+    act(() => result.current.onDocument({ quick: result.current.quickId }));
+
+    mockStaged = { inputs: "inputs-1", buildRequired: false };
+    act(() => proposalCodeChanged());
+    await waitFor(() => expect(result.current.quickId).toBeNull());
+    expect(stagedPreview()).toMatchObject({ status: "shown" });
+    act(() => result.current.onDocument({ quick: null }));
+    await waitFor(() =>
+      expect(stagedPreview()).toEqual({ inputs: "inputs-1", status: "served" }),
+    );
   });
 
   test("the assistant is told where none can be shown", async () => {

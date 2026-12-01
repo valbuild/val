@@ -203,16 +203,6 @@ export function useCodeModeQuickPreview({
   const started = useRef<string | null>(null);
   /** When the staged files were first seen as they are now. */
   const seen = useRef<{ inputs: string; at: number } | null>(null);
-  // The served build has what is staged: said for whoever waits to know
-  // the staged files are seen (`waitForStagedPreview`).
-  useEffect(() => {
-    if (name === null || stagedInputs === null || buildRequired || reading) {
-      return;
-    }
-    const said = stagedPreview();
-    if (said?.inputs === stagedInputs && said.status === "served") return;
-    setStagedPreview({ inputs: stagedInputs, status: "served" });
-  }, [name, stagedInputs, buildRequired, reading]);
   useEffect(() => {
     if (name === null || stagedInputs === null || !buildRequired) return;
     // The pause is since these files were staged, whatever re-ran this
@@ -272,6 +262,28 @@ export function useCodeModeQuickPreview({
     started.current = null;
     setStaged(null);
   }, [buildEpoch, shownId, dismiss, forgetShown]);
+  /*
+   * The staged files are built and served at the address: the quick preview
+   * of them is dropped for the build, which has them on the server too --
+   * the page the page check reads. Also where the server names no build
+   * (`servedBuild`), so `buildEpoch` never moves.
+   */
+  const requiredBefore = useRef<{ inputs: string | null; required: boolean }>({
+    inputs: null,
+    required: false,
+  });
+  useEffect(() => {
+    if (reading) return;
+    const before = requiredBefore.current;
+    requiredBefore.current = { inputs: stagedInputs, required: buildRequired };
+    // Only as the staged files BECOME built: a quick preview asked for of
+    // files built already stays, as it was asked for.
+    const becameBuilt =
+      before.inputs === stagedInputs && before.required && !buildRequired;
+    if (!becameBuilt || shownId === null || shownId === dropped) return;
+    setDropped(shownId);
+    dismiss();
+  }, [shownId, dropped, stagedInputs, buildRequired, reading, dismiss]);
   const quickId = name !== null && shownId !== dropped ? shownId : null;
 
   /*
@@ -288,6 +300,22 @@ export function useCodeModeQuickPreview({
     },
     [front],
   );
+
+  /*
+   * The served build has what is staged, and the canvas shows it rather
+   * than a quick preview: said for whoever waits to know the staged files
+   * are seen (`waitForStagedPreview`) -- the page check, which reads the
+   * built page.
+   */
+  useEffect(() => {
+    if (name === null || stagedInputs === null || buildRequired || reading) {
+      return;
+    }
+    if (shown) return;
+    const said = stagedPreview();
+    if (said?.inputs === stagedInputs && said.status === "served") return;
+    setStagedPreview({ inputs: stagedInputs, status: "served" });
+  }, [name, stagedInputs, buildRequired, reading, shown]);
 
   return {
     quickId,

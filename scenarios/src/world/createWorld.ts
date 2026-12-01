@@ -93,11 +93,8 @@ import {
 } from "../../../packages/ui/spa/proposals/projectSnapshot";
 import { createCodeClients } from "../../../packages/ui/spa/proposals/codeClients";
 import { runLint } from "../../../packages/ui/spa/proposals/backgroundLint";
-import {
-  setQuickPreviewRunner,
-  setStagedPreview,
-  type StagedPreview,
-} from "../../../packages/ui/spa/proposals/quickPreviewControl";
+import { setStagedPreview } from "../../../packages/ui/spa/proposals/quickPreviewControl";
+import type { ProposalJson } from "../../../packages/ui/spa/proposals/proposalsClient";
 import {
   pageCheckBegins,
   pageOf,
@@ -164,6 +161,7 @@ import {
   type ProposalBuildOutcome,
 } from "../../../packages/ui/spa/proposals/proposalCode";
 import {
+  buildProposalOnServer,
   createStudioJobClient,
   type StudioJobClient,
 } from "@valbuild/shared/publish";
@@ -406,16 +404,15 @@ export type Assistant = {
   lintInBackground(): Promise<void>;
   /**
    * The page check's start, as `usePageCheckSession` runs it after a turn
-   * that changed code: whether the change is on the page (`pageOf`), and
-   * then, without a model, `blocked` where it cannot be, or started
-   * (`pageCheckBegins`). `quickPreview` is how the canvas said the staged
-   * files' quick preview went (`setStagedPreview`): Val Build and the page
-   * are the edge here. Nothing after the start is run: the verdict of a
-   * started check is the model's.
+   * that changed code: whether the change is on the page (`pageOf`, which
+   * reads the proposal: its build served, or failed), and then, without a
+   * model, `fail` or `blocked` where it is not, or started
+   * (`pageCheckBegins`). The canvas is the edge: it says it shows a build
+   * that has the staged files (`served`) once the proposal says it is
+   * built. Nothing after the start is run: the verdict of a started check
+   * is the model's.
    */
-  pageCheck(
-    quickPreview: Omit<StagedPreview, "inputs">,
-  ): Promise<"reported" | "started">;
+  pageCheck(): Promise<"reported" | "started">;
 };
 
 /**
@@ -519,6 +516,16 @@ export type ProposalAt = {
    * files are built, which `built` records too. Then `redeploy` serves it.
    */
   build(): Promise<ProposalBuildOutcome>;
+  /**
+   * Build the proposal on Val Build, as code mode's automatic Build and the
+   * Build button ask for it on a hosted project (`buildProposalOnServer`).
+   * Val Build is the content host's stand-in, which serves the build of the
+   * staged files -- or, with `fail`, records it failed with that message,
+   * as content records a build of code that does not build.
+   */
+  buildOnValBuild(options?: {
+    fail?: string;
+  }): ReturnType<typeof buildProposalOnServer<ProposalJson>>;
   /** The staged files each `build` was of, oldest first. */
   built: Record<string, string | null>[];
   /** The product's client for content's proposals API, through the app. */
@@ -1909,23 +1916,18 @@ export async function createWorld(options: WorldOptions): Promise<World> {
             siteSource: clients.siteSource,
             snapshot: clients.snapshot,
           }),
-        async pageCheck(quickPreview) {
-          const readStaged = async () =>
-            (await clients.proposals.get(name)).staged ?? null;
-          const inputs = (await readStaged())?.inputs ?? null;
-          // A canvas to show it in, and what it said of these files.
-          const unregister = setQuickPreviewRunner(async () => {
-            throw new Error("the world's canvas makes no quick previews");
-          });
-          if (inputs !== null) setStagedPreview({ ...quickPreview, inputs });
+        async pageCheck() {
+          const readProposal = () => clients.proposals.get(name);
+          const now = await readProposal();
+          const inputs = now.staged?.inputs ?? null;
+          // The canvas, once the build that has the staged files is served.
+          if (inputs !== null && now.staged?.buildRequired === false) {
+            setStagedPreview({ inputs, status: "served" });
+          }
           try {
-            const { staged, page } = await pageOf(readStaged, async () => ({
-              files: (await clients.proposals.files(name)).files,
-              site: (await clients.siteSource()) ?? {},
-            }));
+            const { staged, page } = await pageOf(readProposal);
             return pageCheckBegins(name, staged?.inputs ?? null, page).status;
           } finally {
-            unregister();
             setStagedPreview(null);
           }
         },
@@ -1982,6 +1984,22 @@ export async function createWorld(options: WorldOptions): Promise<World> {
       },
       buildOnTheirPush: (sha) => buildOnTheirPush(client, name, sha),
       built,
+      async buildOnValBuild(options) {
+        const turnedOn = await fetch(
+          `${host.contentHost.url}/__test__/server-builds`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              enabled: true,
+              delayMs: 0,
+              ...(options?.fail !== undefined ? { fail: options.fail } : {}),
+            }),
+          },
+        );
+        if (!turnedOn.ok) throw new Error(`server-builds: ${turnedOn.status}`);
+        return buildProposalOnServer({ name, client });
+      },
       build: async () => {
         // Val Build builds every hosted project's proposals.
         const on = await fetch(

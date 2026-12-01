@@ -1,5 +1,12 @@
 # @valbuild/mcp
 
+## 0.159.1
+
+### Patch Changes
+
+- Updated dependencies [[`25d3c60`](https://github.com/valbuild/val/commit/25d3c60fecfcbcd1a48aab1cfc47c8ccc585b151)]:
+  - @valbuild/server@0.159.1
+
 ## 0.159.0
 
 ### Patch Changes

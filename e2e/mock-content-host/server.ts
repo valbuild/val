@@ -570,7 +570,12 @@ type State = {
    * Nothing is bundled: the address goes on serving the app it serves, and
    * the proposal says it is built, which is all the Studio's Build waits for.
    */
-  serverBuild: { delayMs: number } | null;
+  /**
+   * `fail`: what Val Build says when the staged code does not build --
+   * every build fails with it, as content records a failed build on the
+   * proposal (`serverBuild`).
+   */
+  serverBuild: { delayMs: number; fail: string | null } | null;
   serverBuildsMade: { proposal: string; inputs: string }[];
 };
 
@@ -3168,6 +3173,11 @@ type MockProposal = {
   /** Paths staged as code, in the order first staged. */
   staged: string[];
   /**
+   * Val Build's build of the staged files, when it failed: what content
+   * says of it until a build of other files is asked for.
+   */
+  serverBuild: { state: "failed"; inputs: string; error: string } | null;
+  /**
    * Code mode (the code-mode contract, valbuild/home): the proposal's, for
    * everyone in it. Content only stores the flag: the save before turning it
    * on, and before each code write, is Val's server's.
@@ -3272,13 +3282,14 @@ type MockProposalEvent =
 /** A new proposal's code mode and git, before anything happened to either. */
 function freshProposalState(): Pick<
   MockProposal,
-  "codeMode" | "events" | "git" | "built"
+  "codeMode" | "events" | "git" | "built" | "serverBuild"
 > {
   return {
     codeMode: { on: false, changedBy: null, changedAt: null },
     events: [],
     git: { committed: null, theirs: null, takenIn: null },
     built: null,
+    serverBuild: null,
   };
 }
 
@@ -3334,6 +3345,9 @@ function proposalJson(proposal: MockProposal, read = false) {
     kind: "editor",
     codeMode: proposal.codeMode,
     built: proposal.built,
+    ...(proposal.serverBuild !== null
+      ? { serverBuild: proposal.serverBuild }
+      : {}),
     pushedGitSha: proposal.git.committed?.sha ?? null,
     ...(read
       ? { staged: stagedJson(proposal), git: proposalGitJson(proposal) }
@@ -3786,7 +3800,7 @@ async function proposalServerBuild(
   res: ServerResponse,
   proposal: MockProposal,
   inputs: string,
-  build: { delayMs: number },
+  build: { delayMs: number; fail: string | null },
 ): Promise<void> {
   if (stagedJson(proposal).inputs !== inputs) {
     json(res, 409, {
@@ -3799,6 +3813,13 @@ async function proposalServerBuild(
   if (build.delayMs > 0) {
     await new Promise((resolve) => setTimeout(resolve, build.delayMs));
   }
+  if (build.fail !== null) {
+    proposal.serverBuild = { state: "failed", inputs, error: build.fail };
+    proposal.updatedAt = nowIso();
+    json(res, 200, { proposal: proposalJson(proposal, true) });
+    return;
+  }
+  proposal.serverBuild = null;
   proposal.built = {
     hash: sha(`server-build:${proposal.name}:${inputs}`).slice(0, 12),
     inputs,
@@ -4693,11 +4714,18 @@ const controlPlane: Handler = async (req, res, url) => {
   }
   if (action === "server-builds" && req.method === "POST") {
     // Val Build builds this project's proposals, each taking `delayMs`.
-    const body = await readJsonBody<{ enabled?: boolean; delayMs?: number }>(
-      req,
-    );
+    const body = await readJsonBody<{
+      enabled?: boolean;
+      delayMs?: number;
+      fail?: string;
+    }>(req);
     state.serverBuild =
-      body?.enabled === false ? null : { delayMs: body?.delayMs ?? 0 };
+      body?.enabled === false
+        ? null
+        : {
+            delayMs: body?.delayMs ?? 0,
+            fail: typeof body?.fail === "string" ? body.fail : null,
+          };
     json(res, 200, { ok: true });
     return;
   }

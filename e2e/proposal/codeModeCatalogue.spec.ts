@@ -67,19 +67,23 @@ for (const k of casesAt("browser")) {
         delayMs: 300,
         ...(k.expect.preview.kind === "fails" ? { fail: BUNDLE_FAILURE } : {}),
       });
-      await mock.serverBuilds({ delayMs: 1_500 });
+      await mock.serverBuilds({
+        delayMs: 1_500,
+        ...(k.expect.build === "fails" ? { fail: BUNDLE_FAILURE } : {}),
+      });
     });
 
-    test("the turn, its quick preview, the page check, the checks bar and Build", async ({
+    test("the turn, its quick preview, the automatic Build, the page check of the built page, and the checks bar", async ({
       page,
     }) => {
       await arriveInCodeMode(page);
       const reloads = await watchForReload(page);
-      const pageChecked = k.expect.preview.kind === "shown";
-      // The page check the turn starts reads the page log and says what it
-      // saw: a scripted check, so its verdict proves nothing; what it read
-      // does. Not queued where the product says, without a model, that the
-      // change is not on the page.
+      const builds = k.expect.build === "no-reload";
+      const pageChecked = builds;
+      // The page check the turn starts reads the BUILT page's log and says
+      // what it saw: a scripted check, so its verdict proves nothing; what
+      // it read does. Not queued where the change does not build: the
+      // product says so, without a model.
       if (pageChecked) {
         await mock.hiddenScript({
           steps: [
@@ -134,7 +138,17 @@ for (const k of casesAt("browser")) {
         await quickPreviewInFront(page);
       }
 
-      // I4: what the page check read of the page's log.
+      // K20: code mode builds the change by itself once the turn has
+      // ended: nobody presses Build. Made once, and the Studio not
+      // reloaded for it.
+      await expect
+        .poll(async () => (await mock.serverBuildsMade()).length, {
+          timeout: 60_000,
+          message: "code mode did not build the change by itself",
+        })
+        .toBe(builds ? 1 : 0);
+
+      // I4: what the page check read of the built page's log.
       if (pageChecked) {
         const read = await hiddenCall(page, "read_page_log");
         const lines = logLines(read);
@@ -154,20 +168,10 @@ for (const k of casesAt("browser")) {
         })
         .toEqual(expectedBar(k));
 
-      // I5/K20: Build builds without reloading the Studio.
-      if (k.expect.build === "no-reload") {
-        const studio = page.locator("#val-shadow-root");
-        await studio.getByRole("button", { name: /^Save/ }).first().click();
-        await expect
-          .poll(async () => (await mock.serverBuildsMade()).length, {
-            timeout: 60_000,
-            message: "Val Build was never asked to build the proposal",
-          })
-          .toBe(1);
-        await expect(
-          page.getByText("Built: the preview shows the change"),
-        ).toBeVisible({ timeout: 60_000 });
-      }
+      // A Build made by itself is quiet: the canvas changing is the sign.
+      await expect(
+        page.getByText("Built: the preview shows the change"),
+      ).toHaveCount(0);
       await page.waitForTimeout(3_000);
       expect(await reloads()).toEqual([]);
     });
@@ -176,10 +180,11 @@ for (const k of casesAt("browser")) {
 
 /**
  * K18's shape: the assistant writes again while the quick preview of its
- * first change is still being made. The page check the first turn started
+ * first change is still being made. Code mode builds only the newer change
+ * (the first was never quiet), and the page check the first turn started
  * follows the staging (bug 11 in `docs/handoff/code-mode-rig-status.md`),
- * so it reads the page once the NEWER change's quick preview is in front,
- * and the checks bar ends on that. Headlessly:
+ * so it reads the page once the NEWER change's BUILD is in front, and the
+ * checks bar ends on that. Headlessly:
  * `useCodeModeQuickPreview.counts.test.tsx` and `usePageCheckSession.test.tsx`.
  */
 test.describe("K18 an edit while a quick preview is being made", () => {
@@ -197,7 +202,7 @@ test.describe("K18 an edit while a quick preview is being made", () => {
     await mock.serverBuilds({ delayMs: 1_500 });
   });
 
-  test("the page check and the canvas end on the newer change", async ({
+  test("the Build, the page check and the canvas end on the newer change", async ({
     page,
   }) => {
     await arriveInCodeMode(page);
@@ -244,11 +249,18 @@ test.describe("K18 an edit while a quick preview is being made", () => {
         { timeout: 60_000 },
       )
       .toContain(inputs);
-    await quickPreviewInFront(page);
 
-    // Both checks read the page -- the first did not wait out its two
-    // minutes for a quick preview Val Build never sends -- and the bar
-    // ends on what the last one said.
+    // One Build, of the newer change: the first was never quiet.
+    await expect
+      .poll(
+        async () => (await mock.serverBuildsMade()).map((made) => made.inputs),
+        { timeout: 60_000, message: "code mode did not build the change" },
+      )
+      .toEqual([inputs]);
+
+    // Both checks read the built page -- the first did not wait out its
+    // wait for a build of files no longer staged -- and the bar ends on
+    // what the last one said.
     const reads = async () =>
       (await mock.aiState()).toolCalls.filter(
         (call) => call.hidden && call.name === "read_page_log",
@@ -346,15 +358,15 @@ async function checksBar(page: Page): Promise<unknown> {
   return json === null ? null : JSON.parse(json);
 }
 
-/** Where the checks bar should settle after the case's turns. */
+/** Where the checks bar should settle after the case's turns and its Build. */
 function expectedBar(k: CodeModeCase) {
   const lint = k.expect.lint ?? "ok";
-  const shown = k.expect.preview.kind === "shown";
+  const fails = k.expect.build === "fails";
   return expect.objectContaining({
     lint: lint === "ok" ? "ok" : { problems: lint.problems },
-    // The scripted check passes where it reads the page; where the change
-    // is not on it, the product says so without a model.
-    page: shown ? "ok" : "failed",
-    pageRetry: shown ? expect.any(String) : "not-shown",
+    // The scripted check passes where it reads the built page; a change
+    // that does not build is a finding, said without a model.
+    page: fails ? { problems: 1 } : "ok",
+    pageRetry: expect.any(String),
   });
 }

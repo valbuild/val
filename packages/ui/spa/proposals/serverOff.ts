@@ -5,9 +5,10 @@
  * tab. What content answers `server-builds-off` for is said, as
  * {@link SERVER_BUILDS_OFF_MESSAGE}, and nothing is built.
  *
- * Remembered per kind for the AUTOMATIC quick preview alone, so a project it
- * is off for is not asked after every edit; a reload asks again. A Build or a
- * quick preview someone asked for always asks.
+ * Remembered per kind, so what runs by itself -- the automatic quick preview,
+ * code mode's automatic Build, the page check -- does not ask after every
+ * edit; a reload asks again. A Build or a quick preview someone asked for
+ * always asks.
  */
 export type ServerKind = "build" | "quick-preview";
 const off = new Set<ServerKind>();

@@ -25,10 +25,6 @@ import {
   type ChecksBarViewProps,
 } from "../../packages/ui/spa/proposals/checksBarProps";
 import {
-  quickPreviewCannotShow,
-  type QuickPreviewCannotShow,
-} from "../../packages/ui/spa/proposals/pageCheck";
-import {
   CASES,
   type CaseLevel,
   type CodeModeCase,
@@ -61,9 +57,10 @@ jest.mock("../../packages/ui/spa/validation/schemaValidationBridge", () =>
  * - Lint and typecheck report what the case says, where it says.
  * - I5/I6, a Build lands and the Studio does not reload for it.
  *
- * And for EVERY case, the page check's own judgment (the `judgment` level):
- * whether a quick preview can show the change at all, as
- * `usePageCheckSession` asks it -- decided by the product, never the model.
+ * - The change built on Val Build, as code mode builds it by itself
+ *   (`buildProposalOnServer`), and the page check of the BUILT page: started
+ *   once the build is served, or a `fail` without a model where it does not
+ *   build (`docs/handoff/code-mode-auto-build-plan.md`).
  *
  * What the page is handed for the change -- its code and its CSS -- is the
  * `build` level's (`packages/cli/src/publish/codeModeCatalogue.test.ts`):
@@ -156,18 +153,24 @@ describe.each(casesAt("headless"))("$id $title", (k) => {
       });
     }
 
+    // The automatic Build, on Val Build: served, or failed in the
+    // builder's words where the change does not build.
+    const fails = k.expect.build === "fails";
+    const built = await opened.proposal.buildOnValBuild(
+      fails ? { fail: BUILD_FAILURE } : {},
+    );
+    expect({ built: built.status }).toEqual({
+      built: fails ? "failed" : "built",
+    });
+
     // I9: the checks bar ends where the case says, as the Studio builds
     // its props from the checks' own stores. The background lint the write
-    // starts, and the page check's start: whether the change is on the
-    // page, decided by the product. What a started check then says is the
-    // model's, so not asserted; the typecheck is not run here (see
+    // starts, and the page check's start: the built page, or the build's
+    // failure. What a started check then says is the model's, so not
+    // asserted; the typecheck is not run here (see
     // `packages/shared/src/typecheck/codeModeCatalogue.test.ts`).
     await assistant.lintInBackground();
-    const began = await assistant.pageCheck(
-      k.expect.preview.kind === "fails"
-        ? { status: "failed", message: "The change does not bundle." }
-        : { status: "shown" },
-    );
+    const began = await assistant.pageCheck();
     const bar = checksBarProps(
       {
         typecheck: proposalTypecheckState(),
@@ -192,17 +195,6 @@ describe.each(casesAt("headless"))("$id $title", (k) => {
   });
 });
 
-describe.each(CASES)("$id $title", (k) => {
-  const run = knownToFailAt(k, "judgment") ? test.failing : test;
-
-  run("the page check judges whether a quick preview can show it", () => {
-    const judged = quickPreviewCannotShow(k.expect.staged, siteOf(k));
-    expect({ blocked: blockedWhy(judged) }).toEqual({
-      blocked: expectedBlock(k.expect.preview),
-    });
-  });
-});
-
 /**
  * K20, Build after any of the changes: every case says what its Build comes
  * to, and that is checked somewhere. A Build that should land without a
@@ -219,15 +211,6 @@ test("K20: every case's Build is checked at a level that builds it", () => {
   }).map((k) => k.id);
   expect({ unchecked }).toEqual({ unchecked: [] });
 });
-
-/** What the page check said a quick preview cannot show, in the catalogue's words. */
-function blockedWhy(judged: QuickPreviewCannotShow | null): string | null {
-  return judged?.kind ?? null;
-}
-
-function expectedBlock(preview: CodeModeCase["expect"]["preview"]) {
-  return preview.kind === "blocked" ? preview.why : null;
-}
 
 /** How many problems a `lint` answer reports. */
 function problemsOf(result: unknown): number {
@@ -259,20 +242,23 @@ function notShownChip(page: Extract<CheckStatus, { status: "failed" }>) {
   };
 }
 
+/** What the stand-in for Val Build says of a change that does not build. */
+const BUILD_FAILURE =
+  "src/components/sections/HeroSection.tsx: Unterminated JSX contents.";
+
 /** The bar a case should end with (I9). */
 function expectedBar(k: CodeModeCase) {
   const lint = k.expect.lint ?? "ok";
-  const shown = k.expect.preview.kind === "shown";
+  const fails = k.expect.build === "fails";
   return {
-    began: shown ? "started" : "reported",
+    // Built: the model reads the page. Not built: the product says why.
+    began: fails ? "reported" : "started",
     lint:
       lint === "ok"
         ? { status: "ok" }
         : { status: "problems", count: lint.problems },
-    // Started: the model reads the page. Not shown: the product says so.
-    page: shown
-      ? { status: "running" }
-      : { status: "failed", message: "The page was not checked: …" },
-    pageRetry: shown ? "available" : "not-shown",
+    // The build's failure is the change's: one finding, to fix.
+    page: fails ? { status: "problems", count: 1 } : { status: "running" },
+    pageRetry: "available",
   };
 }

@@ -248,20 +248,17 @@ describe("a page the change is not on yet", () => {
   }
 
   test("says it was not checked and why, with no Try again that would only say it again", () => {
-    pageCheckNotShown(NAME, INPUTS, {
-      reason: "failed",
-      message: "The page with the quick preview did not load.",
-    });
+    pageCheckNotShown(NAME, INPUTS, { reason: "off" });
     bar();
     expect(
       screen.getByText(
-        /The page was not checked: the change could not be shown in a quick preview/,
+        /The page was not checked: this project is not built by Val Build/,
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  test("a quick preview that was slow to come can be checked again", () => {
+  test("a build that was slow to come can be checked again", () => {
     pageCheckNotShown(NAME, INPUTS, { reason: "timeout", waitedMs: 120_000 });
     bar();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
