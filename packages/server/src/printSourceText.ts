@@ -1,4 +1,4 @@
-import ts from "typescript";
+import type ts from "typescript";
 
 /**
  * The text of a `.val.ts` that was patched, as it is written back: the file as
@@ -6,7 +6,7 @@ import ts from "typescript";
  *
  * TypeScript's printer writes every non-ASCII character it emits as a `\uXXXX`
  * escape (microsoft/TypeScript#36174), so `"Blåbær"` would come back as
- * `"Blåbær"`. This turns those escapes back into the characters.
+ * `"Bl\u00E5b\u00E6r"`. This turns those escapes back into the characters.
  *
  * It used to be `unescape(text.replace(/\\u/g, "%u"))`, which also decoded
  * every `%XX` already in the file: a link to `?p=%22%2F%22` became `?p="/"`,
