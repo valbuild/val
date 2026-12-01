@@ -133,7 +133,19 @@ Build these, in order. Each is a small PR with deterministic tests:
    project map. It is generated, so it stays current and works on any site.
    It uses the map's existing budget and its rule of coarser detail before
    cutting a line.
-3. **templates: D.** Two recipes in each Full template's `AGENTS.md`.
+3. **val + templates: D, as instructions per directory.** In place of more
+   recipes in the root `AGENTS.md`, which every prompt pays for: code mode
+   reads an `AGENTS.md` (or a `CLAUDE.md`) in any directory below the root,
+   and gives it when the assistant works there
+   (`proposals/directoryInstructions.ts`). It goes after `<picked/>` for the
+   picked files' directories, and as `directory_instructions` in the answer
+   of the first `read_file`, `edit_file` or `write_files` in that directory.
+   Each directory's file is given once a turn rather than once a
+   conversation, because home's `clear_tool_uses` clears old tool answers
+   once a conversation passes 120K input tokens. The templates then keep the
+   site-wide map and rules at the root and move the recipes next to the code
+   they are about: styling in `src/components/AGENTS.md`, tokens and fonts in
+   `src/theme/AGENTS.md`. **Built** in val.
 
 Leave E for later, with the `AGENTS.md` rule as the cheaper first step.
 

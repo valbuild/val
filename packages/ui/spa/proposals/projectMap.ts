@@ -585,6 +585,11 @@ export type PickedSources = {
   files?: PickedFile[];
   /** Files it names that did not fit `MAX_PICKED_FILES_CHARS`. */
   notIncluded?: string[];
+  /**
+   * The project's instructions for the directories of those files, not yet
+   * given in this turn (`DirectoryInstructionsGiven.take`).
+   */
+  instructions?: PickedFile[];
 };
 
 export type PickedFile = { path: string; text: string };
