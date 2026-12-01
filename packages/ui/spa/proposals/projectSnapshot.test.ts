@@ -138,7 +138,6 @@ const service = (
     seq: () => state.heard,
     now: () => state.now,
   });
-  const offered = { times: 0 };
   const never = (): never => {
     throw new Error("not a tool of this test");
   };
@@ -154,14 +153,10 @@ const service = (
       cancel: () => false,
     },
     typecheck: never,
-    offerProposal: () => {
-      offered.times++;
-    },
   });
   return {
     state,
     clients,
-    offered,
     run: (tool: string, args: unknown, on: "proposal" | "site" = "proposal") =>
       runCodeTool(tool, args, deps(on === "site" ? null : { name: NAME })),
     /** What was asked since this was last called. */
@@ -228,7 +223,7 @@ describe("the project the code tools read, held in the tab", () => {
 
     const written = await s.run("edit_file", edit("one", "1"), "site");
     expect(written.isError).toBe(true);
-    expect(s.offered.times).toBe(1);
+    expect(JSON.stringify(written.result)).toMatch(/request_code_mode/);
     expect(s.asked()).toEqual([]);
   });
 
@@ -415,7 +410,6 @@ describe("the project the code tools read, held in the tab", () => {
         cancel: () => false,
       },
       typecheck: async () => ({ status: "nothing-staged" }),
-      offerProposal: () => {},
       codeMode: async () => {
         asks.codeMode++;
         return { on: true };

@@ -358,12 +358,10 @@ describe("the code tools", () => {
   ): CodeToolDeps & {
     staged: unknown[];
     formatted: unknown[];
-    offered: number;
   } => {
     const record = {
       staged: [] as unknown[],
       formatted: [] as unknown[],
-      offered: 0,
     };
     return Object.assign(record, {
       proposal: { name: NAME },
@@ -396,9 +394,6 @@ describe("the code tools", () => {
         hash: "b1",
         proposal: proposal("b1"),
       })),
-      offerProposal: () => {
-        record.offered++;
-      },
       ...over,
     });
   };
@@ -887,7 +882,7 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
     expect(d.staged).toHaveLength(1);
   });
 
-  test("ON THE SITE, NOTHING IS WRITTEN OR BUILT, and the person is offered a proposal", async () => {
+  test("ON THE SITE, NOTHING IS WRITTEN OR BUILT, and nothing opens by itself: the assistant is sent to request_code_mode", async () => {
     const d = deps({ proposal: null });
     const written = await runCodeTool(
       "write_files",
@@ -895,11 +890,11 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
       d,
     );
     expect(written.isError).toBe(true);
-    expect(JSON.stringify(written.result)).toMatch(/proposal/);
+    expect(JSON.stringify(written.result)).toMatch(/request_code_mode/);
     const built = await runCodeTool("build_proposal", {}, d);
     expect(built.isError).toBe(true);
+    expect(JSON.stringify(built.result)).toMatch(/request_code_mode/);
     expect(d.staged).toEqual([]);
-    expect(d.offered).toBe(2);
   });
 
   describe("edit_file", () => {
@@ -1160,7 +1155,7 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
       expect(JSON.stringify(edited.result)).toMatch(/write_files/);
     });
 
-    test("ON THE SITE, NOTHING IS WRITTEN, and the person is offered a proposal", async () => {
+    test("ON THE SITE, NOTHING IS WRITTEN, and nothing opens by itself: the assistant is sent to request_code_mode", async () => {
       const d = deps({ proposal: null });
       const edited = await runCodeTool(
         "edit_file",
@@ -1168,8 +1163,8 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
         d,
       );
       expect(edited.isError).toBe(true);
+      expect(JSON.stringify(edited.result)).toMatch(/request_code_mode/);
       expect(d.staged).toEqual([]);
-      expect(d.offered).toBe(1);
     });
 
     test("with code mode off, it refuses as write_files does", async () => {

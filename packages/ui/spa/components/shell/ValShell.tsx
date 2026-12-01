@@ -175,7 +175,7 @@ import { useStudioSettings } from "../../hooks/useStudioSettings";
 import { isTourOffered } from "../../hooks/studioSettings";
 import { LocaleFilterProvider } from "../LocaleFilterProvider";
 import { useProposalsBar } from "../proposals/useProposalsBar";
-import { useBuildEpoch } from "./canvas/useServedBuild";
+import { useBuildEpoch, useServingBuild } from "./canvas/useServedBuild";
 import { useCanvasInlineEdit } from "./canvas/useCanvasInlineEdit";
 import { useCanvasTextFields } from "./canvas/useCanvasTextFields";
 import { CanvasInlineRichTextToolbar } from "./canvas/CanvasInlineRichTextToolbar";
@@ -716,6 +716,7 @@ const ValShellBody = memo(function ValShellBody({
     },
   });
   const otherPublishJobs = useOtherPublishJobs();
+  const servingBuild = useServingBuild();
   const publishIndicatorState = usePublishIndicator({
     own: deployState,
     builder:
@@ -728,6 +729,7 @@ const ValShellBody = memo(function ValShellBody({
     jobs: otherPublishJobs,
     deployments: data.deployments,
     studioIsDeployer,
+    servingBuild,
   });
 
   /**

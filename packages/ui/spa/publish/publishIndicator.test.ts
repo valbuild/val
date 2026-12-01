@@ -405,3 +405,35 @@ describe("whose job it is", () => {
 test("nothing in flight and nothing published", () => {
   expect(publishIndicator({ own: idle, now: 0 })).toEqual({ kind: "none" });
 });
+
+/**
+ * A site seeded by its platform (a template's first build, made before any
+ * publish through Val) is live with nothing in Val's deploy feed: the feed
+ * lists Val's own publishes. It is not "No deploys" while the server says
+ * which build it serves.
+ */
+describe("a live site with nothing in the feed", () => {
+  test("is Live while the server serves a build", () => {
+    expect(
+      publishIndicator({
+        own: idle,
+        deployments: [],
+        studioIsDeployer: true,
+        servingBuild: true,
+        now: 0,
+      }),
+    ).toEqual({ kind: "live" });
+  });
+
+  test("is No deploys only where nothing is served either", () => {
+    expect(
+      publishIndicator({
+        own: idle,
+        deployments: [],
+        studioIsDeployer: true,
+        servingBuild: false,
+        now: 0,
+      }),
+    ).toEqual({ kind: "none" });
+  });
+});

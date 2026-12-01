@@ -86,7 +86,6 @@ function depsAsTheStudio(): CodeToolDeps {
       cancel: () => false,
     },
     typecheck: () => Promise.reject(new Error("no typecheck in this test")),
-    offerProposal: () => {},
     formatCode: async (text) => ({ status: "formatted", text: `${text}\n` }),
     lintCode: async () => ({ messages: [], fixed: {} }),
   };

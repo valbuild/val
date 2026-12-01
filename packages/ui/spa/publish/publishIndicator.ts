@@ -127,6 +127,8 @@ export function publishIndicator(input: {
   deployments?: ShellDeployment[];
   /** Managed: a commit is recorded at its seal, when it goes live. */
   studioIsDeployer?: boolean;
+  /** The server names a build it serves: see `summarizeDeployments`. */
+  servingBuild?: boolean;
   now: number;
 }): PublishIndicator {
   const { own, now } = input;
@@ -212,6 +214,10 @@ export function publishIndicator(input: {
   }
 
   return indicatorOfSummary(
-    summarizeDeployments(deployments, studioIsDeployer),
+    summarizeDeployments(
+      deployments,
+      studioIsDeployer,
+      input.servingBuild ?? false,
+    ),
   );
 }

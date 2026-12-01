@@ -222,7 +222,6 @@ import {
 } from "../proposals/useProposalTypecheck";
 import {
   proposalCodeChanged,
-  requestProposal,
   proposalBuildControl,
   setAssistantWorking,
   useProposalBuild,
@@ -3132,7 +3131,6 @@ export function useAI(
                 current: now === status.inputs,
               };
             },
-            offerProposal: requestProposal,
             ...studioCodeToolDeps(codeClients, {
               proposal: currentProposalRef.current,
               nameOf: (id) => profilesRef.current[id]?.fullName ?? null,
