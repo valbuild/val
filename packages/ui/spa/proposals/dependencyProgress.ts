@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { ProposalCodeState } from "../components/proposals/types";
+import type { ProposalPreparation } from "./proposalsClient";
 
 /**
  * What a person is told while a change's dependencies are worked on: Val
@@ -19,10 +20,26 @@ export const TYPICAL_VERSIONS_MS = 15_000;
 /** How long installing and building the dependencies usually takes. */
 export const TYPICAL_INSTALL_MS = 75_000;
 
+/**
+ * Val Build's account of the install while it runs, from the proposal's
+ * preparation (`installDetailOf`): what is known, and nothing more.
+ */
+export type InstallDetail = {
+  /** Jobs ahead of this one, while it waits for a builder. */
+  queued?: number;
+  packages?: { done: number; expected: number };
+  /** What the install downloaded: packages the store did not have. */
+  downloaded?: { packages: number; bytes: number };
+  /** The layer builder's own stage, once it says one. */
+  builder?: { label: string; index: number; of: number };
+  /** How long pnpm has run, and how long it usually takes here. */
+  pnpm?: { elapsedMs: number; typicalMs: number };
+};
+
 export type DependencyProgress =
   | { state: "idle" }
   | { state: "versions"; since: number }
-  | { state: "installing"; since: number }
+  | { state: "installing"; since: number; adept?: InstallDetail }
   /**
    * `details`: what Val Build said, for Details. `fixable`: the change is
    * what is wrong (versions that do not exist, packages that do not build),
@@ -66,11 +83,41 @@ export function dependencyProgressText(
         title: "Working out package versions",
         line: `Val Build is resolving which versions to install. ${howLong(TYPICAL_VERSIONS_MS, now - progress.since)}`,
       };
-    case "installing":
+    case "installing": {
+      const adept = progress.adept;
+      const elapsed = now - progress.since;
+      if (adept?.queued !== undefined && adept.queued > 0) {
+        return {
+          title: "Waiting for a builder",
+          line: `Val Build is installing packages for other changes first: ${adept.queued} ${adept.queued === 1 ? "job" : "jobs"} ahead of this one.`,
+        };
+      }
+      if (adept?.builder !== undefined) {
+        const { label, index, of } = adept.builder;
+        return {
+          title: "Building the dependencies",
+          line: `${label} (step ${index} of ${of}). ${howLong(TYPICAL_INSTALL_MS, elapsed)}`,
+        };
+      }
+      if (adept?.packages !== undefined) {
+        const { done, expected } = adept.packages;
+        const downloaded =
+          adept.downloaded !== undefined
+            ? `, ${adept.downloaded.packages} new (${megabytes(adept.downloaded.bytes)} downloaded)`
+            : "";
+        return {
+          title: "Installing packages",
+          line: `${done} of ${expected} packages${downloaded}. ${howLong(
+            adept.pnpm?.typicalMs ?? TYPICAL_INSTALL_MS,
+            adept.pnpm?.elapsedMs ?? elapsed,
+          )}`,
+        };
+      }
       return {
         title: "Installing packages",
-        line: `Val Build is installing the site's packages and building them for the preview. ${howLong(TYPICAL_INSTALL_MS, now - progress.since)}`,
+        line: `Val Build is installing the site's packages and building them for the preview. ${howLong(TYPICAL_INSTALL_MS, elapsed)}`,
       };
+    }
     case "failed":
       return {
         title: "The packages could not be installed",
@@ -79,6 +126,28 @@ export function dependencyProgressText(
           : "Val Build could not install them.",
       };
   }
+}
+
+function megabytes(bytes: number): string {
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+/** What the proposal's preparation says of the install, or `null` when nothing. */
+export function installDetailOf(
+  preparation: ProposalPreparation,
+): InstallDetail | null {
+  const adept = preparation.adept;
+  if (adept === null) return null;
+  const detail: InstallDetail = {
+    ...(adept.queued !== null && adept.queued !== undefined
+      ? { queued: adept.queued }
+      : {}),
+    ...(adept.packages ? { packages: adept.packages } : {}),
+    ...(adept.downloaded ? { downloaded: adept.downloaded } : {}),
+    ...(adept.builder ? { builder: adept.builder } : {}),
+    ...(adept.pnpm ? { pnpm: adept.pnpm } : {}),
+  };
+  return detail;
 }
 
 function howLong(typicalMs: number, elapsedMs: number): string {

@@ -278,6 +278,46 @@ const BuildProgressAnswer = z.object({
     .nullable(),
 });
 const LockfileAnswer = z.object({ dependencies: Dependencies });
+
+/**
+ * How far content is with what a proposal's code needs before it can be
+ * built (`GET /proposals/:name/preparation`, valbuild/home): its setup, an
+ * upgrade, its dependencies -- with adept's own account of the job it is at.
+ * Every field of `adept` is optional here: a content that says less is read
+ * as saying less.
+ */
+const Preparation = z.object({
+  stage: z.string(),
+  error: z.string().nullable(),
+  adept: z
+    .object({
+      step: z.string().nullable().optional(),
+      queued: z.number().nullable().optional(),
+      finished: z.boolean().optional(),
+      phase: z
+        .object({ index: z.number(), of: z.number() })
+        .nullable()
+        .optional(),
+      packages: z
+        .object({ done: z.number(), expected: z.number() })
+        .nullable()
+        .optional(),
+      downloaded: z
+        .object({ packages: z.number(), bytes: z.number() })
+        .nullable()
+        .optional(),
+      builder: z
+        .object({ label: z.string(), index: z.number(), of: z.number() })
+        .nullable()
+        .optional(),
+      pnpm: z
+        .object({ elapsedMs: z.number(), typicalMs: z.number() })
+        .nullable()
+        .optional(),
+    })
+    .nullable(),
+});
+export type ProposalPreparation = z.infer<typeof Preparation>;
 const TypecheckAnswer = z.object({ typecheck: TypecheckJson });
 const MergeCheck = z.object({
   id: z.string(),
@@ -717,6 +757,8 @@ export type ProposalsClient = {
    * staged code needs building again. The site-code check's action.
    */
   updateFromSite(name: string): Promise<ProposalJson>;
+  /** How far its dependencies are, in adept's words: see `Preparation`. */
+  preparation(name: string): Promise<ProposalPreparation>;
   /**
    * Update from the site for a proposal that changes only content: the
    * site's published changes merged into it, at its own address. Conflicts
@@ -948,6 +990,8 @@ export function createProposalsClient(options: {
         await call(`${at(name)}/quick-preview`, "POST", { inputs }),
       ),
     updateFromSite: (name) => one(`${at(name)}/update-from-site`, "POST", {}),
+    preparation: async (name) =>
+      Preparation.parse(await call(`${at(name)}/preparation`, "GET")),
     updateContent: async (name, resolutions, heads) =>
       UpdateContentAnswer.parse(
         await call(`${at(name)}/update-content`, "POST", {
