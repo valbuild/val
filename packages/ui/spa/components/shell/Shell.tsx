@@ -112,6 +112,7 @@ import {
   TourActions,
   TourObserved,
   isTargetOnScreen,
+  isTargetRendered,
   tourTargetsOnScreen,
 } from "./StudioTour";
 import { revealFor, withoutTheLesson } from "./tourReveal";
@@ -1365,6 +1366,7 @@ const ShellFrame = memo(function ShellFrame({
       const run = tourRunRef.current;
       tourRunRef.current = null;
       tourOpenedPanelRef.current = null;
+      setTourRevealRow(null);
       setIsTourOpen(false);
       // A guide the assistant wrote is not the Studio's tour, and having
       // been shown where Publish is says nothing about having seen the rest.
@@ -1481,13 +1483,23 @@ const ShellFrame = memo(function ShellFrame({
   const [tourRevealRow, setTourRevealRow] = useState<{
     page?: string;
     module?: string;
+    /** Counts every ask, so the same row asked for again is asked again. */
+    nonce: number;
   } | null>(null);
+  const tourRevealCount = useRef(0);
   const mediaModulePaths = useMemo(
     () => new Set(data.media.map((gallery) => gallery.moduleFilePath)),
     [data.media],
   );
-  const tourModulesRef = useRef({ media: mediaModulePaths });
-  tourModulesRef.current = { media: mediaModulePaths };
+  const dataModulePaths = useMemo(
+    () => new Set(data.data.map((module) => module.moduleFilePath)),
+    [data.data],
+  );
+  const tourModulesRef = useRef({
+    media: mediaModulePaths,
+    data: dataModulePaths,
+  });
+  tourModulesRef.current = { media: mediaModulePaths, data: dataModulePaths };
   const tourActionsRef = useRef(tourActions);
   tourActionsRef.current = tourActions;
   const openPanelRef = useRef(openPanel);
@@ -1526,10 +1538,17 @@ const ShellFrame = memo(function ShellFrame({
         setPhonePane(reveal.pane);
       }
       if (reveal.canvas) setIsCanvasOpen(true);
-      if (reveal.pageRow !== undefined || reveal.moduleRow !== undefined) {
-        setTourRevealRow({ page: reveal.pageRow, module: reveal.moduleRow });
-      }
-      // A field already on screen is left where the person has it.
+      // Only for this step: a row left asked for would open its folders
+      // every time the panel opened again, long after the tour.
+      setTourRevealRow(
+        reveal.pageRow !== undefined || reveal.moduleRow !== undefined
+          ? {
+              page: reveal.pageRow,
+              module: reveal.moduleRow,
+              nonce: ++tourRevealCount.current,
+            }
+          : null,
+      );
       const root = shellRootRef.current;
       if (
         reveal.field !== undefined &&
@@ -1537,10 +1556,14 @@ const ShellFrame = memo(function ShellFrame({
         !isTargetOnScreen(root, undefined, reveal.field)
       ) {
         // Out from under a panel first, at every size: a panel floats over
-        // the editor on a tablet as it does on a phone, and the field opened
-        // behind it was still not seen.
+        // the editor on a tablet as it does on a phone.
         setOpenPanel(null);
-        tourActionsRef.current.openPath?.(reveal.field);
+        // Opened only if it is not on the page at all: one scrolled away is
+        // the field the person has open, and the tour scrolls to it
+        // (`revealTarget`) rather than changing what they are editing.
+        if (!isTargetRendered(root, undefined, reveal.field)) {
+          tourActionsRef.current.openPath?.(reveal.field);
+        }
       }
     },
     [setOpenPanel, setPhonePane],
@@ -2745,6 +2768,7 @@ const ShellFrame = memo(function ShellFrame({
               onDuplicatePage={onDuplicatePage}
               onRenamePage={onRenamePage}
               revealUrl={tourRevealRow?.page ?? null}
+              revealNonce={tourRevealRow?.nonce ?? 0}
               onSketchPage={onSketchPage}
               // Only where a route accepts one. A project of static routes has no
               // key to invent, so there is nothing for a New page button to do.
@@ -2800,6 +2824,7 @@ const ShellFrame = memo(function ShellFrame({
               breakpoint={breakpoint}
               data={data.data}
               selectedId={selection?.id ?? null}
+              revealNonce={tourRevealRow?.nonce ?? 0}
               revealId={
                 tourRevealRow?.module === undefined
                   ? null

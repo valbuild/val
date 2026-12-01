@@ -312,6 +312,8 @@ export type PagesPanelProps = {
    * as they are for the selection. See `tourReveal.ts`.
    */
   revealUrl?: string | null;
+  /** A new number for every ask, so the same row asked for again is opened. */
+  revealNonce?: number;
   onSelectPage: (page: ShellPage) => void;
   /**
    * Open the external pages dialog.
@@ -503,6 +505,7 @@ export function PagesPanel({
   externalPages,
   selectedId,
   revealUrl = null,
+  revealNonce = 0,
   onSelectPage,
   onOpenExternalPages,
   externalIssueCount,
@@ -591,7 +594,7 @@ export function PagesPanel({
     setExpanded(
       (prev) => new Set([...prev, ...revealAncestors.split("\u0000")]),
     );
-  }, [revealAncestors]);
+  }, [revealAncestors, revealNonce]);
   const filtered = useMemo(() => filterPages(pages, query), [pages, query]);
   // A search result nobody can see is not a result: while searching, every
   // surviving folder is forced open.

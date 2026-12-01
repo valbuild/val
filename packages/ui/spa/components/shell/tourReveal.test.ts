@@ -9,7 +9,10 @@ function sourcePath(value: string): SourcePath {
   return value;
 }
 
-const MODULES = { media: new Set(["/content/media.val.ts"]) };
+const MODULES = {
+  media: new Set(["/content/media.val.ts"]),
+  data: new Set(["/content/footer.val.ts"]),
+};
 const SIZES: ShellBreakpoint[] = ["mobile", "tablet", "desktop"];
 
 /**
@@ -73,6 +76,15 @@ describe("revealFor", () => {
     expect(
       revealFor({ target: "module:/content/media.val.ts" }, "desktop", MODULES),
     ).toEqual({ panel: "media" });
+    // A page router, the settings module, a hidden one: listed nowhere, so
+    // no panel is opened that would only cover the screen.
+    expect(
+      revealFor(
+        { target: "module:/app/blog/[slug]/page.val.ts" },
+        "mobile",
+        MODULES,
+      ),
+    ).toEqual({});
   });
 
   test("a field opens its page", () => {

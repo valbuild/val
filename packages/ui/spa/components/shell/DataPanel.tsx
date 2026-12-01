@@ -18,6 +18,8 @@ export type DataPanelProps = {
    * opened, as they are for the selection. See `tourReveal.ts`.
    */
   revealId?: string | null;
+  /** A new number for every ask, so the same module asked for again is opened. */
+  revealNonce?: number;
   onSelect: (module: ShellDataModule) => void;
   onClose: () => void;
   /** Mobile destination switcher, rendered below the panel header. */
@@ -135,6 +137,7 @@ export function DataPanel({
   data,
   selectedId,
   revealId = null,
+  revealNonce = 0,
   onSelect,
   onClose,
   navSwitcher,
@@ -189,7 +192,7 @@ export function DataPanel({
       for (const id of reopen) next.delete(id);
       return next;
     });
-  }, [revealAncestors]);
+  }, [revealAncestors, revealNonce]);
 
   const toggle = (id: string) =>
     setCollapsed((current) => {

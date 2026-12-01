@@ -133,11 +133,6 @@ describe("the Studio's tour on a phone", () => {
   });
 
   /*
-   * The phone's top bar has no Review button and no Quick actions: Review is
-   * behind the arrow beside Publish, and the tour behind the account button.
-   * Without these, the Review step and the last one pointed at nothing.
-   */
-  /*
    * The phone's top bar has no Review button: Review is a row of the sheet
    * behind the arrow beside the primary button, so the Review step opens
    * that sheet and outlines the row in it (`tourReveal.ts`). And no Quick
@@ -330,6 +325,30 @@ describe("isCovered", () => {
   test("not when the browser cannot say", () => {
     const node = make();
     expect(isCovered({ elementsFromPoint: () => [] }, node, box)).toBe(false);
+  });
+});
+
+describe("isCovered, by size", () => {
+  const node = document.createElement("div");
+  const other = document.createElement("div");
+  /** Everything left of `edge` is under `other`; the rest is the node. */
+  const coveredLeftOf = (edge: number) => ({
+    elementsFromPoint: (x: number) => (x < edge ? [other, node] : [node]),
+  });
+
+  test("a control whose middle is covered is covered", () => {
+    const button = { left: 0, top: 0, width: 80, height: 30 };
+    // Its middle and its left half under a popover; only the right quarter
+    // shows, which is not a button anybody can find and press.
+    expect(isCovered(coveredLeftOf(60), node, button)).toBe(true);
+  });
+
+  test("a region with any quarter showing is not", () => {
+    const preview = { left: 0, top: 0, width: 600, height: 600 };
+    // The assistant's column over the left of the preview: the rest is
+    // still the page.
+    expect(isCovered(coveredLeftOf(400), node, preview)).toBe(false);
+    expect(isCovered(coveredLeftOf(10_000), node, preview)).toBe(true);
   });
 });
 

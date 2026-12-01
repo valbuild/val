@@ -97,6 +97,34 @@ function measureTarget(
 }
 
 /**
+ * Whether a step's target is on the page at all, seen or not: laid out, and
+ * not in a pane off to one side. A field that is scrolled away is rendered;
+ * one on a page nobody has opened is not.
+ */
+export function isTargetRendered(
+  root: HTMLElement,
+  target?: string,
+  field?: SourcePath,
+): boolean {
+  const scope = root.getRootNode();
+  if (!(scope instanceof Document || scope instanceof ShadowRoot)) return false;
+  const selector = [
+    ...(field
+      ? [
+          `[data-canvas-field=${JSON.stringify(field)}]`,
+          `[data-val-studio-path=${JSON.stringify(field)}]`,
+        ]
+      : []),
+    ...(target ? [`[data-val-tour~="${target}"]`] : []),
+  ].join(", ");
+  if (!selector) return false;
+  return [...scope.querySelectorAll(selector)].some((node) => {
+    const box = node.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && !node.closest("[inert]");
+  });
+}
+
+/**
  * Whether a step's target can be seen right now: what decides that a field
  * already on screen is left alone rather than opened. See `revealForTour`.
  */
@@ -194,7 +222,8 @@ function inViewport(box: DOMRect): boolean {
  * filter in a page's heading under the floating top bar. Only what is laid
  * out and reachable -- not in a pane off to one side -- and only once per
  * step, so the tour does not fight someone scrolling. False while there is
- * nothing to judge yet: the panel it is in may not have mounted.
+ * nothing to judge yet: the panel it is in may not have mounted, or what is
+ * over it may be on its way out.
  */
 function revealTarget(
   root: HTMLElement,
@@ -216,18 +245,16 @@ function revealTarget(
       const box = node.getBoundingClientRect();
       if (box.width === 0 || box.height === 0) continue;
       if (node.closest("[inert]")) continue;
-      // Where it can be seen whole, nothing to do.
-      if (
-        inViewport(box) &&
-        !middleClipped(node, box) &&
-        !isCovered(scope, node, box, MIDDLE)
-      ) {
-        return true;
+      if (inViewport(box) && !middleClipped(node, box)) {
+        // In sight. Covered by something is not a thing scrolling mends --
+        // and is often a sheet the last step opened, closing as this runs --
+        // so it is judged again on the next measure rather than settled now.
+        return !isCovered(scope, node, box);
       }
       /*
        * Into the middle of what it scrolls in: out of sight below a list, or
-       * under the floating top bar -- the language filter in a page's
-       * heading, once the editor has scrolled to a field below it.
+       * clipped under the top of its column -- the language filter in a
+       * page's heading, once the editor has scrolled to a field below it.
        */
       node.scrollIntoView({ block: "center", inline: "nearest" });
       return true;
@@ -266,6 +293,8 @@ const SAMPLE_POINTS: SamplePoints = [
   [0.75, 0.75],
 ];
 const MIDDLE: SamplePoints = [[0.5, 0.5]];
+/** From this many square px a target is a region rather than a control. */
+const LARGE_AREA = 200 * 200;
 
 /**
  * Whether something other than the tour is drawn over the middle of `node`.
@@ -280,16 +309,20 @@ export function isCovered(
   scope: Pick<Document | ShadowRoot, "elementsFromPoint">,
   node: Element,
   box: { left: number; top: number; width: number; height: number },
-  points: SamplePoints = SAMPLE_POINTS,
+  points?: SamplePoints,
 ): boolean {
   if (typeof scope.elementsFromPoint !== "function") return false;
   /*
-   * Covered only if it is covered everywhere it is looked at: its middle and
-   * a point in each quarter. One point was enough for a button, but not for
-   * the page in the preview, which the assistant's column covers half of on
-   * a tablet -- the half that shows is still the page.
+   * A control is covered when its middle is: half a button under a popover
+   * is not a button anybody can find and press. A large region -- the page in
+   * the preview, a panel -- is covered only if it is covered everywhere it is
+   * looked at, its middle and a point in each quarter: the assistant's column
+   * covers half the preview on a tablet, and the half that shows is still
+   * the page.
    */
-  return points.every(([x, y]) => {
+  const looks =
+    points ?? (box.width * box.height >= LARGE_AREA ? SAMPLE_POINTS : MIDDLE);
+  return looks.every(([x, y]) => {
     const hits = scope.elementsFromPoint(
       box.left + box.width * x,
       box.top + box.height * y,
@@ -765,12 +798,12 @@ export function StudioTour({
   // The panel this step wants, before anything is measured: the rail button it
   // spotlights does not move, but the panel opening is what the step is FOR.
   const panel = step?.panel;
-  // On every step, not only when the panel changes: a panel the last step's
-  // target was revealed in (`onReveal`) is not this step's, and two steps in
-  // a row with no panel of their own would otherwise leave it open.
+  // When the step's panel changes, not on every step: a panel the person
+  // opened while a step asked them to stays open for the next. One the tour
+  // opened to show a target is closed by whoever opened it (`onReveal`).
   useEffect(() => {
     onOpenPanel(panel ?? null);
-  }, [stepIndex, panel, onOpenPanel]);
+  }, [panel, onOpenPanel]);
   /*
    * Then what the target is inside, once per step. Declared after the
    * panel's effect, so a step that closes the last step's panels does that

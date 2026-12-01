@@ -37,8 +37,8 @@ export type TourReveal = {
  * on screen wherever the Studio is drawn needs nothing.
  *
  * A `Record` over `GuideControl`, so a control the assistant can point at
- * cannot be added without saying where it is. `tourReveal.browser` in the e2e
- * suite shows every one of them, at every size.
+ * cannot be added without saying where it is. `e2e/http/tourReveal.spec.ts`
+ * shows every one of them, at every size.
  */
 const CONTROLS: Record<
   GuideControl,
@@ -74,6 +74,11 @@ function isGuideControl(name: string): name is GuideControl {
 /** Which panel lists a module: Data for content, Media for a gallery. */
 export type ModulePanels = {
   media: ReadonlySet<string>;
+  /**
+   * The modules Data lists. Not every module that is not a gallery: a page
+   * router, the settings module and a hidden one are listed nowhere.
+   */
+  data: ReadonlySet<string>;
 };
 
 /** What to open for `step`'s target to be seen, at `breakpoint`. */
@@ -92,9 +97,9 @@ export function revealFor(
   }
   if (target.startsWith("module:")) {
     const module = target.slice("module:".length);
-    return modules.media.has(module)
-      ? { panel: "media" }
-      : { panel: "data", moduleRow: module };
+    if (modules.media.has(module)) return { panel: "media" };
+    // A panel that does not list it would only cover the screen.
+    return modules.data.has(module) ? { panel: "data", moduleRow: module } : {};
   }
   // The Studio's own tour has targets the assistant cannot name -- `ai`,
   // `utility` -- and each is on screen where its step is shown.
