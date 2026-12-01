@@ -2421,7 +2421,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
 
       {/* Message list */}
       <ScrollArea className="flex-1 min-h-0">
-        <div className="flex flex-col gap-4 p-4 min-w-0 max-w-full">
+        <div
+          data-testid="ai-transcript"
+          className="flex flex-col gap-4 p-4 min-w-0 max-w-full"
+        >
           {authError ? (
             <AuthPrompt mode={mode} />
           ) : isLoadingSession && isEmpty ? (
