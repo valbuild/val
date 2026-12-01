@@ -259,10 +259,40 @@ export type ReadPageDeps = {
   pointedAt: PickedElement | null;
   /** What to answer while there is no page. */
   noPage?: string;
+  /**
+   * The render id of the last change a tool made to what the page shows
+   * (`latestRender` in `proposals/renders.ts`), or `null` when none was
+   * made: whether the page read shows it is said in the answer.
+   */
+  latestRender?: () => string | null;
   /** For tests: the clock, and waiting on it. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 };
+
+/**
+ * Whether the page read shows the last change, for the answer: a model that
+ * reads an older page and is not told so judges the change from it, and
+ * explains what it sees with reasons it cannot know (reported: "React
+ * doesn't repair mismatched inline styles when it hydrates", of a page that
+ * was simply not the quick preview of the change).
+ */
+function latestChangeShown(
+  renderId: string | null,
+  latest: string | null,
+): Record<string, unknown> {
+  if (latest === null) return {};
+  if (renderId !== null && rendersAtLeast(renderId, latest)) {
+    return { shows_latest_change: true };
+  }
+  return {
+    shows_latest_change: false,
+    shows_note:
+      `This page does not show your latest change (${latest}) yet` +
+      (renderId !== null ? `: it shows ${renderId}, from before it.` : ".") +
+      ` Do not judge the change from it, and do not guess why it is not there: read again with at: "${latest}", which waits for it, and say what that answer says.`,
+  };
+}
 
 /**
  * `read_page`: what the preview shows, read by the page itself through the
@@ -367,6 +397,10 @@ async function readPageOutcome(
     return success({
       success: true,
       ...snapshot,
+      ...latestChangeShown(
+        snapshot.renderId ?? null,
+        deps.latestRender?.() ?? null,
+      ),
       ...(logged > 0
         ? {
             log_note:
