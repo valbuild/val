@@ -219,3 +219,36 @@ their decisions in it). In short:
 - **Left:** home's H1 (`code: "inputs-moved"`) and H2 (`/preparation` for
   a code-mode proposal, for the install's numbers), as the plan orders
   them; then a release.
+
+## 2026-12-01: a whole-Studio reload, and a first turn without the map
+
+Reported on a real site: "a gap and a red button on the hero buttons" in
+code mode reloaded the whole Studio, and the turn made 5 reads, 4 searches,
+a list, a content read and 5 writes before the change was done.
+
+- **The first turn in a proposal had no map** (bug 13, fixed). The
+  conversation carried over from the site sends its follow-up the moment
+  code mode is on (`continueHandoff.ts`); the project's context is read from
+  that same moment, so the turn always went out with "The Studio has not
+  read the project's files yet ... Find the files with search_code and
+  list_files". `codeModeFirstTurnContext.spec.ts` (the mock now records each
+  prompt's system prompt and can delay `/v1/project-source`) failed on main;
+  the hand-off now waits for the read, within `PROJECT_CONTEXT_WAIT_MS` (5 s),
+  through `createProjectContextHolder` (`proposals/projectContext.ts`).
+- **A Studio navigation reloads the Studio once its address serves a new
+  build** (bug 14, failing test, not fixed). TanStack Router wraps
+  `history.pushState`, so the Studio's own navigations are the router's;
+  a `/val` child route the page had not shown loads its split chunk then,
+  and a chunk that is gone makes TanStack reload the page
+  (`lazyRouteComponent`). Since #1150 the address starts serving a new build
+  mid-session by itself. `codeModeStudioNavigation.spec.ts` (`test.fail`):
+  `navigate_to` after the automatic Build replaces the document. In
+  template-tanstack-full the `/val` child chunks are `() => null` with no
+  imports, so a class change does not rename them (measured: two `vite
+build`s around a `className` edit rename `index-*`, `route-*` and the site's
+  route chunks, not `_-*` / `val-*`): there it needs the platform to drop
+  the old build's assets AND a child route that imports something.
+- **`BuildCode`'s last resort (B6)** still reloads after a `.val.ts` change
+  whose build's registry is not taken in. A "red button" is plausibly a new
+  `variant` in `linkButton.val.ts`; that is the user's to confirm from the
+  proposal's diff.
