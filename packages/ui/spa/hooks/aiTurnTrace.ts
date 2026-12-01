@@ -1,5 +1,6 @@
 import { Internal } from "@valbuild/core";
 import { changesCode as toolChangesCode } from "../proposals/changesCode";
+import { failureCodeOf, type FailureCode } from "../tools/failureCode";
 import type { AIClientMessage, AIServerMessage } from "./useAIWebSocket";
 
 /**
@@ -113,6 +114,12 @@ export type AITurnToolStats = {
   ms: number;
   maxMs: number;
   errors: number;
+  /**
+   * The failed calls by what they said went wrong (`code` in the answer,
+   * `tools/toolOutcome.ts`). Absent while none said: a tool not on the
+   * runner fails with no code, and is counted in `errors` alone.
+   */
+  failures?: Partial<Record<FailureCode, number>>;
   /** At least one call waited on the person. */
   person: boolean;
 };
@@ -152,6 +159,8 @@ export type AITurnSegment = {
   ms: number;
   /** For tools and person: the calls outstanding during it. */
   names?: string[];
+  /** For tools: the calls that ended in it failed, and why. */
+  failed?: { name: string; code: FailureCode }[];
 };
 
 export type AITurnPreview = {
@@ -430,6 +439,21 @@ export function createAITurnTrace(options: {
         stats.ms += ms;
         stats.maxMs = Math.max(stats.maxMs, ms);
         if (message.isError === true) stats.errors += 1;
+        const code = failureCodeOf(message.result);
+        if (code !== null) {
+          const failures = (stats.failures ??= {});
+          failures[code] = (failures[code] ?? 0) + 1;
+          // The stretch of tools it ended in: the last one it was part of.
+          const segment = [...turn.trace.timeline]
+            .reverse()
+            .find(
+              (each) =>
+                each.kind !== "model" && (each.names ?? []).includes(call.name),
+            );
+          if (segment !== undefined) {
+            (segment.failed ??= []).push({ name: call.name, code });
+          }
+        }
         if (call.person) stats.person = true;
         if (call.write && message.isError !== true) {
           turn.lastWriteAt = at;
@@ -586,7 +610,9 @@ export function formatAITurnTrace(trace: AITurnTrace): string {
     .map(
       ([name, stats]) =>
         `    ${name}: ${stats.calls} call${stats.calls === 1 ? "" : "s"}, ${seconds(stats.ms)} (max ${seconds(stats.maxMs)})` +
-        (stats.errors > 0 ? `, ${stats.errors} failed` : "") +
+        (stats.errors > 0
+          ? `, ${stats.errors} failed${failuresText(stats.failures)}`
+          : "") +
         (stats.person
           ? ", waited on the person (all of a held call counts as theirs, what ran after they answered included)"
           : ""),
@@ -624,6 +650,16 @@ export function formatAITurnTrace(trace: AITurnTrace): string {
           : ""),
     ...previews,
   ].join("\n");
+}
+
+/** `" (page-reloaded 2, page-not-answering 1)"`, most first; empty without codes. */
+function failuresText(failures: AITurnToolStats["failures"]): string {
+  const counted = Object.entries(failures ?? {})
+    .filter((entry): entry is [string, number] => typeof entry[1] === "number")
+    .sort(([, a], [, b]) => b - a);
+  return counted.length === 0
+    ? ""
+    : ` (${counted.map(([code, n]) => `${code} ${n}`).join(", ")})`;
 }
 
 const sum = (values: (number | null)[]): number =>

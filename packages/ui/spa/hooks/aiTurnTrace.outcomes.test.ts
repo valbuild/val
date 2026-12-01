@@ -64,10 +64,7 @@ const ok = (toolCallId: string) => ({
   result: { success: true },
 });
 
-// `test.failing`: a cell that fails today, before the runner
-// (`docs/handoff/code-mode-tool-reliability-plan.md`, section 7). Each step
-// that makes one pass turns it back into `test`.
-test.failing("a failed tool call is counted by its code", () => {
+test("a failed tool call is counted by its code", () => {
   const { recorder, after, last } = trace();
   recorder.sent(prompt);
   recorder.received(call("t1", "read_page"));
@@ -103,7 +100,7 @@ test.failing("a failed tool call is counted by its code", () => {
   expect(turn.tools["screenshot_page"]).not.toHaveProperty("failures");
 });
 
-test.failing("the text of a turn names the codes", () => {
+test("the text of a turn names the codes", () => {
   const { recorder, after, last } = trace();
   recorder.sent(prompt);
   recorder.received(call("t1", "write_files"));
@@ -118,7 +115,7 @@ test.failing("the text of a turn names the codes", () => {
   expect(formatAITurnTrace(last())).toMatch(/write_files.*code-mode-off 1/);
 });
 
-test.failing("the timeline says which calls failed, and why", () => {
+test("the timeline says which calls failed, and why", () => {
   const { recorder, after, last } = trace();
   recorder.sent(prompt);
   recorder.received(call("t1", "quick_preview"));
