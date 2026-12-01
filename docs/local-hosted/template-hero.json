@@ -1,0 +1,24 @@
+{
+  "steps": [
+    {
+      "type": "tool",
+      "name": "read_file",
+      "arguments": {
+        "path": "src/components/sections/HeroSection.tsx",
+        "offset": 45,
+        "limit": 10
+      }
+    },
+    {
+      "type": "tool",
+      "name": "edit_file",
+      "arguments": {
+        "path": "src/components/sections/HeroSection.tsx",
+        "old_string": "align=\"center\"",
+        "new_string": "align=\"center\"\n            className=\"underline decoration-[#0e0f10]\"",
+        "message": "An underlined headline"
+      }
+    },
+    { "type": "tool", "name": "quick_preview" }
+  ]
+}
