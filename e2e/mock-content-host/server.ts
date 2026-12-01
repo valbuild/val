@@ -555,7 +555,11 @@ type State = {
    * (`POST /__test__/quick-preview`), which also says how long one takes;
    * `made` is every one answered, with the staged inputs it was of.
    */
-  quickPreview: { delayMs: number } | null;
+  /**
+   * `fail`: what Val Build says when the staged code does not bundle --
+   * every quick preview is refused with it.
+   */
+  quickPreview: { delayMs: number; fail: string | null } | null;
   quickPreviewsMade: { proposal: string; inputs: string }[];
   /**
    * Val Build's own build of a proposal (`POST /proposals/:name/build` with
@@ -4511,6 +4515,10 @@ async function proposalsRoute(
       if (quick.delayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, quick.delayMs));
       }
+      if (quick.fail !== null) {
+        json(res, 422, { statusCode: 422, message: quick.fail });
+        return;
+      }
       state.quickPreviewsMade.push({ proposal: proposal.name, inputs });
       json(res, 200, { inputs, files: {} });
       return;
@@ -4643,11 +4651,18 @@ const controlPlane: Handler = async (req, res, url) => {
   }
   if (action === "quick-preview" && req.method === "POST") {
     // Val Build makes quick previews for this project, each taking `delayMs`.
-    const body = await readJsonBody<{ enabled?: boolean; delayMs?: number }>(
-      req,
-    );
+    const body = await readJsonBody<{
+      enabled?: boolean;
+      delayMs?: number;
+      fail?: string;
+    }>(req);
     state.quickPreview =
-      body?.enabled === false ? null : { delayMs: body?.delayMs ?? 0 };
+      body?.enabled === false
+        ? null
+        : {
+            delayMs: body?.delayMs ?? 0,
+            fail: typeof body?.fail === "string" ? body.fail : null,
+          };
     json(res, 200, { ok: true });
     return;
   }

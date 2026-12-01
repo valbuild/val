@@ -71,6 +71,19 @@ function UpdatesFound({ upgrade }: { upgrade: UpgradeSettings }) {
   const result = check.check;
   const kinds = kindsOf(result);
   if (!result.available || kinds.length === 0) {
+    if (result.held !== undefined) {
+      // Not "up to date": there may be newer versions, held back.
+      return (
+        <div className="flex flex-col gap-2">
+          <HeldNote held={result.held} />
+          {result.cves.vulnerable > 0 && (
+            <p className="text-xs text-fg-secondary">
+              {`${result.cves.vulnerable === 1 ? "1 package is" : `${result.cves.vulnerable} packages are`} vulnerable, with no fix an upgrade can take yet.`}
+            </p>
+          )}
+        </div>
+      );
+    }
     return (
       <p className="text-xs text-fg-secondary">
         {result.cves.vulnerable > 0
@@ -113,11 +126,27 @@ function UpdatesFound({ upgrade }: { upgrade: UpgradeSettings }) {
           );
         })}
       </ul>
+      {result.held !== undefined && <HeldNote held={result.held} />}
       {onOpen !== null && (
         <Button size="sm" onClick={onOpen}>
           Open in Val Build <ExternalLink size={13} />
         </Button>
       )}
+    </div>
+  );
+}
+
+/**
+ * Minor versions and Full update on hold, in their place: information, not an
+ * error -- there is nothing the person has to do, and Security fixes still
+ * work. The words are Val Build's, so the Studio and admin's Updates say the
+ * same.
+ */
+function HeldNote({ held }: { held: { title: string; message: string } }) {
+  return (
+    <div role="status" className="flex flex-col gap-0.5 text-xs">
+      <p className="font-medium text-fg-primary">{held.title}</p>
+      <p className="leading-relaxed text-fg-secondary">{held.message}</p>
     </div>
   );
 }

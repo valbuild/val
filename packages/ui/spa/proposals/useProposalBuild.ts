@@ -3,26 +3,18 @@ import {
   useCurrentProposal,
   useStudioDeployState,
 } from "../components/ValProvider";
-import { canBuildHere } from "../publish/handoff";
-import { buildInTab, openBuilder as openBuilderTab } from "./buildInTab";
-import {
-  buildProposal,
-  buildProposalOnServer,
-  type ProposalBuildOutcome,
-} from "./proposalCode";
-import { serverFirst } from "./serverFirst";
+import { openBuilder as openBuilderTab } from "./buildInTab";
+import type { ProposalBuildOutcome } from "./proposalCode";
+import { startProposalBuild } from "./startProposalBuild";
 import {
   proposalBuildProgress,
   type ProposalBuildProgress,
 } from "./proposalBuildProgress";
 import { createProposalsClient, type ProposalsClient } from "./proposalsClient";
-import { describeDeployStep } from "../publish/deployProgress";
 import {
   cancelProposalBuild,
   proposalBuildState,
-  runProposalBuild,
   setProposalBuildState as set,
-  stepLabel,
   subscribeProposalBuild,
   type ProposalBuildState,
 } from "./proposalBuildStore";
@@ -89,58 +81,7 @@ export function useProposalBuild(client?: ProposalsClient): {
   );
   const name = here?.name ?? null;
   const build = useCallback(
-    () =>
-      runProposalBuild(({ signal, progress }) => {
-        const inThisPage = () =>
-          !canBuildHere() && name !== null
-            ? buildInTab(name, proposals, {
-                onTab: (inTab) => {
-                  set({ inTab });
-                  if (inTab !== null) {
-                    progress(inTab.step ?? "Opening the builder tab");
-                  }
-                },
-                signal,
-              })
-            : buildProposal({
-                name: name ?? "",
-                client: proposals,
-                canBuildHere,
-                deploy: async (files, target, deploySignal) =>
-                  (
-                    await deploy(null, files, {
-                      binaryFiles: null,
-                      branch: null,
-                      until: "confirmed",
-                      ...(target ? { target } : {}),
-                      ...(deploySignal !== undefined
-                        ? { signal: deploySignal }
-                        : {}),
-                      onPhase: (phase) =>
-                        progress(describeDeployStep(phase.kind)),
-                    })
-                  ).result,
-                onStep: (step) => {
-                  set({ step });
-                  if (step.kind !== "deploying") progress(stepLabel(step));
-                },
-                signal,
-              });
-        if (name === null) return inThisPage();
-        return serverFirst(
-          () =>
-            buildProposalOnServer({
-              name,
-              client: proposals,
-              onStep: (step) => {
-                set({ step });
-                progress(stepLabel(step));
-              },
-              signal,
-            }),
-          inThisPage,
-        );
-      }),
+    () => startProposalBuild({ name, proposals, deploy }),
     [deploy, name, proposals],
   );
   const progress: ProposalBuildProgress | null = !state.building

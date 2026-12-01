@@ -469,11 +469,20 @@ function mockOf(target: HttpTarget) {
      * does not build. It bundles nothing -- a quick preview with no files is
      * the served build's browser half -- which is all a spec about WHEN one
      * is made, and how the canvas takes it, needs.
+     *
+     * `fail`: every quick preview is refused with this, as Val Build
+     * refuses staged code that does not bundle.
      */
-    async quickPreviews(options: { delayMs?: number } = {}): Promise<void> {
+    async quickPreviews(
+      options: { delayMs?: number; fail?: string } = {},
+    ): Promise<void> {
       await control(target, "quick-preview", {
         method: "POST",
-        body: { enabled: true, delayMs: options.delayMs ?? 0 },
+        body: {
+          enabled: true,
+          delayMs: options.delayMs ?? 0,
+          ...(options.fail !== undefined ? { fail: options.fail } : {}),
+        },
       });
     },
 

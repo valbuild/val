@@ -131,6 +131,22 @@ describe("the Studio's tour on a phone", () => {
     expect(paneShown("Assistant")).toBe("page");
   });
 
+  /*
+   * The phone's top bar has no Review button and no Quick actions: Review is
+   * behind the arrow beside Publish, and the tour behind the account button.
+   * Without these, the Review step and the last one pointed at nothing.
+   */
+  test("Review and the last step point at what stands in for them", () => {
+    render(phoneShell());
+    expect(
+      screen
+        .getByRole("button", { name: "More for these changes" })
+        .getAttribute("data-val-tour"),
+    ).toBe("review");
+    const account = document.querySelector('button[aria-label^="Account"]');
+    expect(account?.getAttribute("data-val-tour")).toBe("utility");
+  });
+
   test("the card is a sheet", () => {
     render(phoneShell());
     expect(
@@ -233,6 +249,14 @@ describe("a panel step whose control is covered", () => {
     if (!(spot instanceof HTMLElement)) throw new Error("No spotlight");
     expect(spot.style.width).toBe("348px");
     expect(spot.style.height).toBe("608px");
+    /*
+     * A line round it, as an outline: the scrim is a box-shadow on this same
+     * element, so a ring drawn as one (Tailwind's `ring-2`) was replaced by
+     * it, and the spotlight drew no line at all.
+     */
+    expect(spot.style.outline).toContain("solid");
+    expect(spot.style.boxShadow).toContain("9999px");
+    expect(spot.className).not.toMatch(/\bring-/);
   });
 });
 

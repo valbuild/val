@@ -53,6 +53,13 @@ const UpgradeCheck = z.union([
       val: z.object({ from: z.string(), to: z.string() }).nullish(),
     }),
     majors: z.object({ packages: z.array(UpgradePackage) }),
+    /**
+     * Minor versions and Full update are on hold for every project: Val
+     * Build's daily update check found that the newest versions break a
+     * site. `latest` and `majors` are empty then, and this is what to show
+     * in their place. Security fixes are never held.
+     */
+    held: z.object({ title: z.string(), message: z.string() }).optional(),
   }),
 ]);
 /** What content's check says there is to upgrade. */

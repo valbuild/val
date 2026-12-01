@@ -240,6 +240,7 @@ export function runProposalBuild(
       (error): ProposalBuildOutcome => ({
         status: "failed",
         message: error instanceof Error ? error.message : String(error),
+        cause: error,
       }),
     )
     .then((outcome) => {

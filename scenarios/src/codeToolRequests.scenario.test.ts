@@ -295,6 +295,8 @@ describe("what the code tools ask the server for", () => {
       isError: true,
       result: {
         success: false,
+        code: "code-mode-off",
+        retry: "ask-person",
         error: expect.stringMatching(
           /^Code mode is off in this proposal: someone turned it off .*so its code cannot be changed now\. Nothing was written\. .*request_code_mode/,
         ),
