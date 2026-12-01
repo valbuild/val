@@ -83,6 +83,11 @@ export function useQuickPreview(
   const autoAgain = useRef<{ inputs: string | null } | null>(null);
   /** The staged inputs the last quick preview shown was of. */
   const shownInputs = useRef<string | null>(null);
+  /**
+   * What its builder said of it: the changed files only the server runs,
+   * which it does not show (`serverOnly` on `StagedPreview`).
+   */
+  const shownServerOnly = useRef<string[] | undefined>(undefined);
   /** Whether the quick preview shown is of the staged files `inputs` name. */
   const isShown = useCallback(
     (inputs: string) => shownInputs.current === inputs,
@@ -91,6 +96,7 @@ export function useQuickPreview(
   /** The canvas went back to a served build: no quick preview is shown. */
   const forgetShown = useCallback(() => {
     shownInputs.current = null;
+    shownServerOnly.current = undefined;
   }, []);
 
   /**
@@ -149,7 +155,11 @@ export function useQuickPreview(
       }
       // Shown already: nothing to build to find that out.
       if (known !== undefined && known === shownInputs.current) {
-        setStagedPreview({ inputs: known, status: "shown" });
+        setStagedPreview({
+          inputs: known,
+          status: "shown",
+          ...withServerOnly(shownServerOnly.current),
+        });
         skippedBeforeItStarted();
         return Promise.resolve({
           status: "skipped",
@@ -168,6 +178,8 @@ export function useQuickPreview(
       };
       /** The staged inputs this one is of, once known. */
       let ofInputs: string | null = known ?? null;
+      /** What its builder said only the server runs, once built. */
+      let builtServerOnly: string[] | undefined;
       const step = (label: string) => {
         const at = Date.now();
         timings.push({ step: stepNow.label, ms: at - stepNow.at });
@@ -241,6 +253,7 @@ export function useQuickPreview(
             ? built.inputs
             : null;
         if (builtInputs !== null) ofInputs = builtInputs;
+        builtServerOnly = built.serverOnly;
         if (
           auto &&
           builtInputs !== null &&
@@ -277,6 +290,7 @@ export function useQuickPreview(
           setShownId(id);
         });
         shownInputs.current = builtInputs;
+        shownServerOnly.current = builtServerOnly;
         return {
           status: "shown",
           ms: Date.now() - startedAt,
@@ -297,7 +311,11 @@ export function useQuickPreview(
           // there, or it is known it will not be.
           if (ofInputs !== null) {
             if (result.status === "shown") {
-              setStagedPreview({ inputs: ofInputs, status: "shown" });
+              setStagedPreview({
+                inputs: ofInputs,
+                status: "shown",
+                ...withServerOnly(builtServerOnly),
+              });
             } else if (result.status === "failed") {
               setStagedPreview({
                 inputs: ofInputs,
@@ -373,4 +391,11 @@ export function useQuickPreview(
       inTab,
     ],
   );
+}
+
+/** `serverOnly` for a `StagedPreview`, where the builder said it. */
+function withServerOnly(serverOnly: string[] | undefined): {
+  serverOnly?: string[];
+} {
+  return serverOnly !== undefined ? { serverOnly } : {};
 }

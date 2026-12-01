@@ -189,6 +189,47 @@ describe("the page check's session", () => {
     }
   });
 
+  /*
+   * K26 in `e2e/proposal/codeModeCases.ts`: what only the server runs is
+   * not on a quick preview, which runs the last build's server. Its builder
+   * says which changed files those are (`serverOnly`), and the check says
+   * so without a model, as it does for a new route.
+   */
+  test("a quick preview whose builder says a change is server code only: blocked, needs a Build, without a model", async () => {
+    const unregister = setQuickPreviewRunner(async () => ({
+      status: "shown",
+      ms: 0,
+      timings: [],
+    }));
+    try {
+      const { ws, hook } = render(socket(), true, {
+        ...STAGED,
+        buildRequired: true,
+      });
+      hook.result.current.verify(null);
+      await flush();
+      act(() =>
+        setStagedPreview({
+          inputs: INPUTS,
+          status: "shown",
+          serverOnly: ["src/server/greeting.ts"],
+        }),
+      );
+      await flush();
+      expect(ws.prompts()).toHaveLength(0);
+      expect(pageCheckOf(NAME)).toMatchObject({
+        status: "done",
+        notShown: "needs-build",
+        report: {
+          status: "blocked",
+          summary: expect.stringContaining("src/server/greeting.ts"),
+        },
+      });
+    } finally {
+      unregister();
+    }
+  });
+
   test("its tools are answered here, a note from the assistant rides on the next answer, and its report reaches the assistant", async () => {
     const { ws, hook } = render();
     hook.result.current.verify(null);

@@ -372,6 +372,13 @@ export interface BuildInput {
    * live stylesheet is one.
    */
   extraInputs?: Record<string, string>;
+  /**
+   * The project's files before the change this build is of: the site's
+   * source, for a proposal's quick preview. Given, the output says which
+   * changed files are server-only ({@link BuildOutput.serverOnly}). Not part
+   * of the build's id: it changes nothing the build makes.
+   */
+  changedFrom?: Record<string, string>;
 }
 
 export interface BuildOutput {
@@ -445,6 +452,12 @@ export interface BuildOutput {
    * caller can run against a builder older than it.
    */
   missingStylesheets?: Array<string>;
+  /**
+   * With {@link BuildInput.changedFrom}: the changed files that change only
+   * what the server runs, sorted. A quick preview, which runs this build's
+   * browser half against the LAST build's server, cannot show them.
+   */
+  serverOnly?: Array<string>;
 }
 
 /**
@@ -752,34 +765,59 @@ function projectPlugin(
       }
       if (!(id in files) || isCss(id)) return null;
 
-      // Two passes rather than one shared parse: each bails out on a substring
-      // check before parsing, so a module that uses neither -- which is most of
-      // them -- is never parsed at all.
-      let out = code;
-      // Before the split, as `@tanstack/devtools-vite` runs (`enforce: "pre"`):
-      // the reference half then carries no devtools import. The deferred half
-      // is built from the original source, so it runs again above.
-      const devtools = await transformRemoveDevtools(id, out);
-      if (devtools) out = devtools.code;
-      // Then the split, because it decides what stays in this module at all:
-      // the other passes should see the reference half, not code about to move
-      // out of it.
-      if (splitter && isRouteFile(id)) {
-        const reference = splitter.reference(id, out);
-        if (reference) out = reference.code;
-      }
-      const serverFns = await transformServerFns(id, out, target, seenIds);
-      if (serverFns) out = serverFns.code;
-      const envMarkers = await transformEnvMarkers(id, out, target);
-      if (envMarkers) out = envMarkers.code;
-      // Client only, and last: it deletes whole route options, so running it
-      // before the others would leave them rewriting code about to be removed.
-      const routeNodes = await transformRouteNodes(id, out, target);
-      if (routeNodes) out = routeNodes.code;
-
+      const out = await transformProjectModule(
+        id,
+        code,
+        target,
+        splitter,
+        seenIds,
+      );
       return out === code ? null : { code: out, map: null };
     },
   };
+}
+
+/**
+ * What a pass makes of one of the project's own modules before rolldown
+ * compiles it: devtools taken out, a route file's reference half, its
+ * `createServerFn`s split for the `target`, the env markers, and (client
+ * only) the server-only route options. One function, run by the build's
+ * plugin and by {@link serverOnlyChanges}, which compares what it makes of a
+ * file before and after a change.
+ *
+ * Two passes rather than one shared parse: each bails out on a substring
+ * check before parsing, so a module that uses neither -- which is most of
+ * them -- is never parsed at all.
+ */
+async function transformProjectModule(
+  id: string,
+  code: string,
+  target: "server" | "client",
+  splitter: RouteSplitter | undefined,
+  seenIds: Set<string>,
+): Promise<string> {
+  let out = code;
+  // Before the split, as `@tanstack/devtools-vite` runs (`enforce: "pre"`):
+  // the reference half then carries no devtools import. The deferred half
+  // is built from the original source, so it runs again in the plugin.
+  const devtools = await transformRemoveDevtools(id, out);
+  if (devtools) out = devtools.code;
+  // Then the split, because it decides what stays in this module at all:
+  // the other passes should see the reference half, not code about to move
+  // out of it.
+  if (splitter && isRouteFile(id)) {
+    const reference = splitter.reference(id, out);
+    if (reference) out = reference.code;
+  }
+  const serverFns = await transformServerFns(id, out, target, seenIds);
+  if (serverFns) out = serverFns.code;
+  const envMarkers = await transformEnvMarkers(id, out, target);
+  if (envMarkers) out = envMarkers.code;
+  // Client only, and last: it deletes whole route options, so running it
+  // before the others would leave them rewriting code about to be removed.
+  const routeNodes = await transformRouteNodes(id, out, target);
+  if (routeNodes) out = routeNodes.code;
+  return out;
 }
 
 /**
@@ -1067,7 +1105,12 @@ async function buildOnce(
   for (const chunk of chunks) {
     if (chunk.fileName !== ENTRY_CHUNK) split[chunk.fileName] = chunk.code;
   }
-  return { code: entry.code, chunks: split };
+  return {
+    code: entry.code,
+    chunks: split,
+    /** Every module the pass bundled, by its id. */
+    moduleIds: chunks.flatMap((chunk) => chunk.moduleIds),
+  };
 }
 
 export async function buildUserApp(given: BuildInput): Promise<BuildOutput> {
@@ -1262,7 +1305,71 @@ export async function buildUserApp(given: BuildInput): Promise<BuildOutput> {
     },
     warnings: [...new Set(warnings)],
     missingStylesheets: css.missing,
+    ...(input.changedFrom !== undefined
+      ? {
+          serverOnly: await serverOnlyChanges(
+            input,
+            input.changedFrom,
+            serverBuild.moduleIds,
+            clientBuild.moduleIds,
+          ),
+        }
+      : {}),
   };
+}
+
+/**
+ * The files a change touched that change only what the server runs: those
+ * the server's bundle uses, and the browser's either does not, or would be
+ * handed the same code for before and after -- a `createServerFn`'s body is
+ * the server's alone, and the browser pass leaves only a call to it
+ * ({@link transformProjectModule}).
+ *
+ * Exact for what it says, and only that: a file that changes its browser
+ * code as well as a server function's body is not listed, because its
+ * browser half is on the page. A file nothing bundles is no one's.
+ */
+async function serverOnlyChanges(
+  input: BuildInput,
+  before: Record<string, string>,
+  serverModuleIds: Array<string>,
+  clientModuleIds: Array<string>,
+): Promise<Array<string>> {
+  const filesOf = (ids: Array<string>) =>
+    new Set(ids.map((id) => splitIdOf(id)?.path ?? id));
+  const server = filesOf(serverModuleIds);
+  const client = filesOf(clientModuleIds);
+  const changed = Object.keys(input.projectSource ?? input.files).filter(
+    (path) => path in input.files && before[path] !== input.files[path],
+  );
+  const found: Array<string> = [];
+  for (const path of changed) {
+    if (!server.has(path)) continue;
+    const old = before[path];
+    if (!client.has(path)) {
+      found.push(path);
+      continue;
+    }
+    if (old === undefined) continue;
+    const [was, now] = await Promise.all([
+      transformProjectModule(
+        path,
+        old,
+        "client",
+        input.routeSplitter,
+        new Set(),
+      ),
+      transformProjectModule(
+        path,
+        input.files[path] ?? "",
+        "client",
+        input.routeSplitter,
+        new Set(),
+      ),
+    ]);
+    if (was === now) found.push(path);
+  }
+  return found.sort();
 }
 
 /**

@@ -56,6 +56,8 @@ export type Built = {
   css: string | null;
   /** Its browser code, every chunk, as one text. */
   clientCode: string;
+  /** The changed files it said are server-only; `null` when it did not say. */
+  serverOnly: string[] | null;
 };
 
 export type PublishedSite = {
@@ -266,12 +268,14 @@ export async function buildChange(
             .filter(([name]) => name.endsWith(".js"))
             .map(([, file]) => file.body)
             .join("\n"),
+          serverOnly: preview.serverOnly ?? null,
         }
       : {
           status: preview.status,
           message: preview.message,
           css: null,
           clientCode: "",
+          serverOnly: null,
         };
 
   // A Build, as `buildProposal` asks for one: no commit, stop once uploaded.
@@ -299,6 +303,7 @@ export async function buildChange(
           message: deployed.message,
           css: null,
           clientCode: "",
+          serverOnly: null,
         }
       : {
           status: deployed.status,
@@ -315,6 +320,7 @@ export async function buildChange(
             )
             .map(([, body]) => body.toString("utf8"))
             .join("\n"),
+          serverOnly: null,
         };
   return { quickPreview, build };
 }

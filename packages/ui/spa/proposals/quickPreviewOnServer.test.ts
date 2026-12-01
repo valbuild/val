@@ -29,6 +29,25 @@ describe("quickPreviewOnServer: Val Build makes the quick preview", () => {
     expect(steps).toEqual(["Reading the proposal", "Building on Val Build"]);
   });
 
+  test("what Val Build's builder says only the server runs comes with it", async () => {
+    const quickPreview = jest.fn().mockResolvedValue({
+      inputs: INPUTS,
+      files: FILES,
+      serverOnly: ["src/server/greeting.ts"],
+    });
+    const outcome = await quickPreviewOnServer(
+      "0123456789abcdef0123",
+      { get: async () => proposal(INPUTS), quickPreview },
+      () => undefined,
+    );
+    expect(outcome).toEqual({
+      status: "built",
+      files: FILES,
+      inputs: INPUTS,
+      serverOnly: ["src/server/greeting.ts"],
+    });
+  });
+
   test("a project Val Build does not build is off, and the page makes it", async () => {
     const outcome = await quickPreviewOnServer(
       "0123456789abcdef0123",

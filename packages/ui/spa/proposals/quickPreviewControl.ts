@@ -46,6 +46,12 @@ export type StagedPreview = {
   status: "shown" | "served" | "failed" | "off";
   /** Why, when `failed`. */
   message?: string;
+  /**
+   * When `shown`: the changed files the quick preview's builder said only
+   * the server runs, which the page does not show (`serverOnly` on
+   * `buildUserApp`). Absent where the builder did not say.
+   */
+  serverOnly?: string[];
 };
 
 let preview: StagedPreview | null = null;

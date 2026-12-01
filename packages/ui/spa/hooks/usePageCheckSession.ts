@@ -144,7 +144,9 @@ async function judged(
       // or a dependency: the last build's server answers (G2).
       const read = await change().catch(() => null);
       const cannot =
-        read === null ? null : quickPreviewCannotShow(read.files, read.site);
+        read === null
+          ? null
+          : quickPreviewCannotShow(read.files, read.site, preview.serverOnly);
       if (cannot !== null) {
         return {
           status: "not-shown",

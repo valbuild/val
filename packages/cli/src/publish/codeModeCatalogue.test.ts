@@ -70,6 +70,22 @@ describe.each(casesAt("build"))("$id $title", (c) => {
     expectBuilt(c, probe[c.id].quickPreview, "built");
   });
 
+  /*
+   * K26: a quick preview runs the last build's server, so what changes only
+   * what the server runs is not on it. The builder is what can tell: the
+   * quick preview says which changed files those are, and the page check
+   * reads it (`judged` in usePageCheckSession.ts).
+   */
+  run(
+    `a quick preview says which changed files only the server runs${label}`,
+    () => {
+      if (c.expect.preview.kind === "fails") return;
+      expect({ serverOnly: probe[c.id].quickPreview.serverOnly }).toEqual({
+        serverOnly: [...(c.expect.serverOnly ?? [])].sort(),
+      });
+    },
+  );
+
   run(`a Build hands the page the change${label}`, () => {
     if (c.expect.build === "fails") {
       expect(probe[c.id].build.status).toBe("failed");

@@ -129,7 +129,12 @@ export type HandoffIntent =
 
 /** How a quick preview's bundle in a builder tab ended, as the tab reports it. */
 export type HandedQuickPreview =
-  | { status: "built"; files: QuickPreviewFiles }
+  | {
+      status: "built";
+      files: QuickPreviewFiles;
+      /** The changed files only the server runs: see `buildQuickPreview`. */
+      serverOnly?: string[];
+    }
   | { status: "failed"; message: string };
 
 /**
@@ -693,9 +698,18 @@ function asToSite(message: unknown): ToSite | null {
       "files" in outcome &&
       isQuickPreviewFiles(outcome.files)
     ) {
+      const serverOnly: unknown =
+        "serverOnly" in outcome ? outcome.serverOnly : undefined;
       return {
         type: "quick-preview-built",
-        outcome: { status: "built", files: outcome.files },
+        outcome: {
+          status: "built",
+          files: outcome.files,
+          ...(Array.isArray(serverOnly) &&
+          serverOnly.every((path) => typeof path === "string")
+            ? { serverOnly }
+            : {}),
+        },
       };
     }
     if (

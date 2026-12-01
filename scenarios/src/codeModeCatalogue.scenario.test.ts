@@ -166,7 +166,15 @@ describe.each(casesAt("headless"))("$id $title", (k) => {
     const began = await assistant.pageCheck(
       k.expect.preview.kind === "fails"
         ? { status: "failed", message: "The change does not bundle." }
-        : { status: "shown" },
+        : {
+            status: "shown",
+            // What the quick preview's builder says only the server runs:
+            // the bundler is the edge here, and the `build` level holds the
+            // real one to the same list.
+            ...(k.expect.serverOnly !== undefined
+              ? { serverOnly: k.expect.serverOnly }
+              : {}),
+          },
     );
     const bar = checksBarProps(
       {
@@ -196,7 +204,12 @@ describe.each(CASES)("$id $title", (k) => {
   const run = knownToFailAt(k, "judgment") ? test.failing : test;
 
   run("the page check judges whether a quick preview can show it", () => {
-    const judged = quickPreviewCannotShow(k.expect.staged, siteOf(k));
+    // With what the builder says only the server runs (the `build` level's).
+    const judged = quickPreviewCannotShow(
+      k.expect.staged,
+      siteOf(k),
+      k.expect.serverOnly,
+    );
     expect({ blocked: blockedWhy(judged) }).toEqual({
       blocked: expectedBlock(k.expect.preview),
     });

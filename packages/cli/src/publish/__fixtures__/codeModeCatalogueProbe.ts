@@ -35,6 +35,11 @@ export type BuiltReport = {
   css: Record<string, boolean>;
   /** Each `onPage.text`: in the browser code the page would run. */
   text: Record<string, boolean>;
+  /**
+   * The changed files the builder said are server-only, sorted; `null` when
+   * the build did not say (a Build, or a builder that does not tell).
+   */
+  serverOnly: string[] | null;
 };
 
 export type CatalogueReport = Record<
@@ -60,6 +65,7 @@ function reportOf(c: CodeModeCase, built: Built, liveCss: string): BuiltReport {
         built.clientCode.includes(wanted),
       ]),
     ),
+    serverOnly: built.serverOnly === null ? null : [...built.serverOnly].sort(),
   };
 }
 

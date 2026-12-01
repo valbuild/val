@@ -52,7 +52,14 @@ export async function quickPreviewOnServer(
   onStep("Building on Val Build");
   try {
     const answer = await client.quickPreview(name, inputs);
-    return { status: "built", files: answer.files, inputs: answer.inputs };
+    return {
+      status: "built",
+      files: answer.files,
+      inputs: answer.inputs,
+      ...(answer.serverOnly !== undefined
+        ? { serverOnly: answer.serverOnly }
+        : {}),
+    };
   } catch (error) {
     if (quickPreviewOff(error)) return { status: "off" };
     return { status: "failed", message: messageOf(error), cause: error };

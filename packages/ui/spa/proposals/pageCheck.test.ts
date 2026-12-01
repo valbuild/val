@@ -388,6 +388,28 @@ describe("what a quick preview cannot show", () => {
     ).toEqual({ kind: "removed-route", paths: ["src/routes/about.tsx"] });
   });
 
+  test("what the builder says only the server runs is not: the last build's server answers", () => {
+    expect(
+      quickPreviewCannotShow({ "src/components/Hero.tsx": "y" }, site, [
+        "src/components/Hero.tsx",
+      ]),
+    ).toEqual({ kind: "server-code", paths: ["src/components/Hero.tsx"] });
+  });
+
+  test("a builder that lists nothing, or says nothing, changes nothing", () => {
+    expect(
+      quickPreviewCannotShow({ "src/components/Hero.tsx": "y" }, site, []),
+    ).toBeNull();
+  });
+
+  test("a route it adds is the reason it says first", () => {
+    expect(
+      quickPreviewCannotShow({ "src/routes/pricing.tsx": "y" }, site, [
+        "src/routes/pricing.tsx",
+      ]),
+    ).toEqual({ kind: "new-route", paths: ["src/routes/pricing.tsx"] });
+  });
+
   test("a route's own content module is content, not a route", () => {
     expect(
       quickPreviewCannotShow({ "src/routes/pricing.val.ts": "y" }, site),

@@ -22,6 +22,13 @@ export type QuickPreviewOutcome =
       files: QuickPreviewFiles;
       /** What the proposal's files were staged as: the build is of these. */
       inputs: string | null;
+      /**
+       * The changed files that change only what the server runs, as the
+       * builder says (`serverOnly` on its output): a quick preview runs the
+       * last build's server, so they are not on it. Absent from a builder
+       * that does not say.
+       */
+      serverOnly?: string[];
     }
   | {
       status: "failed";
@@ -116,6 +123,7 @@ export async function buildQuickPreview(deps: {
       projectSource: project,
       target,
       extraInputs: {},
+      changedFrom: withoutLockfiles(site),
     });
     const stoppedAfterBuild = stopped();
     if (stoppedAfterBuild !== null) return stoppedAfterBuild;
@@ -123,6 +131,9 @@ export async function buildQuickPreview(deps: {
       status: "built",
       files: clientFilesOf(build),
       inputs: read.staged.inputs,
+      ...(build.serverOnly !== undefined
+        ? { serverOnly: build.serverOnly }
+        : {}),
     };
   } catch (error) {
     return (

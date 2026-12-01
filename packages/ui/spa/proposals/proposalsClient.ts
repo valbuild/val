@@ -820,6 +820,12 @@ const QuickPreviewAnswer = z.object({
     }),
   ),
   timings: z.object({ prepare: z.number(), total: z.number() }).optional(),
+  /**
+   * The changed files only the server runs, as Val Build's builder says
+   * (`serverOnly` on `buildUserApp`): not on a quick preview. Absent from a
+   * Val Build that does not say.
+   */
+  serverOnly: z.array(z.string()).optional(),
 });
 
 /**

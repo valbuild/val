@@ -676,3 +676,41 @@ describe("a proposal build handed to a tab", () => {
     site.close();
   });
 });
+
+describe("a quick preview bundled in a tab", () => {
+  test("reaches the site with what its builder said only the server runs", async () => {
+    const site = openHandoff({ open });
+    const heard: ToSite[] = [];
+    site.onMessage((message) => heard.push(message));
+    const tab = joinHandoff(site.id, () => undefined, { retryMs: 10 });
+    const files = {
+      "app.js": { body: "x", contentType: "text/javascript" },
+    };
+    tab.report({
+      type: "quick-preview-built",
+      outcome: { status: "built", files, serverOnly: ["src/server/a.ts"] },
+    });
+    // Not a list of paths: the files go on, and nothing is claimed of them.
+    const channel = new BroadcastChannel("val-publish-handoff");
+    channel.postMessage({
+      id: site.id,
+      message: {
+        type: "quick-preview-built",
+        outcome: { status: "built", files, serverOnly: [1] },
+      },
+    });
+    await until(
+      () => heard.filter((m) => m.type === "quick-preview-built").length === 2,
+    );
+    expect(heard.filter((m) => m.type === "quick-preview-built")).toEqual([
+      {
+        type: "quick-preview-built",
+        outcome: { status: "built", files, serverOnly: ["src/server/a.ts"] },
+      },
+      { type: "quick-preview-built", outcome: { status: "built", files } },
+    ]);
+    channel.close();
+    tab.close();
+    site.close();
+  });
+});

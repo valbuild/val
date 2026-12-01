@@ -108,6 +108,14 @@ export type CodeModeCase = {
     staged: Record<string, string | null>;
     preview: PreviewOutcome;
     /**
+     * The changed files the builder says change only what the server runs
+     * (`serverOnly` on `buildUserApp`'s output): in the server's bundle,
+     * and either not in the browser's or turned into the same browser code
+     * as before. A quick preview runs the last build's server, so it cannot
+     * show them. Absent: none.
+     */
+    serverOnly?: string[];
+    /**
      * On the page once the change is shown: text that has to be there, and
      * CSS the page's stylesheet has to have (as it appears in the CSS:
      * escaped selectors, `#rrggbb` colours).
@@ -907,13 +915,13 @@ export const CASES: CodeModeCase[] = [
     expect: {
       staged: { [GREETING_FILE]: k26Greeting },
       preview: { kind: "blocked", why: "server-code" },
+      serverOnly: [GREETING_FILE],
       build: "no-reload",
     },
-    levels: ["headless"],
-    knownBug: {
-      what: "the page check judges a change to server code as if a quick preview showed it, while the last build's server still answers (G2's shape: quickPreviewCannotShow has no server-code kind)",
-      levels: ["judgment", "headless"],
-    },
+    // Was a known bug (the page check judged it shown): which files only
+    // the server runs is the builder's to say, and the quick preview says it
+    // (`serverOnly`), which the page check reads.
+    levels: ["headless", "build"],
   },
   {
     id: "K27",

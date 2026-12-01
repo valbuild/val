@@ -91,7 +91,13 @@ export function HandoffQuickPreviewTab({
         .then((built) => {
           const outcome: HandedQuickPreview =
             built.status === "built"
-              ? { status: "built", files: built.files }
+              ? {
+                  status: "built",
+                  files: built.files,
+                  ...(built.serverOnly !== undefined
+                    ? { serverOnly: built.serverOnly }
+                    : {}),
+                }
               : { status: "failed", message: built.message };
           setRun({ kind: "ended", outcome });
           handoff.report({ type: "quick-preview-built", outcome });

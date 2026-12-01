@@ -167,8 +167,14 @@ export type PageNotShown =
 
 /** A change a quick preview cannot show: see {@link quickPreviewCannotShow}. */
 export type QuickPreviewCannotShow = {
-  kind: "new-route" | "removed-route" | "dependency" | "schema" | "module";
-  /** The routes' or modules' files, or the dependencies' names. */
+  kind:
+    | "new-route"
+    | "removed-route"
+    | "dependency"
+    | "schema"
+    | "module"
+    | "server-code";
+  /** The routes', modules' or server code's files, or the dependencies' names. */
   paths: string[];
 };
 
@@ -214,10 +220,18 @@ function dependenciesOf(packageJson: string | undefined): Map<string, string> {
  * module it adds to or takes from `val.modules.ts`, are not what the page
  * reads. All of them are on the page once the proposal is built. A module
  * nothing registers is read by nothing, so it is no reason.
+ *
+ * Nor does the page run what only the server runs. Which files those are
+ * cannot be told from their names -- a `createServerFn` can be in any file,
+ * beside the component that calls it -- so it is the builder's to say: the
+ * quick preview's `serverOnly`, the changed files in the server's bundle
+ * whose browser code is not in the browser's or did not change. Absent
+ * where the quick preview's builder did not say.
  */
 export function quickPreviewCannotShow(
   staged: Record<string, string | null>,
   site: Record<string, string>,
+  serverOnly?: string[],
 ): QuickPreviewCannotShow | null {
   const added: string[] = [];
   const removed: string[] = [];
@@ -245,6 +259,9 @@ export function quickPreviewCannotShow(
     (path) => CONTENT_MODULE.test(path) && changed(path),
   );
   if (modules.length > 0) return { kind: "schema", paths: modules };
+  if (serverOnly !== undefined && serverOnly.length > 0) {
+    return { kind: "server-code", paths: [...serverOnly].sort() };
+  }
   return null;
 }
 
@@ -266,7 +283,9 @@ function notShownSummary(why: PageNotShown): string {
               ? `it adds or changes a dependency (${paths.join(", ")}), which the quick preview cannot load`
               : kind === "module"
                 ? `it changes which content modules the site has (${paths.join(", ")}), and the site's server reads content with the modules it was built with`
-                : `it changes a content module (${paths.join(", ")}), and the site's server reads that content as it was built`;
+                : kind === "server-code"
+                  ? `it changes code only the site's server runs (${paths.join(", ")}), and the quick preview runs the server of the last build`
+                  : `it changes a content module (${paths.join(", ")}), and the site's server reads that content as it was built`;
       return `The page was not checked: ${what}. Build the proposal to see it.`;
     }
     case "no-quick-preview":
