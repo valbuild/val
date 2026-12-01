@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ExternalLink,
   GitCommit,
   Hammer,
   Package,
@@ -114,8 +113,6 @@ export function ProposalSaveButton({
  *
  * - `behind`: the code or the packages changed since the preview was made.
  * - `updating`: any of the steps is running.
- * - `blocked`: this browser makes the preview in a new tab, which did not
- *   open (Safari).
  * - `failed`: it could not be made. Never shown on Save: see
  *   `PreviewProblem`. `canRetry` is false where trying again would fail the
  *   same way -- packages that could not be installed only install once
@@ -125,7 +122,6 @@ export type PreviewUpdate =
   | { state: "up-to-date" }
   | { state: "behind" }
   | { state: "updating" }
-  | { state: "blocked" }
   | { state: "failed"; error: string; canRetry: boolean };
 
 export function previewUpdateOf(code: ProposalCodeState | null): PreviewUpdate {
@@ -136,8 +132,6 @@ export function previewUpdateOf(code: ProposalCodeState | null): PreviewUpdate {
     case "building":
     case "dependencies-building":
       return { state: "updating" };
-    case "blocked":
-      return { state: "blocked" };
     case "failed":
       return { state: "failed", error: code.error, canRetry: true };
     case "lockfile":
@@ -157,14 +151,13 @@ export function previewUpdateOf(code: ProposalCodeState | null): PreviewUpdate {
 
 /**
  * Whether pressing Save, with nothing unsaved, would update the preview: it
- * is behind, or the tab it is made in has to be opened (pressing Save is
- * what may open one). NOT when the last update failed: that is almost always
+ * is behind. NOT when the last update failed: that is almost always
  * the code, so pressing Save again would fail the same way -- see
  * `PreviewProblem`, which is where a failure is shown and fixed.
  */
 export function buildIsDue(code: ProposalCodeState | null): boolean {
   const update = previewUpdateOf(code);
-  return update.state === "behind" || update.state === "blocked";
+  return update.state === "behind";
 }
 
 /**
@@ -295,7 +288,6 @@ export function ProposalBuildButton({
     );
   }
   const building = code.state === "building";
-  const blocked = code.state === "blocked";
   const failed = code.state === "failed" ? code : null;
   return (
     <button
@@ -307,9 +299,7 @@ export function ProposalBuildButton({
           ? `The build failed: ${failed.error}. Press to build again.`
           : building
             ? "Building the proposal's code, so its preview shows it."
-            : blocked
-              ? "This browser builds the proposal in a new tab, and did not let it open. Press to open it."
-              : "Code has changed in this proposal. Build it so the preview shows the change."
+            : "Code has changed in this proposal. Build it so the preview shows the change."
       }
       className={cn(
         "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-medium",
@@ -324,8 +314,6 @@ export function ProposalBuildButton({
         <Spinner size={14} />
       ) : failed !== null ? (
         <AlertTriangle size={14} className="shrink-0" />
-      ) : blocked ? (
-        <ExternalLink size={14} className="shrink-0" />
       ) : (
         <Hammer size={14} className="shrink-0" />
       )}
@@ -334,9 +322,7 @@ export function ProposalBuildButton({
           ? "Building…"
           : failed !== null
             ? "Build failed"
-            : blocked
-              ? "Open the tab to build"
-              : "Build required"}
+            : "Build required"}
       </span>
     </button>
   );
@@ -714,17 +700,13 @@ export function ProposalActionButton({
             label:
               code.state === "building"
                 ? "Building…"
-                : code.state === "blocked"
-                  ? "Open the tab to build"
-                  : code.state === "failed"
-                    ? "Build again"
-                    : "Build",
+                : code.state === "failed"
+                  ? "Build again"
+                  : "Build",
             detail:
               code.state === "failed"
                 ? `The build failed: ${code.error}`
-                : code.state === "blocked"
-                  ? "This browser builds the proposal in a new tab, and did not let it open."
-                  : "Code changed in this proposal. Build it so the preview shows it.",
+                : "Code changed in this proposal. Build it so the preview shows it.",
             busy: code.state === "building",
             failed: code.state === "failed",
           };

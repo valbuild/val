@@ -1,13 +1,8 @@
-import type { UseStudioDeploy } from "../publish/useStudioDeploy";
-import { canBuildHere } from "../publish/handoff";
-import { describeDeployStep } from "../publish/deployProgress";
-import { buildInTab } from "./buildInTab";
 import {
-  buildProposal,
   buildProposalOnServer,
   type ProposalBuildOutcome,
 } from "./proposalCode";
-import { serverFirst } from "./serverFirst";
+import { SERVER_BUILDS_OFF_MESSAGE } from "./serverOff";
 import type { ProposalsClient } from "./proposalsClient";
 import {
   runProposalBuild,
@@ -17,67 +12,28 @@ import {
 
 /**
  * Build the proposal `name`, as the Build button and the assistant's
- * `build_proposal` do: on Val Build first, and in this page or a builder tab
- * where it does not build the project (`serverFirst`). `null` off a proposal:
- * built in this page, as the site is.
+ * `build_proposal` do: on Val Build, which builds every hosted project's
+ * proposals. Nothing is built in this page or in a builder tab; a project
+ * Val Build does not build is said to be one ({@link SERVER_BUILDS_OFF_MESSAGE}).
  */
 export function startProposalBuild(input: {
-  name: string | null;
+  name: string;
   proposals: ProposalsClient;
-  deploy: StudioDeploy;
 }): Promise<ProposalBuildOutcome> {
-  const { name, proposals, deploy } = input;
-  return runProposalBuild(({ signal, progress }) => {
-    const inThisPage = () =>
-      !canBuildHere() && name !== null
-        ? buildInTab(name, proposals, {
-            onTab: (inTab) => {
-              set({ inTab });
-              if (inTab !== null) {
-                progress(inTab.step ?? "Opening the builder tab");
-              }
-            },
-            signal,
-          })
-        : buildProposal({
-            name: name ?? "",
-            client: proposals,
-            canBuildHere,
-            deploy: async (files, target, deploySignal) =>
-              (
-                await deploy(null, files, {
-                  binaryFiles: null,
-                  branch: null,
-                  until: "confirmed",
-                  ...(target ? { target } : {}),
-                  ...(deploySignal !== undefined
-                    ? { signal: deploySignal }
-                    : {}),
-                  onPhase: (phase) => progress(describeDeployStep(phase.kind)),
-                })
-              ).result,
-            onStep: (step) => {
-              set({ step });
-              if (step.kind !== "deploying") progress(stepLabel(step));
-            },
-            signal,
-          });
-    if (name === null) return inThisPage();
-    return serverFirst(
-      () =>
-        buildProposalOnServer({
-          name,
-          client: proposals,
-          onStep: (step) => {
-            set({ step });
-            progress(stepLabel(step));
-          },
-          signal,
-        }),
-      inThisPage,
-    );
+  const { name, proposals } = input;
+  return runProposalBuild(async ({ signal, progress }) => {
+    const outcome = await buildProposalOnServer({
+      name,
+      client: proposals,
+      onStep: (step) => {
+        set({ step });
+        progress(stepLabel(step));
+      },
+      signal,
+    });
+    if (outcome.status === "off") {
+      return { status: "failed", message: SERVER_BUILDS_OFF_MESSAGE };
+    }
+    return outcome;
   });
 }
-
-/** How a build is deployed when it is made in this page: the Studio's own deploy. */
-type StudioDeploy = UseStudioDeploy["deploy"];

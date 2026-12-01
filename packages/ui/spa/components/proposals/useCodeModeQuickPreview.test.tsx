@@ -9,7 +9,7 @@ import {
 import { quickPreviewRunner } from "../../proposals/quickPreviewControl";
 import { runQuickPreviewTool } from "../../proposals/proposalCode";
 import { proposalCodeChanged } from "../../proposals/useProposalBuild";
-import { resetServerBuildsForTests } from "../../proposals/serverFirst";
+import { resetServerBuildsForTests } from "../../proposals/serverOff";
 
 /*
  * The network is the edge here: the proposal Val's server reads, and Val

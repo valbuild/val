@@ -1,10 +1,10 @@
 /**
  * Every catalogue case that runs at the `build` level
- * (`e2e/proposal/codeModeCases.ts`), built as the Studio builds a change in
- * its tab: the case's site published with `val publish`, then the case's
- * staged files as a quick preview and as a Build (`studioBuild.ts`). What it
- * reports is what the page would be handed: whether each build was made, and
- * whether its code and its CSS carry what the case expects on the page.
+ * (`e2e/proposal/codeModeCases.ts`), built with the real builder: the case's
+ * site published with `val publish`, then the case's staged files as a Build
+ * (`studioBuild.ts`). What it reports is what the page would be handed:
+ * whether the build was made, and whether its code and its CSS carry what
+ * the case expects on the page.
  *
  * The staged files are the case's `expect.staged`, which the headless runner
  * (`scenarios/src/codeModeCatalogue.scenario.test.ts`) holds the tools to:
@@ -37,14 +37,10 @@ export type BuiltReport = {
   text: Record<string, boolean>;
 };
 
-export type CatalogueReport = Record<
-  string,
-  { quickPreview: BuiltReport; build: BuiltReport }
->;
+export type CatalogueReport = Record<string, { build: BuiltReport }>;
 
 function reportOf(c: CodeModeCase, built: Built, liveCss: string): BuiltReport {
-  // A quick preview without a stylesheet of its own leaves the page the live
-  // one (`clientFilesOf`), and so does a Build that shipped it.
+  // A Build that shipped no stylesheet of its own leaves the page the live one.
   const css = built.css ?? liveCss;
   const onPage = c.expect.onPage ?? {};
   return {
@@ -77,7 +73,6 @@ function reportOf(c: CodeModeCase, built: Built, liveCss: string): BuiltReport {
       }
       const built = await buildChange(site, c.expect.staged);
       report[c.id] = {
-        quickPreview: reportOf(c, built.quickPreview, site.liveCss),
         build: reportOf(c, built.build, site.liveCss),
       };
     }

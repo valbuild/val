@@ -8,7 +8,7 @@ import {
   runQuickPreviewTool,
   type CodeToolAnswer,
 } from "../../proposals/proposalCode";
-import { resetServerBuildsForTests } from "../../proposals/serverFirst";
+import { resetServerBuildsForTests } from "../../proposals/serverOff";
 import { NAME } from "../../proposals/__fixtures__/countingFetch";
 import {
   installFaultyFetch,

@@ -3726,10 +3726,10 @@ async function proposalTakePush(
  * nothing: it records that a build of these inputs is served, which is what
  * a taken-in push waits for.
  *
- * Any other body is Val Build's own build, which the mock does not make: it
- * answers as content does for a project Val Build does not build
- * (`server-builds-off`), and the Studio builds in the tab, as these tests
- * expect.
+ * Any other body is Val Build's own build, which the mock makes only once a
+ * test turned it on (`POST /__test__/server-builds`). Until then it answers
+ * as content does for a project Val Build does not build
+ * (`server-builds-off`), and the Studio says so: it builds nothing itself.
  */
 /** What content answers for a project Val Build does not build. */
 function serverBuildsOff(res: ServerResponse): void {

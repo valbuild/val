@@ -1,7 +1,8 @@
 /**
- * A site published with `val publish`, and a change built the two ways the
- * Studio builds one in its tab: a quick preview (`buildQuickPreview`) and a
- * Build of the proposal (`runStudioDeploy`, as `buildProposal` calls it).
+ * A site published with `val publish`, and a change built as a publish job
+ * builds it in the Studio's tab (`runStudioDeploy`). A proposal's quick
+ * preview and Build are Val Build's (valbuild/home
+ * `docs/plans/server-builds.md`), and not seen here.
  *
  * Everything on the way is the product's: the CLI's publish stores the
  * project's source, the Studio's publish client reads it back from content,
@@ -23,7 +24,6 @@ import zlib from "zlib";
 import * as builder from "@valbuild/tanstack-build";
 import * as node from "@valbuild/tanstack-build/node";
 import {
-  buildQuickPreview,
   createStudioPublishClient,
   runStudioDeploy,
   type StudioPublishClient,
@@ -219,18 +219,16 @@ export async function publishSite(
   }
 }
 
-let previews = 0;
-
 /**
  * The change -- the proposal's files over the site's, `null` for a file it
- * deleted -- built as a quick preview and as a Build, over the source content
+ * deleted -- built as a Build, over the source content
  * holds (or `source`, where a probe asks what another one would do).
  */
 export async function buildChange(
   site: PublishedSite,
   proposalFiles: Record<string, string | null>,
   options: { source?: Record<string, string> } = {},
-): Promise<{ quickPreview: Built; build: Built }> {
+): Promise<{ build: Built }> {
   const client: StudioPublishClient =
     options.source === undefined
       ? site.client
@@ -238,43 +236,7 @@ export async function buildChange(
           ...studioClient(site.fake),
           projectSource: async () => options.source ?? null,
         };
-  previews++;
-  const preview = await buildQuickPreview({
-    name: `change-${previews}`,
-    proposals: {
-      files: async () => ({
-        files: proposalFiles,
-        staged: { inputs: `inputs-${previews}` },
-      }),
-      buildTarget: async () => ({
-        target: await client.buildTarget(),
-        layer: "site",
-      }),
-    },
-    siteSource: () => client.projectSource(),
-    siteTarget: () => client.buildTarget(),
-    loadBuilder: async () => builder,
-    generateRouteTree,
-  });
-  const quickPreview: Built =
-    preview.status === "built"
-      ? {
-          status: "built",
-          message: null,
-          css: preview.files["app.css"]?.body ?? null,
-          clientCode: Object.entries(preview.files)
-            .filter(([name]) => name.endsWith(".js"))
-            .map(([, file]) => file.body)
-            .join("\n"),
-        }
-      : {
-          status: preview.status,
-          message: preview.message,
-          css: null,
-          clientCode: "",
-        };
-
-  // A Build, as `buildProposal` asks for one: no commit, stop once uploaded.
+  // A Build: no commit, stop once uploaded.
   rememberStylesheet(site.fake);
   for (const key of [...site.fake.stored.keys()]) {
     if (key === "css" || key === "client" || key.startsWith("chunk/client/")) {
@@ -316,5 +278,5 @@ export async function buildChange(
             .map(([, body]) => body.toString("utf8"))
             .join("\n"),
         };
-  return { quickPreview, build };
+  return { build };
 }

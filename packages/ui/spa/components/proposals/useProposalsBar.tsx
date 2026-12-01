@@ -44,7 +44,6 @@ import {
 import { useProposals, waitForAddress } from "../../proposals/useProposals";
 import {
   proposalCodeChanged,
-  openBuilder,
   useProposalBuild,
 } from "../../proposals/useProposalBuild";
 import { useProposalTypecheck } from "../../proposals/useProposalTypecheck";
@@ -431,25 +430,23 @@ export function useProposalsBar({
     if (codeChanged > 0) void refresh();
   }, [codeChanged, refresh]);
   const dependencies = currentJson?.dependencies;
-  const code: ProposalCodeState | null = proposalBuild.state.inTab?.blocked
-    ? { state: "blocked" }
-    : proposalBuild.state.building
-      ? { state: "building" }
-      : dependencies?.state === "lockfile"
-        ? {
-            state: "lockfile",
-            computing: dependencies.computing,
-            error: dependencies.error,
-          }
-        : proposalBuild.state.error !== null
-          ? { state: "failed", error: proposalBuild.state.error }
-          : !currentJson?.staged?.buildRequired
-            ? null
-            : dependencies?.state === "pending"
-              ? { state: "dependencies-building" }
-              : dependencies?.state === "failed"
-                ? { state: "dependencies-failed", error: dependencies.error }
-                : { state: "required" };
+  const code: ProposalCodeState | null = proposalBuild.state.building
+    ? { state: "building" }
+    : dependencies?.state === "lockfile"
+      ? {
+          state: "lockfile",
+          computing: dependencies.computing,
+          error: dependencies.error,
+        }
+      : proposalBuild.state.error !== null
+        ? { state: "failed", error: proposalBuild.state.error }
+        : !currentJson?.staged?.buildRequired
+          ? null
+          : dependencies?.state === "pending"
+            ? { state: "dependencies-building" }
+            : dependencies?.state === "failed"
+              ? { state: "dependencies-failed", error: dependencies.error }
+              : { state: "required" };
   /*
    * Content works on the dependencies on its own -- adept computes a
    * lockfile, then builds the layer -- and nothing tells this tab when it is
@@ -465,7 +462,6 @@ export function useProposalsBar({
     return () => clearInterval(timer);
   }, [waitingOnDependencies, refresh]);
   const build = proposalBuild.build;
-  const blocked = proposalBuild.state.inTab?.blocked === true;
   const needsLockfile =
     code?.state === "lockfile" && !code.computing ? here?.name : undefined;
   const computeLockfile = useCallback(async () => {
@@ -486,15 +482,10 @@ export function useProposalsBar({
       return;
     }
     if (build === null) return;
-    // The build is waiting on a tab the browser did not let open: open it.
-    if (blocked) {
-      openBuilder();
-      return;
-    }
     const outcome = await build();
     if (outcome.status === "built")
       toast.success("Built: the preview shows the change");
-  }, [needsLockfile, computeLockfile, blocked, build]);
+  }, [needsLockfile, computeLockfile, build]);
 
   /*
    * The typecheck of a proposal with dependencies of its own (decision 20):
@@ -926,7 +917,7 @@ export function useProposalsBar({
         }
       : previewProblem !== null
         ? { state: "failed", problem: previewProblem }
-        : update.state === "behind" || update.state === "blocked"
+        : update.state === "behind"
           ? { state: "behind" }
           : { state: "up-to-date" };
 
@@ -2097,7 +2088,6 @@ function rebuildOf(
         canRetry: update.canRetry,
       };
     case "behind":
-    case "blocked":
       return { state: "due" };
     case "up-to-date":
       // Nothing building here, and content has no build with their code.

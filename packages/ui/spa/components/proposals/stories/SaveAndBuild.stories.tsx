@@ -87,11 +87,6 @@ const ROWS: { label: string; detail: string; location: InProposal }[] = [
     }),
   },
   {
-    label: "Update tab blocked (Safari)",
-    detail: "Proposed: Save, which is what opens the tab.",
-    location: inProposal({ unsaved: 0, code: { state: "blocked" } }),
-  },
-  {
     label: "Save failed",
     detail: "",
     location: inProposal({
