@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import { printSourceFile } from "./printSourceText";
 import {
   isMediaFilePath,
   isSafePatchId,
@@ -2886,17 +2887,13 @@ export abstract class ValOps {
         // Diagnosis: expose what the source file would look like with the
         // appliable patches applied, so a caller can diff it even though the
         // commit is (correctly) refused.
-        partiallyPatchedSourceFiles[path] = unescape(
-          tsSourceFile.getText(tsSourceFile).replace(/\\u/g, "%u"),
-        );
+        partiallyPatchedSourceFiles[path] = printSourceFile(tsSourceFile);
       }
       if (errors.length === 0) {
         // https://github.com/microsoft/TypeScript/issues/36174
         let sourceFileText: string | null = null;
         if (tsChanged) {
-          sourceFileText = unescape(
-            tsSourceFile.getText(tsSourceFile).replace(/\\u/g, "%u"),
-          );
+          sourceFileText = printSourceFile(tsSourceFile);
           if (this.options?.formatter) {
             try {
               sourceFileText = await this.options.formatter(

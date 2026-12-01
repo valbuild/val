@@ -1,3 +1,4 @@
+import { printSourceFile } from "../printSourceText";
 import ts from "typescript";
 import type { ModuleFilePath, PatchId, SerializedSchema } from "@valbuild/core";
 import {
@@ -590,7 +591,7 @@ function unwrap(
 
 /** As `prepare` prints: TypeScript escapes non-ASCII as \\u sequences. */
 function printed(sourceFile: ts.SourceFile): string {
-  return unescape(sourceFile.getText(sourceFile).replace(/\\u/g, "%u"));
+  return printSourceFile(sourceFile);
 }
 
 function fileResolution(resolutions: Resolution[], file: string) {
