@@ -23,7 +23,6 @@
     // For `import { version } from "../package.json"` in src/version.ts.
     "resolveJsonModule": true,
     "target": "ES2017",
-    "outDir": "dist",
     "skipLibCheck": true
   },
   "include": ["src/**/*"],

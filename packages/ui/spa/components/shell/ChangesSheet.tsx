@@ -163,6 +163,9 @@ export function ChangesSheet({
             icon={<GitCompare size={16} />}
             detail="Side by side with what they replace"
             onClick={choose(onCompare)}
+            // Where Review is on a phone: the tour's Review step opens this
+            // sheet and outlines it (`tourReveal.ts`).
+            tourTarget="review"
           >
             {reviewChangesLabel(pendingChanges, reviewCount)}
           </SheetRow>
