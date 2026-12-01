@@ -1,5 +1,6 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { ModuleFilePath } from "@valbuild/core";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { cn } from "../../designSystem/cn";
 import { CanvasToolbar } from "./CanvasToolbar";
 import {
@@ -9,6 +10,15 @@ import {
   ZOOM_STEP,
 } from "./CanvasWindow";
 import { CanvasRouteBar } from "./CanvasRouteBar";
+import type { CanvasAddress } from "./frameAddress";
+import {
+  canGoBack,
+  canGoForward,
+  HistoryMove,
+  moveHistory,
+  PreviewHistory,
+  startHistory,
+} from "./previewHistory";
 import { CanvasCodeChangedNotice } from "./CanvasCodeChangedNotice";
 import {
   CanvasPreviewNotice,
@@ -96,6 +106,11 @@ export type SitePreviewViewport = {
    * `CanvasCodeChangedNotice`.
    */
   onCodeChanged: (modules: ModuleFilePath[]) => void;
+  /**
+   * Where the page really is, as it moves (`CanvasFrame`'s `onAddress`): what
+   * the address bar shows, and what Back and Forward step through.
+   */
+  onAddress: (address: CanvasAddress) => void;
 };
 
 export type SitePreviewProps = {
@@ -109,6 +124,13 @@ export type SitePreviewProps = {
    */
   route?: string;
   onRouteChange?: (route: string) => void;
+  /**
+   * The page went to another route of the site by itself: a link followed on
+   * it, or a redirect (`redirected`). The caller is expected to make it
+   * `route`, so the address bar says where the page is -- without loading it
+   * again, which `CanvasFrame` sees to.
+   */
+  onRouteFollowed?: (route: string, how: { redirected: boolean }) => void;
   /** Routes offered as suggestions in the address bar. */
   routes?: readonly string[];
   /**
@@ -189,6 +211,7 @@ export function SitePreview({
   renderPage,
   route,
   onRouteChange,
+  onRouteFollowed,
   routes,
   headerEnd,
   initialDevice = "desktop",
@@ -299,7 +322,15 @@ export function SitePreview({
   const [reloadKey, setReloadKey] = useState(0);
   const onReloadRef = useRef(onReload);
   onReloadRef.current = onReload;
+  /**
+   * The page is on another site: a link on it went there. Not a route, so not
+   * `route`: what the address bar shows instead of it, until the page is back
+   * on the site.
+   */
+  const [away, setAway] = useState<{ href: string | null } | null>(null);
   const reload = useCallback(() => {
+    // A reload is a load of `route`, which is on the site.
+    setAway(null);
     setReloadKey((key) => key + 1);
     onReloadRef.current?.();
     // A reloaded page is the page from the beginning again, so the view it
@@ -344,15 +375,117 @@ export function SitePreview({
   const [codeChanged, setCodeChanged] = useState<ModuleFilePath[]>([]);
   const [enableKey, setEnableKey] = useState(0);
 
+  /** See `previewHistory.ts`. */
+  const [history, setHistory] = useState<PreviewHistory>(() =>
+    startHistory(route ?? "/"),
+  );
+  /**
+   * How the next change of `route` came about, when it was asked for here:
+   * Back, Forward or a redirect. Anything else is somewhere new (`push`) -- a
+   * route picked in the Studio, typed, or followed on the page.
+   */
+  const nextMove = useRef<{ route: string; move: HistoryMove } | null>(null);
+  const lastRoute = useRef(route);
+  useEffect(() => {
+    if (route === undefined || route === lastRoute.current) return;
+    lastRoute.current = route;
+    const planned = nextMove.current;
+    nextMove.current = null;
+    const move: HistoryMove =
+      planned !== null && planned.route === route
+        ? planned.move
+        : { type: "push" };
+    setHistory((current) => moveHistory(current, route, move));
+    // Another route is a page on the site.
+    setAway(null);
+  }, [route]);
+
+  /**
+   * Show `target`. The route already on screen is loaded again rather than
+   * left alone: picking it is asking for it, as in a browser's address bar,
+   * and it is also how the page comes back from another site.
+   */
+  const goTo = useCallback(
+    (target: string, move: HistoryMove) => {
+      if (target === route) {
+        setHistory((current) => moveHistory(current, target, move));
+        reload();
+        return;
+      }
+      nextMove.current = { route: target, move };
+      onRouteChange?.(target);
+    },
+    [route, reload, onRouteChange],
+  );
+  const goBack = useCallback(() => {
+    // Off the site, Back is the page that was left: the other site is not
+    // an entry of its own (see `previewHistory.ts`).
+    if (away !== null && route !== undefined) {
+      goTo(route, { type: "traverse", index: history.index });
+      return;
+    }
+    if (!canGoBack(history)) return;
+    const index = history.index - 1;
+    goTo(history.entries[index], { type: "traverse", index });
+  }, [away, route, history, goTo]);
+  const goForward = useCallback(() => {
+    if (away !== null || !canGoForward(history)) return;
+    const index = history.index + 1;
+    goTo(history.entries[index], { type: "traverse", index });
+  }, [away, history, goTo]);
+
+  const onRouteFollowedRef = useRef(onRouteFollowed);
+  onRouteFollowedRef.current = onRouteFollowed;
+  const onAddress = useCallback((address: CanvasAddress) => {
+    if (address.kind === "external") {
+      setAway({ href: address.href });
+      return;
+    }
+    setAway(null);
+    if (address.redirected) {
+      nextMove.current = { route: address.path, move: { type: "replace" } };
+    }
+    onRouteFollowedRef.current?.(address.path, {
+      redirected: address.redirected,
+    });
+  }, []);
+
+  const historyButton =
+    "grid h-8 w-8 shrink-0 place-items-center rounded-md border border-border-float bg-bg-float text-fg-secondary hover:text-fg-primary disabled:opacity-40 disabled:hover:text-fg-secondary";
   const routeBar = route !== undefined && onRouteChange && (
-    <CanvasRouteBar
-      value={route}
-      routes={routes ?? []}
-      onChange={onRouteChange}
-      // Takes the row it is on, up to a width where a real route is readable
-      // without the field running the length of a desk.
-      className="min-w-0 flex-1 md:max-w-[28rem]"
-    />
+    <>
+      <div className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          aria-label="Back"
+          title="Back"
+          disabled={away === null && !canGoBack(history)}
+          onClick={goBack}
+          className={historyButton}
+        >
+          <ArrowLeft size={14} />
+        </button>
+        <button
+          type="button"
+          aria-label="Forward"
+          title="Forward"
+          disabled={away !== null || !canGoForward(history)}
+          onClick={goForward}
+          className={historyButton}
+        >
+          <ArrowRight size={14} />
+        </button>
+      </div>
+      <CanvasRouteBar
+        value={route}
+        routes={routes ?? []}
+        onChange={(target) => goTo(target, { type: "push" })}
+        away={away}
+        // Takes the row it is on, up to a width where a real route is readable
+        // without the field running the length of a desk.
+        className="min-w-0 flex-1 md:max-w-[28rem]"
+      />
+    </>
   );
 
   const toolbar = (
@@ -445,6 +578,7 @@ export function SitePreview({
               enableKey,
               onStatusChange: setPreviewStatus,
               onCodeChanged: setCodeChanged,
+              onAddress,
             })}
           </div>
         </CanvasWindow>

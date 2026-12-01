@@ -1004,6 +1004,32 @@ const ValShellBody = memo(function ValShellBody({
   showRouteRef.current = onCanvasRouteChange;
 
   /**
+   * The page went somewhere by itself: a link followed on it, or a redirect.
+   *
+   * The canvas is pointed there, so the address bar says where the page
+   * really is and a reload reloads that -- without the frame loading it a
+   * second time (`CanvasFrame`'s `onAddress`).
+   *
+   * The editor goes along when it was on a page, as picking the route in
+   * the address bar takes it: otherwise the fields beside the page are
+   * another page's. Not after a redirect, which nobody chose -- a site that
+   * sends `/` on to `/en` must not take the editor off `/` every time it is
+   * opened -- and not from a data module or the media panel, which were
+   * open on their own account, with the page beside them only as context.
+   */
+  const onCanvasRouteFollowed = useCallback(
+    (route: string, how: { redirected: boolean }) => {
+      setTypedRoute(route);
+      if (how.redirected || selectedPageRoute === null) return;
+      const sourcePath = routeSourcePaths.get(route);
+      if (sourcePath !== undefined) {
+        navigation.navigate(sourcePath);
+      }
+    },
+    [routeSourcePaths, navigation, selectedPageRoute],
+  );
+
+  /**
    * The routes the address bar offers, in URL order.
    *
    * From the map above, so they are deduplicated by construction. A duplicate is
@@ -1467,6 +1493,7 @@ const ValShellBody = memo(function ValShellBody({
       enableKey,
       onStatusChange,
       onCodeChanged,
+      onAddress,
       onPickingStopped,
     }: Parameters<NonNullable<PageWorkspaceProps["renderCanvas"]>>[0]) => (
       <CanvasFrame
@@ -1595,6 +1622,7 @@ const ValShellBody = memo(function ValShellBody({
         }}
         onRefreshingChange={onRefreshingChange}
         onCodeChanged={onCodeChanged}
+        onAddress={onAddress}
         onOpenComponent={openInComponents}
         onComponentEdit={(edit) =>
           onComponentEdit(edit, (path) => {
@@ -2258,6 +2286,7 @@ const ValShellBody = memo(function ValShellBody({
               editingCanvasPath={inlineEditingPath}
               canvasRoute={canvasUrl}
               onCanvasRouteChange={onCanvasRouteChange}
+              onCanvasRouteFollowed={onCanvasRouteFollowed}
               canvasRoutes={canvasRoutes}
               initialPanel={urlState.initial.panel}
               locales={projectLocales}
