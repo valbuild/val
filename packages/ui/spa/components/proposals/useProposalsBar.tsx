@@ -1,7 +1,10 @@
 import { useCodeModeAutoBuild } from "./useCodeModeAutoBuild";
 import {
   dependencyProgressOf,
+  installDetailOf,
   reportDependencyProgress,
+  type DependencyProgress,
+  type InstallDetail,
 } from "../../proposals/dependencyProgress";
 import { serverKnownOff } from "../../proposals/serverFirst";
 import { RotateCcw } from "lucide-react";
@@ -631,17 +634,53 @@ export function useProposalsBar({
    * person waits (`DependencyProgressBar`): from when each step began.
    */
   const progressStep = useRef<{ key: string; since: number } | null>(null);
+  /*
+   * While they are installed, Val Build's own account of it: how far, the
+   * queue, the builder's step (`GET .../preparation`), asked as often as
+   * the proposal is.
+   */
+  const installing =
+    codeOn && here !== null && code?.state === "dependencies-building";
+  const installingName = installing ? here.name : null;
+  const [installDetail, setInstallDetail] = useState<InstallDetail | null>(
+    null,
+  );
+  useEffect(() => {
+    if (installingName === null) {
+      setInstallDetail(null);
+      return;
+    }
+    let stopped = false;
+    const ask = () =>
+      client
+        .preparation(installingName)
+        .then((preparation) => {
+          if (!stopped) setInstallDetail(installDetailOf(preparation));
+        })
+        // Not said: the bar says what it knows without it.
+        .catch(() => {});
+    void ask();
+    const timer = setInterval(() => void ask(), DEPENDENCIES_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [installingName, client]);
   useEffect(() => {
     const key = codeOn && here !== null ? JSON.stringify(code) : "";
     if (progressStep.current?.key !== key) {
       progressStep.current = { key, since: Date.now() };
     }
-    reportDependencyProgress(
+    const progress: DependencyProgress =
       codeOn && here !== null
         ? dependencyProgressOf(code, progressStep.current.since)
-        : { state: "idle" },
+        : { state: "idle" };
+    reportDependencyProgress(
+      progress.state === "installing" && installDetail !== null
+        ? { ...progress, adept: installDetail }
+        : progress,
     );
-  }, [codeOn, here, code]);
+  }, [codeOn, here, code, installDetail]);
 
   useCodeModeAutoBuild(
     {

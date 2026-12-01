@@ -55,3 +55,27 @@ export const CouldNotBeInstalled = at({
   details: "No matching version found for date-fns@99.0.0",
   fixable: true,
 });
+
+export const InstallingWithValBuildsNumbers = at({
+  state: "installing",
+  since: Date.now() - 40_000,
+  adept: {
+    packages: { done: 142, expected: 380 },
+    downloaded: { packages: 12, bytes: 12_400_000 },
+    pnpm: { elapsedMs: 40_000, typicalMs: 90_000 },
+  },
+});
+
+export const WaitingForABuilder = at({
+  state: "installing",
+  since: Date.now() - 10_000,
+  adept: { queued: 2 },
+});
+
+export const BuildingTheDependencies = at({
+  state: "installing",
+  since: Date.now() - 70_000,
+  adept: {
+    builder: { label: "Bundling the dependencies", index: 2, of: 3 },
+  },
+});

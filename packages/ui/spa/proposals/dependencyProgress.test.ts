@@ -3,6 +3,8 @@ import {
   TYPICAL_VERSIONS_MS,
   dependencyProgressOf,
   dependencyProgressText,
+  installDetailOf,
+  type InstallDetail,
 } from "./dependencyProgress";
 
 /**
@@ -92,5 +94,68 @@ describe("a change's dependencies, as the person is told", () => {
       details: null,
       fixable: true,
     });
+  });
+});
+
+/**
+ * What Val Build says of the install while it runs (`GET
+ * /proposals/:name/preparation`, adept's own account): the step it is at,
+ * how far, and how long pnpm usually takes here.
+ */
+describe("with Val Build's account of the install", () => {
+  const installing = (adept: InstallDetail) =>
+    dependencyProgressText({ state: "installing", since: 0, adept }, 40_000);
+
+  test("waiting behind other jobs says how many", () => {
+    expect(installing({ queued: 2 })).toEqual({
+      title: "Waiting for a builder",
+      line: "Val Build is installing packages for other changes first: 2 jobs ahead of this one.",
+    });
+  });
+
+  test("installing says how far, and how long pnpm usually takes here", () => {
+    expect(
+      installing({
+        packages: { done: 142, expected: 380 },
+        downloaded: { packages: 12, bytes: 12_400_000 },
+        pnpm: { elapsedMs: 40_000, typicalMs: 90_000 },
+      }),
+    ).toEqual({
+      title: "Installing packages",
+      line: "142 of 380 packages, 12 new (12.4 MB downloaded). Usually about 1 minute 30 seconds; 40 seconds so far.",
+    });
+  });
+
+  test("building the layer says the builder's own step", () => {
+    expect(
+      installing({
+        builder: { label: "Bundling the dependencies", index: 2, of: 3 },
+      }),
+    ).toEqual({
+      title: "Building the dependencies",
+      line: "Bundling the dependencies (step 2 of 3). Usually about 1 minute 15 seconds; 40 seconds so far.",
+    });
+  });
+
+  test("from the preparation's answer: adept's account, or none", () => {
+    expect(
+      installDetailOf({
+        stage: "dependencies",
+        error: null,
+        adept: {
+          step: "install",
+          queued: null,
+          finished: false,
+          phase: null,
+          packages: { done: 1, expected: 2 },
+          downloaded: null,
+          builder: null,
+          pnpm: null,
+        },
+      }),
+    ).toEqual({ packages: { done: 1, expected: 2 } });
+    expect(
+      installDetailOf({ stage: "dependencies", error: null, adept: null }),
+    ).toBeNull();
   });
 });
