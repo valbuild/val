@@ -108,7 +108,14 @@ import {
   type FloatingNoticeItem,
 } from "./FloatingNotices";
 import { availableDestinations, pageSourcePathsOf } from "./shellDataMapping";
-import { TourActions, TourObserved, tourTargetsOnScreen } from "./StudioTour";
+import {
+  TourActions,
+  TourObserved,
+  isTargetOnScreen,
+  isTargetRendered,
+  tourTargetsOnScreen,
+} from "./StudioTour";
+import { revealFor, withoutTheLesson } from "./tourReveal";
 import {
   readTourCompleted,
   studioTourSteps,
@@ -1283,6 +1290,11 @@ const ShellFrame = memo(function ShellFrame({
    * re-runs `onOpenPanel` whenever that does.
    */
   const tourRunRef = useRef<TourRun | null>(null);
+  /**
+   * The panel the tour opened to show a step's target, to close when a later
+   * step does not need it. See `revealForTour`.
+   */
+  const tourOpenedPanelRef = useRef<ShellPanel | null>(null);
   const startTour = useCallback((run?: TourRun) => {
     // A tour replaced by another is a tour left part way, and whoever
     // started it -- the assistant, waiting on its answer -- is told so.
@@ -1353,6 +1365,8 @@ const ShellFrame = memo(function ShellFrame({
     (how?: { backToChat: boolean }) => {
       const run = tourRunRef.current;
       tourRunRef.current = null;
+      tourOpenedPanelRef.current = null;
+      setTourRevealRow(null);
       setIsTourOpen(false);
       // A guide the assistant wrote is not the Studio's tour, and having
       // been shown where Publish is says nothing about having seen the rest.
@@ -1461,6 +1475,99 @@ const ShellFrame = memo(function ShellFrame({
     locales,
     locale,
   ]);
+  /**
+   * A row a tour step is about, for its panel to expand the folders it is
+   * in. A fresh object per step, so asking twice for the same row (Back, then
+   * Next) still reaches the panel. See `tourReveal.ts`.
+   */
+  const [tourRevealRow, setTourRevealRow] = useState<{
+    page?: string;
+    module?: string;
+    /** Counts every ask, so the same row asked for again is asked again. */
+    nonce: number;
+  } | null>(null);
+  const tourRevealCount = useRef(0);
+  const mediaModulePaths = useMemo(
+    () => new Set(data.media.map((gallery) => gallery.moduleFilePath)),
+    [data.media],
+  );
+  const dataModulePaths = useMemo(
+    () => new Set(data.data.map((module) => module.moduleFilePath)),
+    [data.data],
+  );
+  const tourModulesRef = useRef({
+    media: mediaModulePaths,
+    data: dataModulePaths,
+  });
+  tourModulesRef.current = { media: mediaModulePaths, data: dataModulePaths };
+  const tourActionsRef = useRef(tourActions);
+  tourActionsRef.current = tourActions;
+  const openPanelRef = useRef(openPanel);
+  openPanelRef.current = openPanel;
+  /**
+   * Open whatever a step's target is inside, so it can be seen and
+   * outlined: the menu, panel, phone pane or folder it is in, or the page a
+   * field is on. Never what the step asks the person to do.
+   */
+  const revealForTour = useCallback(
+    (step: TourStep) => {
+      const reveal = withoutTheLesson(
+        revealFor(step, breakpointRef.current, tourModulesRef.current),
+        step.moveOn,
+      );
+      /*
+       * A panel the tour opened to show the last step's target, and this
+       * step does not need, is closed again: the Review sheet a phone's step
+       * opened covers the bar the next step points at. One the person
+       * opened is theirs, and stays.
+       */
+      const opened = tourOpenedPanelRef.current;
+      if (
+        opened !== null &&
+        opened !== reveal.panel &&
+        openPanelRef.current === opened
+      ) {
+        setOpenPanel(null);
+      }
+      tourOpenedPanelRef.current =
+        reveal.panel !== undefined && openPanelRef.current !== reveal.panel
+          ? reveal.panel
+          : null;
+      if (reveal.panel) setOpenPanel(reveal.panel);
+      if (breakpointRef.current === "mobile" && reveal.pane) {
+        setPhonePane(reveal.pane);
+      }
+      if (reveal.canvas) setIsCanvasOpen(true);
+      // Only for this step: a row left asked for would open its folders
+      // every time the panel opened again, long after the tour.
+      setTourRevealRow(
+        reveal.pageRow !== undefined || reveal.moduleRow !== undefined
+          ? {
+              page: reveal.pageRow,
+              module: reveal.moduleRow,
+              nonce: ++tourRevealCount.current,
+            }
+          : null,
+      );
+      const root = shellRootRef.current;
+      if (
+        reveal.field !== undefined &&
+        root !== null &&
+        !isTargetOnScreen(root, undefined, reveal.field)
+      ) {
+        // Out from under a panel first, at every size: a panel floats over
+        // the editor on a tablet as it does on a phone.
+        setOpenPanel(null);
+        // Opened only if it is not on the page at all: one scrolled away is
+        // the field the person has open, and the tour scrolls to it
+        // (`revealTarget`) rather than changing what they are editing.
+        if (!isTargetRendered(root, undefined, reveal.field)) {
+          tourActionsRef.current.openPath?.(reveal.field);
+        }
+      }
+    },
+    [setOpenPanel, setPhonePane],
+  );
   const tourSteps = useMemo(
     () =>
       buildTourSteps
@@ -2567,9 +2674,6 @@ const ShellFrame = memo(function ShellFrame({
                     aria-label="More for these changes"
                     aria-pressed={openPanel === "changes"}
                     onClick={() => togglePanel("changes")}
-                    // Review is behind this on a phone, where the top bar has
-                    // no Review button: the tour's Review step points here.
-                    data-val-tour="review"
                     className="grid h-8 w-7 shrink-0 place-items-center rounded-md text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
                   >
                     <ChevronDown size={15} />
@@ -2663,6 +2767,8 @@ const ShellFrame = memo(function ShellFrame({
               onNewPage={onNewPage ?? (() => undefined)}
               onDuplicatePage={onDuplicatePage}
               onRenamePage={onRenamePage}
+              revealUrl={tourRevealRow?.page ?? null}
+              revealNonce={tourRevealRow?.nonce ?? 0}
               onSketchPage={onSketchPage}
               // Only where a route accepts one. A project of static routes has no
               // key to invent, so there is nothing for a New page button to do.
@@ -2718,6 +2824,15 @@ const ShellFrame = memo(function ShellFrame({
               breakpoint={breakpoint}
               data={data.data}
               selectedId={selection?.id ?? null}
+              revealNonce={tourRevealRow?.nonce ?? 0}
+              revealId={
+                tourRevealRow?.module === undefined
+                  ? null
+                  : (data.data.find(
+                      (module) =>
+                        module.moduleFilePath === tourRevealRow.module,
+                    )?.id ?? null)
+              }
               onSelect={(module) => select(toDataSelection(module))}
               onClose={closePanel}
               navSwitcher={navSwitcher}
@@ -2986,6 +3101,7 @@ const ShellFrame = memo(function ShellFrame({
               onFinish={tourRun?.onFinish}
               onClose={closeTour}
               onOpenPanel={openPanelForTour}
+              onReveal={revealForTour}
               onStepEnd={tourRun?.onStepEnd}
               onStepChange={tourRun?.onStepChange}
               from={tourRun?.from}
