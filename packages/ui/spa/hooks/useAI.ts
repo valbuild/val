@@ -1612,6 +1612,29 @@ export function useAI(
           });
         });
     };
+    /**
+     * A code-mode tool's answer (`tools/toolOutcome.ts`), sent, and its row
+     * in the chat ended by how it went: the one place that happens, so a
+     * failed call shows as failed whichever tool it was.
+     */
+    const answerToolCall = (
+      messageId: string,
+      toolCallId: string,
+      answer: { result: unknown; isError: boolean; images?: string[] },
+    ): void => {
+      sendToolResult({
+        type: "ai_tool_result",
+        toolCallId,
+        result: answer.result,
+        ...(answer.isError ? { isError: true } : {}),
+        ...(answer.images !== undefined ? { images: answer.images } : {}),
+      });
+      if (answer.isError) {
+        chatRef.current?.errorToolCall(messageId, toolCallId);
+      } else {
+        chatRef.current?.completeToolCall(messageId, toolCallId);
+      }
+    };
     const handler = (message: AIServerMessage) => {
       if (message.type === "ai_steer_status") {
         const route = routeSteerStatus(
@@ -2961,15 +2984,7 @@ export function useAI(
             // carried none reads the one waiting by the composer.
             pointedAt: lastPointedAtRef.current ?? page?.pointedAt ?? null,
             noPage: NO_PREVIEW,
-          }).then(({ result, isError }) => {
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
-            });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
-          });
+          }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === INTERACT_PAGE_TOOL.name) {
           const { toolCallId, id: messageId } = message;
           const chat = chatRef.current;
@@ -2998,34 +3013,15 @@ export function useAI(
                     pendingQuestionsRef.current.set(toolCallId, messageId);
                     reportWaitingOnPerson(toolCallId);
                   },
-            answer: ({ result, isError }) => {
-              sendToolResult({
-                type: "ai_tool_result",
-                toolCallId,
-                result,
-                ...(isError ? { isError: true } : {}),
-              });
-              if (isError) {
-                chatRef.current?.errorToolCall(messageId, toolCallId);
-              } else {
-                chatRef.current?.completeToolCall(messageId, toolCallId);
-              }
-            },
+            answer: ({ result, isError }) =>
+              answerToolCall(messageId, toolCallId, { result, isError }),
           });
         } else if (message.name === READ_PAGE_LOG_TOOL.name) {
           const { toolCallId, id: messageId } = message;
           void runReadPageLog(message.arguments, {
             readPageLog: pageRef.current?.readPageLog() ?? null,
             noPage: NO_PREVIEW,
-          }).then(({ result, isError }) => {
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
-            });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
-          });
+          }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === "screenshot_page") {
           const toolCallId = message.toolCallId;
           const messageId = message.id;
@@ -3041,16 +3037,7 @@ export function useAI(
               }
               return upload(file);
             },
-          }).then(({ result, isError, images }) => {
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
-              ...(images !== undefined ? { images } : {}),
-            });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
-          });
+          }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === "quick_preview") {
           // Shown in the shell's canvas, which registered it.
           const toolCallId = message.toolCallId;
@@ -3069,14 +3056,11 @@ export function useAI(
                       seq: null,
                     })
                   : null;
-              sendToolResult({
-                type: "ai_tool_result",
-                toolCallId,
+              answerToolCall(messageId, toolCallId, {
                 result:
                   renderId === null ? result : { ...Object(result), renderId },
-                ...(isError ? { isError: true } : {}),
+                isError,
               });
-              chatRef.current?.completeToolCall(messageId, toolCallId);
             },
           );
         } else if (isCodeTool(message.name)) {
@@ -3193,14 +3177,11 @@ export function useAI(
                 pageCheckRef.current.codeChanged();
               }
             }
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
+            answerToolCall(messageId, toolCallId, {
               result:
                 renderId === null ? result : { ...Object(result), renderId },
-              ...(isError ? { isError: true } : {}),
+              isError,
             });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
           });
         } else if (message.name === "show_compare_view") {
           navigate("/val/compare");

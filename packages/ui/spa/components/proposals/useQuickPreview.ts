@@ -226,7 +226,14 @@ export function useQuickPreview(
           return { status: "skipped", reason: "off", timings: end() };
         }
         if (built.status === "failed") {
-          return { status: "failed", message: built.message, timings: end() };
+          return {
+            status: "failed",
+            message: built.message,
+            timings: end(),
+            ...("cause" in built && built.cause !== undefined
+              ? { cause: built.cause }
+              : {}),
+          };
         }
         // A builder tab's quick preview says nothing of what it was made of
         const builtInputs =

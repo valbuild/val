@@ -3,7 +3,10 @@ import type {
   PageLogSnapshot,
 } from "@valbuild/shared/internal";
 import type { PageInteractRequest } from "../components/shell/canvas/CanvasFrame";
-import { PageRefusedError } from "../components/shell/canvas/canvasInteraction";
+import {
+  PageNoAnswerError,
+  PageRefusedError,
+} from "../components/shell/canvas/canvasInteraction";
 import { renderIdOf } from "@valbuild/shared/internal";
 import {
   INTERACT_PAGE_TOOL,
@@ -29,7 +32,12 @@ describe("read_page", () => {
   test("says the preview is closed, and how to open it", async () => {
     const answer = await runReadPage({}, { readPage: null, pointedAt: null });
     expect(answer).toEqual({
-      result: { success: false, error: NO_PREVIEW },
+      result: {
+        success: false,
+        code: "no-preview",
+        retry: "ask-person",
+        error: NO_PREVIEW,
+      },
       isError: true,
     });
     expect(NO_PREVIEW).toContain("Preview button");
@@ -73,13 +81,19 @@ describe("read_page", () => {
       {},
       {
         readPage: async () => {
-          throw new Error("The page did not answer.");
+          // As the canvas says it (`CanvasFrame`).
+          throw new PageNoAnswerError("The page did not answer.");
         },
         pointedAt: null,
       },
     );
     expect(answer).toEqual({
-      result: { success: false, error: "The page did not answer." },
+      result: {
+        success: false,
+        code: "page-not-answering",
+        retry: "now",
+        error: "The page did not answer.",
+      },
       isError: true,
     });
   });
@@ -146,13 +160,19 @@ describe("screenshot_page", () => {
       {},
       {
         screenshotPage: async () => {
-          throw new Error("The page did not answer.");
+          // As the canvas says it (`CanvasFrame`).
+          throw new PageNoAnswerError("The page did not answer.");
         },
         uploadImage: async () => ({ key: "k" }),
       },
     );
     expect(answer).toEqual({
-      result: { success: false, error: "The page did not answer." },
+      result: {
+        success: false,
+        code: "page-not-answering",
+        retry: "now",
+        error: "The page did not answer.",
+      },
       isError: true,
     });
   });
@@ -236,7 +256,9 @@ describe("read_page at a render id", () => {
         readPage: async () => {
           reads++;
           // The document it asked went away: the canvas loads the next.
-          if (reads === 2) throw new Error("The page did not answer.");
+          if (reads === 2) {
+            throw new PageNoAnswerError("The page did not answer.");
+          }
           return page(reads >= 3 ? asked : earlier);
         },
         pointedAt: null,
@@ -341,7 +363,12 @@ describe("read_page_log", () => {
   test("says the preview is closed, and how to open it", async () => {
     const answer = await runReadPageLog({}, { readPageLog: null });
     expect(answer).toEqual({
-      result: { success: false, error: NO_PREVIEW },
+      result: {
+        success: false,
+        code: "no-preview",
+        retry: "ask-person",
+        error: NO_PREVIEW,
+      },
       isError: true,
     });
   });
@@ -405,13 +432,18 @@ describe("read_page_log", () => {
       {},
       {
         readPageLog: async () => {
-          throw new Error("Update @valbuild/tanstack to 0.153.5 or later");
+          // As the canvas says it (`unansweredRequestError`).
+          throw new PageNoAnswerError(
+            "Update @valbuild/tanstack to 0.153.5 or later",
+          );
         },
       },
     );
     expect(answer).toEqual({
       result: {
         success: false,
+        code: "page-not-answering",
+        retry: "now",
         error: "Update @valbuild/tanstack to 0.153.5 or later",
       },
       isError: true,

@@ -153,99 +153,84 @@ async function settle(
   return answer;
 }
 
-// `test.failing`: a cell that fails today, before the runner
-// (`docs/handoff/code-mode-tool-reliability-plan.md`, section 7). Each step
-// that makes one pass turns it back into `test`.
 describe("read_page", () => {
-  test.failing(
-    "the preview is closed: no-preview, for the person",
-    async () => {
-      expectFailure(
-        await runReadPage(
-          {},
-          { readPage: null, pointedAt: null, noPage: NO_PREVIEW },
-        ),
-        "no-preview",
-        "ask-person",
-      );
-    },
-  );
+  test("the preview is closed: no-preview, for the person", async () => {
+    expectFailure(
+      await runReadPage(
+        {},
+        { readPage: null, pointedAt: null, noPage: NO_PREVIEW },
+      ),
+      "no-preview",
+      "ask-person",
+    );
+  });
 
-  test.failing(
-    "the page does not answer: page-not-answering, within the page's deadline",
-    async () => {
-      ready("first");
-      const answer = await settle(
-        runReadPage({}, { readPage: reader, pointedAt: null }),
-        PAGE_READ_TIMEOUT_MS + 100,
-      );
-      expect(answer).not.toBe("still running");
-      if (answer !== "still running") {
-        expectFailure(answer, "page-not-answering", "now");
-      }
-    },
-  );
+  test("the page does not answer: page-not-answering, within the page's deadline", async () => {
+    ready("first");
+    const answer = await settle(
+      runReadPage({}, { readPage: reader, pointedAt: null }),
+      PAGE_READ_TIMEOUT_MS + 100,
+    );
+    expect(answer).not.toBe("still running");
+    if (answer !== "still running") {
+      expectFailure(answer, "page-not-answering", "now");
+    }
+  });
 
-  test.failing(
-    "the page reloads mid-call: read again from the new document, at once, and say so",
-    async () => {
-      ready("first");
-      const running = started(
-        runReadPage({}, { readPage: reader, pointedAt: null }),
-      );
-      expect(requestsOf("readPage")).toHaveLength(1);
-      // The document the read went to is gone before it answers.
-      ready("second");
-      // Well inside the first read's deadline: the new document was asked.
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(200);
+  test("the page reloads mid-call: read again from the new document, at once, and say so", async () => {
+    ready("first");
+    const running = started(
+      runReadPage({}, { readPage: reader, pointedAt: null }),
+    );
+    expect(requestsOf("readPage")).toHaveLength(1);
+    // The document the read went to is gone before it answers.
+    ready("second");
+    // Well inside the first read's deadline: the new document was asked.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(200);
+    });
+    const ids = requestsOf("readPage");
+    expect(ids).toHaveLength(2);
+    fromPage({
+      val: VAL_CANVAS_MESSAGE,
+      type: "pageRead",
+      requestId: ids[1],
+      snapshot: SNAPSHOT,
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    const answer = running.answer();
+    expect(answer).not.toBe("still running");
+    if (answer !== "still running") {
+      expect(answer.isError).toBe(false);
+      expect(answer.result).toMatchObject({
+        title: "Home",
+        retried: { code: "page-reloaded" },
       });
-      const ids = requestsOf("readPage");
-      expect(ids).toHaveLength(2);
-      fromPage({
-        val: VAL_CANVAS_MESSAGE,
-        type: "pageRead",
-        requestId: ids[1],
-        snapshot: SNAPSHOT,
-      });
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(0);
-      });
-      const answer = running.answer();
-      expect(answer).not.toBe("still running");
-      if (answer !== "still running") {
-        expect(answer.isError).toBe(false);
-        expect(answer.result).toMatchObject({
-          title: "Home",
-          retried: { code: "page-reloaded" },
-        });
-      }
-    },
-  );
+    }
+  });
 
-  test.failing(
-    "the page reloads twice mid-call: page-reloaded, try again",
-    async () => {
-      ready("first");
-      const running = started(
-        runReadPage({}, { readPage: reader, pointedAt: null }),
-      );
-      ready("second");
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(200);
-      });
-      ready("third");
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(200);
-      });
-      const answer = running.answer();
-      expect(answer).not.toBe("still running");
-      if (answer !== "still running")
-        expectFailure(answer, "page-reloaded", "now");
-    },
-  );
+  test("the page reloads twice mid-call: page-reloaded, try again", async () => {
+    ready("first");
+    const running = started(
+      runReadPage({}, { readPage: reader, pointedAt: null }),
+    );
+    ready("second");
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(200);
+    });
+    ready("third");
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(200);
+    });
+    const answer = running.answer();
+    expect(answer).not.toBe("still running");
+    if (answer !== "still running")
+      expectFailure(answer, "page-reloaded", "now");
+  });
 
-  test.failing("with at, the change never shows: not-shown-yet", async () => {
+  test("with at, the change never shows: not-shown-yet", async () => {
     ready("first");
     const call = runReadPage(
       { at: "r-mx0abc-3", timeout_ms: 2_000 },
@@ -271,7 +256,7 @@ describe("read_page", () => {
 });
 
 describe("read_page_log", () => {
-  test.failing("the page does not answer: page-not-answering", async () => {
+  test("the page does not answer: page-not-answering", async () => {
     ready("first");
     const answer = await settle(
       runReadPageLog({}, { readPageLog: logReader }),
@@ -283,40 +268,37 @@ describe("read_page_log", () => {
     }
   });
 
-  test.failing(
-    "the page reloads mid-call: read again from the new document",
-    async () => {
-      ready("first");
-      const running = started(runReadPageLog({}, { readPageLog: logReader }));
-      ready("second");
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(200);
+  test("the page reloads mid-call: read again from the new document", async () => {
+    ready("first");
+    const running = started(runReadPageLog({}, { readPageLog: logReader }));
+    ready("second");
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(200);
+    });
+    const ids = requestsOf("readPageLog");
+    expect(ids).toHaveLength(2);
+    fromPage({
+      val: VAL_CANVAS_MESSAGE,
+      type: "pageLogRead",
+      requestId: ids[1],
+      log: {
+        path: "/",
+        entries: [],
+        sinceNavigation: true,
+        dropped: 0,
+        startedAt: 0,
+      },
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    const answer = running.answer();
+    expect(answer).not.toBe("still running");
+    if (answer !== "still running") {
+      expect(answer.isError).toBe(false);
+      expect(answer.result).toMatchObject({
+        retried: { code: "page-reloaded" },
       });
-      const ids = requestsOf("readPageLog");
-      expect(ids).toHaveLength(2);
-      fromPage({
-        val: VAL_CANVAS_MESSAGE,
-        type: "pageLogRead",
-        requestId: ids[1],
-        log: {
-          path: "/",
-          entries: [],
-          sinceNavigation: true,
-          dropped: 0,
-          startedAt: 0,
-        },
-      });
-      await act(async () => {
-        await jest.advanceTimersByTimeAsync(0);
-      });
-      const answer = running.answer();
-      expect(answer).not.toBe("still running");
-      if (answer !== "still running") {
-        expect(answer.isError).toBe(false);
-        expect(answer.result).toMatchObject({
-          retried: { code: "page-reloaded" },
-        });
-      }
-    },
-  );
+    }
+  });
 });

@@ -482,7 +482,13 @@ export type QuickPreviewResult =
       reason: "off" | "shown";
       timings: QuickPreviewTiming[];
     }
-  | { status: "failed"; message: string; timings: QuickPreviewTiming[] };
+  | {
+      status: "failed";
+      message: string;
+      timings: QuickPreviewTiming[];
+      /** A refused or unanswered request it failed on: see `classifyError`. */
+      cause?: unknown;
+    };
 
 /**
  * `quick_preview`: the proposal's client code built (by Val Build, or in the
@@ -503,59 +509,70 @@ export const QUICK_PREVIEW_TOOL: AITool = {
   timeoutMs: 3 * 60_000,
 };
 
+/**
+ * How long `quick_preview` may take before the tab answers `timeout`:
+ * inside the content service's own 3 minutes (`QUICK_PREVIEW_TOOL`), so the
+ * model hears why rather than nothing.
+ */
+export const QUICK_PREVIEW_DEADLINE_MS = 170_000;
+
 export async function runQuickPreviewTool(
   quickPreview: (() => Promise<QuickPreviewResult>) | null,
 ): Promise<CodeToolAnswer> {
+  return toAnswer(
+    await runTool(() => quickPreviewOutcome(quickPreview), {
+      kind: "reads",
+      deadlineMs: QUICK_PREVIEW_DEADLINE_MS,
+    }),
+  );
+}
+
+async function quickPreviewOutcome(
+  quickPreview: (() => Promise<QuickPreviewResult>) | null,
+): Promise<ToolOutcome> {
   if (quickPreview === null) {
-    return {
-      result: {
-        success: false,
-        error:
-          "There is no preview of a proposal open to show it in. Call build_proposal to see the change.",
-      },
-      isError: true,
-    };
+    return failure(
+      "no-preview",
+      "There is no preview of a proposal open to show it in. Call build_proposal to see the change.",
+    );
   }
   const result = await quickPreview();
   const steps = result.timings.map((t) => ({
     step: t.step,
     seconds: Math.round(t.ms / 100) / 10,
   }));
+  if (result.status === "failed" && result.cause !== undefined) {
+    // A request it made was refused or not answered: said as any tool's own.
+    const failed = classifyError(result.cause, {
+      kind: "reads",
+      unprocessable: "quick-preview-failed",
+    });
+    return { ...failed, extra: { ...failed.extra, steps } };
+  }
   if (result.status === "failed") {
-    return {
-      result: { success: false, error: result.message, steps },
-      isError: true,
-    };
+    return failure("quick-preview-failed", result.message, {
+      extra: { steps },
+    });
   }
   if (result.status === "skipped" && result.reason === "off") {
-    return {
-      result: {
-        success: false,
-        error:
-          "Val Build does not make quick previews for this project, and none was made here. Call build_proposal to see the change.",
-      },
-      isError: true,
-    };
+    return failure(
+      "quick-preview-off",
+      "Val Build does not make quick previews for this project, and none was made here. Call build_proposal to see the change.",
+    );
   }
   if (result.status === "skipped") {
-    return {
-      result: {
-        success: true,
-        note: "The preview already shows what is staged.",
-        next: "No build is needed to see it; build only for what a quick preview cannot show, once, when the request is finished.",
-      },
-      isError: false,
-    };
-  }
-  return {
-    result: {
+    return success({
       success: true,
-      seconds: Math.round(result.ms / 100) / 10,
-      steps,
-      next: "The preview shows it. No build is needed to see it; build only for what a quick preview cannot show, once, when the request is finished.",
-    },
-    isError: false,
-  };
+      note: "The preview already shows what is staged.",
+      next: "No build is needed to see it; build only for what a quick preview cannot show, once, when the request is finished.",
+    });
+  }
+  return success({
+    success: true,
+    seconds: Math.round(result.ms / 100) / 10,
+    steps,
+    next: "The preview shows it. No build is needed to see it; build only for what a quick preview cannot show, once, when the request is finished.",
+  });
 }
 
 /** Where the assistant's code tools act: see {@link codeToolsPromptSection}. */
@@ -583,6 +600,7 @@ Besides content, you can read the project's code (list_files, read_file, search_
 - A tool's answer can carry \`typecheck_errors\` or \`lint_problems\`: the background typecheck or Val's lint rules found these in what is staged, after a change. Fix them before you build.
 - What those checks find after your turn ends comes as a message that starts with [Background checks], sent by the Studio and not by the person, or at the end of the person's next message inside <background_checks>. Fix what is still there; do not thank the person for it.
 - A build that is still going when build_proposal answers goes on: wait for it with wait, never by calling build_proposal again and again. If it makes no progress, build_status says at which step, and cancel_build stops it so you can build again.
+- A tool that fails answers success: false with \`code\` (what went wrong, in one word) and \`retry\` (what to do about it): \`now\` -- the same call may work now; \`change-args\` -- fix what you sent first (a path, an old_string, code that does not build); \`after-reading\` -- read the files or the page again, then redo the change on what is there (a write that got no answer may have landed, and someone else may have changed the file: \`proposal-moved\`); \`ask-person\` -- only the person can unblock it (code mode, signing in again, the plan): say so; \`never\` -- do not try it again. A read that failed because nothing answered, or because the page reloaded, was already made a second time; \`retried\` in an answer says so.
 - Code mode: in a proposal, the tools that change code (edit_file, write_files, format_files, lint with fix) work only while code mode is on. It is the proposal's, for everyone in it, and turning it on saves every pending content change first; each code write saves the content changes made since, so the .val.ts you read is the current content. When a code tool refuses because code mode is off, or before you start a change that needs code, call request_code_mode with the reason, and wait for the person. Never ask them to find a switch.
 - ${here}`;
 }
@@ -1783,7 +1801,10 @@ function buildAnswer(
   if (outcome.status === "failed" && outcome.cause !== undefined) {
     // A request it made was refused or not answered: what that was, as any
     // tool's own request would say it.
-    const failed = classifyError(outcome.cause, { kind: "writes" });
+    const failed = classifyError(outcome.cause, {
+      kind: "writes",
+      unprocessable: "build-failed",
+    });
     return { ...failed, extra: { ...failed.extra, ...timing } };
   }
   if (outcome.status === "failed") {

@@ -3910,6 +3910,7 @@ async function proposalStage(
     files?: Record<string, string | null>;
     message?: string;
     modules?: Record<string, unknown>;
+    basedOn?: Record<string, string | null>;
   }>(req);
   const files = body?.files;
   if (!files || typeof files !== "object" || Object.keys(files).length === 0) {
@@ -3926,6 +3927,30 @@ async function proposalStage(
       });
       return;
     }
+  }
+  /*
+   * As `stageInProposal` checks it (valbuild/home): a path someone changed
+   * since the writer read it -- its own text is not what `basedOn` names,
+   * by home's `blobSha` -- refuses the staging, rather than overwrite it.
+   */
+  const moved = Object.entries(body?.basedOn ?? {})
+    .filter(([filePath, sha]) => {
+      const text = proposal.saved.files[filePath.replace(/^\/+/, "")];
+      const now =
+        typeof text === "string"
+          ? createHash("sha256").update(JSON.stringify(text)).digest("hex")
+          : null;
+      return now !== sha;
+    })
+    .map(([filePath]) => filePath)
+    .sort();
+  if (moved.length > 0) {
+    json(res, 409, {
+      statusCode: 409,
+      message: `${moved.join(", ")} changed in the proposal since it was read, so nothing was staged: read ${moved.length === 1 ? "it" : "them"} again, and make the change on what is there now.`,
+      details: { code: "file-moved", paths: moved },
+    });
+    return;
   }
   const committer = req.headers["x-val-profile-id"];
   const commitSha = proposalCommit(

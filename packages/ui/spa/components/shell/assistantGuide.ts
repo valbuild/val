@@ -321,11 +321,12 @@ export const SHOW_GUIDE_TOOL: AITool = {
               description:
                 "What to draw the box around. Exactly one of: " +
                 `{ control: ${CONTROL_NAMES.map((name) => `'${name}'`).join(" | ")} }; ` +
-                "{ page_row: '/blog' } for a row in the Pages panel, by its URL (the panel must be open); " +
-                "{ module_row: '/content/footer.val.ts' } for a row in the Data or Media panel (the panel must be open); " +
-                "{ field: '<source path>' } for a field in the editor (it must be open); " +
+                "{ page_row: '/blog' } for a row in the Pages panel, by its URL; " +
+                "{ module_row: '/content/footer.val.ts' } for a row in the Data or Media panel; " +
+                "{ field: '<source path>' } for a field in the editor; " +
                 "{ on_page: '<source path>' } for something on the page in the preview. " +
                 "Leave it out for a step with nothing to point at. " +
+                "Whatever it is inside is opened first, at every screen size: a menu, a panel, the folders a row is in, the page a field is on. " +
                 "Controls: " +
                 CONTROL_NAMES.map(
                   (name) => `${name} -- ${GUIDE_CONTROLS[name]}`,
