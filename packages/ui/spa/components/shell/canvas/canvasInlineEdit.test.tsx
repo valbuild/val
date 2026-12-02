@@ -111,11 +111,11 @@ describe("editing a field on the page", () => {
     ready();
     rendered.set({ inlineEdit: request });
     expect(of("editInline")).toEqual([]);
-    expect(on.onInlineEditUnavailable).toHaveBeenCalledWith("inline-1");
+    expect(on.onInlineEditUnavailable).toHaveBeenCalledWith("inline-1", []);
     ready(["readPage"]);
     rendered.set({ inlineEdit: { ...request, requestId: "inline-2" } });
     expect(of("editInline")).toEqual([]);
-    expect(on.onInlineEditUnavailable).toHaveBeenLastCalledWith("inline-2");
+    expect(on.onInlineEditUnavailable).toHaveBeenLastCalledWith("inline-2", []);
   });
 
   it("hands on what the page says of the edit", () => {
@@ -151,7 +151,60 @@ describe("editing a field on the page", () => {
       type: "inlineEditUnavailable",
       requestId: "inline-1",
     });
-    expect(on.onInlineEditUnavailable).toHaveBeenCalledWith("inline-1");
+    expect(on.onInlineEditUnavailable).toHaveBeenCalledWith("inline-1", []);
+  });
+
+  it("hands on what was typed on the page meanwhile, for the field it opens", () => {
+    const on = handlers();
+    const rendered = renderFrame(on);
+    ready(BRIDGE_CAPABILITIES);
+    rendered.set({ inlineEdit: request });
+    const typed = [
+      {
+        key: "h",
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+      },
+      {
+        key: "i",
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+      },
+    ];
+    say({
+      val: VAL_CANVAS_MESSAGE,
+      type: "inlineEditUnavailable",
+      requestId: "inline-1",
+      keys: typed,
+    });
+    expect(on.onInlineEditUnavailable).toHaveBeenCalledWith("inline-1", typed);
+  });
+
+  it("does not take keys that are not keys", () => {
+    const on = handlers();
+    const rendered = renderFrame(on);
+    ready(BRIDGE_CAPABILITIES);
+    rendered.set({ inlineEdit: request });
+    // Not through `say`, which takes only well-formed messages: a page
+    // could send anything.
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: frame.contentWindow,
+          data: {
+            val: VAL_CANVAS_MESSAGE,
+            type: "inlineEditUnavailable",
+            requestId: "inline-1",
+            keys: [{ key: "h" }],
+          },
+        }),
+      );
+    });
+    expect(on.onInlineEditUnavailable).not.toHaveBeenCalled();
   });
 
   it("tells the page to stop when the request is withdrawn mid-edit", () => {

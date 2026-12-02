@@ -761,6 +761,9 @@ export function TopBar({
               }
               title={accountError?.message}
               onClick={() => onTogglePanel("account")}
+              // On a phone, where there is no Quick actions button, the tour
+              // lives here: its last step points at it.
+              data-val-tour={isMobile ? "utility" : undefined}
               className="relative shrink-0 rounded-full"
             >
               {user ? (

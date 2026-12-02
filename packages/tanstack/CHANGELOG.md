@@ -1,5 +1,75 @@
 # @valbuild/tanstack
 
+## 0.159.4
+
+### Patch Changes
+
+- Updated dependencies [[`18bbcaf`](https://github.com/valbuild/val/commit/18bbcafad6e3056b6adc8c6a8e1f5f202c0bf981), [`d88088a`](https://github.com/valbuild/val/commit/d88088a15edbc4e5b608fa23236c12938c339cb1)]:
+  - @valbuild/ui@0.159.4
+  - @valbuild/server@0.159.4
+  - @valbuild/shared@0.159.4
+  - @valbuild/react@0.159.4
+  - @valbuild/language-server@0.159.4
+  - @valbuild/mcp@0.159.4
+
+## 0.159.3
+
+### Patch Changes
+
+- [#1153](https://github.com/valbuild/val/pull/1153) [`6398d77`](https://github.com/valbuild/val/commit/6398d77b6e8a540826d77a3a7604e966d69c3d37) Thanks [@freekh](https://github.com/freekh)! - **Moving around the Studio no longer reloads it after code mode builds a change.** The Studio is a route of your app, and TanStack Router loads a route's code the first time the page goes there. Code mode now builds a settled change by itself, so the Studio's address can start serving a new build in the middle of a session; going to a part of the Studio not visited yet then asked the new build for the old build's file, and TanStack reloaded the whole page when it was not there. `ValApp` now loads the Studio's own routes as soon as it starts.
+- Updated dependencies [[`031df11`](https://github.com/valbuild/val/commit/031df11ccf79cdde27d255a48c8e886b3ef184d4), [`f0e04a8`](https://github.com/valbuild/val/commit/f0e04a81d923fe03f6d392809bdee546acda17f2), [`6398d77`](https://github.com/valbuild/val/commit/6398d77b6e8a540826d77a3a7604e966d69c3d37), [`1e122fa`](https://github.com/valbuild/val/commit/1e122fa8fe7c8f45b572fefb69a94d78ba8a3f74), [`1e122fa`](https://github.com/valbuild/val/commit/1e122fa8fe7c8f45b572fefb69a94d78ba8a3f74), [`6398d77`](https://github.com/valbuild/val/commit/6398d77b6e8a540826d77a3a7604e966d69c3d37)]:
+  - @valbuild/ui@0.159.3
+  - @valbuild/shared@0.159.3
+  - @valbuild/react@0.159.3
+  - @valbuild/server@0.159.3
+  - @valbuild/language-server@0.159.3
+  - @valbuild/mcp@0.159.3
+
+## 0.159.2
+
+### Patch Changes
+
+- Updated dependencies [[`b80ff2b`](https://github.com/valbuild/val/commit/b80ff2b30bff98d59a65606d73cdbb28f9961a59), [`7036b69`](https://github.com/valbuild/val/commit/7036b69b3e3bb700573fe56bca03eb8d25c40d9d), [`dba72b9`](https://github.com/valbuild/val/commit/dba72b9f406484667fb6ee882ffa28af7f3c38cc)]:
+  - @valbuild/ui@0.159.2
+  - @valbuild/shared@0.159.2
+  - @valbuild/react@0.159.2
+  - @valbuild/server@0.159.2
+  - @valbuild/language-server@0.159.2
+  - @valbuild/mcp@0.159.2
+
+## 0.159.1
+
+### Patch Changes
+
+- Updated dependencies [[`25d3c60`](https://github.com/valbuild/val/commit/25d3c60fecfcbcd1a48aab1cfc47c8ccc585b151)]:
+  - @valbuild/server@0.159.1
+  - @valbuild/language-server@0.159.1
+  - @valbuild/mcp@0.159.1
+
+## 0.159.0
+
+### Patch Changes
+
+- Updated dependencies [[`24b5675`](https://github.com/valbuild/val/commit/24b56751539aeb1eb6c2e54cc9995ada291fbc22)]:
+  - @valbuild/ui@0.159.0
+  - @valbuild/shared@0.158.4
+  - @valbuild/react@0.159.0
+  - @valbuild/server@0.159.0
+  - @valbuild/language-server@0.159.0
+  - @valbuild/mcp@0.159.0
+
+## 0.158.4
+
+### Patch Changes
+
+- Updated dependencies [[`21aba0d`](https://github.com/valbuild/val/commit/21aba0d74e85644335c86131a9cc0cc0acc8baac), [`c87baac`](https://github.com/valbuild/val/commit/c87baac4730cc27890c93fdac8a98a3eb9c627f9), [`4da57cb`](https://github.com/valbuild/val/commit/4da57cb81aea0ee7b42240d249633dc542540358), [`3a913d9`](https://github.com/valbuild/val/commit/3a913d94fe24fc1aabb1ae6986c6e438415d18d9)]:
+  - @valbuild/ui@0.158.4
+  - @valbuild/shared@0.158.4
+  - @valbuild/react@0.158.4
+  - @valbuild/server@0.158.4
+  - @valbuild/language-server@0.158.4
+  - @valbuild/mcp@0.158.4
+
 ## 0.158.3
 
 ### Patch Changes

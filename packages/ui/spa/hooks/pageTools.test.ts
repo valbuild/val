@@ -3,7 +3,10 @@ import type {
   PageLogSnapshot,
 } from "@valbuild/shared/internal";
 import type { PageInteractRequest } from "../components/shell/canvas/CanvasFrame";
-import { PageRefusedError } from "../components/shell/canvas/canvasInteraction";
+import {
+  PageNoAnswerError,
+  PageRefusedError,
+} from "../components/shell/canvas/canvasInteraction";
 import { renderIdOf } from "@valbuild/shared/internal";
 import {
   INTERACT_PAGE_TOOL,
@@ -29,7 +32,12 @@ describe("read_page", () => {
   test("says the preview is closed, and how to open it", async () => {
     const answer = await runReadPage({}, { readPage: null, pointedAt: null });
     expect(answer).toEqual({
-      result: { success: false, error: NO_PREVIEW },
+      result: {
+        success: false,
+        code: "no-preview",
+        retry: "ask-person",
+        error: NO_PREVIEW,
+      },
       isError: true,
     });
     expect(NO_PREVIEW).toContain("Preview button");
@@ -59,6 +67,72 @@ describe("read_page", () => {
     });
   });
 
+  /*
+   * Reported live: after a green border, the assistant said "the quick
+   * preview didn't update the border. React doesn't repair mismatched
+   * inline styles when it hydrates" -- a quick preview does not hydrate the
+   * site (`QuickPreviewRender`, catalogue K31), so the page it read was not
+   * the quick preview of its change, and nothing told it so.
+   */
+  test("a page that does not show the latest change says so, and not why", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => ({ ...snapshot, renderId: "r-mx0abc-2" }),
+        pointedAt: null,
+        latestRender: () => "r-mx0abc-3",
+      },
+    );
+    expect(answer.isError).toBe(false);
+    expect(answer.result).toMatchObject({
+      success: true,
+      shows_latest_change: false,
+    });
+    const note = String(Reflect.get(Object(answer.result), "shows_note"));
+    expect(note).toContain("r-mx0abc-3");
+    expect(note).toContain("at");
+  });
+
+  test("a page that shows the latest change says that", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => ({ ...snapshot, renderId: "r-mx0abc-3" }),
+        pointedAt: null,
+        latestRender: () => "r-mx0abc-3",
+      },
+    );
+    expect(answer.result).toMatchObject({ shows_latest_change: true });
+    expect(Reflect.get(Object(answer.result), "shows_note")).toBeUndefined();
+  });
+
+  test("a page that has not said which change it shows is not called current", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => snapshot,
+        pointedAt: null,
+        latestRender: () => "r-mx0abc-3",
+      },
+    );
+    expect(answer.result).toMatchObject({ shows_latest_change: false });
+  });
+
+  test("with no change made, nothing is said about it", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => snapshot,
+        pointedAt: null,
+        latestRender: () => null,
+      },
+    );
+    expect(answer).toEqual({
+      result: { success: true, ...snapshot },
+      isError: false,
+    });
+  });
+
   test("picked with nothing pointed at says how to point", async () => {
     const answer = await runReadPage(
       { picked: true },
@@ -73,13 +147,19 @@ describe("read_page", () => {
       {},
       {
         readPage: async () => {
-          throw new Error("The page did not answer.");
+          // As the canvas says it (`CanvasFrame`).
+          throw new PageNoAnswerError("The page did not answer.");
         },
         pointedAt: null,
       },
     );
     expect(answer).toEqual({
-      result: { success: false, error: "The page did not answer." },
+      result: {
+        success: false,
+        code: "page-not-answering",
+        retry: "now",
+        error: "The page did not answer.",
+      },
       isError: true,
     });
   });
@@ -146,13 +226,19 @@ describe("screenshot_page", () => {
       {},
       {
         screenshotPage: async () => {
-          throw new Error("The page did not answer.");
+          // As the canvas says it (`CanvasFrame`).
+          throw new PageNoAnswerError("The page did not answer.");
         },
         uploadImage: async () => ({ key: "k" }),
       },
     );
     expect(answer).toEqual({
-      result: { success: false, error: "The page did not answer." },
+      result: {
+        success: false,
+        code: "page-not-answering",
+        retry: "now",
+        error: "The page did not answer.",
+      },
       isError: true,
     });
   });
@@ -236,7 +322,9 @@ describe("read_page at a render id", () => {
         readPage: async () => {
           reads++;
           // The document it asked went away: the canvas loads the next.
-          if (reads === 2) throw new Error("The page did not answer.");
+          if (reads === 2) {
+            throw new PageNoAnswerError("The page did not answer.");
+          }
           return page(reads >= 3 ? asked : earlier);
         },
         pointedAt: null,
@@ -341,7 +429,12 @@ describe("read_page_log", () => {
   test("says the preview is closed, and how to open it", async () => {
     const answer = await runReadPageLog({}, { readPageLog: null });
     expect(answer).toEqual({
-      result: { success: false, error: NO_PREVIEW },
+      result: {
+        success: false,
+        code: "no-preview",
+        retry: "ask-person",
+        error: NO_PREVIEW,
+      },
       isError: true,
     });
   });
@@ -405,13 +498,18 @@ describe("read_page_log", () => {
       {},
       {
         readPageLog: async () => {
-          throw new Error("Update @valbuild/tanstack to 0.153.5 or later");
+          // As the canvas says it (`unansweredRequestError`).
+          throw new PageNoAnswerError(
+            "Update @valbuild/tanstack to 0.153.5 or later",
+          );
         },
       },
     );
     expect(answer).toEqual({
       result: {
         success: false,
+        code: "page-not-answering",
+        retry: "now",
         error: "Update @valbuild/tanstack to 0.153.5 or later",
       },
       isError: true,

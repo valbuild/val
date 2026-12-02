@@ -307,6 +307,13 @@ export type PagesPanelProps = {
   pages: ShellPage[];
   externalPages: ShellExternalPage[];
   selectedId: string | null;
+  /**
+   * A row a guided tour is about, by URL: the folders it is in are opened,
+   * as they are for the selection. See `tourReveal.ts`.
+   */
+  revealUrl?: string | null;
+  /** A new number for every ask, so the same row asked for again is opened. */
+  revealNonce?: number;
   onSelectPage: (page: ShellPage) => void;
   /**
    * Open the external pages dialog.
@@ -459,6 +466,16 @@ function ancestorsOf(pages: ShellPage[], id: string | null): string[] {
   return walk(pages, []) ?? [];
 }
 
+/** The row whose URL is `url`, folder or page, wherever it is in the tree. */
+function findByUrl(pages: ShellPage[], url: string): ShellPage | null {
+  for (const page of pages) {
+    if (page.urlPath === url) return page;
+    const found = findByUrl(page.children ?? [], url);
+    if (found) return found;
+  }
+  return null;
+}
+
 /** Errors on a page and everything below it — what a collapsed row has to show. */
 function subtreeErrorCount(page: ShellPage): number {
   return (
@@ -487,6 +504,8 @@ export function PagesPanel({
   pages,
   externalPages,
   selectedId,
+  revealUrl = null,
+  revealNonce = 0,
   onSelectPage,
   onOpenExternalPages,
   externalIssueCount,
@@ -564,6 +583,18 @@ export function PagesPanel({
       (prev) => new Set([...prev, ...selectedAncestors.split("\u0000")]),
     );
   }, [selectedAncestors]);
+  // And the row a guided tour is pointing at, the same way: only opening.
+  const revealAncestors = useMemo(() => {
+    if (revealUrl === null) return "";
+    const row = findByUrl(pages, revealUrl);
+    return row === null ? "" : ancestorsOf(pages, row.id).join("\u0000");
+  }, [pages, revealUrl]);
+  useEffect(() => {
+    if (!revealAncestors) return;
+    setExpanded(
+      (prev) => new Set([...prev, ...revealAncestors.split("\u0000")]),
+    );
+  }, [revealAncestors, revealNonce]);
   const filtered = useMemo(() => filterPages(pages, query), [pages, query]);
   // A search result nobody can see is not a result: while searching, every
   // surviving folder is forced open.

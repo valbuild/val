@@ -434,3 +434,29 @@ describe("a page-added step", () => {
     ).toBe(true);
   });
 });
+
+describe("the panel a step is about", () => {
+  /*
+   * Opened and closed when the step's panel changes, not on every step: the
+   * demo asks the visitor to open Pages, and the step after it, with no panel
+   * of its own, must not close what they just opened.
+   */
+  test("two steps without one leave the visitor's panel alone", () => {
+    const onOpenPanel = jest.fn();
+    render(
+      <StudioTour
+        steps={[
+          { id: "a", title: "A", body: "a" },
+          { id: "b", title: "B", body: "b" },
+        ]}
+        onClose={() => undefined}
+        onOpenPanel={onOpenPanel}
+        look="ring"
+        observed={observed()}
+      />,
+    );
+    expect(onOpenPanel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(onOpenPanel).toHaveBeenCalledTimes(1);
+  });
+});

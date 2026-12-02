@@ -34,6 +34,7 @@ import {
   type ValCanvasPageMessage,
   ValCanvasStudioMessage,
   withValCanvasParam,
+  type HeldKey,
 } from "@valbuild/shared/internal";
 import { useValSystem } from "../../../stores/react/SystemContext";
 import { ModuleFilePath, SourcePath } from "@valbuild/core";
@@ -42,7 +43,9 @@ import { CanvasPreviewStatus } from "./CanvasPreviewNotice";
 import { CANVAS_DEVICE_WIDTHS, CanvasDevice, CanvasPoint } from "./types";
 import {
   INTERACT_ANSWER_MARGIN_MS,
+  PageNoAnswerError,
   PageRefusedError,
+  PageReloadedError,
   sitePathOf,
   trustedApproval,
 } from "./canvasInteraction";
@@ -230,7 +233,11 @@ export type CanvasFrameProps = {
    */
   onInlineEditEnded?: (path: SourcePath) => void;
   /** The page can edit none of what was offered. */
-  onInlineEditUnavailable?: (requestId: string) => void;
+  /**
+   * `keys`: what was pressed on the page while it was asked, for the field
+   * that opens in the column instead.
+   */
+  onInlineEditUnavailable?: (requestId: string, keys: HeldKey[]) => void;
   /**
    * What is selected in a richtext being edited on the page: what the
    * Studio's formatting controls act on.
@@ -422,6 +429,10 @@ export type PageReader = (options: {
   selector?: string;
   maxItems?: number;
 }) => Promise<PageSnapshot>;
+
+/** What a read sent to a document that was replaced before it answered says. */
+const PAGE_RELOADED =
+  "The page was replaced (it reloaded or navigated) before it answered, so it was asked nothing.";
 
 /** How long a page is given to answer `readPage`. */
 export const PAGE_READ_TIMEOUT_MS = 5000;
@@ -678,7 +689,9 @@ export function CanvasFrame({
   /** Why the page will not answer `request`: see `unansweredRequestError`. */
   const unanswered = useCallback((request: CanvasRequest): Error | null => {
     const error = unansweredRequestError(request, bridge.current);
-    return error === null ? null : new Error(error);
+    // A bridge that cannot answer this (not ready, or older than the
+    // Studio): the page is not answering it, whatever is asked.
+    return error === null ? null : new PageNoAnswerError(error);
   }, []);
 
   /**
@@ -833,6 +846,10 @@ export function CanvasFrame({
           lastDocument.current = document;
           documentsSeen.current += 1;
           for (const waiter of Array.from(documentWaiters.current)) waiter();
+          // A read sent to the document that went is never answered: it
+          // ends now, saying so, instead of waiting out its timeout.
+          for (const gone of Array.from(sentToGoneDocument.current)) gone();
+          sentToGoneDocument.current.clear();
           // A quick preview handed to the document that went: that one
           // will never answer, and this one has not heard of it. On a
           // site's first proposal the page reloads (code mode turned on)
@@ -907,7 +924,7 @@ export function CanvasFrame({
         };
         onInlineEditSelection?.(message.path, message.selection);
       } else if (message.type === "inlineEditUnavailable") {
-        onInlineEditUnavailable?.(message.requestId);
+        onInlineEditUnavailable?.(message.requestId, message.keys ?? []);
       } else if (message.type === "pageLogRead") {
         const reading = logReadings.current.get(message.requestId);
         if (reading === undefined) return;
@@ -967,6 +984,14 @@ export function CanvasFrame({
     onOpenComponent,
   ]);
 
+  /**
+   * What each read waiting for the page does when the document it was sent
+   * to is replaced (a navigation, a reload, a quick preview coming to the
+   * front): it ends at once, as `PageReloadedError`, and the assistant's
+   * tools ask the new document (`runTool`).
+   */
+  const sentToGoneDocument = useRef(new Set<() => void>());
+
   /** `readPage` requests the page has not answered yet, by id. */
   const readings = useRef(
     new Map<
@@ -980,16 +1005,24 @@ export function CanvasFrame({
         const refused = unanswered("readPage");
         if (refused !== null) return reject(refused);
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const gone = () => {
+          clearTimeout(timer);
+          readings.current.delete(requestId);
+          reject(new PageReloadedError(PAGE_RELOADED));
+        };
+        sentToGoneDocument.current.add(gone);
         const timer = setTimeout(() => {
+          sentToGoneDocument.current.delete(gone);
           readings.current.delete(requestId);
           reject(
-            new Error(
+            new PageNoAnswerError(
               "The page did not answer. It may still be loading, or its Val packages may be older than the Studio's and cannot be read from here.",
             ),
           );
         }, PAGE_READ_TIMEOUT_MS);
         readings.current.set(requestId, (answer) => {
           clearTimeout(timer);
+          sentToGoneDocument.current.delete(gone);
           if (answer.snapshot !== null) {
             // What the page read, which the page said in `ready`.
             resolve({ ...answer.snapshot, modules: [...bridgeHolds.current] });
@@ -1030,16 +1063,24 @@ export function CanvasFrame({
         const refused = unanswered("readPageLog");
         if (refused !== null) return reject(refused);
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const gone = () => {
+          clearTimeout(timer);
+          logReadings.current.delete(requestId);
+          reject(new PageReloadedError(PAGE_RELOADED));
+        };
+        sentToGoneDocument.current.add(gone);
         const timer = setTimeout(() => {
+          sentToGoneDocument.current.delete(gone);
           logReadings.current.delete(requestId);
           reject(
-            new Error(
+            new PageNoAnswerError(
               "The page did not answer. It may still be loading: try again in a moment.",
             ),
           );
         }, PAGE_READ_TIMEOUT_MS);
         logReadings.current.set(requestId, (answer) => {
           clearTimeout(timer);
+          sentToGoneDocument.current.delete(gone);
           if (answer.log !== null) resolve(answer.log);
           else
             reject(
@@ -1079,16 +1120,24 @@ export function CanvasFrame({
         const refused = unanswered("screenshotPage");
         if (refused !== null) return reject(refused);
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const gone = () => {
+          clearTimeout(timer);
+          shootings.current.delete(requestId);
+          reject(new PageReloadedError(PAGE_RELOADED));
+        };
+        sentToGoneDocument.current.add(gone);
         const timer = setTimeout(() => {
+          sentToGoneDocument.current.delete(gone);
           shootings.current.delete(requestId);
           reject(
-            new Error(
+            new PageNoAnswerError(
               "The page did not answer. It may still be loading, or its Val packages may be older than the Studio's and cannot take a picture.",
             ),
           );
         }, PAGE_SCREENSHOT_TIMEOUT_MS);
         shootings.current.set(requestId, (answer) => {
           clearTimeout(timer);
+          sentToGoneDocument.current.delete(gone);
           if (answer.screenshot !== null) resolve(answer.screenshot);
           else
             reject(
@@ -1519,7 +1568,7 @@ export function CanvasFrame({
     // A page whose bridge predates editing in place never answers: said for
     // it, so the pick opens the field in the column as it always did.
     if (!bridgeAnswers(bridge.current?.capabilities, "editInline")) {
-      unavailable.current?.(inlineRequestId);
+      unavailable.current?.(inlineRequestId, []);
       return;
     }
     send({

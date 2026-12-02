@@ -1,0 +1,61 @@
+{
+  "steps": [
+    {
+      "type": "tool",
+      "name": "search_code",
+      "arguments": { "query": "page.hero.title", "prefix": "src/" }
+    },
+    {
+      "type": "tool",
+      "name": "read_file",
+      "arguments": {
+        "path": "src/routes/_site.index.tsx",
+        "offset": 50,
+        "limit": 5
+      }
+    },
+    {
+      "type": "tool",
+      "name": "edit_file",
+      "arguments": {
+        "path": "src/routes/_site.index.tsx",
+        "old_string": "      <h1>{page.hero.title}</h1>",
+        "new_string": "      <h1 className=\"text-red-600\">{page.hero.title}</h1>",
+        "message": "A red title"
+      }
+    },
+    { "type": "tool", "name": "quick_preview" },
+    { "type": "tool", "name": "read_page", "arguments": { "selector": "h1" } },
+    {
+      "type": "tool",
+      "name": "read_page_log",
+      "arguments": { "levels": ["error"] }
+    },
+    {
+      "type": "tool",
+      "name": "verify",
+      "arguments": {
+        "what_changed": "The title is red",
+        "what_to_check": "The h1 on /"
+      }
+    }
+  ],
+  "response": "Done.",
+  "hidden": {
+    "steps": [
+      {
+        "type": "tool",
+        "name": "read_page",
+        "arguments": { "selector": "h1" }
+      },
+      {
+        "type": "tool",
+        "name": "report",
+        "arguments": {
+          "status": "pass",
+          "summary": "The title is on the page."
+        }
+      }
+    ]
+  }
+}

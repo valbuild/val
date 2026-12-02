@@ -143,6 +143,27 @@ describe("the publish indicator", () => {
   });
 });
 
+describe("a live site whose feed is empty", () => {
+  test("the list says the site is live, not that nothing was published", () => {
+    render(
+      <TooltipProvider>
+        <DeploymentsStatus
+          deployments={[]}
+          open
+          onOpenChange={jest.fn()}
+          indicator={{ kind: "live" }}
+          studioIsDeployer
+        />
+      </TooltipProvider>,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Deployments: Live" }),
+    ).not.toBeNull();
+    expect(screen.queryByText(/Nothing published yet/)).toBeNull();
+    expect(screen.queryByText(/The site is live/)).not.toBeNull();
+  });
+});
+
 /**
  * A project with no deploy feed still sees its own publish: the indicator
  * shows while something is under way or failed, and stays out of the way

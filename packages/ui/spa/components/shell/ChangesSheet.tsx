@@ -163,6 +163,9 @@ export function ChangesSheet({
             icon={<GitCompare size={16} />}
             detail="Side by side with what they replace"
             onClick={choose(onCompare)}
+            // Where Review is on a phone: the tour's Review step opens this
+            // sheet and outlines it (`tourReveal.ts`).
+            tourTarget="review"
           >
             {reviewChangesLabel(pendingChanges, reviewCount)}
           </SheetRow>
@@ -212,17 +215,11 @@ export function ChangesSheet({
               detail={
                 here.code.state === "failed"
                   ? `The build failed: ${here.code.error}. Press to build again.`
-                  : here.code.state === "blocked"
-                    ? "This browser builds the proposal in a new tab, and did not let it open. Press to open it."
-                    : "Code changed in this proposal. Build it so the preview shows it."
+                  : "Code changed in this proposal. Build it so the preview shows it."
               }
               onClick={choose(proposals.onBuild)}
             >
-              {here.code.state === "building"
-                ? "Building…"
-                : here.code.state === "blocked"
-                  ? "Open the tab to build"
-                  : "Build"}
+              {here.code.state === "building" ? "Building…" : "Build"}
             </SheetRow>
           )}
         {commit !== undefined && here !== null && (
@@ -277,8 +274,6 @@ function previewUpdateLabel(update: PreviewUpdate): string {
   switch (update.state) {
     case "updating":
       return "Updating the preview…";
-    case "blocked":
-      return "Open the tab to update";
     default:
       return "Update the preview";
   }
@@ -288,8 +283,6 @@ function previewUpdateDetail(update: PreviewUpdate): string {
   switch (update.state) {
     case "updating":
       return "Showing the latest changes in the preview.";
-    case "blocked":
-      return "This browser updates the preview in a new tab, and did not let it open.";
     default:
       return "Show the latest changes in the preview.";
   }

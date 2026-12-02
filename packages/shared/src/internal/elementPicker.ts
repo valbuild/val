@@ -34,12 +34,29 @@ export type PickedElement = {
   selector: string;
   /** The Val field it shows, or is inside of; absent when it shows none. */
   valPath?: string;
+  /**
+   * The elements around it that have classes, nearest first, up to
+   * `ANCESTORS`. The Studio finds the components they are written in, so
+   * the assistant is given the section a button is in as well as the
+   * button. Absent from a page whose Val is older than this, and where no
+   * element around it has a class.
+   */
+  ancestors?: PickedAncestor[];
+};
+
+/** An element around a picked one: what is needed to find its component. */
+export type PickedAncestor = {
+  tag: string;
+  /** Its own classes, as written, at most `CLASSES` of them. */
+  classes: string[];
 };
 
 export type PickModifier = "alt" | "meta" | "shift" | "ctrl";
 
 const TEXT_LENGTH = 80;
 const CLASSES = 6;
+/** Enough to reach the section a button is in, through its layout. */
+const ANCESTORS = 6;
 
 export function describeElement(
   element: Element,
@@ -56,7 +73,30 @@ export function describeElement(
     classes: Array.from(element.classList).slice(0, CLASSES),
     selector: selectorOf(element, root),
     ...(valPath !== undefined ? { valPath } : {}),
+    ...withAncestors(ancestorsOf(element, root)),
   };
+}
+
+function withAncestors(ancestors: PickedAncestor[]): {
+  ancestors?: PickedAncestor[];
+} {
+  return ancestors.length > 0 ? { ancestors } : {};
+}
+
+/** The elements with classes between `element` and `root`, nearest first. */
+function ancestorsOf(element: Element, root: Element): PickedAncestor[] {
+  const found: PickedAncestor[] = [];
+  let at = element.parentElement;
+  while (at !== null && at !== root && found.length < ANCESTORS) {
+    if (at.classList.length > 0) {
+      found.push({
+        tag: at.tagName.toLowerCase(),
+        classes: Array.from(at.classList).slice(0, CLASSES),
+      });
+    }
+    at = at.parentElement;
+  }
+  return found;
 }
 
 function selectorOf(element: Element, root: Element): string {

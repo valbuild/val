@@ -1,3 +1,12 @@
+import { useCodeModeAutoBuild } from "./useCodeModeAutoBuild";
+import {
+  dependencyProgressOf,
+  installDetailOf,
+  reportDependencyProgress,
+  type DependencyProgress,
+  type InstallDetail,
+} from "../../proposals/dependencyProgress";
+import { serverKnownOff } from "../../proposals/serverOff";
 import { RotateCcw } from "lucide-react";
 import {
   useCallback,
@@ -44,7 +53,6 @@ import {
 import { useProposals, waitForAddress } from "../../proposals/useProposals";
 import {
   proposalCodeChanged,
-  openBuilder,
   useProposalBuild,
 } from "../../proposals/useProposalBuild";
 import { useProposalTypecheck } from "../../proposals/useProposalTypecheck";
@@ -430,33 +438,24 @@ export function useProposalsBar({
   useEffect(() => {
     if (codeChanged > 0) void refresh();
   }, [codeChanged, refresh]);
-  // The assistant was asked to change code on the site: offer a proposal.
-  const proposalRequested = proposalBuild.state.proposalRequested;
-  useEffect(() => {
-    if (proposalRequested === 0 || here !== null) return;
-    setNewProposal(nextNewProposal());
-    setDialog("new");
-  }, [proposalRequested, here]);
   const dependencies = currentJson?.dependencies;
-  const code: ProposalCodeState | null = proposalBuild.state.inTab?.blocked
-    ? { state: "blocked" }
-    : proposalBuild.state.building
-      ? { state: "building" }
-      : dependencies?.state === "lockfile"
-        ? {
-            state: "lockfile",
-            computing: dependencies.computing,
-            error: dependencies.error,
-          }
-        : proposalBuild.state.error !== null
-          ? { state: "failed", error: proposalBuild.state.error }
-          : !currentJson?.staged?.buildRequired
-            ? null
-            : dependencies?.state === "pending"
-              ? { state: "dependencies-building" }
-              : dependencies?.state === "failed"
-                ? { state: "dependencies-failed", error: dependencies.error }
-                : { state: "required" };
+  const code: ProposalCodeState | null = proposalBuild.state.building
+    ? { state: "building" }
+    : dependencies?.state === "lockfile"
+      ? {
+          state: "lockfile",
+          computing: dependencies.computing,
+          error: dependencies.error,
+        }
+      : proposalBuild.state.error !== null
+        ? { state: "failed", error: proposalBuild.state.error }
+        : !currentJson?.staged?.buildRequired
+          ? null
+          : dependencies?.state === "pending"
+            ? { state: "dependencies-building" }
+            : dependencies?.state === "failed"
+              ? { state: "dependencies-failed", error: dependencies.error }
+              : { state: "required" };
   /*
    * Content works on the dependencies on its own -- adept computes a
    * lockfile, then builds the layer -- and nothing tells this tab when it is
@@ -472,7 +471,6 @@ export function useProposalsBar({
     return () => clearInterval(timer);
   }, [waitingOnDependencies, refresh]);
   const build = proposalBuild.build;
-  const blocked = proposalBuild.state.inTab?.blocked === true;
   const needsLockfile =
     code?.state === "lockfile" && !code.computing ? here?.name : undefined;
   const computeLockfile = useCallback(async () => {
@@ -493,15 +491,10 @@ export function useProposalsBar({
       return;
     }
     if (build === null) return;
-    // The build is waiting on a tab the browser did not let open: open it.
-    if (blocked) {
-      openBuilder();
-      return;
-    }
     const outcome = await build();
     if (outcome.status === "built")
       toast.success("Built: the preview shows the change");
-  }, [needsLockfile, computeLockfile, blocked, build]);
+  }, [needsLockfile, computeLockfile, build]);
 
   /*
    * The typecheck of a proposal with dependencies of its own (decision 20):
@@ -620,6 +613,82 @@ export function useProposalsBar({
         : { name: here.name, displayName: currentJson.displayName, on: codeOn },
     );
   }, [here, currentJson, codeOn]);
+
+  /*
+   * Code mode builds the proposal by itself once a change has settled
+   * (`proposals/autoBuild.ts`): the Build a press makes, without its toast,
+   * and the lockfile first where the dependencies changed. The page check
+   * then reads the built page.
+   */
+  /*
+   * Where a change's dependencies are, for the chat to say while the
+   * person waits (`DependencyProgressBar`): from when each step began.
+   */
+  const progressStep = useRef<{ key: string; since: number } | null>(null);
+  /*
+   * While they are installed, Val Build's own account of it: how far, the
+   * queue, the builder's step (`GET .../preparation`), asked as often as
+   * the proposal is.
+   */
+  const installing =
+    codeOn && here !== null && code?.state === "dependencies-building";
+  const installingName = installing ? here.name : null;
+  const [installDetail, setInstallDetail] = useState<InstallDetail | null>(
+    null,
+  );
+  useEffect(() => {
+    if (installingName === null) {
+      setInstallDetail(null);
+      return;
+    }
+    let stopped = false;
+    const ask = () =>
+      client
+        .preparation(installingName)
+        .then((preparation) => {
+          if (!stopped) setInstallDetail(installDetailOf(preparation));
+        })
+        // Not said: the bar says what it knows without it.
+        .catch(() => {});
+    void ask();
+    const timer = setInterval(() => void ask(), DEPENDENCIES_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [installingName, client]);
+  useEffect(() => {
+    const key = codeOn && here !== null ? JSON.stringify(code) : "";
+    if (progressStep.current?.key !== key) {
+      progressStep.current = { key, since: Date.now() };
+    }
+    const progress: DependencyProgress =
+      codeOn && here !== null
+        ? dependencyProgressOf(code, progressStep.current.since)
+        : { state: "idle" };
+    reportDependencyProgress(
+      progress.state === "installing" && installDetail !== null
+        ? { ...progress, adept: installDetail }
+        : progress,
+    );
+  }, [codeOn, here, code, installDetail]);
+
+  useCodeModeAutoBuild(
+    {
+      codeMode: here !== null && codeOn,
+      working: proposalBuild.state.assistantWorking,
+      serverBuildsOff: serverKnownOff("build"),
+      code,
+      stagedInputs: here !== null ? stagedInputs : null,
+    },
+    {
+      build: async () =>
+        proposalBuild.buildOnValBuild === null
+          ? null
+          : proposalBuild.buildOnValBuild(),
+      computeLockfile,
+    },
+  );
 
   /** Save; the reason it did not, or null when it did. */
   const save = useCallback(async (): Promise<string | null> => {
@@ -933,7 +1002,7 @@ export function useProposalsBar({
         }
       : previewProblem !== null
         ? { state: "failed", problem: previewProblem }
-        : update.state === "behind" || update.state === "blocked"
+        : update.state === "behind"
           ? { state: "behind" }
           : { state: "up-to-date" };
 
@@ -2104,7 +2173,6 @@ function rebuildOf(
         canRetry: update.canRetry,
       };
     case "behind":
-    case "blocked":
       return { state: "due" };
     case "up-to-date":
       // Nothing building here, and content has no build with their code.

@@ -92,6 +92,13 @@ import {
   type ProjectSnapshot,
 } from "../../../packages/ui/spa/proposals/projectSnapshot";
 import { createCodeClients } from "../../../packages/ui/spa/proposals/codeClients";
+import { runLint } from "../../../packages/ui/spa/proposals/backgroundLint";
+import { setStagedPreview } from "../../../packages/ui/spa/proposals/quickPreviewControl";
+import type { ProposalJson } from "../../../packages/ui/spa/proposals/proposalsClient";
+import {
+  pageCheckBegins,
+  pageOf,
+} from "../../../packages/ui/spa/hooks/usePageCheckSession";
 import { readValModules } from "../../../packages/ui/spa/proposals/readValModules";
 import { statSnapshotOf } from "../../../packages/ui/spa/stores/react/statSnapshotOf";
 import {
@@ -146,14 +153,15 @@ import {
   createProposalsClient,
   type ProposalsClient,
 } from "../../../packages/ui/spa/proposals/proposalsClient";
+import { startProposalBuild } from "../../../packages/ui/spa/proposals/startProposalBuild";
 import {
-  buildProposal,
   runCodeTool,
   type CodeToolAnswer,
   type CodeToolDeps,
   type ProposalBuildOutcome,
 } from "../../../packages/ui/spa/proposals/proposalCode";
 import {
+  buildProposalOnServer,
   createStudioJobClient,
   type StudioJobClient,
 } from "@valbuild/shared/publish";
@@ -387,6 +395,24 @@ export type Assistant = {
   requests(): string[];
   /** How many evaluations of the staged code its writes started. */
   evaluations(): number;
+  /**
+   * The background lint the Studio starts after a write
+   * (`scheduleBackgroundChecks`), run now rather than after its delay:
+   * `runLint`, with the chat's clients, as `useAI` hands them over. What it
+   * finds is in the store the checks bar reads (`backgroundLintOf`).
+   */
+  lintInBackground(): Promise<void>;
+  /**
+   * The page check's start, as `usePageCheckSession` runs it after a turn
+   * that changed code: whether the change is on the page (`pageOf`, which
+   * reads the proposal: its build served, or failed), and then, without a
+   * model, `fail` or `blocked` where it is not, or started
+   * (`pageCheckBegins`). The canvas is the edge: it says it shows a build
+   * that has the staged files (`served`) once the proposal says it is
+   * built. Nothing after the start is run: the verdict of a started check
+   * is the model's.
+   */
+  pageCheck(): Promise<"reported" | "started">;
 };
 
 /**
@@ -485,12 +511,22 @@ export type ProposalAt = {
   buildOnTheirPush(sha: string): Promise<BuildOnPushOutcome>;
   /**
    * Build the proposal and serve the build at its address, as the Studio's
-   * Build does (`buildProposal`). The bundler is the world's edge: nothing
-   * is bundled, and the build is "uploaded" as it is handed the files, which
-   * it records in `built`. Then `redeploy` serves it.
+   * Build does (`startProposalBuild`): Val Build builds it. The content host
+   * is the world's edge: it bundles nothing, and records that the staged
+   * files are built, which `built` records too. Then `redeploy` serves it.
    */
   build(): Promise<ProposalBuildOutcome>;
-  /** The files each `build` handed the bundler, oldest first. */
+  /**
+   * Build the proposal on Val Build, as code mode's automatic Build and the
+   * Build button ask for it on a hosted project (`buildProposalOnServer`).
+   * Val Build is the content host's stand-in, which serves the build of the
+   * staged files -- or, with `fail`, records it failed with that message,
+   * as content records a build of code that does not build.
+   */
+  buildOnValBuild(options?: {
+    fail?: string;
+  }): ReturnType<typeof buildProposalOnServer<ProposalJson>>;
+  /** The staged files each `build` was of, oldest first. */
   built: Record<string, string | null>[];
   /** The product's client for content's proposals API, through the app. */
   client: ProposalsClient;
@@ -1777,7 +1813,6 @@ export async function createWorld(options: WorldOptions): Promise<World> {
             cancel: () => false,
           },
           typecheck: notWriteFiles,
-          offerProposal: notWriteFiles,
           // As the Studio's assistant asks it (`useAI`): no names here.
           codeMode: () => readCodeMode(client, name, () => null),
         },
@@ -1827,7 +1862,6 @@ export async function createWorld(options: WorldOptions): Promise<World> {
               cancel: () => false,
             },
             typecheck: notThisTool,
-            offerProposal: notThisTool,
             codeMode: () => readCodeMode(clients.proposals, name, () => null),
             // `studioCodeToolDeps` is what the Studio makes these with, and
             // cannot be loaded here: it brings the browser's builder.
@@ -1876,6 +1910,27 @@ export async function createWorld(options: WorldOptions): Promise<World> {
             .map((exchange) => `${exchange.method} ${exchange.path}`);
         },
         evaluations: () => evaluations,
+        lintInBackground: () =>
+          runLint(name, {
+            client: clients.proposals,
+            siteSource: clients.siteSource,
+            snapshot: clients.snapshot,
+          }),
+        async pageCheck() {
+          const readProposal = () => clients.proposals.get(name);
+          const now = await readProposal();
+          const inputs = now.staged?.inputs ?? null;
+          // The canvas, once the build that has the staged files is served.
+          if (inputs !== null && now.staged?.buildRequired === false) {
+            setStagedPreview({ inputs, status: "served" });
+          }
+          try {
+            const { staged, page } = await pageOf(readProposal);
+            return pageCheckBegins(name, staged?.inputs ?? null, page).status;
+          } finally {
+            setStagedPreview(null);
+          }
+        },
       };
     };
     return {
@@ -1899,7 +1954,6 @@ export async function createWorld(options: WorldOptions): Promise<World> {
               cancel: () => false,
             },
             typecheck: notReadFile,
-            offerProposal: notReadFile,
           },
         ),
       codeMode: (on) => client.setCodeMode(name, on),
@@ -1930,16 +1984,35 @@ export async function createWorld(options: WorldOptions): Promise<World> {
       },
       buildOnTheirPush: (sha) => buildOnTheirPush(client, name, sha),
       built,
-      build: () =>
-        buildProposal({
-          name,
-          client,
-          canBuildHere: () => true,
-          deploy: async (files) => {
-            built.push(files);
-            return { status: "uploaded", publishId: randomUUID() };
+      async buildOnValBuild(options) {
+        const turnedOn = await fetch(
+          `${host.contentHost.url}/__test__/server-builds`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              enabled: true,
+              delayMs: 0,
+              ...(options?.fail !== undefined ? { fail: options.fail } : {}),
+            }),
           },
-        }),
+        );
+        if (!turnedOn.ok) throw new Error(`server-builds: ${turnedOn.status}`);
+        return buildProposalOnServer({ name, client });
+      },
+      build: async () => {
+        // Val Build builds every hosted project's proposals.
+        const on = await fetch(
+          `${host.contentHost.url}/__test__/server-builds`,
+          {
+            method: "POST",
+            body: JSON.stringify({ delayMs: 0 }),
+          },
+        );
+        if (!on.ok) throw new Error(`Could not turn on builds: ${on.status}`);
+        built.push((await client.files(name)).files);
+        return startProposalBuild({ name, proposals: client });
+      },
       async redeploy(options) {
         // The platform built what is staged, and serves that build.
         const built = await fetch(

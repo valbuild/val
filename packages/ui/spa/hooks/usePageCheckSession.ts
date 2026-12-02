@@ -6,10 +6,8 @@ import type {
   AIServerMessage,
 } from "./useAIWebSocket";
 import type { AssistantPage } from "../components/shell/canvas/AssistantPage";
-import {
-  quickPreviewRunner,
-  waitForStagedPreview,
-} from "../proposals/quickPreviewControl";
+import { waitForStagedPreview } from "../proposals/quickPreviewControl";
+import { serverKnownOff } from "../proposals/serverOff";
 import type { ProposalJson } from "../proposals/proposalsClient";
 import type { ProposalsClient } from "../proposals/proposalsClient";
 import type { ProjectReadDeps } from "../proposals/proposalCode";
@@ -22,12 +20,12 @@ import {
   PAGE_CHECK_SYSTEM_PROMPT,
   PAGE_CHECK_TOOLS,
   pageCheckFailed,
+  pageCheckBuildFailed,
   pageCheckNotShown,
   pageCheckPrompt,
   type PageNotShown,
   pageCheckReported,
   pageCheckStarted,
-  quickPreviewCannotShow,
   runPageCheckTool,
   takeNotesForPageCheck,
 } from "../proposals/pageCheck";
@@ -62,118 +60,153 @@ export type PageCheckSession = {
 };
 
 /**
- * How long a page check waits for the staged files to be in front of the
- * person: Val Build making the quick preview (45 seconds is not unusual),
- * and the page in the preview loading it (`useQuickPreview` gives it 30).
- * Nobody waits on the check, so a long wait costs nothing; the wait ends
- * as soon as the preview says how it went. After it, the page is NOT read:
- * it is the last build, and the change is not on it.
+ * How long a page check waits for the staged files to be BUILT and in front
+ * of the person: code mode builds them by itself once the change settles
+ * (`proposals/autoBuild.ts`), which on Val Build is seconds (4 s measured,
+ * `docs/handoff/code-mode-auto-build-plan.md`), and the canvas then loads
+ * the build. Nobody waits on the check, so a long wait costs nothing; it
+ * ends as soon as the build is in front, or failed.
  */
-export const PAGE_CHECK_PREVIEW_WAIT_MS = 2 * 60_000;
+export const PAGE_CHECK_BUILD_WAIT_MS = 3 * 60_000;
+/**
+ * While the proposal's own dependencies are worked on (a lockfile, then a
+ * layer: minutes, cold), the wait is adept's own deadline for a layer.
+ */
+export const PAGE_CHECK_DEPENDENCIES_WAIT_MS = 10 * 60_000;
+/** How often the proposal is read while it is being built. */
+export const PAGE_CHECK_BUILD_POLL_MS = 1_000;
+/**
+ * Once the build is served, how long the canvas has to load it. A document
+ * load: seconds, and the canvas waits for someone using the page.
+ */
+export const PAGE_CHECK_CANVAS_WAIT_MS = 30_000;
 
 /** Whether the change is on the page in the preview, once it is known. */
-type PageOfChange =
+export type PageOfChange =
   | { status: "shown"; line: string }
-  | { status: "not-shown"; why: PageNotShown };
+  | { status: "not-shown"; why: PageNotShown }
+  /** Its build failed: the change is what is wrong, in the builder's words. */
+  | { status: "build-failed"; message: string };
+
+/** What the check needs of the proposal to know whether its change is on the page. */
+export type ProposalOfChange = Pick<
+  ProposalJson,
+  "staged" | "serverBuild" | "dependencies"
+>;
 
 /**
  * Whether the page in the preview shows the staged files: the page check
- * looks at it only when it does. When the build the preview serves already
- * has them, it does. When it does not, it does once their quick preview is
- * in front -- which starts as the turn ends, when the check does -- so this
- * waits for the preview to say how it went (`waitForStagedPreview`).
+ * reads it only when it does. When the build the preview serves already
+ * has them, it does. When it does not, it does once their BUILD is in
+ * front: code mode builds a settled change by itself, and the check waits
+ * for that build (the proposal no longer `buildRequired`) and for the canvas
+ * to show it (`served`, said by `useCodeModeQuickPreview`). A quick preview
+ * in front is not the build -- the server is the last build's -- and is not
+ * read. A build of the staged files that failed is the change's fault.
  */
-async function pageOf(
-  /** What the proposal stages, read again when the staging moves. */
-  readStaged: () => Promise<ProposalJson["staged"] | null>,
-  /** The staged files, and the site's: what a quick preview is of. */
-  change: () => Promise<{
-    files: Record<string, string | null>;
-    site: Record<string, string>;
-  }>,
+export async function pageOf(
+  /** The proposal, read again while it is being built. */
+  readProposal: () => Promise<ProposalOfChange | null>,
 ): Promise<{ staged: ProposalJson["staged"] | null; page: PageOfChange }> {
-  const served: PageOfChange = {
-    status: "shown",
-    line: "The page in the preview is the site's build, which has these files.",
-  };
-  let staged = await readStaged();
-  const deadline = Date.now() + PAGE_CHECK_PREVIEW_WAIT_MS;
+  const started = Date.now();
+  let proposal = await readProposal();
+  const already = proposal?.staged;
+  if (already === null || already === undefined || already.inputs === null) {
+    return { staged: already ?? null, page: SITE_BUILD };
+  }
+  if (!already.buildRequired) return { staged: already, page: SITE_BUILD };
   for (;;) {
-    if (staged === null || staged === undefined || staged.inputs === null) {
-      return { staged, page: served };
+    const staged = proposal?.staged ?? null;
+    if (staged === null || staged.inputs === null) {
+      return { staged, page: SITE_BUILD };
     }
-    if (!staged.buildRequired) return { staged, page: served };
-    if (quickPreviewRunner() === null) {
+    if (!staged.buildRequired) {
+      // Built and served: once the canvas shows it, it is the change.
+      const said = await waitForStagedPreview(
+        staged.inputs,
+        PAGE_CHECK_CANVAS_WAIT_MS,
+        { status: "served" },
+      );
+      return said.status === "served"
+        ? { staged, page: BUILT }
+        : {
+            staged,
+            page: {
+              status: "not-shown",
+              why: { reason: "timeout", waitedMs: Date.now() - started },
+            },
+          };
+    }
+    if (serverKnownOff("build")) {
+      return { staged, page: { status: "not-shown", why: { reason: "off" } } };
+    }
+    const build = proposal?.serverBuild ?? null;
+    if (
+      build !== null &&
+      build.inputs === staged.inputs &&
+      build.state === "failed"
+    ) {
       return {
         staged,
-        page: { status: "not-shown", why: { reason: "no-quick-preview" } },
+        page: {
+          status: "build-failed",
+          message: build.error ?? "Val Build could not build it.",
+        },
       };
     }
-    const preview = await waitForStagedPreview(
-      staged.inputs,
-      Math.max(0, deadline - Date.now()),
-      { orOther: true },
-    );
-    if (preview.inputs === staged.inputs) {
-      return { staged, page: await judged(preview, change, served) };
+    const dependencies = proposal?.dependencies?.state;
+    const waitMs =
+      dependencies === "pending" || dependencies === "lockfile"
+        ? PAGE_CHECK_DEPENDENCIES_WAIT_MS
+        : PAGE_CHECK_BUILD_WAIT_MS;
+    if (Date.now() - started >= waitMs) {
+      return {
+        staged,
+        page: {
+          status: "not-shown",
+          why: { reason: "timeout", waitedMs: waitMs },
+        },
+      };
     }
-    /*
-     * Newer files' quick preview came to the front: the assistant wrote
-     * again while this one's was on its way, and Val Build refuses a quick
-     * preview of files no longer staged, so this one's never will. The check
-     * is of what is staged, so it follows the staging when it moved there --
-     * within the same wait.
-     */
-    const now = await readStaged().catch(() => staged);
-    if (now?.inputs === preview.inputs) staged = now;
+    await new Promise((resolve) =>
+      setTimeout(resolve, PAGE_CHECK_BUILD_POLL_MS),
+    );
+    // A newer staging is followed: the check is of what is staged now.
+    proposal = await readProposal().catch(() => proposal);
   }
 }
 
-/** What the preview said of the staged files, as the check reads the page. */
-async function judged(
-  preview: Awaited<ReturnType<typeof waitForStagedPreview>>,
-  change: () => Promise<{
-    files: Record<string, string | null>;
-    site: Record<string, string>;
-  }>,
-  served: PageOfChange,
-): Promise<PageOfChange> {
-  switch (preview.status) {
-    case "shown": {
-      // In front, and still not the change where it adds or removes a page
-      // or a dependency: the last build's server answers (G2).
-      const read = await change().catch(() => null);
-      const cannot =
-        read === null ? null : quickPreviewCannotShow(read.files, read.site);
-      if (cannot !== null) {
-        return {
-          status: "not-shown",
-          why: { reason: "needs-build", change: cannot },
-        };
-      }
-      return {
-        status: "shown",
-        line: "The page in the preview is a quick preview of exactly these files: the change is on it.",
-      };
-    }
-    case "served":
-      return served;
-    case "failed":
-      return {
-        status: "not-shown",
-        why: {
-          reason: "failed",
-          message: preview.message ?? "It did not say why.",
-        },
-      };
-    case "off":
-      return { status: "not-shown", why: { reason: "off" } };
-    case "timeout":
-      return {
-        status: "not-shown",
-        why: { reason: "timeout", waitedMs: PAGE_CHECK_PREVIEW_WAIT_MS },
-      };
+const SITE_BUILD: PageOfChange = {
+  status: "shown",
+  line: "The page in the preview is the site's build, which has these files.",
+};
+const BUILT: PageOfChange = {
+  status: "shown",
+  line: "The page in the preview is the proposal's build of exactly these files: the change is on it, on the server and in the browser.",
+};
+
+/**
+ * Once it is known whether the change is on the page: when it is not, the
+ * check says so without a model -- asked to judge a page the change is not
+ * on, one reports the change missing, and the assistant goes back to fix
+ * what it already fixed -- and is done (`reported`). Else it has started,
+ * and the model reads the page, told `line` of it.
+ */
+export function pageCheckBegins(
+  name: string,
+  inputs: string | null,
+  page: PageOfChange,
+): { status: "reported" } | { status: "started"; line: string } {
+  if (page.status === "not-shown") {
+    pageCheckNotShown(name, inputs, page.why);
+    return { status: "reported" };
   }
+  if (page.status === "build-failed") {
+    pageCheckBuildFailed(name, inputs, page.message);
+    return { status: "reported" };
+  }
+  pageCheckStarted(name, inputs);
+  return { status: "started", line: page.line };
 }
 
 /**
@@ -244,95 +277,83 @@ export function usePageCheckSession(options: {
       const promptId = randomUUID();
       runningRef.current = { promptId, name, inputs: null, reported: false };
       const model = now.model;
-      void pageOf(
-        () =>
-          now.proposals
-            .get(name)
-            .then((proposal) => proposal.staged ?? null)
-            .catch(() => null),
-        async () => ({
-          files: (await now.proposals.files(name)).files,
-          site: (await now.siteSource()) ?? {},
-        }),
-      ).then(({ staged, page }) => {
-        if (runningRef.current?.promptId !== promptId) return;
-        const inputs = staged?.inputs ?? null;
-        runningRef.current = { ...runningRef.current, inputs };
-        if (page.status === "not-shown") {
-          // Said without a model: asked to judge a page the change is not
-          // on, one reports the change missing, and the assistant goes
-          // back to fix what it already fixed.
-          runningRef.current.reported = true;
-          pageCheckNotShown(name, inputs, page.why);
-          finish(null);
-          return;
-        }
-        pageCheckStarted(name, inputs);
-        const typecheck = typecheckStatusOf(name);
-        const lint = backgroundLintOf(name);
-        let sessionId = sessionsRef.current.get(chat);
-        if (sessionId === undefined) {
-          sessionId = randomUUID();
-          sessionsRef.current.set(chat, sessionId);
-        }
-        const sent = optionsRef.current.sendWsMessage({
-          type: "ai_prompt",
-          id: promptId,
-          sessionId,
-          hidden: true,
-          maxIterations: PAGE_CHECK_MAX_ITERATIONS,
-          message: pageCheckPrompt(request, {
-            stagedFiles: staged?.files ?? [],
-            typecheck: checksLine(
-              typecheck.status === "done"
-                ? {
-                    status: "done",
-                    count: typecheck.errors.length,
-                    current: typecheck.inputs === inputs,
-                  }
-                : typecheck,
-              "type errors",
-            ),
-            lint: checksLine(
-              lint.status === "done"
-                ? {
-                    status: "done",
-                    count: lint.problems.length,
-                    current: lint.inputs === inputs,
-                  }
-                : lint.status === "idle"
-                  ? { status: "none" }
-                  : lint,
-              "problems",
-            ),
-            page: page.line,
-          }),
-          agents: [
-            {
-              id: "page-check",
-              model,
-              systemPrompt: PAGE_CHECK_SYSTEM_PROMPT,
-              tools: PAGE_CHECK_TOOLS,
-            },
-          ],
-        });
-        if (!sent) {
-          finish({ message: "Val Build's AI service could not be reached." });
-          return;
-        }
-        // An answer that never comes would leave it running, and every
-        // check after it waiting: it is stopped instead.
-        deadlineRef.current = setTimeout(() => {
+      void pageOf(() => now.proposals.get(name).catch(() => null)).then(
+        ({ staged, page }) => {
           if (runningRef.current?.promptId !== promptId) return;
-          optionsRef.current.sendWsMessage({
-            type: "ai_cancel",
+          const inputs = staged?.inputs ?? null;
+          runningRef.current = { ...runningRef.current, inputs };
+          const began = pageCheckBegins(name, inputs, page);
+          if (began.status === "reported") {
+            runningRef.current.reported = true;
+            finish(null);
+            return;
+          }
+          const typecheck = typecheckStatusOf(name);
+          const lint = backgroundLintOf(name);
+          let sessionId = sessionsRef.current.get(chat);
+          if (sessionId === undefined) {
+            sessionId = randomUUID();
+            sessionsRef.current.set(chat, sessionId);
+          }
+          const sent = optionsRef.current.sendWsMessage({
+            type: "ai_prompt",
             id: promptId,
+            sessionId,
+            hidden: true,
+            maxIterations: PAGE_CHECK_MAX_ITERATIONS,
+            message: pageCheckPrompt(request, {
+              stagedFiles: staged?.files ?? [],
+              typecheck: checksLine(
+                typecheck.status === "done"
+                  ? {
+                      status: "done",
+                      count: typecheck.errors.length,
+                      current: typecheck.inputs === inputs,
+                    }
+                  : typecheck,
+                "type errors",
+              ),
+              lint: checksLine(
+                lint.status === "done"
+                  ? {
+                      status: "done",
+                      count: lint.problems.length,
+                      current: lint.inputs === inputs,
+                    }
+                  : lint.status === "idle"
+                    ? { status: "none" }
+                    : lint,
+                "problems",
+              ),
+              page: began.line,
+            }),
+            agents: [
+              {
+                id: "page-check",
+                model,
+                systemPrompt: PAGE_CHECK_SYSTEM_PROMPT,
+                tools: PAGE_CHECK_TOOLS,
+              },
+            ],
           });
-          finish({
-            message: "The page check took too long, and was stopped.",
-          });
-        }, PAGE_CHECK_DEADLINE_MS);
-      });
+          if (!sent) {
+            finish({ message: "Val Build's AI service could not be reached." });
+            return;
+          }
+          // An answer that never comes would leave it running, and every
+          // check after it waiting: it is stopped instead.
+          deadlineRef.current = setTimeout(() => {
+            if (runningRef.current?.promptId !== promptId) return;
+            optionsRef.current.sendWsMessage({
+              type: "ai_cancel",
+              id: promptId,
+            });
+            finish({
+              message: "The page check took too long, and was stopped.",
+            });
+          }, PAGE_CHECK_DEADLINE_MS);
+        },
+      );
       return true;
     };
     const scheduler = createPageCheckScheduler(start);

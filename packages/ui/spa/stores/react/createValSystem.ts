@@ -66,6 +66,23 @@ export type UploadSettings = () => Promise<
   | { status: "error"; error: string }
 >;
 
+/**
+ * The largest save sent with `keepalive`. The browser refuses a keepalive
+ * request when the bodies of all of them in flight come to more than 64 KiB,
+ * so this leaves room for another. A patch carries a file's hash, never its
+ * bytes (`splitPatchFileOps`), so almost every save is far below it; a larger
+ * one is sent as before, and the warning on leaving covers it.
+ */
+export const MAX_KEEPALIVE_SAVE_BYTES = 48 * 1024;
+
+/** Whether a save's body is small enough to outlive the page. */
+export function fitsKeepalive(body: unknown): boolean {
+  return (
+    new TextEncoder().encode(JSON.stringify(body)).length <=
+    MAX_KEEPALIVE_SAVE_BYTES
+  );
+}
+
 export function createValSystem(
   client: ValClient,
   options?: {
@@ -634,12 +651,13 @@ export function createValSystem(
     ...(options?.writes === true
       ? {
           savePatches: async ({ patches, parentRef, sessionId }) => {
+            const body = { patches, parentRef, sessionId };
             const res = await client("/patches", "PUT", {
-              body: {
-                patches,
-                parentRef,
-                sessionId,
-              },
+              body,
+              // A save on its way when the page is reloaded or left still
+              // lands: an image's bytes are uploaded before this, and a
+              // reload that cancelled it lost the image they belong to.
+              ...(fitsKeepalive(body) ? { keepalive: true } : {}),
             });
             if (res.status === null) {
               /*

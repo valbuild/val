@@ -1,5 +1,11 @@
 import type { PickedElement } from "@valbuild/shared/internal";
-import { readProjectContext } from "./projectContext";
+import {
+  createProjectContextHolder,
+  PROJECT_CONTEXT_WAIT_MS,
+  projectContextOf,
+  readProjectContext,
+  type ProjectContext,
+} from "./projectContext";
 import { createProjectSnapshot } from "./projectSnapshot";
 import { pickedElementSources } from "./projectMap";
 import { pickedElementPrompt } from "./proposalCode";
@@ -101,5 +107,88 @@ describe("what the assistant is told about the project in code mode", () => {
     expect(pickedElementPrompt(picked)).toBe(
       '<picked tag="h1" classes="font-display text-5xl" selector="main &gt; h1" path="/content/home.val.ts?p=&quot;title&quot;" text="Say &quot;hi&quot;"/>',
     );
+  });
+});
+
+describe("the project's context, held for code mode's turns", () => {
+  const context = (name: string): ProjectContext =>
+    projectContextOf({ [`src/${name}.tsx`]: "export const A = 1;" });
+
+  /** A read that answers when the test says so. */
+  const deferredReads = () => {
+    const pending: {
+      proposal: string;
+      resolve: (c: ProjectContext) => void;
+      reject: (e: unknown) => void;
+    }[] = [];
+    const read = (proposal: string) =>
+      new Promise<ProjectContext>((resolve, reject) => {
+        pending.push({ proposal, resolve, reject });
+      });
+    return { read, pending };
+  };
+
+  test("a turn sent while the read is under way gets nothing from current, and the read's answer from settled", async () => {
+    const { read, pending } = deferredReads();
+    const holder = createProjectContextHolder(read);
+    holder.refresh("p1");
+    // What the carried-over turn got before: nothing, the map not read yet.
+    expect(holder.current("p1")).toBeNull();
+    const waited = holder.settled("p1", PROJECT_CONTEXT_WAIT_MS);
+    const read1 = context("Hero");
+    pending[0].resolve(read1);
+    await expect(waited).resolves.toBe(read1);
+    expect(holder.current("p1")).toBe(read1);
+  });
+
+  test("a read slower than the wait: the turn goes without it once the wait is up", async () => {
+    jest.useFakeTimers();
+    try {
+      const { read } = deferredReads();
+      const holder = createProjectContextHolder(read);
+      holder.refresh("p1");
+      const waited = holder.settled("p1", 5_000);
+      await jest.advanceTimersByTimeAsync(5_000);
+      await expect(waited).resolves.toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("a read that fails: the turn goes without it at once, and the failure is reported", async () => {
+    const { read, pending } = deferredReads();
+    const failures: unknown[] = [];
+    const holder = createProjectContextHolder(read, (e) => failures.push(e));
+    holder.refresh("p1");
+    const waited = holder.settled("p1", PROJECT_CONTEXT_WAIT_MS);
+    pending[0].reject(new Error("offline"));
+    await expect(waited).resolves.toBeNull();
+    expect(failures).toHaveLength(1);
+  });
+
+  test("another proposal's context is never this one's", async () => {
+    const { read, pending } = deferredReads();
+    const holder = createProjectContextHolder(read);
+    holder.refresh("p1");
+    pending[0].resolve(context("Hero"));
+    await holder.settled("p1", PROJECT_CONTEXT_WAIT_MS);
+    expect(holder.current("p2")).toBeNull();
+    // Nothing under way for p2: no wait.
+    await expect(holder.settled("p2", 60_000)).resolves.toBeNull();
+  });
+
+  test("read again after a message: the last read is held until the new one answers", async () => {
+    const { read, pending } = deferredReads();
+    const holder = createProjectContextHolder(read);
+    holder.refresh("p1");
+    const first = context("Hero");
+    pending[0].resolve(first);
+    await holder.settled("p1", PROJECT_CONTEXT_WAIT_MS);
+    holder.refresh("p1");
+    expect(holder.current("p1")).toBe(first);
+    const second = context("Footer");
+    pending[1].resolve(second);
+    await holder.settled("p1", PROJECT_CONTEXT_WAIT_MS);
+    expect(holder.current("p1")).toBe(second);
   });
 });

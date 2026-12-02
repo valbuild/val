@@ -37,6 +37,8 @@ import {
   type ObservedJob,
 } from "../publish/publishIndicator";
 import { PUBLISH_TAB_ID } from "../publish/tabId";
+import { publishFailure } from "../publish/publishFailure";
+import { FailureDetails } from "./shell/PublishHandoff";
 import { canBuildHere } from "../publish/handoff";
 import { toast } from "./designSystem/sonner";
 import { describeChangesWithoutModule } from "../utils/describeChangesWithoutModule";
@@ -74,6 +76,7 @@ import {
   ValClient,
   getPageRouterSourceFolder,
   type ModuleVersion,
+  type AITranscriptEntry,
 } from "@valbuild/shared/internal";
 import { isJsonArray } from "../utils/isJsonArray";
 import { readableProfilesError } from "../utils/readableProfilesError";
@@ -194,6 +197,12 @@ export type AIContentBlock =
   | { type: "image_url"; url: string };
 
 export type AIMessageContent = string | AIContentBlock[];
+
+export type AITranscriptResponse = {
+  /** False: the chat began before its transcript was kept. */
+  complete: boolean;
+  entries: AITranscriptEntry[];
+};
 
 export type AIMessagesResponse = {
   messages: {
@@ -350,6 +359,14 @@ type ValContextValue = {
       cursor?: { updatedAt: string; id: string };
     },
   ) => Promise<AIMessagesResponse>;
+  /**
+   * The chat in the order it happened, when the content service has it
+   * (`AITranscriptEntry`); null when it has no transcript for it, and
+   * `aiGetSessionMessages` is what to show.
+   */
+  aiGetSessionTranscript: (
+    sessionId: string,
+  ) => Promise<AITranscriptResponse | null>;
   aiSetSessionName: (sessionId: string, name: string) => Promise<void>;
   /** The model to use, or null when no key makes any model reachable. */
   availableAiModel: AIModel | null;
@@ -599,6 +616,21 @@ export function ValProvider({
       if (res.status === 200) return res.json;
       throw new Error(
         `ai/sessions/messages failed: ${res.status ?? "network"}: ${res.json.message}`,
+      );
+    },
+    [client],
+  );
+
+  const aiGetSessionTranscript = useCallback(
+    async (sessionId: string): Promise<AITranscriptResponse | null> => {
+      const res = await client("/ai/transcript", "GET", {
+        path: `/${encodeURIComponent(sessionId)}`,
+      });
+      if (res.status === 200) return res.json;
+      // A content service from before the transcript.
+      if (res.status === 404) return null;
+      throw new Error(
+        `ai/sessions/transcript failed: ${res.status ?? "network"}: ${res.json.message}`,
       );
     },
     [client],
@@ -1355,9 +1387,19 @@ export function ValProvider({
         );
       }
     };
+    // In the person's terms, with what content wrote for the log folded away.
+    const told = publishFailure(status.message);
     toast.error("Could not publish", {
       id,
-      description: status.message,
+      description:
+        told.details === undefined ? (
+          told.message
+        ) : (
+          <>
+            {told.message}
+            <FailureDetails details={told.details} />
+          </>
+        ),
       // Until it is acted on: nothing else says this publish is not live.
       duration: Infinity,
       ...(status.actions.includes("try-again")
@@ -1525,14 +1567,15 @@ export function ValProvider({
    *
    * The engine counted queued OPERATIONS here, most of which were reads it had
    * issued itself — so a slow `/sources` fetch was enough to make the browser ask
-   * "are you sure you want to leave". This counts unsaved PATCHES, which is the
-   * only thing a user can actually lose by closing the tab.
+   * "are you sure you want to leave". This asks about unsaved PATCHES and the
+   * bytes of one still uploading, which is all a user can lose by closing the
+   * tab (`hasUnsavedWork`).
    */
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       // Asked of the store when the tab is leaving, not kept in a state that
       // every write would move: nothing is shown for it.
-      if (system.patchStore.pendingPatchIds().length > 0) {
+      if (system.patchStore.hasUnsavedWork()) {
         event.preventDefault();
         event.returnValue = ""; // Required for Chrome and some other browsers
       }
@@ -1622,6 +1665,7 @@ export function ValProvider({
       refreshAiModels,
       aiGetSessions,
       aiGetSessionMessages,
+      aiGetSessionTranscript,
       aiSetSessionName,
       availableAiModel,
       availableAiModels,
@@ -1667,6 +1711,7 @@ export function ValProvider({
       refreshAiModels,
       aiGetSessions,
       aiGetSessionMessages,
+      aiGetSessionTranscript,
       aiSetSessionName,
       availableAiModel,
       availableAiModels,
@@ -2181,6 +2226,7 @@ export function useAIContext() {
     aiAuthError,
     aiGetSessions,
     aiGetSessionMessages,
+    aiGetSessionTranscript,
     aiSetSessionName,
     aiSessionImagesToPatchFile,
   } = useContext(ValContext);
@@ -2191,6 +2237,7 @@ export function useAIContext() {
     aiAuthError,
     aiGetSessions,
     aiGetSessionMessages,
+    aiGetSessionTranscript,
     aiSetSessionName,
     aiSessionImagesToPatchFile,
   };

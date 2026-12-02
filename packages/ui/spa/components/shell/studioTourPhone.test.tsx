@@ -73,6 +73,7 @@ function phoneShell() {
             aiSlot={<div>The conversation</div>}
             canvasPage={mockCanvasPage}
             initialTourOpen
+            onCompare={() => undefined}
             skipTransition
           />
         </TooltipProvider>
@@ -129,6 +130,39 @@ describe("the Studio's tour on a phone", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(stepShown()).toBe("ai");
     expect(paneShown("Assistant")).toBe("page");
+  });
+
+  /*
+   * The phone's top bar has no Review button: Review is a row of the sheet
+   * behind the arrow beside the primary button, so the Review step opens
+   * that sheet and outlines the row in it (`tourReveal.ts`). And no Quick
+   * actions: the tour lives behind the account button, which the last step
+   * points at.
+   */
+  test("the Review step opens the sheet Review is in", () => {
+    render(phoneShell());
+    nextUntil("review");
+    const review = document.querySelector('button[data-val-tour="review"]');
+    expect(review?.textContent).toMatch(/Review/);
+    // The arrow is how you get there, not where Review is.
+    expect(
+      screen
+        .getByRole("button", { name: "More for these changes" })
+        .getAttribute("data-val-tour"),
+    ).toBeNull();
+  });
+
+  test("and the next step closes it again", () => {
+    render(phoneShell());
+    nextUntil("review");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(document.querySelector('button[data-val-tour="review"]')).toBeNull();
+  });
+
+  test("the last step points at the account button", () => {
+    render(phoneShell());
+    const account = document.querySelector('button[aria-label^="Account"]');
+    expect(account?.getAttribute("data-val-tour")).toBe("utility");
   });
 
   test("the card is a sheet", () => {
@@ -233,6 +267,14 @@ describe("a panel step whose control is covered", () => {
     if (!(spot instanceof HTMLElement)) throw new Error("No spotlight");
     expect(spot.style.width).toBe("348px");
     expect(spot.style.height).toBe("608px");
+    /*
+     * A line round it, as an outline: the scrim is a box-shadow on this same
+     * element, so a ring drawn as one (Tailwind's `ring-2`) was replaced by
+     * it, and the spotlight drew no line at all.
+     */
+    expect(spot.style.outline).toContain("solid");
+    expect(spot.style.boxShadow).toContain("9999px");
+    expect(spot.className).not.toMatch(/\bring-/);
   });
 });
 
@@ -283,6 +325,30 @@ describe("isCovered", () => {
   test("not when the browser cannot say", () => {
     const node = make();
     expect(isCovered({ elementsFromPoint: () => [] }, node, box)).toBe(false);
+  });
+});
+
+describe("isCovered, by size", () => {
+  const node = document.createElement("div");
+  const other = document.createElement("div");
+  /** Everything left of `edge` is under `other`; the rest is the node. */
+  const coveredLeftOf = (edge: number) => ({
+    elementsFromPoint: (x: number) => (x < edge ? [other, node] : [node]),
+  });
+
+  test("a control whose middle is covered is covered", () => {
+    const button = { left: 0, top: 0, width: 80, height: 30 };
+    // Its middle and its left half under a popover; only the right quarter
+    // shows, which is not a button anybody can find and press.
+    expect(isCovered(coveredLeftOf(60), node, button)).toBe(true);
+  });
+
+  test("a region with any quarter showing is not", () => {
+    const preview = { left: 0, top: 0, width: 600, height: 600 };
+    // The assistant's column over the left of the preview: the rest is
+    // still the page.
+    expect(isCovered(coveredLeftOf(400), node, preview)).toBe(false);
+    expect(isCovered(coveredLeftOf(10_000), node, preview)).toBe(true);
   });
 });
 

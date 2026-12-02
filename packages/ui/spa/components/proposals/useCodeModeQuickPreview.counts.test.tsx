@@ -17,7 +17,7 @@ import {
   stagedPreview,
   waitForStagedPreview,
 } from "../../proposals/quickPreviewControl";
-import { resetServerBuildsForTests } from "../../proposals/serverFirst";
+import { resetServerBuildsForTests } from "../../proposals/serverOff";
 
 /*
  * From a staging to its quick preview, COUNTED: the requests made on the

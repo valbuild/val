@@ -1,5 +1,68 @@
 # @valbuild/cli
 
+## 0.159.4
+
+### Patch Changes
+
+- Updated dependencies [[`d88088a`](https://github.com/valbuild/val/commit/d88088a15edbc4e5b608fa23236c12938c339cb1)]:
+  - @valbuild/server@0.159.4
+  - @valbuild/shared@0.159.4
+  - @valbuild/language-server@0.159.4
+
+## 0.159.3
+
+### Patch Changes
+
+- Updated dependencies [[`1e122fa`](https://github.com/valbuild/val/commit/1e122fa8fe7c8f45b572fefb69a94d78ba8a3f74)]:
+  - @valbuild/shared@0.159.3
+  - @valbuild/server@0.159.3
+  - @valbuild/language-server@0.159.3
+
+## 0.159.2
+
+### Patch Changes
+
+- Updated dependencies [[`dba72b9`](https://github.com/valbuild/val/commit/dba72b9f406484667fb6ee882ffa28af7f3c38cc)]:
+  - @valbuild/shared@0.159.2
+  - @valbuild/server@0.159.2
+  - @valbuild/language-server@0.159.2
+
+## 0.159.1
+
+### Patch Changes
+
+- Updated dependencies [[`25d3c60`](https://github.com/valbuild/val/commit/25d3c60fecfcbcd1a48aab1cfc47c8ccc585b151)]:
+  - @valbuild/server@0.159.1
+  - @valbuild/language-server@0.159.1
+
+## 0.159.0
+
+### Minor Changes
+
+- [#1129](https://github.com/valbuild/val/pull/1129) [`fc783c4`](https://github.com/valbuild/val/commit/fc783c4244469a4a660e85cc6509ee415fcdee97) Thanks [@freekh](https://github.com/freekh)! - `val publish` stops at the first thing that is wrong, and says how to fix it:
+
+  - **An install that does not match `package.json` stops the publish first**, before anything is validated, typechecked or built, naming each dependency that changed and the install command to run. Switching to an update's branch without `pnpm install` used to surface as type errors and a build of the old versions.
+  - **Type errors stop the publish**, and the typecheck now runs before the dependency layer and the site are built rather than after. `--no-typecheck` publishes without the check.
+  - **`val publish --fix`** repairs what `val validate --fix` repairs, then validates. When it changes files it stops, so they can be committed before the publish.
+  - **TanStack at another version than Val's hosting runs** now prints the exact edit: which packages to pin in `package.json`, which to pin with `overrides`, and the versions, instead of only naming the mismatch.
+
+### Patch Changes
+
+- Updated dependencies [[`fc783c4`](https://github.com/valbuild/val/commit/fc783c4244469a4a660e85cc6509ee415fcdee97)]:
+  - @valbuild/tanstack-build@0.159.0
+  - @valbuild/shared@0.158.4
+  - @valbuild/server@0.159.0
+  - @valbuild/language-server@0.159.0
+
+## 0.158.4
+
+### Patch Changes
+
+- Updated dependencies [[`21aba0d`](https://github.com/valbuild/val/commit/21aba0d74e85644335c86131a9cc0cc0acc8baac)]:
+  - @valbuild/shared@0.158.4
+  - @valbuild/server@0.158.4
+  - @valbuild/language-server@0.158.4
+
 ## 0.158.3
 
 ### Patch Changes

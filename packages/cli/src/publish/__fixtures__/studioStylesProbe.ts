@@ -1,9 +1,8 @@
 /**
  * A site published with `val publish`, then changed in code mode and built
- * the two ways the Studio builds a change in its tab: a quick preview
- * (`buildQuickPreview`) and a Build of the proposal (`runStudioDeploy`, as
- * `buildProposal` calls it). What it reports is the CSS each one would put
- * on the page, for a class the change adds and the live site never had.
+ * as the Studio's tab builds one (`runStudioDeploy`). What it reports is the
+ * CSS the build would put on the page, for a class the change adds and the
+ * live site never had.
  *
  * How it is published and built, and what is real on the way, is
  * `studioBuild.ts`, which the catalogue's probe shares.
@@ -48,9 +47,9 @@ export type SiteReport = {
   live: { newClass: boolean; oldClass: boolean };
   storedHasStylesheet: boolean;
   /** The source as the CLI stores it. */
-  stored: { quickPreview: Styles; build: Styles };
+  stored: { build: Styles };
   /** Control: the same, over a stored source that kept its stylesheet. */
-  withStylesheet: { quickPreview: Styles; build: Styles };
+  withStylesheet: { build: Styles };
 };
 
 export type StudioStylesReport = {
@@ -82,8 +81,7 @@ async function siteReport(root: string): Promise<SiteReport> {
     );
     if (changed === button) throw new Error("the edit did not apply");
     const proposal = { [BUTTON_FILE]: changed };
-    const both = (built: { quickPreview: Built; build: Built }) => ({
-      quickPreview: stylesOf(built.quickPreview),
+    const both = (built: { build: Built }) => ({
       build: stylesOf(built.build),
     });
     const asStored = both(await buildChange(site, proposal));

@@ -175,7 +175,7 @@ import { useStudioSettings } from "../../hooks/useStudioSettings";
 import { isTourOffered } from "../../hooks/studioSettings";
 import { LocaleFilterProvider } from "../LocaleFilterProvider";
 import { useProposalsBar } from "../proposals/useProposalsBar";
-import { useBuildEpoch } from "./canvas/useServedBuild";
+import { useBuildEpoch, useServingBuild } from "./canvas/useServedBuild";
 import { useCanvasInlineEdit } from "./canvas/useCanvasInlineEdit";
 import { useCanvasTextFields } from "./canvas/useCanvasTextFields";
 import { CanvasInlineRichTextToolbar } from "./canvas/CanvasInlineRichTextToolbar";
@@ -716,6 +716,7 @@ const ValShellBody = memo(function ValShellBody({
     },
   });
   const otherPublishJobs = useOtherPublishJobs();
+  const servingBuild = useServingBuild();
   const publishIndicatorState = usePublishIndicator({
     own: deployState,
     builder:
@@ -728,6 +729,7 @@ const ValShellBody = memo(function ValShellBody({
     jobs: otherPublishJobs,
     deployments: data.deployments,
     studioIsDeployer,
+    servingBuild,
   });
 
   /**
@@ -1534,12 +1536,13 @@ const ValShellBody = memo(function ValShellBody({
         textFields={textFields}
         onInlineEdit={onInlineEdit}
         onInlineEditEnded={onInlineEditEnded}
-        onInlineEditUnavailable={(requestId) => {
+        onInlineEditUnavailable={(requestId, keys) => {
           // What a pick does, a round trip late: the page has no element
-          // that shows one of the picked fields and nothing else.
+          // that shows one of the picked fields and nothing else. What was
+          // typed on the page meanwhile is typed into the field it opens.
           const paths = takeUnavailableInlineEdit(requestId);
           if (paths === null || !openPickedPath(paths)) return;
-          onPicked(paths[0] ?? null);
+          onPicked(paths[0] ?? null, { typed: keys });
         }}
         /*
          * The Assistant's Select: any element in code mode, a field

@@ -55,7 +55,7 @@ describe("typecheckReport", () => {
     ]);
   });
 
-  test("each error where it is, its first line, and how to skip the check", () => {
+  test("each error where it is, its first line, and how to publish without the check", () => {
     expect(
       typecheckReport(
         checked([
@@ -64,9 +64,9 @@ describe("typecheckReport", () => {
         ]),
       ),
     ).toEqual([
-      "warn: 2 type errors (published anyway; --no-typecheck skips the check):",
-      "warn:   src/a.ts:1:3 TS2322 Type 'string' is not assignable to type 'number'.",
-      "warn:   tsconfig.json TS2322 Type 'string' is not assignable to type 'number'.",
+      "2 type errors (--no-typecheck publishes without the check):",
+      "  src/a.ts:1:3 TS2322 Type 'string' is not assignable to type 'number'.",
+      "  tsconfig.json TS2322 Type 'string' is not assignable to type 'number'.",
     ]);
   });
 
@@ -75,7 +75,7 @@ describe("typecheckReport", () => {
       checked(Array.from({ length: 25 }, (_, i) => error(i + 1))),
     );
     expect(lines).toHaveLength(22);
-    expect(lines.at(-1)).toBe("warn:   and 5 more");
+    expect(lines.at(-1)).toBe("  and 5 more");
   });
 
   test("packages without types are named, since errors about them may be wrong", () => {

@@ -2,10 +2,12 @@ import type { PickedElement } from "@valbuild/shared/internal";
 import {
   buildProjectMap,
   MAX_PROJECT_MAP_CHARS,
+  pickedElementFiles,
   pickedElementSources,
   projectMapPromptSection,
   projectMapText,
 } from "./projectMap";
+import { pickedElementPrompt } from "./proposalCode";
 
 /** A TanStack Start project, as small as one gets with every part in it. */
 const TANSTACK: Record<string, string> = {
@@ -281,5 +283,177 @@ describe("where a picked element is in the code", () => {
         map,
       ),
     ).toEqual({});
+  });
+});
+
+/**
+ * The parts of `tanstack/full` a change to the hero's buttons goes through:
+ * the button is drawn by `Button`, reached from the hero through
+ * `LinkButton`, in a `Cluster` row, styled by `.button` in `theme.css`.
+ * `Header` writes the same classes as `Cluster` and has nothing to do with
+ * the hero.
+ */
+const STYLED: Record<string, string> = {
+  "package.json": "{}",
+  "tsconfig.json": `{ "compilerOptions": { "paths": { "#/*": ["./src/*"] } } }`,
+  "src/styles.css": `@import "tailwindcss";\n@import "./theme/theme.css";`,
+  "src/theme/theme.css": `.button { border-radius: var(--button-radius); }\n.button[data-variant="primary"] { background-color: var(--action); }`,
+  "src/theme/unrelated.css": `.buttons-row { display: flex; }`,
+  "src/components/atoms/Button.tsx": `export function buttonClassName() {
+  return "button inline-flex items-center justify-center gap-2 font-body";
+}`,
+  "src/components/atoms/LinkButton.tsx": `import { buttonClassName } from "./Button";
+export function LinkButton() { return <a className={buttonClassName()} />; }`,
+  "src/components/base/Stack.tsx": `export type Space = "xs" | "sm" | "md" | "lg";`,
+  "src/components/base/Cluster.tsx": `import { GAP, type Space } from "./Stack";
+export function Cluster() { return <div className={cn("flex flex-wrap items-center", GAP.sm)} />; }`,
+  // Inside the hero's section, around its row, and imported by the hero: the
+  // DOM puts it further out than the row, and the hero further out still.
+  "src/components/base/Container.tsx": `export function Container() { return <div className="mx-auto w-full px-5 sm:px-8" />; }`,
+  // Imports Container too, and is imported by the layout around everything.
+  "src/components/Footer.tsx": `import { Container } from "./base/Container";
+export function Footer() { return <footer />; }`,
+  "src/components/Header.tsx": `export function Header() { return <nav className="flex flex-wrap items-center" />; }`,
+  "src/components/sections/heroSection.val.ts": `export const heroSection = 1;`,
+  "src/components/sections/HeroSection.tsx": `import type { HeroSectionSchema } from "./heroSection.val";
+import { Cluster } from "../base/Cluster";
+import { Container } from "../base/Container";
+import { LinkButton } from "#/components/atoms/LinkButton";
+export function HeroSection() {
+  return (
+    <section className="relative isolate flex min-h-[min(80vh,48rem)] items-center">
+      <div className="flex flex-col items-center gap-8"><Cluster><LinkButton /></Cluster></div>
+    </section>
+  );
+}`,
+  // The layout imports Header, and is around everything: that alone must not
+  // put Header, which writes Cluster's classes, around the button.
+  "src/routes/__root.tsx": `export const Route = 1;`,
+  "src/routes/_site.tsx": `import { Header } from "#/components/Header";
+import { Footer } from "#/components/Footer";
+export const Route = 1; const c = "flex min-h-screen flex-col";`,
+};
+
+describe("in code mode, the files a picked element is drawn by", () => {
+  const map = buildProjectMap(STYLED);
+  /** The hero's first button, as the picker describes it. */
+  const heroButton: PickedElement = {
+    tag: "a",
+    text: "Get started",
+    classes: ["button", "inline-flex", "items-center", "justify-center"],
+    selector: "section > div > div > div > a",
+    ancestors: [
+      {
+        tag: "div",
+        classes: ["flex", "flex-wrap", "items-center", "gap-[calc(1rem)]"],
+      },
+      { tag: "div", classes: ["flex", "flex-col", "items-center", "gap-8"] },
+      { tag: "div", classes: ["mx-auto", "w-full", "px-5", "sm:px-8"] },
+      {
+        tag: "section",
+        classes: ["relative", "isolate", "flex", "min-h-[min(80vh,48rem)]"],
+      },
+      { tag: "div", classes: ["flex", "min-h-screen", "flex-col"] },
+    ],
+  };
+  const sourcesOf = (picked: PickedElement, maxChars?: number) =>
+    pickedElementFiles(
+      picked,
+      pickedElementSources(picked, STYLED, map),
+      STYLED,
+      map,
+      maxChars,
+    );
+
+  test("a button in the hero: the components it is drawn through and its stylesheet, nearest first", () => {
+    const sources = sourcesOf(heroButton);
+    expect(sources.classesIn).toEqual(["src/components/atoms/Button.tsx"]);
+    // LinkButton writes no class of its own, and is what joins the hero to
+    // the button; Header writes Cluster's classes and is not around it; the
+    // layout around the page, though its classes are around the button, is
+    // around every element.
+    expect(sources.renderedIn).toEqual([
+      "src/components/atoms/LinkButton.tsx",
+      "src/components/base/Cluster.tsx",
+      "src/components/sections/HeroSection.tsx",
+      "src/components/base/Container.tsx",
+    ]);
+    expect(sources.stylesIn).toEqual(["src/theme/theme.css"]);
+    expect(sources.files?.map((file) => file.path)).toEqual([
+      "src/components/atoms/Button.tsx",
+      "src/components/atoms/LinkButton.tsx",
+      "src/components/base/Cluster.tsx",
+      "src/components/sections/HeroSection.tsx",
+      "src/components/base/Container.tsx",
+      "src/theme/theme.css",
+    ]);
+    expect(sources.files?.[0]?.text).toBe(
+      STYLED["src/components/atoms/Button.tsx"],
+    );
+    expect(sources).not.toHaveProperty("notIncluded");
+  });
+
+  test("the message carries those files' text after the tag, so the first reply can be the edit", () => {
+    const prompt = pickedElementPrompt(heroButton, sourcesOf(heroButton));
+    expect(prompt).toContain(
+      'rendered-in="src/components/atoms/LinkButton.tsx, src/components/base/Cluster.tsx, src/components/sections/HeroSection.tsx, src/components/base/Container.tsx"',
+    );
+    expect(prompt).toContain('styled-in="src/theme/theme.css"');
+    expect(prompt).toContain(
+      `==== src/theme/theme.css\n${STYLED["src/theme/theme.css"]}`,
+    );
+    expect(prompt).toContain(
+      `==== src/components/sections/HeroSection.tsx\n${STYLED["src/components/sections/HeroSection.tsx"]}`,
+    );
+    expect(prompt.endsWith("==== end")).toBe(true);
+  });
+
+  test("whole files within the budget, closest first: one that does not fit is named, never cut", () => {
+    const button = STYLED["src/components/atoms/Button.tsx"] ?? "";
+    const link = STYLED["src/components/atoms/LinkButton.tsx"] ?? "";
+    const sources = sourcesOf(heroButton, button.length + link.length);
+    expect(sources.files?.map((file) => file.path)).toEqual([
+      "src/components/atoms/Button.tsx",
+      "src/components/atoms/LinkButton.tsx",
+    ]);
+    expect(sources.notIncluded).toEqual([
+      "src/components/base/Cluster.tsx",
+      "src/components/sections/HeroSection.tsx",
+      "src/components/base/Container.tsx",
+      "src/theme/theme.css",
+    ]);
+    expect(pickedElementPrompt(heroButton, sources)).toContain(
+      "Not included, to keep this short: src/components/base/Cluster.tsx",
+    );
+  });
+
+  test("a file's own line of `=` cannot pass for the line between files", () => {
+    const project = {
+      ...STYLED,
+      "src/components/atoms/Button.tsx": `/*\n======\n*/\nexport const c = "button inline-flex items-center justify-center";`,
+    };
+    const picked = { ...heroButton, ancestors: [] };
+    const prompt = pickedElementPrompt(
+      picked,
+      pickedElementFiles(
+        picked,
+        pickedElementSources(picked, project, buildProjectMap(project)),
+        project,
+        buildProjectMap(project),
+      ),
+    );
+    expect(prompt).toContain("======= src/components/atoms/Button.tsx");
+    expect(prompt.endsWith("======= end")).toBe(true);
+  });
+
+  test("a page from before ancestors were reported still gets its element's file", () => {
+    const old: PickedElement = { ...heroButton };
+    delete old.ancestors;
+    const sources = sourcesOf(old);
+    expect(sources).not.toHaveProperty("renderedIn");
+    expect(sources.files?.map((file) => file.path)).toEqual([
+      "src/components/atoms/Button.tsx",
+      "src/theme/theme.css",
+    ]);
   });
 });

@@ -49,6 +49,16 @@ describe("picking any element, over the canvas protocol", () => {
         element: { ...element, valPath: '/app/page.val.ts?p="title"' },
       }),
     ).toBe(true);
+    expect(
+      isValCanvasPageMessage({
+        val: VAL_CANVAS_MESSAGE,
+        type: "elementPicked",
+        element: {
+          ...element,
+          ancestors: [{ tag: "section", classes: ["relative", "isolate"] }],
+        },
+      }),
+    ).toBe(true);
   });
 
   test("...and anything else in its place is not a pick", () => {
@@ -57,6 +67,20 @@ describe("picking any element, over the canvas protocol", () => {
         val: VAL_CANVAS_MESSAGE,
         type: "elementPicked",
         element: { ...element, classes: [1] },
+      }),
+    ).toBe(false);
+    expect(
+      isValCanvasPageMessage({
+        val: VAL_CANVAS_MESSAGE,
+        type: "elementPicked",
+        element: { ...element, ancestors: [{ tag: "div", classes: [1] }] },
+      }),
+    ).toBe(false);
+    expect(
+      isValCanvasPageMessage({
+        val: VAL_CANVAS_MESSAGE,
+        type: "elementPicked",
+        element: { ...element, ancestors: "section" },
       }),
     ).toBe(false);
     expect(

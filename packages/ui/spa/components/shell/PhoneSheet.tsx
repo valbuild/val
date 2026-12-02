@@ -55,10 +55,13 @@ export function SheetRow({
   trailing,
   destructive = false,
   disabled = false,
+  tourTarget,
   children,
 }: {
   icon: ReactNode;
   onClick: () => void;
+  /** What the guided tour calls this row (`data-val-tour`). */
+  tourTarget?: string;
   detail?: string;
   trailing?: ReactNode;
   destructive?: boolean;
@@ -70,6 +73,7 @@ export function SheetRow({
       type="button"
       onClick={onClick}
       disabled={disabled}
+      data-val-tour={tourTarget}
       className={cn(
         "flex min-h-11 w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-bg-float-raised disabled:hover:bg-transparent",
         destructive

@@ -1,6 +1,5 @@
 import {
   assistantCodeTools,
-  buildProposal,
   stagedCode,
   buildProposalOnServer,
   CODE_TOOLS,
@@ -19,7 +18,6 @@ import {
 } from "./proposalCode";
 import {
   ProposalsApiError,
-  type ProposalBuildTarget,
   type ProposalJson,
   type ProposalStaged,
 } from "./proposalsClient";
@@ -44,10 +42,6 @@ const control = (
   ...over,
 });
 
-/** For a build whose serving answers: nothing reads the proposal back. */
-const notRead = async (): Promise<ProposalJson> => {
-  throw new Error("the proposal is not read back in this test");
-};
 const proposal = (built: string | null): ProposalJson => ({
   name: NAME,
   branch: `val/p/${NAME}`,
@@ -55,38 +49,6 @@ const proposal = (built: string | null): ProposalJson => ({
   status: "open",
   updatedAt: "2026-10-14T10:00:00.000Z",
   built: built === null ? null : { hash: built, inputs: INPUTS },
-});
-
-/** A build target, as content answers one; what is in it is the deploy's. */
-const TARGET: ProposalBuildTarget["target"] = {
-  base: {
-    rev: "set-0123456789abcdef01234567",
-    shellRev: "s",
-    rscShellRev: "r",
-    modules: {},
-    rscModules: {},
-    paths: {
-      baseFromProject: "../vendor",
-      projectVendorDir: "pvendor",
-      rscVendorBase: "rsc",
-      rscRuntimeSpecifier: "rsc",
-      rscRuntimePath: "rsc",
-      flightServer: "flight",
-      serverFnBase: "/_serverFn",
-    },
-  },
-  project: {
-    rev: "proposal-layer",
-    rsc: false,
-    modules: { zod: "zod" },
-    css: {},
-    workerOnly: [],
-  },
-};
-/** A proposal that changed no dependencies: it builds on the site's layer. */
-const siteTarget = async (): Promise<ProposalBuildTarget> => ({
-  target: TARGET,
-  layer: "site",
 });
 
 const SITE = {
@@ -105,265 +67,16 @@ describe("the proposal's project", () => {
   });
 });
 
-describe("buildProposal", () => {
-  test("builds the proposal's files, stops once uploaded, and serves that build for the inputs it was made of", async () => {
-    const deployed: unknown[] = [];
-    const served: unknown[] = [];
-    const outcome = await buildProposal({
-      name: NAME,
-      client: {
-        files: async () => ({ files: OWN, staged: staged() }),
-        buildTarget: siteTarget,
-        get: notRead,
-        serveBuild: async (name, build) => {
-          served.push([name, build]);
-          return proposal("b1");
-        },
-      },
-      deploy: async (files) => {
-        deployed.push(files);
-        return { status: "uploaded", publishId: "p-1" };
-      },
-      canBuildHere: () => true,
-    });
-    expect(deployed).toEqual([OWN]);
-    expect(served).toEqual([[NAME, { publishId: "p-1", inputs: INPUTS }]]);
-    expect(outcome).toMatchObject({ status: "built", hash: "b1" });
-  });
-
-  test("a cancel ends it at once, and a build stopped mid-deploy is never served", async () => {
-    const controller = new AbortController();
-    const serveBuild = jest.fn();
-    let deploySignal: AbortSignal | undefined;
-    const building = buildProposal({
-      name: NAME,
-      client: {
-        files: async () => ({ files: OWN, staged: staged() }),
-        buildTarget: siteTarget,
-        get: notRead,
-        serveBuild,
-      },
-      // A deploy that never answers: an upload that hangs.
-      deploy: (_files, _target, signal) => {
-        deploySignal = signal;
-        return new Promise(() => {});
-      },
-      canBuildHere: () => true,
-      signal: controller.signal,
-    });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    controller.abort();
-    expect(await building).toEqual({
-      status: "failed",
-      message: "The build was cancelled.",
-      cancelled: true,
-    });
-    // The deploy was handed the signal, to stop what it was doing.
-    expect(deploySignal?.aborted).toBe(true);
-    expect(serveBuild).not.toHaveBeenCalled();
-  });
-
-  test("stopped with an error of its own -- a stall -- it fails with that error", async () => {
-    const controller = new AbortController();
-    const building = buildProposal({
-      name: NAME,
-      client: {
-        files: () => new Promise(() => {}),
-        buildTarget: siteTarget,
-        get: notRead,
-        serveBuild: notRead,
-      },
-      deploy: async () => ({ status: "uploaded", publishId: "p-1" }),
-      canBuildHere: () => true,
-      signal: controller.signal,
-    });
-    controller.abort(new Error("Stalled while reading the proposal."));
-    expect(await building).toEqual({
-      status: "failed",
-      message: "Stalled while reading the proposal.",
-    });
-  });
-
-  test("builds nothing when nothing is staged, or its build is already of them", async () => {
-    const deploy = jest.fn();
-    const serveBuild = jest.fn();
-    expect(
-      await buildProposal({
-        name: NAME,
-        client: {
-          files: async () => ({
-            files: {},
-            staged: staged({ inputs: null, files: [], buildRequired: false }),
-          }),
-          buildTarget: siteTarget,
-          get: notRead,
-          serveBuild,
-        },
-        deploy,
-        canBuildHere: () => true,
-      }),
-    ).toEqual({ status: "nothing-staged" });
-    expect(
-      await buildProposal({
-        name: NAME,
-        client: {
-          files: async () => ({
-            files: OWN,
-            staged: staged({ buildRequired: false }),
-          }),
-          buildTarget: siteTarget,
-          get: notRead,
-          serveBuild,
-        },
-        deploy,
-        canBuildHere: () => true,
-      }),
-    ).toEqual({ status: "already-built", hash: null });
-    expect(deploy).not.toHaveBeenCalled();
-    expect(serveBuild).not.toHaveBeenCalled();
-  });
-
-  test("says why when the build or serving it fails, and serves nothing that did not upload", async () => {
-    const serveBuild = jest.fn();
-    expect(
-      await buildProposal({
-        name: NAME,
-        client: {
-          files: async () => ({ files: OWN, staged: staged() }),
-          buildTarget: siteTarget,
-          get: notRead,
-          serveBuild,
-        },
-        deploy: async () => ({
-          status: "failed",
-          message: "Could not build: x",
-          problems: [],
-        }),
-        canBuildHere: () => true,
-      }),
-    ).toEqual({ status: "failed", message: "Could not build: x" });
-    expect(serveBuild).not.toHaveBeenCalled();
-    expect(
-      await buildProposal({
-        name: NAME,
-        client: {
-          files: async () => ({ files: OWN, staged: staged() }),
-          buildTarget: siteTarget,
-          get: notRead,
-          serveBuild: async () => {
-            throw new Error(
-              "The proposal's files changed while it was being built. Build it again.",
-            );
-          },
-        },
-        deploy: async () => ({ status: "uploaded", publishId: "p-1" }),
-        canBuildHere: () => true,
-      }),
-    ).toEqual({
-      status: "failed",
-      message:
-        "The proposal's files changed while it was being built. Build it again.",
-    });
-  });
-});
-
-describe("buildProposal, and what it builds against", () => {
-  const build = (
-    buildTarget: () => Promise<ProposalBuildTarget>,
-    deployed: unknown[],
-  ) =>
-    buildProposal({
-      name: NAME,
-      client: {
-        files: async () => ({ files: OWN, staged: staged() }),
-        buildTarget,
-        get: notRead,
-        serveBuild: async () => proposal("b1"),
-      },
-      deploy: async (_files, target) => {
-        deployed.push(target);
-        return { status: "uploaded", publishId: "p-1" };
-      },
-      canBuildHere: () => true,
-    });
-
-  test("its own layer, when it changed the dependencies", async () => {
-    const deployed: unknown[] = [];
-    const outcome = await build(
-      async () => ({ target: TARGET, layer: "own" }),
-      deployed,
-    );
-    expect(deployed).toEqual([TARGET]);
-    expect(outcome.status).toBe("built");
-  });
-
-  test("the site's otherwise, read by the deploy as every build reads it", async () => {
-    const deployed: unknown[] = [];
-    await build(siteTarget, deployed);
-    expect(deployed).toEqual([undefined]);
-  });
-
-  test("nothing while its dependencies are being built, or could not be: content says which", async () => {
-    const deployed: unknown[] = [];
-    const outcome = await build(async () => {
-      throw new ProposalsApiError(
-        409,
-        "This proposal changed its dependencies, and they are being built. It can be built once they are.",
-        { details: { layer: "pending" } },
-      );
-    }, deployed);
-    expect(outcome).toEqual({
-      status: "failed",
-      message:
-        "This proposal changed its dependencies, and they are being built. It can be built once they are.",
-    });
-    expect(deployed).toEqual([]);
-  });
-
-  test("the site's, from a content service that predates proposals' own targets", async () => {
-    const deployed: unknown[] = [];
-    const outcome = await build(async () => {
-      throw new ProposalsApiError(404, "Not found", undefined);
-    }, deployed);
-    expect(deployed).toEqual([undefined]);
-    expect(outcome.status).toBe("built");
-  });
-});
-
-describe("buildProposal, where the browser cannot build", () => {
-  test("says so, and which browsers can, before reading or building anything", async () => {
-    const files = jest.fn();
-    const deploy = jest.fn();
-    const outcome = await buildProposal({
-      name: NAME,
-      client: {
-        files,
-        buildTarget: siteTarget,
-        get: notRead,
-        serveBuild: jest.fn(),
-      },
-      deploy,
-      canBuildHere: () => false,
-    });
-    expect(outcome.status).toBe("failed");
-    expect(outcome.status === "failed" && outcome.message).toMatch(/Chrome/);
-    expect(files).not.toHaveBeenCalled();
-    expect(deploy).not.toHaveBeenCalled();
-  });
-});
-
 describe("the code tools", () => {
   const deps = (
     over: Partial<CodeToolDeps> = {},
   ): CodeToolDeps & {
     staged: unknown[];
     formatted: unknown[];
-    offered: number;
   } => {
     const record = {
       staged: [] as unknown[],
       formatted: [] as unknown[],
-      offered: 0,
     };
     return Object.assign(record, {
       proposal: { name: NAME },
@@ -396,9 +109,6 @@ describe("the code tools", () => {
         hash: "b1",
         proposal: proposal("b1"),
       })),
-      offerProposal: () => {
-        record.offered++;
-      },
       ...over,
     });
   };
@@ -859,6 +569,8 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
       isError: true,
       result: {
         success: false,
+        code: "code-mode-off",
+        retry: "ask-person",
         error: expect.stringMatching(
           /^Code mode is off in this proposal: Kari Nordmann turned it off 5 minutes ago, so its code cannot be changed now\. .*request_code_mode/,
         ),
@@ -885,7 +597,7 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
     expect(d.staged).toHaveLength(1);
   });
 
-  test("ON THE SITE, NOTHING IS WRITTEN OR BUILT, and the person is offered a proposal", async () => {
+  test("ON THE SITE, NOTHING IS WRITTEN OR BUILT, and nothing opens by itself: the assistant is sent to request_code_mode", async () => {
     const d = deps({ proposal: null });
     const written = await runCodeTool(
       "write_files",
@@ -893,11 +605,11 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
       d,
     );
     expect(written.isError).toBe(true);
-    expect(JSON.stringify(written.result)).toMatch(/proposal/);
+    expect(JSON.stringify(written.result)).toMatch(/request_code_mode/);
     const built = await runCodeTool("build_proposal", {}, d);
     expect(built.isError).toBe(true);
+    expect(JSON.stringify(built.result)).toMatch(/request_code_mode/);
     expect(d.staged).toEqual([]);
-    expect(d.offered).toBe(2);
   });
 
   describe("edit_file", () => {
@@ -1038,8 +750,13 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
               files: { ...OWN, "src/components/Hero.tsx": HERO },
               staged: staged(),
             }),
+            // As content refuses one: a 409 with its words.
             stageFiles: async () => {
-              throw new Error("Build the proposal, then save.");
+              throw new ProposalsApiError(
+                409,
+                "Build the proposal, then save.",
+                { message: "Build the proposal, then save." },
+              );
             },
           },
           ...over,
@@ -1057,7 +774,12 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
       ] as const) {
         expect(await runCodeTool(tool, input, refusing())).toEqual({
           isError: true,
-          result: { success: false, error: "Build the proposal, then save." },
+          result: {
+            success: false,
+            code: "conflict",
+            retry: "now",
+            error: "Build the proposal, then save.",
+          },
         });
       }
     });
@@ -1148,7 +870,7 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
       expect(JSON.stringify(edited.result)).toMatch(/write_files/);
     });
 
-    test("ON THE SITE, NOTHING IS WRITTEN, and the person is offered a proposal", async () => {
+    test("ON THE SITE, NOTHING IS WRITTEN, and nothing opens by itself: the assistant is sent to request_code_mode", async () => {
       const d = deps({ proposal: null });
       const edited = await runCodeTool(
         "edit_file",
@@ -1156,8 +878,8 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
         d,
       );
       expect(edited.isError).toBe(true);
+      expect(JSON.stringify(edited.result)).toMatch(/request_code_mode/);
       expect(d.staged).toEqual([]);
-      expect(d.offered).toBe(1);
     });
 
     test("with code mode off, it refuses as write_files does", async () => {
@@ -1411,7 +1133,12 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
       }),
     );
     expect(failed).toEqual({
-      result: { success: false, error: "Could not build: x" },
+      result: {
+        success: false,
+        code: "build-failed",
+        retry: "never",
+        error: "Could not build: x",
+      },
       isError: true,
     });
   });
@@ -1530,139 +1257,6 @@ export default c.define("/src/content/home.val.ts", s.string(), "Hello");`,
     expect((await runCodeTool("cancel_build", {}, d)).result).toMatchObject({
       cancelled: false,
     });
-  });
-});
-
-describe("buildProposal, serving the build", () => {
-  /** A clock the waits move, so a four-minute wait takes no time. */
-  const clock = () => {
-    let at = 0;
-    return {
-      now: () => at,
-      sleep: async (ms: number) => {
-        at += ms;
-      },
-    };
-  };
-  const servedProposal = (): ProposalJson => ({
-    ...proposal("b1"),
-    staged: {
-      files: ["src/components/Hero.tsx"],
-      inputs: INPUTS,
-      buildRequired: false,
-    },
-  });
-  const notServed = (): ProposalJson => ({
-    ...proposal(null),
-    staged: {
-      files: ["src/components/Hero.tsx"],
-      inputs: INPUTS,
-      buildRequired: true,
-    },
-  });
-  const timedOut = () =>
-    new ProposalsApiError(524, "The proposals API answered 524.", undefined);
-
-  test("builds without the lockfiles, so a merge finds the build by name", async () => {
-    const deployed: unknown[] = [];
-    await buildProposal({
-      name: NAME,
-      client: {
-        files: async () => ({
-          files: {
-            ...OWN,
-            "package.json": "{}",
-            "pnpm-lock.yaml": "lockfileVersion: '9.0'",
-            "pnpm-workspace.yaml": "packages: []",
-            "packages/a/yarn.lock": "",
-          },
-          staged: staged(),
-        }),
-        buildTarget: siteTarget,
-        get: notRead,
-        serveBuild: async () => proposal("b1"),
-      },
-      deploy: async (files) => {
-        deployed.push(files);
-        return { status: "uploaded", publishId: "p-1" };
-      },
-      canBuildHere: () => true,
-    });
-    expect(deployed).toEqual([{ ...OWN, "package.json": "{}" }]);
-  });
-
-  test("a gateway that gives up is not a failure: the proposal is read until it is built", async () => {
-    const { now, sleep } = clock();
-    const serveBuild = jest.fn().mockRejectedValue(timedOut());
-    const reads = [notServed(), notServed(), servedProposal()];
-    const steps: string[] = [];
-    const outcome = await buildProposal({
-      name: NAME,
-      client: {
-        files: async () => ({ files: OWN, staged: staged() }),
-        buildTarget: siteTarget,
-        get: async () => reads.shift() ?? servedProposal(),
-        serveBuild,
-      },
-      deploy: async () => ({ status: "uploaded", publishId: "p-1" }),
-      canBuildHere: () => true,
-      onStep: (step) => steps.push(step.kind),
-      now,
-      sleep,
-    });
-    expect(outcome).toMatchObject({ status: "built", hash: "b1" });
-    expect(serveBuild).toHaveBeenCalledTimes(1);
-    expect(steps).toEqual(["reading", "deploying", "serving", "waiting"]);
-  });
-
-  test("a proposal never said to be built is served once more, and that answer stands", async () => {
-    const { now, sleep } = clock();
-    const serveBuild = jest
-      .fn()
-      .mockRejectedValueOnce(timedOut())
-      .mockResolvedValueOnce(proposal("b2"));
-    const outcome = await buildProposal({
-      name: NAME,
-      client: {
-        files: async () => ({ files: OWN, staged: staged() }),
-        buildTarget: siteTarget,
-        get: async () => notServed(),
-        serveBuild,
-      },
-      deploy: async () => ({ status: "uploaded", publishId: "p-1" }),
-      canBuildHere: () => true,
-      now,
-      sleep,
-    });
-    expect(serveBuild).toHaveBeenCalledTimes(2);
-    expect(outcome).toMatchObject({ status: "built", hash: "b2" });
-  });
-
-  test("content refusing the build fails at once, in its words", async () => {
-    const get = jest.fn();
-    const outcome = await buildProposal({
-      name: NAME,
-      client: {
-        files: async () => ({ files: OWN, staged: staged() }),
-        buildTarget: siteTarget,
-        get,
-        serveBuild: async () => {
-          throw new ProposalsApiError(
-            409,
-            "The proposal's files changed while it was being built. Build it again.",
-            undefined,
-          );
-        },
-      },
-      deploy: async () => ({ status: "uploaded", publishId: "p-1" }),
-      canBuildHere: () => true,
-    });
-    expect(outcome).toEqual({
-      status: "failed",
-      message:
-        "The proposal's files changed while it was being built. Build it again.",
-    });
-    expect(get).not.toHaveBeenCalled();
   });
 });
 
@@ -1907,7 +1501,12 @@ describe("buildProposalOnServer: Val Build builds it", () => {
         now,
         sleep,
       }),
-    ).toEqual({ status: "failed", message: "Not signed in" });
+    ).toEqual({
+      status: "failed",
+      message: "Not signed in",
+      // What it failed on, for the assistant's tools to tell apart.
+      cause: expect.any(ProposalsApiError),
+    });
   });
 
   test("any other refusal of the build fails at once, in content's words", async () => {
@@ -1928,6 +1527,7 @@ describe("buildProposalOnServer: Val Build builds it", () => {
       status: "failed",
       message:
         "The proposal's files changed while it was being built. Build it again.",
+      cause: expect.any(ProposalsApiError),
     });
   });
 

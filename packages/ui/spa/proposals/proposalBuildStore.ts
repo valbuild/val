@@ -22,23 +22,7 @@ export type ProposalBuildState = {
   /** Why the last build failed; cleared by the next. A cancel is not one. */
   error: string | null;
   changed: number;
-  /**
-   * Moves when something asked the person to open a proposal to change code
-   * in: the assistant, on the site. The proposals bar opens New proposal.
-   */
-  proposalRequested: number;
-  /**
-   * Built in a builder tab, because this page cannot build (`canBuildHere`):
-   * Safari, an iPhone. `blocked` while the browser has not let the tab open
-   * -- the assistant's `build_proposal` is no tap -- and then Build opens it
-   * (`openBuilder`). `step` is the tab's, as it reports it.
-   */
-  inTab: {
-    blocked: boolean;
-    step: string | null;
-    percent?: number | null;
-  } | null;
-  /** Where a build in this page is, around its deploy; `null` when none is. */
+  /** Where the build on Val Build is; `null` when none runs. */
   step: StudioBuildStep | null;
   /** `Date.now()` when the running build started; `null` when none runs. */
   startedAt: number | null;
@@ -94,8 +78,6 @@ const INITIAL: ProposalBuildState = {
   building: false,
   error: null,
   changed: 0,
-  proposalRequested: 0,
-  inTab: null,
   step: null,
   startedAt: null,
   timings: [],
@@ -153,11 +135,6 @@ export function proposalStaged(
 export function setAssistantWorking(working: boolean) {
   if (current.assistantWorking === working) return;
   set({ assistantWorking: working });
-}
-
-/** Ask the person to open a proposal: code is changed in one. */
-export function requestProposal() {
-  set({ proposalRequested: current.proposalRequested + 1 });
 }
 
 /** For tests: back to no build. */
@@ -231,12 +208,6 @@ export function runProposalBuild(
     stepLabel: null,
   });
   const watchdog = setInterval(() => {
-    // Not while it waits on a person (a builder tab not let open) or on the
-    // wait for content, which has a limit of its own and says so.
-    if (current.inTab?.blocked || current.step?.kind === "waiting") {
-      lastProgress = now();
-      return;
-    }
     if (now() - lastProgress < stallMs) return;
     controller.abort(
       new Error(
@@ -251,6 +222,7 @@ export function runProposalBuild(
       (error): ProposalBuildOutcome => ({
         status: "failed",
         message: error instanceof Error ? error.message : String(error),
+        cause: error,
       }),
     )
     .then((outcome) => {
@@ -320,7 +292,7 @@ export function buildReport(
   if (state.building) {
     return {
       status: "building",
-      step: state.inTab?.step ?? state.stepLabel,
+      step: state.stepLabel,
       elapsed_seconds:
         state.startedAt === null ? 0 : seconds(now - state.startedAt),
       steps: stepTimes(state.timings),
@@ -370,13 +342,7 @@ export function stepLabel(step: StudioBuildStep): string {
   switch (step.kind) {
     case "reading":
       return "Reading the proposal";
-    case "deploying":
-      return "Building";
     case "on-server":
       return "Building on Val Build";
-    case "serving":
-      return "Serving the build at the proposal's address";
-    case "waiting":
-      return "Waiting for Val Build to serve it";
   }
 }

@@ -5,7 +5,7 @@ import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { CodeChangesConnected } from "../components/proposals/CodeChangesConnected";
 import { useCodeModeQuickPreview } from "../components/proposals/useCodeModeQuickPreview";
 import { createProposalsClient } from "./proposalsClient";
-import { resetServerBuildsForTests } from "./serverFirst";
+import { resetServerBuildsForTests } from "./serverOff";
 import { proposalCodeChanged } from "./useProposalBuild";
 import { useProposals } from "./useProposals";
 import {
