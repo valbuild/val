@@ -52,8 +52,17 @@ export function useFrameAddress({
   const lastSaid = useRef<string | null>(null);
   /** Whether nothing has been read since the Studio loaded the frame. */
   const fresh = useRef(true);
-  /** The other site a link on the page was just followed to. */
-  const leavingTo = useRef<string | null>(null);
+  /**
+   * The other site a link on the page was just followed to, and the
+   * document it was clicked in.
+   *
+   * Forgotten only once the frame is on another document of the site, never
+   * merely because the site is still what can be read: the frame keeps the
+   * old document until the other site answers, which can take a while, and
+   * a look in between would otherwise forget the address the bar is about
+   * to need.
+   */
+  const leavingTo = useRef<{ href: string; from: Document } | null>(null);
   /** The documents the click listener is on: one each. */
   const listenedTo = useRef(new WeakSet<Document>());
   /**
@@ -87,8 +96,7 @@ export function useFrameAddress({
       const address: CanvasAddress =
         location.kind === "site"
           ? { kind: "site", path: location.path, redirected }
-          : { kind: "external", href: leavingTo.current };
-      if (address.kind === "site") leavingTo.current = null;
+          : { kind: "external", href: leavingTo.current?.href ?? null };
       const said =
         address.kind === "site"
           ? `site:${address.path}`
@@ -100,6 +108,20 @@ export function useFrameAddress({
     },
     [],
   );
+
+  /** See `leavingTo`: the frame is on another document of the site. */
+  const forgetLinkLeftBehind = useCallback(() => {
+    const link = leavingTo.current;
+    if (link === null) return;
+    let current: Document | null;
+    try {
+      current = frameRef.current?.contentWindow?.document ?? null;
+    } catch {
+      // Another origin: the link was followed, and is still needed.
+      return;
+    }
+    if (current !== link.from) leavingTo.current = null;
+  }, [frameRef]);
 
   const look = useCallback(() => {
     const frame = frameRef.current;
@@ -115,7 +137,7 @@ export function useFrameAddress({
           "click",
           (event) => {
             const href = externalLinkOfClick(event, window.origin);
-            if (href !== null) leavingTo.current = href;
+            if (href !== null) leavingTo.current = { href, from: document };
           },
           { capture: true, signal: listening.current.signal },
         );
@@ -124,8 +146,10 @@ export function useFrameAddress({
       // Another origin already: nothing to listen to.
     }
     const location = readFrameLocation(win);
-    if (location !== null) sayAt(location);
-  }, [frameRef, sayAt]);
+    if (location === null) return;
+    if (location.kind === "site") forgetLinkLeftBehind();
+    sayAt(location);
+  }, [frameRef, sayAt, forgetLinkLeftBehind]);
 
   useEffect(() => {
     const timer = setInterval(look, LOOK_MS);
@@ -133,8 +157,11 @@ export function useFrameAddress({
   }, [look]);
 
   const observe = useCallback(
-    (path: string) => sayAt({ kind: "site", path }),
-    [sayAt],
+    (path: string) => {
+      forgetLinkLeftBehind();
+      sayAt({ kind: "site", path });
+    },
+    [sayAt, forgetLinkLeftBehind],
   );
 
   return { observe, onFrameLoad: look, observedPath };

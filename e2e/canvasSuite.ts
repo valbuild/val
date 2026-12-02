@@ -603,26 +603,32 @@ export function defineCanvasSuite(): void {
         await expect(route).toHaveValue("/blogs/blog1", { timeout: 30000 });
         /*
          * And live: in preview mode, with Val's content on it. Turning preview
-         * mode on loads the page again, so a link clicked before that is
-         * undone by it -- and a page seen for the first time somewhere other
-         * than where it was sent reads as a redirect, which the editor
-         * rightly does not follow.
+         * mode on loads the page again -- and is retried until the page says
+         * it is on -- so a link clicked before that is undone by it, and a
+         * page seen for the first time somewhere other than where it was sent
+         * reads as a redirect, which the editor rightly does not follow.
+         *
+         * Live is the Studio's word for it: its preview notice is gone. Val's
+         * tags on the page are not enough on their own, because a site with
+         * content analytics on (the TanStack example) tags its content for
+         * every visitor, preview mode or not.
          */
+        const notice = studio.locator("[data-val-site-preview] [role=status]");
         await expect
           .poll(
             async () => {
               const frame = page
                 .frames()
                 .find((candidate) => candidate.url().includes("val_canvas=1"));
-              return (
-                frame
+              const tagged =
+                (await frame
                   ?.evaluate(
                     () =>
                       document.readyState === "complete" &&
                       document.querySelector("[data-val-path]") !== null,
                   )
-                  .catch(() => false) ?? false
-              );
+                  .catch(() => false)) ?? false;
+              return tagged && (await notice.count()) === 0;
             },
             { message: "the canvas never went live", timeout: 60000 },
           )
