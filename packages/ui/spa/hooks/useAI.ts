@@ -544,6 +544,14 @@ const SET_SESSION_NAME_TOOL: AITool = {
     required: ["name"],
   },
 };
+/**
+ * The Studio tools the content server may run itself (valbuild/home#455,
+ * `ai_prompt.serverTools`): those that need nothing of this tab. Run there,
+ * they go on while the tab reloads, and cost no round trip to it. A server
+ * that does not run one sends it here as before, and it is run here.
+ */
+const SERVER_TOOLS: readonly string[] = ["set_session_name"];
+
 const SHOW_COMPARE_VIEW_TOOL: AITool = {
   name: "show_compare_view",
   description:
@@ -1682,6 +1690,12 @@ export function useAI(
         chatRef.current?.completeToolCall(messageId, toolCallId);
       }
     };
+    /** A chat's name, as the chat list shows it. */
+    const renameSession = (sessionId: string, name: string): void => {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, name } : s)),
+      );
+    };
     const handler = (message: AIServerMessage) => {
       if (message.type === "ai_steer_status") {
         const route = routeSteerStatus(
@@ -1707,6 +1721,7 @@ export function useAI(
             setTurnBy,
             // Not the end of a turn: nothing to read again yet.
             turnEnded: () => {},
+            sessionNamed: renameSession,
           });
         }
         return;
@@ -1734,6 +1749,7 @@ export function useAI(
           askers: watchedAskersRef.current,
           participantOf: participantOfRef.current,
           setTurnBy,
+          sessionNamed: renameSession,
           turnEnded: (joinedMidway) => {
             aiGetSessionMessages(sessionId)
               .then((res) => {
@@ -1760,10 +1776,42 @@ export function useAI(
         });
         return;
       }
+      if (message.type === "ai_session_named") {
+        // The server ran `set_session_name` for this Studio (`serverTools`).
+        renameSession(message.sessionId, message.name);
+        return;
+      }
       // Not ours: another part of the Studio is driving its own prompt on this
       // socket. `ai_session_unhidden` carries a request id rather than a prompt
       // id and is nobody's turn, so it is filtered the same way.
       if ("id" in message && !ownedPromptIdsRef.current.has(message.id)) {
+        return;
+      }
+      if (message.type === "ai_tool_activity") {
+        // A tool of this turn the server ran itself, as this Studio let it
+        // (`SERVER_TOOLS`): a row to draw, never a call to answer.
+        if (message.status === "pending") {
+          turnTimer.toolCalled(message.id, message.toolCallId, message.name);
+          if (chatRef.current) {
+            if (activeIdRef.current !== message.id) {
+              activeIdRef.current = message.id;
+              chatRef.current.startAssistantMessage(message.id);
+              setIsStreaming(true);
+            }
+            chatRef.current.addToolCall(
+              message.id,
+              message.toolCallId,
+              message.name,
+            );
+          }
+        } else {
+          turnTimer.toolAnswered(message.toolCallId);
+          if (message.status === "complete") {
+            chatRef.current?.completeToolCall(message.id, message.toolCallId);
+          } else {
+            chatRef.current?.errorToolCall(message.id, message.toolCallId);
+          }
+        }
         return;
       }
       if (message.type === "ai_tool_call") {
@@ -3979,6 +4027,8 @@ export function useAI(
         // service that does not know them drops the fields.
         reportToolCallProgress: true,
         reportThinking: true,
+        // What the server may run itself: it goes on while the tab reloads.
+        serverTools: [...SERVER_TOOLS],
         // Makes a new chat the proposal's; ignored for one that exists.
         ...(sharedProposalNameRef.current !== null
           ? { proposal: sharedProposalNameRef.current }

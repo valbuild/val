@@ -96,6 +96,18 @@ describe("applyWatchedEvent", () => {
     return { calls, turnBy, ended, send, watched };
   }
 
+  test("the chat named by the server, as the asker's turn ran set_session_name there, is named here too", () => {
+    const { watched, send } = watching();
+    const named: [string, string][] = [];
+    watched.sessionNamed = (sessionId, name) => named.push([sessionId, name]);
+    send({
+      type: "ai_session_named",
+      sessionId: "s1",
+      name: "The new hero",
+    });
+    expect(named).toEqual([["s1", "The new hero"]]);
+  });
+
   test("someone else's question, then its answer as it streams", () => {
     const { calls, turnBy, ended, send } = watching();
     send({
