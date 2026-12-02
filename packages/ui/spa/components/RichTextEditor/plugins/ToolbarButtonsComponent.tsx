@@ -189,7 +189,10 @@ export function ToolbarButtons({
                     "Normal")}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent container={dropdownContainerRef.current}>
+            <DropdownMenuContent
+              container={dropdownContainerRef.current}
+              onCloseAutoFocus={backToEditor(view)}
+            >
               {blockTypes.map((bt) => {
                 const headingLevel = bt.attrs?.level as number | undefined;
                 const HeadingIcon = headingLevel
@@ -539,6 +542,25 @@ function ImageInsertDropdown({
   );
 }
 
+/**
+ * A menu of the toolbar, closing: the focus goes to the editor, never to
+ * the button that opened the menu, which is where Radix puts it.
+ *
+ * Radix does it once the menu has finished leaving, some time after the
+ * choice made in it already sent the focus to the editor. Every key pressed
+ * in between went to the button and was lost: "a paragraph is made a
+ * heading, and typing goes on in it" lost letters, on the page's floating
+ * controls (where the editor is in another document) and in the column.
+ * A menu closed with Escape lands in the editor too, where its keys were
+ * going before it opened.
+ */
+function backToEditor(view: EditorView) {
+  return (event: Event) => {
+    event.preventDefault();
+    view.focus();
+  };
+}
+
 function DetailsInsertDropdown({
   view,
   schema,
@@ -565,7 +587,10 @@ function DetailsInsertDropdown({
           <PanelTop size={16} />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent container={dropdownContainer}>
+      <DropdownMenuContent
+        container={dropdownContainer}
+        onCloseAutoFocus={backToEditor(view)}
+      >
         {variants.map((dv) => (
           <DropdownMenuItem
             key={dv.variant}
@@ -607,6 +632,9 @@ function ButtonInsertDropdown({
   const [pendingLinkVariant, setPendingLinkVariant] =
     useState<EditorButtonVariant | null>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
+  /** For the menu's close, which runs before a render shows the state. */
+  const pendingLinkRef = useRef(false);
+  pendingLinkRef.current = pendingLinkVariant !== null;
 
   useEffect(() => {
     if (!pendingLinkVariant) return;
@@ -621,6 +649,7 @@ function ButtonInsertDropdown({
   }, [pendingLinkVariant]);
 
   function handleLinkVariantClick(bv: EditorButtonVariant) {
+    pendingLinkRef.current = true;
     setPendingLinkVariant(bv);
   }
 
@@ -652,7 +681,17 @@ function ButtonInsertDropdown({
             <MousePointerClick size={16} />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent container={dropdownContainer}>
+        <DropdownMenuContent
+          container={dropdownContainer}
+          /*
+           * Not back to the editor when a variant with a link was chosen:
+           * its picker opens, and the next keys are the picker's.
+           */
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (!pendingLinkRef.current) view.focus();
+          }}
+        >
           {variants.map((bv) => (
             <DropdownMenuItem
               key={bv.variant}

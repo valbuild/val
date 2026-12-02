@@ -1563,12 +1563,13 @@ const ValShellBody = memo(function ValShellBody({
         textFields={textFields}
         onInlineEdit={onInlineEdit}
         onInlineEditEnded={onInlineEditEnded}
-        onInlineEditUnavailable={(requestId) => {
+        onInlineEditUnavailable={(requestId, keys) => {
           // What a pick does, a round trip late: the page has no element
-          // that shows one of the picked fields and nothing else.
+          // that shows one of the picked fields and nothing else. What was
+          // typed on the page meanwhile is typed into the field it opens.
           const paths = takeUnavailableInlineEdit(requestId);
           if (paths === null || !openPickedPath(paths)) return;
-          onPicked(paths[0] ?? null);
+          onPicked(paths[0] ?? null, { typed: keys });
         }}
         /*
          * The Assistant's Select: any element in code mode, a field

@@ -1,5 +1,29 @@
 # @valbuild/mcp
 
+## 0.159.5
+
+### Patch Changes
+
+- Updated dependencies [[`d380e49`](https://github.com/valbuild/val/commit/d380e4979021d994020114357b57933218b04408), [`b70a326`](https://github.com/valbuild/val/commit/b70a326537466b2aab39347b52bc8e77159ef5e6), [`c21f78a`](https://github.com/valbuild/val/commit/c21f78a445ec04a309bed09def35284e6925ad9e)]:
+  - @valbuild/shared@0.159.5
+  - @valbuild/server@0.159.5
+
+## 0.159.4
+
+### Patch Changes
+
+- Updated dependencies [[`d88088a`](https://github.com/valbuild/val/commit/d88088a15edbc4e5b608fa23236c12938c339cb1)]:
+  - @valbuild/server@0.159.4
+  - @valbuild/shared@0.159.4
+
+## 0.159.3
+
+### Patch Changes
+
+- Updated dependencies [[`1e122fa`](https://github.com/valbuild/val/commit/1e122fa8fe7c8f45b572fefb69a94d78ba8a3f74)]:
+  - @valbuild/shared@0.159.3
+  - @valbuild/server@0.159.3
+
 ## 0.159.2
 
 ### Patch Changes

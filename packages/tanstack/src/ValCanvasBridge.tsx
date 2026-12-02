@@ -690,12 +690,13 @@ export function ValCanvasBridge({
           return;
         }
         // Nothing on the page shows one of them and nothing else: the
-        // Studio opens the field in its own column, and the keys pressed
-        // meanwhile are dropped, as on a page that is not being typed in.
+        // Studio opens the field in its own column, and types the keys
+        // pressed meanwhile there, where it puts the caret.
         reply({
           val: VAL_CANVAS_MESSAGE,
           type: "inlineEditUnavailable",
           requestId: message.requestId,
+          ...(keys.length > 0 ? { keys } : {}),
         });
         return;
       }

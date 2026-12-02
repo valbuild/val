@@ -1,5 +1,48 @@
 # @valbuild/ui
 
+## 0.159.5
+
+### Patch Changes
+
+- [#1159](https://github.com/valbuild/val/pull/1159) [`6a1266f`](https://github.com/valbuild/val/commit/6a1266f236237be78bdad483df3584c4723215d8) Thanks [@freekh](https://github.com/freekh)! - The assistant can have its tools run by Val's server, so a turn goes on while the Studio reloads. The Studio now lets the server run `set_session_name` itself (`serverTools` on each prompt), draws the server's tool runs as rows in the chat as they happen (`ai_tool_activity`), and names the chat when the server does (`ai_session_named`), in this Studio and in every Studio watching the chat. With a content server that does not run tools itself, nothing changes: the Studio runs them, as before.
+
+- [#1163](https://github.com/valbuild/val/pull/1163) [`d380e49`](https://github.com/valbuild/val/commit/d380e4979021d994020114357b57933218b04408) Thanks [@freekh](https://github.com/freekh)! - **No letters lost when typing on the page.**
+
+  - Choosing a heading, a details block or a button from the toolbar's menus no longer moves the focus to the menu's button a moment later. Before, letters typed straight after the choice could go to that button and be lost, both on the page and in the column's rich text editor.
+  - When you click a text on the page that has to open in the column instead, what you typed while the Studio was deciding is now typed into that field, rather than dropped. A word typed straight after the click arrives whole, not just its end.
+
+- [#1162](https://github.com/valbuild/val/pull/1162) [`b70a326`](https://github.com/valbuild/val/commit/b70a326537466b2aab39347b52bc8e77159ef5e6) Thanks [@freekh](https://github.com/freekh)! - **An edit is no longer lost when you reload while it is saving.** Adding an image sends its bytes first, then the change that puts it in the field. If you reloaded or left the page between the two, the image was gone even though it had been uploaded. Now the save finishes even after the page has gone, and while an image is still uploading the browser asks before you leave.
+
+- [#1165](https://github.com/valbuild/val/pull/1165) [`c21f78a`](https://github.com/valbuild/val/commit/c21f78a445ec04a309bed09def35284e6925ad9e) Thanks [@freekh](https://github.com/freekh)! - The assistant's read-only code tools (`list_files`, `read_file`, `search_code`) are now one implementation in a new entry point, `@valbuild/shared/codeTools`, with the tool runner and its outcome codes. The Studio runs them as before; `runCodeReadTool` lets Val's content server run them too, so an assistant turn can go on reading code while the Studio tab reloads.
+
+## 0.159.4
+
+### Patch Changes
+
+- [#1161](https://github.com/valbuild/val/pull/1161) [`18bbcaf`](https://github.com/valbuild/val/commit/18bbcafad6e3056b6adc8c6a8e1f5f202c0bf981) Thanks [@freekh](https://github.com/freekh)! - **An assistant turn now survives a reload of the Studio.** Reloading while the assistant is answering no longer stops it. The reloaded Studio takes the turn over: the chat shows what was said and done so far, including the step still being written, and the answer carries on where it was. A question or a code-mode card the assistant was waiting on is still there and can be answered. A change the assistant had already made before the reload is not made a second time. This needs the content service that keeps a turn running across a reload; with an older one, a reload stops the turn as before.
+
+- [#1157](https://github.com/valbuild/val/pull/1157) [`d88088a`](https://github.com/valbuild/val/commit/d88088a15edbc4e5b608fa23236c12938c339cb1) Thanks [@freekh](https://github.com/freekh)! - **The assistant's chat reads in the order things happened, and reads the same after a reload.** A turn now shows the assistant's thinking and text as they come, then the tools it ran, then more text, each where it happened, instead of every tool of the turn above all of its text. A long run of tools still collapses into one group, in place.
+
+  Reloading the page, or opening a chat again from History, now brings back every message, every tool call with its status and what it was about, the thinking, the code-mode and guide cards as they were left, and the line under each reply, in the same order. This needs the content service's new chat transcript. With a content service that does not have it yet, or for chats from before it was kept, the chat is shown as before.
+
+## 0.159.3
+
+### Patch Changes
+
+- [#1101](https://github.com/valbuild/val/pull/1101) [`031df11`](https://github.com/valbuild/val/commit/031df11ccf79cdde27d255a48c8e886b3ef184d4) Thanks [@freekh](https://github.com/freekh)! - **The assistant's chat no longer gets stuck after it is opened again mid-answer.** Picking the open chat from History while the assistant was still answering made the answer vanish, and if the assistant then asked for code mode or asked a question, that card was never shown. The chat stayed blocked waiting for it, and every new message was refused with "Someone else is asking in this chat" until a new chat was started. Opening the chat that is already open now leaves it as it is, and opening another chat stops the answer that is running first.
+
+- [#1155](https://github.com/valbuild/val/pull/1155) [`f0e04a8`](https://github.com/valbuild/val/commit/f0e04a81d923fe03f6d392809bdee546acda17f2) Thanks [@freekh](https://github.com/freekh)! - **Code mode talks about what you see, not the files it changed.** The assistant still works on the code precisely. When it tells you what it did, it describes the change as it looks on the page ("the buttons at the top of the front page are red now") or what you can now fill in, instead of listing files and classes. When something does not work, it says what you can do next. Ask which files changed, or write like a developer, and it answers like one.
+
+- [#1153](https://github.com/valbuild/val/pull/1153) [`6398d77`](https://github.com/valbuild/val/commit/6398d77b6e8a540826d77a3a7604e966d69c3d37) Thanks [@freekh](https://github.com/freekh)! - **The first turn in code mode knows your site.** When a conversation from the site carries on in a proposal by itself, it now waits (up to 5 seconds) for the Studio to read the project's `AGENTS.md` and its map of files before it is sent. Before, it went out the moment code mode came on, before they were read, so the assistant searched the whole site for files the map would have named, at the cost of many extra tool calls for a small change. A message you write yourself is never held.
+
+- [#1154](https://github.com/valbuild/val/pull/1154) [`1e122fa`](https://github.com/valbuild/val/commit/1e122fa8fe7c8f45b572fefb69a94d78ba8a3f74) Thanks [@freekh](https://github.com/freekh)! - **Code mode reads `AGENTS.md` files in your project's folders.** Besides the `AGENTS.md` (or `CLAUDE.md`) at the root, a project can now keep instructions for one part of its code in that folder, for example `src/components/AGENTS.md` for how components are styled. The assistant gets them when it works there: with the files of an element you pick, and with its first read or edit in that folder in each turn. So a folder can say as much as it needs to without making every message longer. Every `AGENTS.md` from the root down to the file applies, outermost first.
+
+- [#1154](https://github.com/valbuild/val/pull/1154) [`1e122fa`](https://github.com/valbuild/val/commit/1e122fa8fe7c8f45b572fefb69a94d78ba8a3f74) Thanks [@freekh](https://github.com/freekh)! - **In code mode, the assistant gets a picked element's code up front.** When you pick something in the preview and ask for a change to how it looks, the assistant is now given the components it is drawn by (for a hero's button: the button, the row it sits in and the section) and the stylesheet that styles it, along with the text of those files. It no longer has to read through them one at a time, so a first change like "make these buttons red, with more space between them" can start with the edit. Whole files only, about 16,000 characters at most and the nearest first. Anything that does not fit is named, so the assistant can read it.
+
+  The page has to be on this version of Val for the components around the element to be found. On an older one, only the element's own file is given, as before.
+
+- [#1153](https://github.com/valbuild/val/pull/1153) [`6398d77`](https://github.com/valbuild/val/commit/6398d77b6e8a540826d77a3a7604e966d69c3d37) Thanks [@freekh](https://github.com/freekh)! - **The assistant no longer explains a preview it read wrong.** `read_page` now says whether the page shows the assistant's latest change, and tells it to wait for that change when it does not. The code-mode instructions also say not to explain a preview that is missing a change with how React, hydration or builds work unless a tool said so. Before, an assistant that read an older page could tell you that "React doesn't repair mismatched inline styles when it hydrates", which is not how a quick preview works.
+
 ## 0.159.2
 
 ### Patch Changes

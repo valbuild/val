@@ -34,6 +34,7 @@ import {
   type ValCanvasPageMessage,
   ValCanvasStudioMessage,
   withValCanvasParam,
+  type HeldKey,
 } from "@valbuild/shared/internal";
 import { useValSystem } from "../../../stores/react/SystemContext";
 import { ModuleFilePath, SourcePath } from "@valbuild/core";
@@ -234,7 +235,11 @@ export type CanvasFrameProps = {
    */
   onInlineEditEnded?: (path: SourcePath) => void;
   /** The page can edit none of what was offered. */
-  onInlineEditUnavailable?: (requestId: string) => void;
+  /**
+   * `keys`: what was pressed on the page while it was asked, for the field
+   * that opens in the column instead.
+   */
+  onInlineEditUnavailable?: (requestId: string, keys: HeldKey[]) => void;
   /**
    * What is selected in a richtext being edited on the page: what the
    * Studio's formatting controls act on.
@@ -962,7 +967,7 @@ export function CanvasFrame({
         };
         onInlineEditSelection?.(message.path, message.selection);
       } else if (message.type === "inlineEditUnavailable") {
-        onInlineEditUnavailable?.(message.requestId);
+        onInlineEditUnavailable?.(message.requestId, message.keys ?? []);
       } else if (message.type === "pageLogRead") {
         const reading = logReadings.current.get(message.requestId);
         if (reading === undefined) return;
@@ -1607,7 +1612,7 @@ export function CanvasFrame({
     // A page whose bridge predates editing in place never answers: said for
     // it, so the pick opens the field in the column as it always did.
     if (!bridgeAnswers(bridge.current?.capabilities, "editInline")) {
-      unavailable.current?.(inlineRequestId);
+      unavailable.current?.(inlineRequestId, []);
       return;
     }
     send({

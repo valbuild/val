@@ -316,22 +316,79 @@ export function defineInlineEditingSuite(): void {
             .toBe(JSON.stringify("Blog 1 held and replayed"));
         });
 
-        test("...and are dropped, typed nowhere, when the field opens in the column instead", async ({
+        /*
+         * The Studio's answer is held in the frame until the keys have
+         * been typed, so they are typed WHILE it is asked, every time. Left
+         * to the race, a Studio that answered first had put the caret in
+         * the column's field (`CanvasFields`: a pick puts the cursor in the
+         * field it picked), and the keys went there as from the keyboard --
+         * which is what the test called "flaky", and was its own timing.
+         */
+        test("...and are typed into the field, once, when it opens in the column instead", async ({
           page,
           request,
         }) => {
+          await page.addInitScript(() => {
+            if (window.parent === window) return;
+            const MARK = "__valHeldAnswer";
+            const held: MessageEvent[] = [];
+            Reflect.set(window, "__e2eReleaseAnswer", () => {
+              for (const event of held.splice(0)) {
+                window.dispatchEvent(
+                  new MessageEvent("message", {
+                    data: { ...Object(event.data), [MARK]: true },
+                    origin: event.origin,
+                    source: event.source,
+                  }),
+                );
+              }
+            });
+            window.addEventListener(
+              "message",
+              (event: MessageEvent) => {
+                const data: unknown = event.data;
+                if (
+                  typeof data !== "object" ||
+                  data === null ||
+                  Reflect.get(data, "type") !== "editInline" ||
+                  Reflect.get(data, MARK) === true
+                ) {
+                  return;
+                }
+                event.stopImmediatePropagation();
+                held.push(event);
+              },
+              { capture: true },
+            );
+          });
           const preview = await openBlog(page, "edit");
           // A name inside a sentence: a string, so the page holds the keys
           // and asks, and not one it can type in where it is.
           await preview.getByText(/^Author: /).click();
-          await page.keyboard.type("dropped");
+          await page.keyboard.type(" typed");
+          // Nothing yet: not on the page, not in the column, not written.
+          await expect(preview.getByText(/ typed/)).toHaveCount(0);
+          expect(page.url()).not.toMatch(/[?&]field=[^&]*authors[^&]*name/);
+
+          await expect
+            .poll(() =>
+              preview
+                .locator("body")
+                .evaluate(() => Reflect.has(window, "__e2eReleaseAnswer")),
+            )
+            .toBe(true);
+          await preview.locator("body").evaluate(() => {
+            const release: unknown = Reflect.get(window, "__e2eReleaseAnswer");
+            if (typeof release === "function") release();
+          });
+
           await expect(page).toHaveURL(/[?&]field=[^&]*authors[^&]*name/);
           await expect(inlineEditor(preview)).toHaveCount(0);
-          // Opening the field may take the canvas to the authors' page:
-          // the keys are on neither, and nothing was written with them.
-          await expect(preview.getByText(/dropped/)).toHaveCount(0);
-          const patches = await request.get("/api/val/patches");
-          expect(await patches.text()).not.toContain("dropped");
+          await expect
+            .poll(() => written(request, ["freekh", "name"]))
+            .toBe(JSON.stringify("Fredrik Ekholdt typed"));
+          // On neither page: the keys went to the field, and only there.
+          await expect(preview.getByText(/ typed/)).toHaveCount(0);
         });
       });
 

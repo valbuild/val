@@ -35,6 +35,7 @@ import {
   type PageState,
 } from "./pageInteraction";
 import { isQuickPreviewFiles, type QuickPreviewFiles } from "./quickPreview";
+import { isHeldKeys, type HeldKey } from "./inlineEditKeys";
 import {
   isInlineEditCandidate,
   isInlineEditValue,
@@ -633,6 +634,13 @@ export type ValCanvasPageMessage =
       type: "inlineEditUnavailable";
       /** The `editInline` this answers. */
       requestId: string;
+      /**
+       * The keys pressed on the page while the Studio was asked
+       * (`holdKeys`), for the field the Studio opens instead: it types them
+       * there (`replayKeysIntoField`). Absent from an older page, and where
+       * none were held.
+       */
+      keys?: HeldKey[];
     };
 
 /** What the studio tells the page. */
@@ -1026,7 +1034,9 @@ export function isValCanvasPageMessage(
       typeof (data as { path?: unknown }).path === "string" &&
       isInlineEditValue((data as { value?: unknown }).value)) ||
     (message.type === "inlineEditUnavailable" &&
-      typeof (data as { requestId?: unknown }).requestId === "string") ||
+      typeof (data as { requestId?: unknown }).requestId === "string" &&
+      ((data as { keys?: unknown }).keys === undefined ||
+        isHeldKeys((data as { keys?: unknown }).keys))) ||
     (message.type === "inlineEditSelection" && isSelectionReport(data))
   );
 }
@@ -1308,7 +1318,22 @@ function isPickedElement(value: unknown): value is PickedElement {
     typeof element.selector === "string" &&
     Array.isArray(element.classes) &&
     element.classes.every((item) => typeof item === "string") &&
-    (element.valPath === undefined || typeof element.valPath === "string")
+    (element.valPath === undefined || typeof element.valPath === "string") &&
+    (element.ancestors === undefined ||
+      (Array.isArray(element.ancestors) &&
+        element.ancestors.every(isPickedAncestor)))
+  );
+}
+
+function isPickedAncestor(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "tag" in value &&
+    typeof value.tag === "string" &&
+    "classes" in value &&
+    Array.isArray(value.classes) &&
+    value.classes.every((item: unknown) => typeof item === "string")
   );
 }
 

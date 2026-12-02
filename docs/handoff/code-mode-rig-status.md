@@ -219,3 +219,61 @@ their decisions in it). In short:
 - **Left:** home's H1 (`code: "inputs-moved"`) and H2 (`/preparation` for
   a code-mode proposal, for the install's numbers), as the plan orders
   them; then a release.
+
+## 2026-12-01: a whole-Studio reload, and a first turn without the map
+
+Reported on a real site: "a gap and a red button on the hero buttons" in
+code mode reloaded the whole Studio, and the turn made 5 reads, 4 searches,
+a list, a content read and 5 writes before the change was done.
+
+- **The first turn in a proposal had no map** (bug 13, fixed). The
+  conversation carried over from the site sends its follow-up the moment
+  code mode is on (`continueHandoff.ts`); the project's context is read from
+  that same moment, so the turn always went out with "The Studio has not
+  read the project's files yet ... Find the files with search_code and
+  list_files". `codeModeFirstTurnContext.spec.ts` (the mock now records each
+  prompt's system prompt and can delay `/v1/project-source`) failed on main;
+  the hand-off now waits for the read, within `PROJECT_CONTEXT_WAIT_MS` (5 s),
+  through `createProjectContextHolder` (`proposals/projectContext.ts`).
+- **A Studio navigation reloaded the Studio once its address served a new
+  build** (bug 14, fixed; the user confirmed the reported change was
+  components and CSS only, so this is the path it hit). TanStack Router wraps
+  `history.pushState`, so the Studio's own navigations are the router's; a
+  `/val` child route the page had not shown loaded its split chunk then, and
+  a chunk that was gone made TanStack reload the page (`lazyRouteComponent`).
+  Since #1150 the address starts serving a new build mid-session by itself.
+  Fixed in `@valbuild/tanstack`: `ValApp` loads every route below the one
+  rendering it as soon as it starts (`studioRoutes.tsx`). Tests:
+  `ValApp.studioRoutes.test.tsx` (a real router, jsdom) and
+  `codeModeStudioNavigation.spec.ts` (`navigate_to` after the automatic
+  Build), both failing before. In template-tanstack-full the `/val` child
+  chunks are `() => null` with no imports, so a class change does not rename
+  them (two `vite build`s around a `className` edit rename `index-*`,
+  `route-*` and the site's route chunks, not `_-*` / `val-*`): there it also
+  needs the platform to stop serving the old build's assets, which home has
+  to confirm.
+- **`BuildCode`'s last resort (B6)** still reloads after a `.val.ts` change
+  whose build's registry is not taken in. A "red button" is plausibly a new
+  `variant` in `linkButton.val.ts`, but the user confirmed the reported change
+  did not touch a `.val.ts`.
+
+## 2026-12-01: "the quick preview didn't update the border"
+
+Reported live: a green border on the hero, and the assistant said "React
+doesn't repair mismatched inline styles when it hydrates, so only a build
+showed the change". The site runs 0.159.x, and the border was an inline
+style (the person wanted a Tailwind class: a starting-context question).
+
+- **Not hydration.** A quick preview renders the site with the new code
+  (`QuickPreviewRender`, since 0.156.0); K31 (an inline `border` on the
+  hero's `<section>`) shows at the `jsdom` and `headless` levels. A
+  production React build does not log attribute mismatches either, so the
+  model had nothing to read that said so: the reason was invented, and the
+  page it judged was most likely not the quick preview of its change.
+- **Bug 15 (fixed): nothing told the model which page it read.** The page
+  writes the render id of the change it shows, but `read_page` passed it on
+  raw. It now answers `shows_latest_change` against `latestRender()`
+  (`proposals/renders.ts`), with a note to read again with `at` when the
+  page is older, for the chat and the page check (`pageTools.test.ts`). The
+  code-mode prompt says not to explain a missing change with React,
+  hydration, quick previews or builds unless a tool gave that reason.
