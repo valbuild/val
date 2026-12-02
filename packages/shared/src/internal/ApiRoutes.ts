@@ -3381,8 +3381,20 @@ export type ClientOf<Api extends ApiGuard> = <
           >;
         }
       : undefined;
-  }>,
+  }> &
+    ClientRequestOptions,
 ) => Promise<z.infer<Endpoint["res"]> | ClientFetchErrors>;
+
+/** How a request is sent, beside what it sends. Any route takes them. */
+export type ClientRequestOptions = {
+  /**
+   * Finish the request even if the page that sent it goes away
+   * (`fetch`'s `keepalive`): a save that a reload must not cancel. The
+   * browser refuses one whose body, with the other keepalive requests in
+   * flight, is over 64 KB, so the caller sends it only for a small body.
+   */
+  keepalive?: boolean;
+};
 
 export type ClientFetchErrors =
   | {

@@ -1563,14 +1563,15 @@ export function ValProvider({
    *
    * The engine counted queued OPERATIONS here, most of which were reads it had
    * issued itself — so a slow `/sources` fetch was enough to make the browser ask
-   * "are you sure you want to leave". This counts unsaved PATCHES, which is the
-   * only thing a user can actually lose by closing the tab.
+   * "are you sure you want to leave". This asks about unsaved PATCHES and the
+   * bytes of one still uploading, which is all a user can lose by closing the
+   * tab (`hasUnsavedWork`).
    */
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       // Asked of the store when the tab is leaving, not kept in a state that
       // every write would move: nothing is shown for it.
-      if (system.patchStore.pendingPatchIds().length > 0) {
+      if (system.patchStore.hasUnsavedWork()) {
         event.preventDefault();
         event.returnValue = ""; // Required for Chrome and some other browsers
       }
