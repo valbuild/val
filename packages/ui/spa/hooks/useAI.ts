@@ -166,6 +166,11 @@ import {
 } from "./assistantSettings";
 import { useAISearch } from "./useAISearch";
 import { randomUUID } from "../utils/randomUUID";
+import {
+  conversationThread,
+  noteThreadSessionBorn,
+  threadPromptFields,
+} from "./conversationThread";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAIValidation } from "./useAIValidation";
@@ -4178,6 +4183,16 @@ export function useAI(
       }
       /** Whether a page check reads the preview after this turn's changes. */
       const pageChecked = inCodeMode && pageCheckRef.current.canCheck();
+      const phase = inCodeMode ? "code" : "content";
+      /*
+       * A new session in a conversation carried on from the setup on
+       * val.build (`conversationThread.ts`): its first prompt names the
+       * setup, or the session it carries on, and content seeds it from
+       * their summaries. An existing session is in the thread already.
+       */
+      const threadFields = wasUnborn
+        ? threadPromptFields(conversationThread(), phase)
+        : {};
       const message: AIPromptMessage = {
         type: "ai_prompt",
         message: contentBlocks,
@@ -4194,7 +4209,8 @@ export function useAI(
         // `docs/plans/free-ai-credits.md`). On a key of one's own the phase
         // is only recorded.
         reportCredits: true,
-        phase: inCodeMode ? "code" : "content",
+        phase,
+        ...threadFields,
         // Makes a new chat the proposal's; ignored for one that exists.
         ...(sharedProposalNameRef.current !== null
           ? { proposal: sharedProposalNameRef.current }
@@ -4274,6 +4290,12 @@ export function useAI(
       // Notify the session was "born" only after a successful send so a failed
       // first send doesn't leak an empty session id into the URL.
       if (sent && wasUnborn) {
+        if (
+          threadFields.setup !== undefined ||
+          threadFields.continues !== undefined
+        ) {
+          noteThreadSessionBorn(sid, phase);
+        }
         onSessionBornRef.current?.(sid);
       }
       return sent;

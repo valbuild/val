@@ -62,6 +62,11 @@ import { CopyableCodeBlock } from "./designSystem/CopyableCodeBlock";
 import { AIChatEditor } from "./AIChatEditor";
 import { AIChatModelPicker } from "./AIChatModelPicker";
 import {
+  ChatThreadHistory,
+  ThreadWelcome,
+  type ChatThreadView,
+} from "./AIChatThread";
+import {
   AICreditsLowNotice,
   AICreditsOutNotice,
   AICreditsPill,
@@ -529,6 +534,13 @@ export type AIChatProps = {
   emptyStateOverride?: ReactNode;
   /** Shown above the composer: the background checks (`ChecksBar`). */
   aboveComposer?: ReactNode;
+  /**
+   * A conversation carried on from the setup on val.build
+   * (`hooks/conversationThread.ts`): its earlier parts, read-only above the
+   * messages, a phase line for this one, and what the assistant says first
+   * in place of the empty state. Absent for an ordinary chat.
+   */
+  thread?: ChatThreadView | null;
   /** Extra class names on the root container */
   className?: string;
   /** Whether the underlying WebSocket connection is ready */
@@ -1035,6 +1047,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     suggestions = DEFAULT_SUGGESTIONS,
     emptyStateOverride,
     aboveComposer,
+    thread = null,
     className,
     isConnected,
     authError,
@@ -2496,6 +2509,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           data-testid="ai-transcript"
           className="flex flex-col gap-4 p-4 min-w-0 max-w-full"
         >
+          {!authError && thread !== null && (
+            <ChatThreadHistory thread={thread} />
+          )}
           {authError ? (
             <AuthPrompt mode={mode} />
           ) : isLoadingSession && isEmpty ? (
@@ -2505,6 +2521,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
             </div>
           ) : isEmpty && emptyStateOverride !== undefined ? (
             emptyStateOverride
+          ) : isEmpty && thread !== null ? (
+            thread.welcome !== null ? (
+              <ThreadWelcome text={thread.welcome} />
+            ) : null
           ) : isEmpty ? (
             <EmptyState
               suggestions={suggestions}

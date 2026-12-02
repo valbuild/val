@@ -2,8 +2,15 @@ import { Internal } from "@valbuild/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { AICreditsField, type AICredits } from "../components/aiCreditsModel";
+import {
+  createThreadRequests,
+  registerThreadRequester,
+  type AIGetThreadMessage,
+  type ThreadRequester,
+} from "./conversationThread";
 import { ValClient } from "@valbuild/shared/internal";
 import { studioAITurnTrace, withTraceRequest } from "./aiTurnTrace";
+import { randomUUID } from "../utils/randomUUID";
 import {
   resolvePreferredModel,
   writePreferredModel,
@@ -665,6 +672,20 @@ export const AIPromptMessage = z.object({
    */
   phase: z.enum(["setup", "code", "content"]).optional(),
   /**
+   * The setup on val.build this chat carries on: on the first prompt of a
+   * thread (`conversationThread.ts`). Content seeds the session from the
+   * setup's spec and summary, never its transcript, and links it to the
+   * setup. Honoured only when the session is created; a content service
+   * that does not know it drops it.
+   */
+  setup: z.string().optional(),
+  /**
+   * The session this one carries on, in a thread, after code mode was turned
+   * off or on: content seeds it from the summaries of the sessions before,
+   * and links it after them. Honoured only when the session is created.
+   */
+  continues: z.string().optional(),
+  /**
    * The proposal the Studio is in, by name. A chat created with one belongs to
    * it, and everyone on the project can read and continue it (valbuild/home
    * `docs/proposals.md`, Flow H). Honoured only when the session is created.
@@ -784,6 +805,8 @@ export const AIGetCreditsMessage = z.object({
 });
 export type AIGetCreditsMessage = z.infer<typeof AIGetCreditsMessage>;
 
+export type { AIGetThreadMessage };
+
 export type AIClientMessage =
   | AIPromptMessage
   | AISteerMessage
@@ -792,7 +815,8 @@ export type AIClientMessage =
   | AIUnhideSessionMessage
   | AIWatchSessionMessage
   | AIUnwatchSessionMessage
-  | AIGetCreditsMessage;
+  | AIGetCreditsMessage
+  | AIGetThreadMessage;
 
 export type AIMessageHandler = (message: AIServerMessage) => void;
 
@@ -962,6 +986,26 @@ export function useAIWebSocket(
   const askForCreditsRef = useRef(askForCredits);
   askForCreditsRef.current = askForCredits;
 
+  /**
+   * `ai_get_thread` (`conversationThread.ts`): asked through the open
+   * socket, answered before any handler sees the message.
+   */
+  const [threadRequests] = useState(() => createThreadRequests(randomUUID));
+  const requestThread = useCallback<ThreadRequester>(
+    (query, timeoutMs) =>
+      threadRequests.request(
+        (message) => {
+          const ws = wsRef.current;
+          if (ws?.readyState !== WebSocket.OPEN) return false;
+          ws.send(JSON.stringify(message));
+          return true;
+        },
+        query,
+        timeoutMs,
+      ),
+    [threadRequests],
+  );
+
   const connect = useCallback(async () => {
     if (!enabledRef.current) return;
     attemptsRef.current += 1;
@@ -998,11 +1042,15 @@ export function useAIWebSocket(
         setConnectionError(null);
         setIsConnected(true);
         askForCredits(ws);
+        registerThreadRequester(requestThread);
       };
 
       ws.onmessage = (event) => {
         try {
           const json = JSON.parse(event.data);
+          // An answer to `ai_get_thread`, or an older content service's
+          // error for it: nothing else is waiting on either.
+          if (threadRequests.receive(json)) return;
           const parsed = AIServerMessage.safeParse(json);
           if (!parsed.success) {
             Internal.log.error(
@@ -1034,6 +1082,8 @@ export function useAIWebSocket(
       ws.onclose = () => {
         studioAITurnTrace.disconnected();
         setIsConnected(false);
+        registerThreadRequester(null);
+        threadRequests.settleAll();
         if (wsRef.current === ws) {
           wsRef.current = null;
           failed("Lost the connection to the assistant");
@@ -1049,7 +1099,7 @@ export function useAIWebSocket(
     } catch (e) {
       failed(e instanceof Error ? e.message : "Could not reach the assistant");
     }
-  }, [failed]);
+  }, [failed, requestThread, threadRequests]);
 
   const scheduleReconnect = useCallback(() => {
     if (reconnectTimerRef.current) return;

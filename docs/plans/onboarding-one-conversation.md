@@ -159,17 +159,22 @@ coordinator to land on `claude/onboarding-d-setup-assistant`. In short:
   to the person who ran the setup and to the project.
 - **Bill** each prompt on its `phase`, as A does: one person, three phases.
 
-## 5. Slices
+## 5. Where it is in the code
 
-1. **`?mode=code`** on the site and at a proposal, with the failed-build
-   notice. Tests in `useProposalsBar`'s style; stories: building, failed,
-   no proposal, setup gone.
-2. **Thread view in `AIChat`**: phase lines, compact earlier messages, the
-   welcome. Pure props; stories for each state.
-3. **Thread store and socket messages**: `ai_get_thread`, the 8-second
-   fallback, the error filter; `setup` and `continues` on prompts; the phase
-   switch in `useAI`. Unit tests on the store and the prompt.
-4. **Home spec** (§4).
+| What                                                               | Where                                                                              | Tested by                                            |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `?mode=code`, `?setup=` in the address                             | `proposals/codeMode.ts`                                                            | `codeMode.test.ts`                                   |
+| What `?mode=code` does on the site                                 | `proposals/codeModeArrival.ts` (`arriveInCodeMode`), called from `useProposalsBar` | `codeModeArrival.test.ts`                            |
+| The failed-build notice                                            | `components/proposals/SetupBuildFailedNotice.tsx`                                  | stories                                              |
+| The thread: shapes, store, `ai_get_thread`, prompt fields, welcome | `hooks/conversationThread.ts`                                                      | `conversationThread.test.ts`                         |
+| The socket's side                                                  | `useAIWebSocket` holds `createThreadRequests`                                      | `conversationThread.test.ts`                         |
+| `setup` / `continues` on the first prompt                          | `useAI`'s `sendMessage`, from `threadPromptFields`                                 | `conversationThread.test.ts`                         |
+| Finding the thread, moving between its sessions                    | `hooks/useThreadInChat.ts`, in `AIChatSurface`                                     | `useThreadInChat.test.tsx`                           |
+| Drawing it                                                         | `components/AIChatThread.tsx`, `AIChat`'s `thread` prop                            | `AIChat.thread.test.tsx`, `AIChatThread.stories.tsx` |
+
+Not done here: content's side (§4), and no end-to-end spec. The mock
+content host in `e2e/mock-content-host` would have to answer
+`ai_get_thread` and a setup, and it has no AI socket today.
 
 ## Open questions (defaults taken; say if they are wrong)
 

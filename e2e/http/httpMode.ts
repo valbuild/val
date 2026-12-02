@@ -400,6 +400,10 @@ export type MockAiState = {
     hidden: boolean;
     /** The system prompt it went with. */
     systemPrompt: string | null;
+    /** Its `phase`, `setup` and `continues`, when it sent them. */
+    phase: string | null;
+    setup: string | null;
+    continues: string | null;
   }[];
   toolCalls: MockAiToolCall[];
   sessions: { id: string; name: string | null }[];
@@ -423,6 +427,15 @@ export type MockAiState = {
     waitingOn: { name: string; onPerson: boolean } | null;
   }[];
   queuedHiddenScripts: number;
+};
+
+/** A setup on val.build, for `mock.setup`. */
+export type MockSetupInput = {
+  id: string;
+  summary: string;
+  features: string[];
+  messages: { role: "user" | "assistant"; text: string }[];
+  proposal: { name: string; status: string; reason?: string } | null;
 };
 
 async function control<T>(
@@ -691,6 +704,30 @@ function mockOf(target: HttpTarget) {
      */
     async aiScript(script: AiScript): Promise<void> {
       await control(target, "ai-script", { method: "POST", body: script });
+    },
+
+    /**
+     * A setup on val.build, as content answers `ai_get_thread` for it: the
+     * conversation the Studio carries on after `?setup=<id>`. The sessions
+     * that carry it on are linked by the prompts that create them.
+     */
+    async setup(setup: MockSetupInput): Promise<void> {
+      await control(target, "setup", { method: "POST", body: setup });
+    },
+
+    /** The setups, with the sessions linked to each so far. */
+    async setups(): Promise<
+      (MockSetupInput & {
+        segments: { phase: "code" | "content"; sessionId: string }[];
+      })[]
+    > {
+      return (
+        await control<{
+          setups: (MockSetupInput & {
+            segments: { phase: "code" | "content"; sessionId: string }[];
+          })[];
+        }>(target, "setup")
+      ).setups;
     },
 
     /**
