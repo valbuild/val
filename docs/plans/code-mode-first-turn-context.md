@@ -218,15 +218,15 @@ The user's answers, as given, and what was built from each.
      the templates. That was the parent session's call (released Studios read
      only the root file), not the user's.
 4. **The styling rule** in the code-mode prompt ("classes and tokens, never
-   an inline `style`") was not asked of the user. It came through the
-   parent session, from the user's own test: the green-border request was
-   answered with an inline style. It is in this PR, and the user has not
-   been asked about it directly.
+   an inline `style`") came through the parent session, from the user's
+   own test: the green-border request was answered with an inline style.
+   Asked before val#1154 merged, the user answered **"sure keep"**.
 5. The user asked, later and in their own words: "we want the code mode
    output to be tailored to an editor (not a developer) ... thinking can be
    technical ... Maybe there are downsides to this (worse reasoning?) then
-   we should reconsider." That change is val#1155, stacked on this PR, not
-   in it.
+   we should reconsider." That change is val#1155.
+
+## How it is tested
 
 Never with a model. Each test gives a template-shaped project and a request
 (or a pick), and checks what the first turn starts with:
