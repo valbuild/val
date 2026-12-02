@@ -317,6 +317,25 @@ describe("running out of free AI during a chat", () => {
     expect(sent).toHaveLength(1);
   });
 
+  test("a turn refused for spent credits offers no Retry until there is a way on", () => {
+    const { chatRef, write, setCredits } = chat();
+    write("Add a testimonials section");
+    act(() => {
+      chatRef.current?.startAssistantMessage("turn-1");
+      chatRef.current?.errorAssistantMessage(
+        "turn-1",
+        "You've used your free AI.",
+        "credits_exhausted",
+      );
+    });
+    setCredits(OUT);
+    // Retrying could only be refused again: the two ways on are above.
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    // A key of their own (or a new day): now it can work, so it is offered.
+    setCredits(credits());
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
   test("what was queued behind the turn waits instead of being refused", () => {
     const { chatRef, write, sent, setCredits } = chat();
     write("First");

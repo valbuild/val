@@ -2541,6 +2541,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                     : undefined
                 }
                 onRetry={handleRetry}
+                creditsOut={creditsOut}
                 onSubmitToolAnswers={(toolCallId, answers) => {
                   recordAnswersInState(msg.id, toolCallId, answers);
                   onAnswerToolQuestions?.(toolCallId, answers);
@@ -3237,6 +3238,7 @@ function MessageBubble({
   message,
   author,
   onRetry,
+  creditsOut = false,
   onSubmitToolAnswers,
   onCancelToolQuestion,
   onEnableCodeMode,
@@ -3250,6 +3252,11 @@ function MessageBubble({
   /** Under the message: where a steered one has got to. */
   footer?: ReactNode;
   onRetry: (id: string) => void;
+  /**
+   * Free AI is spent. A turn refused for that would only be refused again,
+   * so it offers no Retry until there is a way on (a key, a plan, a new day).
+   */
+  creditsOut?: boolean;
   onSubmitToolAnswers: (
     toolCallId: string,
     answers: AskUserQuestionAnswer[],
@@ -3487,15 +3494,17 @@ function MessageBubble({
                     </details>
                   )}
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => onRetry(message.id)}
-                  aria-label="Retry"
-                  className="h-6 w-6"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-fg-error-primary" />
-                </Button>
+                {!(creditsOut && message.errorCode === "credits_exhausted") && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => onRetry(message.id)}
+                    aria-label="Retry"
+                    className="h-6 w-6"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-fg-error-primary" />
+                  </Button>
+                )}
               </div>
             )}
           </div>
