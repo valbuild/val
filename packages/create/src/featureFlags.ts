@@ -122,6 +122,26 @@ export function parseWithout(args: string[]): {
   return { ids, rest, missingValue };
 }
 
+/**
+ * `--without mcp` is `--no-mcp`, and `--without imageUploads` is
+ * `--no-image-uploads`: the answers after both are taken into account. Saying
+ * the opposite with the other flag (`--without mcp --mcp`) is a contradiction,
+ * reported like `--mcp --no-mcp` rather than resolved: `--without` would remove
+ * the feature while the answer said it was kept.
+ */
+export function withWithout(flags: FeatureFlags, ids: string[]): FeatureFlags {
+  const answers = { ...flags.answers };
+  let contradiction = flags.contradiction;
+  for (const { on, feature } of FLAGS) {
+    if (!ids.includes(feature)) continue;
+    if (answers[feature] === true) {
+      contradiction = contradiction ?? `${on} and --without ${feature}`;
+    }
+    answers[feature] = false;
+  }
+  return { ...flags, answers, contradiction };
+}
+
 /** The ids `--without` named that the chosen template has no feature for. */
 export function unknownWithout(ids: string[], available: string[]): string[] {
   return ids.filter((id) => !available.includes(id));

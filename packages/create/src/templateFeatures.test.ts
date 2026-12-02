@@ -8,6 +8,7 @@ import {
   resolveRemoval,
   type FeaturesInput,
 } from "./templateFeatures";
+import { featuresFromCatalog } from "./templateFeatures/index";
 
 /**
  * The same cases as `scripts/features.test.mjs` in valbuild/templates, whose
@@ -313,4 +314,71 @@ test("nothing to remove changes nothing", () => {
     keptScripts: [],
   });
   expectEqual(Object.fromEntries(project.files), files());
+});
+
+/**
+ * The catalog writes a template's features as a map by id (`features.blog`,
+ * `features.mcp`, …), not in the shape `removeFeatures` takes. Whatever reads
+ * the catalog outside the CLI goes through `featuresFromCatalog`, exported
+ * beside the removal, so it converts it the way `npm create` does.
+ */
+describe("featuresFromCatalog", () => {
+  const catalogShaped = {
+    mcp: template.features.mcp,
+    imageUploads: template.features.imageUploads,
+    blog: {
+      name: "Blog",
+      description: "A blog",
+      removes: "The blog",
+      paths: ["src/blog", "src/routes/_site.blog.*", "public/avatar-*.svg"],
+      regions: ["src/nav.tsx", "README.md"],
+    },
+  };
+
+  test("a catalog entry's features remove what they name", () => {
+    const converted = featuresFromCatalog(catalogShaped);
+    if (!converted.ok) throw new Error(converted.error);
+    const project = memoryProject(files());
+    const result = removeFeatures(project, { features: converted.features }, [
+      "blog",
+    ]);
+    expectEqual(result.unknown, []);
+    expectEqual(result.removed, ["blog"]);
+    expectEqual(project.read("src/blog/Post.tsx"), null);
+    expectEqual(text(project, "src/nav.tsx"), "<nav>\n  <a>Home</a>\n</nav>\n");
+  });
+
+  test("passed as it is, a catalog map is not the runner's shape", () => {
+    // Why the conversion is exported: without it, blog is "unknown".
+    const project = memoryProject(files());
+    const result = removeFeatures(
+      project,
+      { features: catalogShaped as unknown as FeaturesInput },
+      ["blog"],
+    );
+    expectEqual(result.unknown, ["blog"]);
+  });
+
+  test("refuses what npm create refuses", () => {
+    expectEqual(featuresFromCatalog("blog"), {
+      ok: false,
+      error: "an invalid features value",
+    });
+    expectEqual(featuresFromCatalog({ blog: { paths: ["../outside"] } }), {
+      ok: false,
+      error: "an invalid blog feature",
+    });
+    expectEqual(
+      featuresFromCatalog({ imageUploads: template.features.imageUploads }),
+      {
+        ok: false,
+        error: "image uploads without the MCP endpoint that serves them",
+      },
+    );
+    expectEqual(featuresFromCatalog({ blog: { requires: ["docs"] } }), {
+      ok: false,
+      error: "a blog feature that requires docs, which it does not have",
+    });
+    expectEqual(featuresFromCatalog(undefined), { ok: true, features: {} });
+  });
 });

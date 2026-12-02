@@ -3,6 +3,7 @@ import {
   parseWithout,
   reconcile,
   unknownWithout,
+  withWithout,
 } from "./featureFlags";
 
 /**
@@ -106,5 +107,38 @@ describe("parseWithout", () => {
     expect(unknownWithout(["blog", "comments"], ["blog", "docs"])).toEqual([
       "comments",
     ]);
+  });
+});
+
+describe("withWithout", () => {
+  test("--without mcp answers the MCP question, as --no-mcp does", () => {
+    const flags = withWithout(parseFeatureFlags([]), ["mcp", "blog"]);
+    expect(flags.answers).toEqual({ mcp: false });
+    expect(flags.contradiction).toBeNull();
+  });
+
+  test("--without mcp --mcp is refused, like --mcp --no-mcp", () => {
+    // Otherwise MCP would be removed while the answer said it was kept, and
+    // the CLI would print an endpoint that is not there.
+    expect(
+      withWithout(parseFeatureFlags(["--mcp"]), ["mcp"]).contradiction,
+    ).toBe("--mcp and --without mcp");
+    expect(
+      withWithout(parseFeatureFlags(["--image-uploads"]), ["imageUploads"])
+        .contradiction,
+    ).toBe("--image-uploads and --without imageUploads");
+  });
+
+  test("agreeing flags are not a contradiction", () => {
+    const flags = withWithout(parseFeatureFlags(["--no-mcp"]), ["mcp"]);
+    expect(flags.answers.mcp).toBe(false);
+    expect(flags.contradiction).toBeNull();
+  });
+
+  test("an earlier contradiction is kept", () => {
+    expect(
+      withWithout(parseFeatureFlags(["--mcp", "--no-mcp"]), ["imageUploads"])
+        .contradiction,
+    ).toBe("--mcp and --no-mcp");
   });
 });

@@ -8,6 +8,7 @@ import { applyFeatures, type Features } from "./features";
 import {
   parseFeatureFlags,
   parseWithout,
+  withWithout,
   reconcile,
   unknownWithout,
 } from "./featureFlags";
@@ -412,12 +413,9 @@ async function main() {
       );
       process.exit(1);
     }
-    const flags = parseFeatureFlags(without.rest);
-    // `--without mcp` is `--no-mcp`, so it is not asked either.
-    if (without.ids.includes("mcp")) flags.answers.mcp ??= false;
-    if (without.ids.includes("imageUploads")) {
-      flags.answers.imageUploads ??= false;
-    }
+    // `--without mcp` is `--no-mcp`, so it is not asked either, and
+    // `--without mcp --mcp` is refused like `--mcp --no-mcp`.
+    const flags = withWithout(parseFeatureFlags(without.rest), without.ids);
     if (flags.contradiction !== null) {
       console.error(
         chalk.red(`❌ Error: ${flags.contradiction} cannot both be given.`),

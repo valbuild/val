@@ -14,6 +14,7 @@ export {
   removeFeatures,
   resolveRemoval,
 } from "../templateFeatures";
+export { featuresFromCatalog } from "../catalogFeatures";
 export type {
   FeaturesInput,
   ProjectFiles,
