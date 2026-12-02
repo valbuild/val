@@ -120,6 +120,12 @@ export function CanvasRouteBar({
   useDismissOnOutsidePointer(containerRef, isOpen, revert);
 
   const commit = (route: string) => {
+    // Off the site, the bar shows another site's address, which is not a
+    // route of this one: Enter on it unchanged is not a way to go anywhere.
+    if (away !== null && route === value) {
+      revert();
+      return;
+    }
     const normalized = normalizeRoute(route);
     setIsOpen(false);
     setDraft(normalized);

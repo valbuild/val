@@ -135,4 +135,26 @@ describe("CanvasRouteBar", () => {
     expect(input.value).toBe("");
     expect(input.placeholder).toBe("A page on another site");
   });
+
+  test("off the site, Enter on the address shown goes nowhere", () => {
+    const onChange = jest.fn();
+    render(
+      <CanvasRouteBar
+        value="/blogs/blog1"
+        routes={ROUTES}
+        onChange={onChange}
+        away={{ href: "https://example.com/about?x=1" }}
+      />,
+    );
+    const input = screen.getByLabelText<HTMLInputElement>("Canvas route");
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input.value).toBe("https://example.com/about?x=1");
+
+    // A route typed over it is somewhere to go.
+    fireEvent.change(input, { target: { value: "/blogs/blog-2" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith("/blogs/blog-2");
+  });
 });

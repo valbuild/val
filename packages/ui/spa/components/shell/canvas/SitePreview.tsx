@@ -329,7 +329,11 @@ export function SitePreview({
    */
   const [away, setAway] = useState<{ href: string | null } | null>(null);
   const reload = useCallback(() => {
-    // A reload is a load of `route`, which is on the site.
+    // A reload is a load of `route`, which is on the site: from another
+    // site, it is the way back to the page that was left, as Back is. The
+    // other site is not loaded again, because its address is not always
+    // known (`away.href` is null when no link was followed to it) and is
+    // never certain (a link can redirect, and the frame cannot be read).
     setAway(null);
     setReloadKey((key) => key + 1);
     onReloadRef.current?.();

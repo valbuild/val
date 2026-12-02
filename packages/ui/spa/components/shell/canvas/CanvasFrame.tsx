@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   bridgeAnswers,
   bridgeInfoOf,
@@ -592,14 +599,21 @@ export function CanvasFrame({
   /** Where the page last said it was (`location`). */
   const lastLocation = useRef<PageLocation | null>(null);
   /**
-   * Where a document swapped in is opened: where the last one was. Only for
-   * the page it was swapped on (`url`): a page the Studio asks for since --
-   * picked in Pages, typed in the address bar -- opens where it says.
+   * Where the Studio last loaded the frame, which is `url` -- unless `url`
+   * moved to where the frame had already gone by itself (a link followed on
+   * the page, reported by `onAddress`). Loading it again then would be a
+   * second, pointless load of the page on screen, which also throws away its
+   * scroll and anything typed into it. A reload is always a load of `url`.
+   *
+   * A document swapped in is opened where the last one was (`at`), not at
+   * `url`: the page it was swapped on, until the Studio asks for another --
+   * picked in Pages, typed in the address bar -- which opens where it says.
+   *
+   * `loads` counts the loads asked for, and is in the frame's key: after a
+   * link was followed, the frame's `src` is still the route it was loaded at,
+   * so going back to that route is a load the `src` alone would not show.
    */
-  const [swapAt, setSwapAt] = useState<{
-    at: PageLocation;
-    url: string;
-  } | null>(null);
+  const [loaded, setLoaded] = useState({ url, reloadKey, at: url, loads: 0 });
   /** Where a document swapped in is scrolled to, once it is there. */
   const swapScroll = useRef<{ x: number; y: number } | null>(null);
   /*
@@ -644,7 +658,7 @@ export function CanvasFrame({
       const at = lastLocation.current;
       swapScroll.current =
         at === null ? null : { x: at.scrollX, y: at.scrollY };
-      setSwapAt(at === null ? null : { at, url });
+      if (at !== null) setLoaded((before) => ({ ...before, at: at.path }));
       const now = frameNow.current;
       setLeaving((before) => {
         if (now === null) return before;
@@ -670,20 +684,7 @@ export function CanvasFrame({
       clearInterval(timer);
     };
   }, [held, wanted, url]);
-  /**
-   * Where the Studio last loaded the frame, which is `url` -- unless `url`
-   * moved to where the frame had already gone by itself (a link followed on
-   * the page, reported by `onAddress`). Loading it again then would be a
-   * second, pointless load of the page on screen, which also throws away its
-   * scroll and anything typed into it. A reload is always a load of `url`.
-   *
-   * `loads` counts the loads asked for, and is in the frame's key: after a
-   * link was followed, the frame's `src` is still the route it was loaded at,
-   * so going back to that route is a load the `src` alone would not show.
-   */
-  const [loaded, setLoaded] = useState({ url, reloadKey, at: url, loads: 0 });
-  const openAt =
-    swapAt !== null && swapAt.url === url ? swapAt.at.path : loaded.at;
+  const openAt = loaded.at;
   const heldQuick = useRef(held.quick);
   heldQuick.current = held.quick;
 
@@ -749,8 +750,8 @@ export function CanvasFrame({
    */
   const interruptions = useRef(new Set<(error: Error) => void>());
   const loads = loaded.loads;
-  const frameIdentity = `${frameSrc}\n${reloadKey}\n${loads}\n${held.documentKey}`;
-  const frameKey = `${frameSrc}-${reloadKey}-${loads}-${held.documentKey}-${swaps}`;
+  const frameIdentity = `${frameSrc}\n${loads}\n${held.documentKey}`;
+  const frameKey = `${frameSrc}-${loads}-${held.documentKey}-${swaps}`;
   const { observe, onFrameLoad, observedPath } = useFrameAddress({
     frameRef,
     frameKey,
@@ -758,21 +759,22 @@ export function CanvasFrame({
     onAddress,
   });
   /*
-   * Set while rendering, from the props it follows: see `loaded`. React's
-   * "storing information from previous renders" -- it re-renders at once,
-   * before committing, and the guard is false on that render, so it settles
-   * in one step. Not an effect: a render would commit first with the new
-   * `reloadKey` and the old `loaded.at`, remounting the frame at the stale
-   * route, and then again at the right one -- every reload a double load.
+   * `loaded` follows the props: see there. A layout effect, so the frame is
+   * loaded before anything is painted. The render before it still has the
+   * last `loaded`, and nothing in the frame's key is a prop for that reason:
+   * the key moves with `loads`, so that render keeps the frame as it is
+   * rather than load it at the route it is leaving, and the next loads it
+   * once, where it should be.
    */
-  if (loaded.url !== url || loaded.reloadKey !== reloadKey) {
-    const catchingUp = loaded.reloadKey === reloadKey && url === observedPath;
-    setLoaded(
-      catchingUp
-        ? { ...loaded, url }
-        : { url, reloadKey, at: url, loads: loaded.loads + 1 },
-    );
-  }
+  useLayoutEffect(() => {
+    setLoaded((before) => {
+      if (before.url === url && before.reloadKey === reloadKey) return before;
+      if (before.reloadKey === reloadKey && url === observedPath) {
+        return { ...before, url };
+      }
+      return { url, reloadKey, at: url, loads: before.loads + 1 };
+    });
+  }, [url, reloadKey, observedPath]);
   frameNow.current = {
     key: frameKey,
     src: frameSrc,
@@ -838,7 +840,7 @@ export function CanvasFrame({
     bridgeHolds.current = NO_HOLDS;
     setState({ status: "waiting" });
     onRefreshingChange?.(false);
-  }, [frameSrc, reloadKey, loads, held.documentKey, onRefreshingChange]);
+  }, [frameSrc, loads, held.documentKey, onRefreshingChange]);
 
   useEffect(() => {
     if (state.status !== "waiting") return;
@@ -847,7 +849,7 @@ export function CanvasFrame({
       ANSWER_TIMEOUT_MS,
     );
     return () => clearTimeout(timer);
-  }, [state.status, frameSrc, reloadKey, loads, held.documentKey]);
+  }, [state.status, frameSrc, loads, held.documentKey]);
 
   // What the page says.
   useEffect(() => {

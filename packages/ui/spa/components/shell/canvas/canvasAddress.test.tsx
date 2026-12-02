@@ -85,6 +85,35 @@ describe("CanvasFrame: where the page went", () => {
     );
   });
 
+  /**
+   * The frame follows its props after a render that still has the last ones:
+   * that render must not load the frame at the route it is leaving.
+   */
+  test("a reload loads the page once, where it is", () => {
+    const rendered = render(<Canvas url="/" />);
+    const frame = frameOf(rendered.container);
+    sayAt(frame, "/");
+    sayAt(frame, "/blog");
+    rendered.rerender(<Canvas url="/blog" />);
+
+    const mounted = new MutationObserver(() => {});
+    mounted.observe(rendered.container, { childList: true, subtree: true });
+    rendered.rerender(<Canvas url="/blog" reloadKey={1} />);
+    const loadedAt = mounted
+      .takeRecords()
+      .flatMap((record) => Array.from(record.addedNodes))
+      .flatMap((node) =>
+        node instanceof HTMLIFrameElement
+          ? [node]
+          : node instanceof Element
+            ? Array.from(node.querySelectorAll("iframe"))
+            : [],
+      )
+      .map((added) => added.getAttribute("src"));
+    mounted.disconnect();
+    expect(loadedAt).toEqual(["/blog?val_canvas=1"]);
+  });
+
   test("somewhere the page did not go is loaded", () => {
     const rendered = render(<Canvas url="/" />);
     const frame = frameOf(rendered.container);
