@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Internal, SourcePath } from "@valbuild/core";
+import { replayKeysIntoField, type HeldKey } from "@valbuild/shared/internal";
 import { Search } from "lucide-react";
 import { useValSystem } from "../../../stores/react/SystemContext";
 import { noOpSourcePathsOf } from "../../ValProvider";
@@ -38,10 +39,24 @@ const FOCUSABLE_INPUT =
  * that was just added on the page: its first control is focused, and a
  * union's kind - the first thing to decide about it - is opened.
  */
-export type FocusRequest = { path: SourcePath; id: number; added: boolean };
+export type FocusRequest = {
+  path: SourcePath;
+  id: number;
+  added: boolean;
+  /** Typed into the field once it has the caret: see {@link PickedHow}. */
+  typed?: readonly HeldKey[];
+};
 
 /** What else came with a pick. */
-export type PickedHow = { added?: boolean };
+export type PickedHow = {
+  added?: boolean;
+  /**
+   * The keys pressed on the page while the Studio was asked about the pick,
+   * which it then opened here: they are typed into the field, before
+   * anything typed after it took the caret (`replayKeysIntoField`).
+   */
+  typed?: readonly HeldKey[];
+};
 
 /**
  * How long an added item may take to show up in the column: it is written,
@@ -214,6 +229,19 @@ export function CanvasFields({
   const focusPath = focusRequest?.path ?? null;
   const focusId = focusRequest?.id ?? null;
   const focusAdded = focusRequest?.added === true;
+  /*
+   * What was typed on the page while the Studio was asked: for the request
+   * it came with, and once. In a ref, so it is no reason to focus again.
+   */
+  const typed = useRef<{ id: number; keys: readonly HeldKey[] } | null>(null);
+  if (
+    focusRequest !== null &&
+    focusRequest !== undefined &&
+    focusRequest.typed !== undefined &&
+    typed.current?.id !== focusRequest.id
+  ) {
+    typed.current = { id: focusRequest.id, keys: focusRequest.typed };
+  }
   useEffect(() => {
     const list = listRef.current;
     if (focusPath === null || !list) return;
@@ -241,6 +269,8 @@ export function CanvasFields({
       }
       return nearest;
     };
+    /** Frames waited for the field to be given its value: see below. */
+    let framesWaited = 0;
     const focus = (): boolean => {
       const found = row();
       if (!found) return false;
@@ -260,9 +290,39 @@ export function CanvasFields({
         focusAdded ? `[role=combobox], ${FOCUSABLE_INPUT}` : FOCUSABLE_INPUT,
       );
       if (!input) return false;
+      /*
+       * With keys to type into it, not before the field has its value: a
+       * string field is given it by an effect a commit after it mounts
+       * (`StringField`'s `currentValue`, `architecture/quirks.md`), and keys
+       * typed before that went into an empty box and were written over it.
+       * Two frames is the wait for a field that IS empty.
+       */
+      const keysWaiting =
+        typed.current !== null && typed.current.id === focusId;
+      if (
+        keysWaiting &&
+        (input instanceof HTMLInputElement ||
+          input instanceof HTMLTextAreaElement) &&
+        input.value === "" &&
+        framesWaited < 2
+      ) {
+        return false;
+      }
       input.focus({ preventScroll: true });
       if (focusAdded && input.getAttribute("role") === "combobox") {
         openSelect(input);
+      }
+      // In the same task as the focus, so they go in before any key
+      // pressed after it, which the field now hears itself.
+      const keys = typed.current;
+      if (keys !== null && keys.id === focusId) {
+        typed.current = null;
+        if (
+          input instanceof HTMLInputElement ||
+          input instanceof HTMLTextAreaElement
+        ) {
+          replayKeysIntoField(input, keys.keys);
+        }
       }
       // A field deep in a component's row may be below the row's top, which
       // is what the column scrolled to
@@ -270,17 +330,38 @@ export function CanvasFields({
       return true;
     };
     if (focus()) return;
+    /*
+     * Frames as well as changes to the column: a field being given its
+     * value changes no element the observer below hears of.
+     */
+    let frame = 0;
+    const onFrame = () => {
+      framesWaited++;
+      if (focus()) {
+        observer.disconnect();
+        return;
+      }
+      frame = requestAnimationFrame(onFrame);
+    };
     const observer = new MutationObserver(() => {
-      if (focus()) observer.disconnect();
+      if (focus()) {
+        observer.disconnect();
+        cancelAnimationFrame(frame);
+      }
     });
+    frame = requestAnimationFrame(onFrame);
     observer.observe(list, { childList: true, subtree: true });
     const stop = setTimeout(
-      () => observer.disconnect(),
+      () => {
+        observer.disconnect();
+        cancelAnimationFrame(frame);
+      },
       focusAdded ? ADDED_WAIT_MS : SETTLE_MS,
     );
     return () => {
       clearTimeout(stop);
       observer.disconnect();
+      cancelAnimationFrame(frame);
     };
   }, [focusPath, focusId, focusAdded]);
 

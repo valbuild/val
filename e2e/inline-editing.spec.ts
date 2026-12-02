@@ -163,6 +163,59 @@ test.describe("the floating controls, on a richtext with headings", () => {
 });
 
 /**
+ * A menu of the floating controls hands the focus to the button that opened
+ * it once it has finished leaving (Radix's `onCloseAutoFocus`), some time
+ * after the choice made in it sent the focus to the page. Every key pressed
+ * between the two went to that button in the Studio and was lost -- while
+ * the page's own document still had the text focused, so a check of the
+ * text's focus saw nothing wrong. Found as the flaky "typing goes on in it"
+ * above: on a slow CI runner its keys fell in that gap.
+ */
+test.describe("the floating controls' menus, and someone who keeps typing", () => {
+  test.use({ viewport: { width: 1512, height: 900 } });
+
+  test("no key typed straight after a heading is chosen goes anywhere but the text", async ({
+    page,
+    request,
+  }) => {
+    await openStudio(page);
+    await page.getByRole("button", { name: "Open the canvas" }).click();
+    const preview = await selectOnPreview(page, "edit");
+    await preview.getByText("The blocks below are one").first().click();
+    const copy = inlineEditor(preview);
+    await expect(copy).toBeFocused();
+    // What the keys landed on in the Studio's own document: none should.
+    await page.evaluate(() => {
+      const lost: string[] = [];
+      Reflect.set(window, "__e2eKeysInStudio", lost);
+      document.addEventListener(
+        "keydown",
+        (event) => {
+          const target = event.composedPath()[0];
+          lost.push(
+            `${event.key} on ${target instanceof Element ? target.tagName : "?"}`,
+          );
+        },
+        true,
+      );
+    });
+    await inlineToolbar(page).getByRole("button", { name: "Normal" }).click();
+    await page.getByRole("menuitem").nth(2).click();
+    // Typing on, through the moment the menu has finished leaving.
+    await page.keyboard.type("x".repeat(80), { delay: 10 });
+
+    const body = ["/", "blocks", "0", "body"];
+    const typed = async () =>
+      ((await written(request, body)) ?? "").match(/x{2,}/g)?.join("").length ??
+      0;
+    await expect.poll(typed).toBe(80);
+    expect(
+      await page.evaluate(() => Reflect.get(window, "__e2eKeysInStudio")),
+    ).toEqual([]);
+  });
+});
+
+/**
  * The front page's call to action, whose label may not start or end with a
  * space (`.regexp` in `_site.index.val.ts`): a rule only the showcase has.
  */

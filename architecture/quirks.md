@@ -1850,3 +1850,19 @@ start` (or `vite preview`) of an app in fs mode is this case, so a production
 Studio's static files. http and memory mode are not checked here: they have a
 session. The MCP endpoint has its own, stricter, copy of the rule in
 `@valbuild/mcp`.
+
+## A menu that closes takes the focus back, after you have moved it
+
+Radix's menus (`DropdownMenu`, and anything built on its `FocusScope`) give
+the focus back to the button that opened them when they close, with a
+`setTimeout(0)` once their exit animation has finished: some hundreds of
+milliseconds after the item's `onClick` already put the focus where it
+belonged. Every key pressed in between goes to that button. In the page's
+floating controls the editor is in another document, so the frame's own
+`document.activeElement` is still the text the whole time, and
+Playwright's `toBeFocused()` passes while the keyboard types into the
+Studio. Measured: 2-6 ms normally, 50-100 ms on a 6x slower CPU, which is
+a CI runner. `onCloseAutoFocus` on the content, with `preventDefault()` and
+a focus of your own, is the fix (`backToEditor` in
+`ToolbarButtonsComponent.tsx`); a timer that takes the focus back after it
+is not.

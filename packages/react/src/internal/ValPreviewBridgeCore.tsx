@@ -96,10 +96,13 @@ export function ValPreviewBridgeCore({
             { color: colorRef.current, reply },
           );
           if (started === null) {
+            // The Studio opens the field in its column, and types there
+            // what was pressed meanwhile.
             reply({
               val: VAL_CANVAS_MESSAGE,
               type: "inlineEditUnavailable",
               requestId: data.requestId,
+              ...(keys.length > 0 ? { keys } : {}),
             });
             return;
           }
