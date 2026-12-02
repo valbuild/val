@@ -69,7 +69,7 @@ export default c.define("/settings.val.ts", s.settings(), {
       admin: ["val:settings:read", "val:settings:write"],
     },
     members: {
-      usr_7f3a91: ["publisher", "admin"],
+      usr_7f3a91: { roles: ["publisher", "admin"] },
       "ola@company.com": {
         roles: ["translator"],
         locales: { "en-US": "read", "nb-NO": "write", "fr-FR": null },
@@ -83,17 +83,25 @@ export default c.define("/settings.val.ts", s.settings(), {
 - `roles` — a record of role name to permission strings. A bare array: a role
   needs no other fields, and the Studio derives its label from the key with
   `fixCapitalization`, the way it already does elsewhere.
-- `members` — keyed by profile id or email. A bare array of role names for the
-  common case, or an object when the assignment carries scope.
+- `members` — keyed by profile id or email. Always an object: `roles`, and
+  `locales` when the member is scoped. Both are optional.
 - `default` — roles every user gets, **union**ed with whatever their own entry
   grants. Not a fallback for unlisted users: listing someone must never take
-  something away, or `members: { boss: ["publisher"] }` over
+  something away, or `members: { boss: { roles: ["publisher"] } }` over
   `default: ["editor"]` silently means the boss cannot edit.
 
 A record rather than a list of `{ email, roles }` objects for three reasons:
 each member is a stable patch path, so two admins editing different people do
 not collide and the review view names the person rather than `members[2]`;
 duplicates cannot be expressed; and it is the same shape as `roles`.
+
+**A member is always an object**, `{ roles: ["publisher"] }` even when it is not
+scoped. A bare array for the common case and an object for the scoped one would
+read better by hand, but Val's schemas cannot say "an array or an object": their
+unions are tagged unions of objects (`s.discriminatedUnion`) and enums of
+strings. Adding untagged unions to the schema system is far more than this
+feature should carry, and the Access panel writes the object either way, so the
+cost falls only on whoever edits the file by hand.
 
 ### Roles are flat sets
 
@@ -174,7 +182,7 @@ will always have a few.
 
 ```ts
 export type ValPermission =
-  | "val:content:write" // PUT /patches, POST /upload/patches, patch groups
+  | "val:content:write" // PUT /patches, POST /upload/patches
   | "val:publish" // POST /save
   | "val:settings:read" // the Settings section appears at all
   | "val:settings:write" // its fields are editable
@@ -713,7 +721,7 @@ access: {
     editor: ["val:content:write", "val:assistant:use"],
     publisher: ["val:content:write", "val:publish", "val:assistant:use"],
   },
-  members: { usr_7f3a91: ["publisher"] },
+  members: { usr_7f3a91: { roles: ["publisher"] } },
   default: ["editor"],
 }
 ```
@@ -727,7 +735,7 @@ access: {
     publisher: ["val:publish"],
     admin: ["val:settings:read", "val:settings:write"],
   },
-  members: { usr_a1: ["publisher"], usr_e2: ["publisher", "admin"] },
+  members: { usr_a1: { roles: ["publisher"] }, usr_e2: { roles: ["publisher", "admin"] } },
   default: ["editor"],
 }
 ```
@@ -741,7 +749,7 @@ access: {
     agency: ["val:content:write", "val:publish",
              "val:settings:read", "val:settings:write", "val:assistant:use"],
   },
-  members: { usr_dev: ["agency"], usr_pm: ["agency"] },
+  members: { usr_dev: { roles: ["agency"] }, usr_pm: { roles: ["agency"] } },
   default: ["client-editor"],
 }
 ```
@@ -763,7 +771,7 @@ access: {
       roles: ["translator"],
       locales: { "en-US": "read", "nb-NO": null, "fr-FR": "write" },
     },
-    usr_sam: ["lead"],
+    usr_sam: { roles: ["lead"] },
   },
   default: [],
 }
@@ -778,7 +786,7 @@ access: {
     hr: ["hr:read", "hr:write"],
     finance: ["salary:read"],
   },
-  members: { usr_hrlead: ["hr"], usr_cfo: ["finance", "hr"] },
+  members: { usr_hrlead: { roles: ["hr"] }, usr_cfo: { roles: ["finance", "hr"] } },
   default: ["editor"],
 }
 ```
@@ -788,7 +796,7 @@ Bootstrapping, before anyone has logged in — email keys are for exactly this:
 ```ts
 access: {
   roles: { admin: ["val:settings:read", "val:settings:write", "val:publish", "val:content:write"] },
-  members: { "erik@company.com": ["admin"] },
+  members: { "erik@company.com": { roles: ["admin"] } },
   default: ["editor"],
 }
 ```
@@ -797,7 +805,7 @@ A viewer is a role that grants nothing:
 
 ```ts
 roles: { viewer: [], editor: ["val:content:write"] },
-members: { usr_intern: ["viewer"] },
+members: { usr_intern: { roles: ["viewer"] } },
 default: ["editor"],
 ```
 
@@ -806,7 +814,7 @@ real viewer, drop the baseline:
 
 ```ts
 roles: { editor: ["val:content:write"] },
-members: { usr_intern: [], usr_anna: ["editor"] },
+members: { usr_intern: { roles: [] }, usr_anna: { roles: ["editor"] } },
 default: [],
 ```
 
@@ -980,7 +988,7 @@ Given:
 
 ```ts
 roles:   { editor: ["val:content:write"], publisher: ["val:publish"] },
-members: { usr_boss: ["publisher"], "boss@company.com": ["admin"] },
+members: { usr_boss: { roles: ["publisher"] }, "boss@company.com": { roles: ["admin"] } },
 default: ["editor"],
 ```
 
@@ -1014,7 +1022,7 @@ Errors — self-contained in the settings module:
 
 ```ts
 members: {
-  usr_x: ["shipper"];
+  usr_x: { roles: ["shipper"] };
 }
 // `shipper` is not a role. Defined roles: editor, publisher, admin.
 
@@ -1038,7 +1046,9 @@ roles: {
 // `price` is read-only for every user. Add `pricing:edit` to a role.
 
 members: {
-  usr_deleted: ["editor"];
+  usr_deleted: {
+    roles: ["editor"];
+  }
 }
 // no profile found for `usr_deleted`.
 ```
@@ -1064,6 +1074,16 @@ access: {
 
 // Local (fs) mode: every permission, no identity to resolve.
 ```
+
+## Open questions
+
+- **Proposals and "Publish selected".** Parts of this plan assume publishing is
+  one commit of everything pending; since it was written, patch groups have been
+  removed and proposals and "Publish selected" have landed
+  (`docs/plans/remove-patch-groups.md`). Does `val:publish` cover merging a
+  proposal? Is creating one something anyone with `val:content:write` may do, or
+  an action of its own? The rationale for "publish is not locale-gated" and "access
+  changes go live when anyone publishes" should be re-read against that.
 
 ## Not in this plan
 
