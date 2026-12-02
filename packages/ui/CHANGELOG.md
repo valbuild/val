@@ -1,5 +1,20 @@
 # @valbuild/ui
 
+## 0.159.5
+
+### Patch Changes
+
+- [#1159](https://github.com/valbuild/val/pull/1159) [`6a1266f`](https://github.com/valbuild/val/commit/6a1266f236237be78bdad483df3584c4723215d8) Thanks [@freekh](https://github.com/freekh)! - The assistant can have its tools run by Val's server, so a turn goes on while the Studio reloads. The Studio now lets the server run `set_session_name` itself (`serverTools` on each prompt), draws the server's tool runs as rows in the chat as they happen (`ai_tool_activity`), and names the chat when the server does (`ai_session_named`), in this Studio and in every Studio watching the chat. With a content server that does not run tools itself, nothing changes: the Studio runs them, as before.
+
+- [#1163](https://github.com/valbuild/val/pull/1163) [`d380e49`](https://github.com/valbuild/val/commit/d380e4979021d994020114357b57933218b04408) Thanks [@freekh](https://github.com/freekh)! - **No letters lost when typing on the page.**
+
+  - Choosing a heading, a details block or a button from the toolbar's menus no longer moves the focus to the menu's button a moment later. Before, letters typed straight after the choice could go to that button and be lost, both on the page and in the column's rich text editor.
+  - When you click a text on the page that has to open in the column instead, what you typed while the Studio was deciding is now typed into that field, rather than dropped. A word typed straight after the click arrives whole, not just its end.
+
+- [#1162](https://github.com/valbuild/val/pull/1162) [`b70a326`](https://github.com/valbuild/val/commit/b70a326537466b2aab39347b52bc8e77159ef5e6) Thanks [@freekh](https://github.com/freekh)! - **An edit is no longer lost when you reload while it is saving.** Adding an image sends its bytes first, then the change that puts it in the field. If you reloaded or left the page between the two, the image was gone even though it had been uploaded. Now the save finishes even after the page has gone, and while an image is still uploading the browser asks before you leave.
+
+- [#1165](https://github.com/valbuild/val/pull/1165) [`c21f78a`](https://github.com/valbuild/val/commit/c21f78a445ec04a309bed09def35284e6925ad9e) Thanks [@freekh](https://github.com/freekh)! - The assistant's read-only code tools (`list_files`, `read_file`, `search_code`) are now one implementation in a new entry point, `@valbuild/shared/codeTools`, with the tool runner and its outcome codes. The Studio runs them as before; `runCodeReadTool` lets Val's content server run them too, so an assistant turn can go on reading code while the Studio tab reloads.
+
 ## 0.159.4
 
 ### Patch Changes
