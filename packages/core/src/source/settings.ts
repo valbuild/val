@@ -27,6 +27,7 @@ export type SettingsSource = {
   theme?: ThemeSettingsSource;
   locales?: LocalesSettingsSource;
   studio?: StudioSettingsSource;
+  access?: AccessSettingsSource;
 };
 
 /**
@@ -337,3 +338,54 @@ export function assistantAvailability(
   }
   return "unconfigured";
 }
+
+/**
+ * Who may do what in the Studio — see `docs/plans/permissions.md`.
+ *
+ * **A conscience mechanism, not a security boundary.** It makes it harder for
+ * an editor to do what they were not meant to do — type into the wrong
+ * language, change a price, open the settings — and is enforced by the Studio
+ * alone. Nothing here redacts a source or refuses a patch, which is why it is
+ * called `access` and not `permissions`: that word reads as a promise this does
+ * not make.
+ *
+ * Absent, or present with nothing in it, everyone has every permission. A
+ * project that never wrote this section is exactly as it was.
+ */
+export type AccessSettingsSource = {
+  /**
+   * Role name -> the permissions it grants.
+   *
+   * Flat sets: a role grants exactly what it lists, and roles neither nest nor
+   * inherit. Permissions are Val's own (`val:publish`, see `VAL_PERMISSIONS`)
+   * or the project's (`seo:edit`), which exist because a schema asks for them.
+   */
+  roles?: Record<string, string[]> | null;
+  /**
+   * Profile id or email -> what that person holds on top of `default`.
+   *
+   * Always an object, scoped or not: Val's schemas cannot say "an array or an
+   * object", and the Access panel writes the object either way.
+   */
+  members?: Record<string, AccessMemberSource> | null;
+  /**
+   * Roles every user gets, UNIONED with their own entry — never a fallback for
+   * the unlisted. Listing someone must never take anything away.
+   */
+  default?: string[] | null;
+};
+
+export type AccessMemberSource = {
+  roles?: string[] | null;
+  /**
+   * The member's languages, one level each. Absent means unscoped: every
+   * language, read and write.
+   *
+   * A limit, not a grant: `"write"` is where this member's `val:content:write`
+   * applies, and gives nothing to someone who does not hold it.
+   */
+  locales?: Record<string, LocaleAccessLevel | null> | null;
+};
+
+/** `"write"` includes reading; `null` is neither. */
+export type LocaleAccessLevel = "read" | "write";
