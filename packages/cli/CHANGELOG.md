@@ -1,5 +1,14 @@
 # @valbuild/cli
 
+## 0.159.3
+
+### Patch Changes
+
+- Updated dependencies [[`1e122fa`](https://github.com/valbuild/val/commit/1e122fa8fe7c8f45b572fefb69a94d78ba8a3f74)]:
+  - @valbuild/shared@0.159.3
+  - @valbuild/server@0.159.3
+  - @valbuild/language-server@0.159.3
+
 ## 0.159.2
 
 ### Patch Changes
