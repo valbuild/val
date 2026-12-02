@@ -770,6 +770,59 @@ reverse "a permission exists because something checks it" into "because it is
 declared", one more place to keep in step. Add it if misspellings in schemas turn
 out to be a real cost; the warning catches them meanwhile, only later.
 
+## In the Studio
+
+Mocked up on the design canvas "Val Studio Access"; these are the decisions
+taken from it.
+
+- **Access is a tab in Settings**, beside Assistant, Studio, Locales and
+  Variables, not a place of its own in the navigation.
+- **The member list** shows each member's own roles solid and the ones from
+  `default` ("Everyone") dashed, with a one-line summary of their languages.
+  People added by email who have not joined show the email; those who have
+  show a "Store as profile id" action.
+- **The member editor ends with "What <name> can do"** — the effective result
+  of their roles, `default` and languages. It costs space and stays: it is the
+  one place an admin can check how the three combine.
+- **"Why you can't change this"** on a read-only field names every reason that
+  applies (schema, staged, locale, permission, in that order) and who can
+  change the field. Naming them shows who holds what, which is fine for a
+  conscience mechanism.
+- **A contributor on main can type**; the first keystroke offers "Start a
+  proposal", which opens with the page. Someone without `val:proposal:write`
+  gets plain read-only fields instead.
+
+### Hide what a person cannot use
+
+The same rule that takes Publish away from someone who cannot publish:
+
+- No `val:proposal:write` — no "Start a proposal" or "New proposal".
+- No `val:proposal:merge` — no Merge in a proposal.
+- No `val:assistant:code-mode` — no `</>`, and the assistant never offers code
+  mode: it can ask for it itself (`request_code_mode`, a card in the chat), so
+  the tool is withheld, not only the button.
+- No `val:assistant:use` — no assistant, and so no code mode.
+- Neither `val:proposal:write` nor `val:proposal:merge` — no proposals list.
+  A link to a proposal still opens, read-only: reading is never gated, and a
+  shared link that silently goes nowhere looks like a bug.
+
+### Requesting access
+
+"Why you can't change this" has a **Request access** button, with an optional
+note. The request goes to everyone holding `val:settings:write` — the people
+who can grant it — as a Studio notification and an email. The admin opens it
+on the Access panel prefilled ("give Ola a role that grants `pricing:edit`",
+listing the roles that do) or declines it. Granting is an ordinary access edit,
+so it takes effect when published, and the requester is told then.
+
+This is the one part that needs the content service (valbuild/home), not only
+Val. Email is there already (`content/src/email/resend.ts`, Resend, used for
+invites and analytics notices). Requests are not: the Studio's notification
+panel (`NotificationsPanel.tsx`) shows the editor's own activity, and a
+request is addressed to other people and has to outlast the requester's tab,
+so it needs storing there, and the panel a new "access" kind. Local (fs) mode
+has none: everyone already has everything.
+
 ## Worked examples
 
 All proposed API. Locale examples assume #608.
