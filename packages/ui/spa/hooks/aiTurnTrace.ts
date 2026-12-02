@@ -1,6 +1,6 @@
 import { Internal } from "@valbuild/core";
 import { changesCode as toolChangesCode } from "../proposals/changesCode";
-import { failureCodeOf, type FailureCode } from "../tools/failureCode";
+import { failureCodeOf, type FailureCode } from "@valbuild/shared/codeTools";
 import type { AIClientMessage, AIServerMessage } from "./useAIWebSocket";
 
 /**

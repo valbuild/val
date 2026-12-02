@@ -1,0 +1,4 @@
+{
+  "main": "dist/valbuild-shared-codeTools.cjs.js",
+  "module": "dist/valbuild-shared-codeTools.esm.js"
+}
