@@ -426,7 +426,12 @@ type MockSetup = {
   summary: string;
   features: string[];
   messages: { role: "user" | "assistant"; text: string }[];
-  proposal: { name: string; status: string; reason?: string } | null;
+  proposal: {
+    name: string | null;
+    status: "building" | "failed";
+    reason?: string;
+    removing: string[];
+  } | null;
   segments: { phase: "code" | "content"; sessionId: string }[];
 };
 

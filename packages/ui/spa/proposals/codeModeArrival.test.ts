@@ -5,7 +5,14 @@ describe("?mode=code on the site", () => {
   test("opens the proposal the setup built, while it builds", () => {
     expect(
       codeModeArrival(
-        { proposal: { name: "p1", status: "building", reason: null } },
+        {
+          proposal: {
+            name: "p1",
+            status: "building",
+            reason: null,
+            removing: [],
+          },
+        },
         true,
       ),
     ).toEqual({ kind: "open-proposal", name: "p1" });
@@ -14,21 +21,48 @@ describe("?mode=code on the site", () => {
   test("opens it too in a state this Studio does not know", () => {
     expect(
       codeModeArrival(
-        { proposal: { name: "p1", status: "other", reason: null } },
+        {
+          proposal: { name: "p1", status: "other", reason: null, removing: [] },
+        },
         false,
       ),
     ).toEqual({ kind: "open-proposal", name: "p1" });
   });
 
-  test("a failed build keeps the site, with the reason and the proposal", () => {
+  test("a proposal that could not be opened keeps the site, with why", () => {
     expect(
       codeModeArrival(
         {
-          proposal: { name: "p1", status: "failed", reason: "Type error" },
+          proposal: {
+            name: null,
+            status: "failed",
+            reason: "Code mode is off for this site.",
+            removing: ["Blog"],
+          },
         },
         true,
       ),
-    ).toEqual({ kind: "failed", name: "p1", reason: "Type error" });
+    ).toEqual({
+      kind: "failed",
+      reason: "Code mode is off for this site.",
+      removing: ["Blog"],
+    });
+  });
+
+  test("a proposal with no name, while building, is the `</>` button", () => {
+    expect(
+      codeModeArrival(
+        {
+          proposal: {
+            name: null,
+            status: "building",
+            reason: null,
+            removing: [],
+          },
+        },
+        false,
+      ),
+    ).toEqual({ kind: "menu" });
   });
 
   test("no build needed, or no setup, is the `</>` button", () => {
@@ -75,15 +109,15 @@ describe("arriving on the site with ?mode=code", () => {
         did.push("site code");
       },
       openMenu: () => did.push("menu"),
-      showFailure: (failure: { name: string; reason: string | null }) =>
-        did.push(`failed ${failure.name}: ${failure.reason}`),
+      showFailure: (failure: { reason: string | null; removing: string[] }) =>
+        did.push(`failed ${failure.reason} (${failure.removing.join(", ")})`),
     };
     return { did, deps };
   }
 
   test("opens the setup's proposal in code mode, carrying the setup there", async () => {
     const { did, deps } = studio(
-      setup({ name: "p1", status: "building", reason: null }),
+      setup({ name: "p1", status: "building", reason: null, removing: [] }),
     );
     await arriveInCodeMode(
       "https://site.example.com/val?mode=code&setup=setup-1",
@@ -97,15 +131,23 @@ describe("arriving on the site with ?mode=code", () => {
     ]);
   });
 
-  test("a failed build: the site as it is, and the notice", async () => {
+  test("a proposal that could not be opened: the site as it is, and the notice", async () => {
     const { did, deps } = studio(
-      setup({ name: "p1", status: "failed", reason: "Type error" }),
+      setup({
+        name: null,
+        status: "failed",
+        reason: "Code mode is off for this site.",
+        removing: ["Blog"],
+      }),
     );
     await arriveInCodeMode(
       "https://site.example.com/val?mode=code&setup=setup-1",
       deps,
     );
-    expect(did.slice(-2)).toEqual(["leaving null", "failed p1: Type error"]);
+    expect(did.slice(-2)).toEqual([
+      "leaving null",
+      "failed Code mode is off for this site. (Blog)",
+    ]);
   });
 
   test("a setup that is gone: what `</>` does, with nothing said", async () => {

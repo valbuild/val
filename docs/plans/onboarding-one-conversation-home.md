@@ -51,7 +51,14 @@ Content → client, always with the request's `id`:
       summary: string,
       features: string[],                 // the kept features, by name
       messages: { role: "user" | "assistant", text: string }[],
-      proposal?: { name: string, status: "building" | "failed", reason?: string },
+      // null: nothing left to build. `failed` (name null): no proposal could
+      // be opened, and `reason` says why. As D implemented it (567594a).
+      proposal: null | {
+        name: string | null,
+        status: "building" | "failed",
+        reason?: string,
+        removing: string[],
+      },
     },
     segments: { phase: "code" | "content", sessionId: string }[],
   },

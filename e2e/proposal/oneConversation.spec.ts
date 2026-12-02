@@ -37,6 +37,7 @@ function setup(
   proposal: MockSetupInput["proposal"] = {
     name: MOCK_PROPOSAL,
     status: "building",
+    removing: ["Blog"],
   },
 ): MockSetupInput {
   return {
@@ -189,14 +190,15 @@ test("on the site, ?mode=code with a setup opens the proposal it built", async (
   ).toBeVisible({ timeout: 120_000 });
 });
 
-test("on the site, a setup whose build failed keeps the site, and says what to do", async ({
+test("on the site, a setup that could not open its proposal keeps the site, and says who can change that", async ({
   page,
 }) => {
   await mock.setup(
     setup({
-      name: MOCK_PROPOSAL,
+      name: null,
       status: "failed",
-      reason: "error TS2307: Cannot find module './blog.val'",
+      reason: "Code mode is off for this site.",
+      removing: ["Blog"],
     }),
   );
   await openSiteStudio(
@@ -205,15 +207,15 @@ test("on the site, a setup whose build failed keeps the site, and says what to d
   );
   const studio = studioOf(page);
   const notice = studio.getByRole("alert", {
-    name: "Your site's changes could not be built yet",
+    name: "Your site is ready, without the changes",
   });
   await expect(notice).toBeVisible({ timeout: 120_000 });
-  await notice.getByRole("button", { name: "Details" }).click();
   await expect(
-    notice.getByText("Cannot find module './blog.val'"),
+    notice.getByText("Code mode is off for this site."),
   ).toBeVisible();
+  await expect(notice.getByText("Still on the site: Blog.")).toBeVisible();
   await expect(
-    notice.getByRole("button", { name: "Open in code mode" }),
+    notice.getByText(/owners can change that|owns this project/),
   ).toBeVisible();
   expect(new URL(page.url()).port).toBe(String(HTTP_APP_PORT));
   expect(new URL(page.url()).searchParams.get("mode")).toBe(null);

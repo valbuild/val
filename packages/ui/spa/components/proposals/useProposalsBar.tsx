@@ -139,7 +139,7 @@ import {
 } from "../../hooks/studioSettings";
 import { useAIChatActions } from "../AIChatActionsContext";
 import { AlertTriangle, GitCommit } from "lucide-react";
-import { SetupBuildFailedNotice } from "./SetupBuildFailedNotice";
+import { SetupNotOpenedNotice } from "./SetupNotOpenedNotice";
 import { arriveInCodeMode } from "../../proposals/codeModeArrival";
 import { readThread } from "../../hooks/conversationThread";
 import type { Owner } from "../shell/planLimits/studioAccess";
@@ -1689,10 +1689,9 @@ export function useProposalsBar({
    * address so a reload does not ask again.
    */
   const [setupFailure, setSetupFailure] = useState<{
-    name: string;
     reason: string | null;
+    removing: string[];
   } | null>(null);
-  const [openingFailed, setOpeningFailed] = useState(false);
   const modeCodeAsked = useRef(false);
   useEffect(() => {
     if (!onSite || modeCodeAsked.current) return;
@@ -2131,19 +2130,15 @@ export function useProposalsBar({
   const setupFailureNotice: FloatingNoticeItem | null =
     setupFailure !== null
       ? {
-          id: `setup-build-failed:${setupFailure.name}`,
-          label: "Changes not built",
+          id: "setup-proposal-failed",
+          label: "Changes not made",
           icon: <AlertTriangle size={13} />,
           content: (
-            <SetupBuildFailedNotice
+            <SetupNotOpenedNotice
               reason={setupFailure.reason}
-              opening={openingFailed}
-              onOpen={() => {
-                setOpeningFailed(true);
-                void openProposal(setupFailure.name, true).finally(() =>
-                  setOpeningFailed(false),
-                );
-              }}
+              removing={setupFailure.removing}
+              owners={owners}
+              projectUrl={projectUrl}
               onDismiss={() => setSetupFailure(null)}
             />
           ),

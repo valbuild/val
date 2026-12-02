@@ -41,14 +41,19 @@ const SetupMessage = z
 export type SetupMessage = { role: "user" | "assistant"; text: string };
 
 const SetupProposal = z.object({
-  name: z.string(),
+  /** The proposal the setup opened; `null` when it could not open one. */
+  name: z.string().nullable().catch(null),
   /**
-   * The build of the setup's code changes, as the setup knows it. Once the
-   * Studio is at the proposal, the proposal's own build state is what it
-   * shows; this decides only whether `?mode=code` goes there at all.
+   * `building`: opened, and its build is under way; once the Studio is at
+   * the proposal, the proposal's own build state is what it shows.
+   * `failed`: the site was made from the closest pre-made site, but the
+   * proposal for the person's changes could not be opened (code mode off
+   * for the site, say), and `reason` says why.
    */
   status: z.string(),
   reason: z.string().nullish(),
+  /** What the setup meant to take out of the site, by name. */
+  removing: z.array(z.string()).catch([]),
 });
 
 const SetupForStudioJson = z.object({
@@ -81,9 +86,12 @@ export type SetupForStudio = {
    * build was needed.
    */
   proposal: {
-    name: string;
+    /** `null` when it could not be opened (`failed`). */
+    name: string | null;
     status: "building" | "failed" | "other";
     reason: string | null;
+    /** What the setup meant to take out of the site, by name. */
+    removing: string[];
   } | null;
 };
 
@@ -142,6 +150,7 @@ export function parseConversationThread(
                   ? proposal.status
                   : "other",
               reason: proposal.reason ?? null,
+              removing: proposal.removing,
             },
     },
     segments,
@@ -371,7 +380,9 @@ export function threadWelcome(
     return "Code mode is off. Your site's code stays as it is, and I can help with the content now: the words, the pictures, the pages. What would you like to change?";
   }
   if (setup.proposal?.status === "failed") {
-    return "I couldn't build the changes we talked about, so your site is still as it was. Open them in code mode from the notice, and I'll look at what went wrong and fix it.";
+    const why =
+      setup.proposal.reason !== null ? ` ${setup.proposal.reason}` : "";
+    return `Your site is ready, made from the closest pre-made site, but I couldn't put the changes we talked about into a proposal.${why} I can still help with the content: the words, the pictures, the pages.`;
   }
   const built =
     setup.proposal === null

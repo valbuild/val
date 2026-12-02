@@ -10,18 +10,21 @@ import { asksForModeCode, setupIdOf, withoutCodeModeParam } from "./codeMode";
  * what `</>` does, with the setup on val.build, when there is one, deciding
  * which proposal that is.
  *
- * - `open-proposal`: the proposal the setup built, in code mode. Still
- *   building is fine: the proposal's own build state shows there, and
- *   Publish lights up when it is built.
- * - `failed`: its build failed. The site opens as it is, with a notice that
- *   says why and opens the proposal, where the assistant can fix it.
- * - `site-code` / `menu`: no setup, a setup that needed no build, or one that
+ * - `open-proposal`: the proposal the setup opened, in code mode. Still
+ *   building is fine: the proposal's own build state shows there, Publish
+ *   lights up when it is built, and a build that fails is the proposal's
+ *   own build error, as for any proposal.
+ * - `failed`: the site was made from the closest pre-made site, but the
+ *   proposal for the person's changes could not be opened. There is no
+ *   proposal to go to: the site opens, with a notice that says why and who
+ *   can change it.
+ * - `site-code` / `menu`: no setup, nothing left to build, or a setup that
  *   could not be read: plain `</>`. The site's own code mode where the
  *   project lets it, the menu of proposals where it does not.
  */
 export type CodeModeArrival =
   | { kind: "open-proposal"; name: string }
-  | { kind: "failed"; name: string; reason: string | null }
+  | { kind: "failed"; reason: string | null; removing: string[] }
   | { kind: "site-code" }
   | { kind: "menu" };
 
@@ -30,10 +33,15 @@ export function codeModeArrival(
   siteCodeMode: boolean,
 ): CodeModeArrival {
   const proposal = setup?.proposal ?? null;
-  if (proposal !== null) {
-    return proposal.status === "failed"
-      ? { kind: "failed", name: proposal.name, reason: proposal.reason }
-      : { kind: "open-proposal", name: proposal.name };
+  if (proposal?.status === "failed") {
+    return {
+      kind: "failed",
+      reason: proposal.reason,
+      removing: proposal.removing,
+    };
+  }
+  if (proposal !== null && proposal.name !== null) {
+    return { kind: "open-proposal", name: proposal.name };
   }
   return siteCodeMode ? { kind: "site-code" } : { kind: "menu" };
 }
@@ -67,7 +75,10 @@ export function arriveInCodeMode(
     openProposal: (name: string) => Promise<void>;
     openSiteCode: () => Promise<void>;
     openMenu: () => void;
-    showFailure: (failure: { name: string; reason: string | null }) => void;
+    showFailure: (failure: {
+      reason: string | null;
+      removing: string[];
+    }) => void;
   },
 ): false | Promise<CodeModeArrival> {
   if (!asksForModeCode(href)) return false;
@@ -83,7 +94,7 @@ export function arriveInCodeMode(
         break;
       case "failed":
         setLeaving(null);
-        showFailure({ name: arrival.name, reason: arrival.reason });
+        showFailure({ reason: arrival.reason, removing: arrival.removing });
         break;
       case "site-code":
         setLeaving(null);

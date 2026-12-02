@@ -39,7 +39,7 @@ function thread(
         { role: "user", text: "A site for my bakery" },
         { role: "assistant", text: "Here is one to start from." },
       ],
-      proposal: { name: "p1", status: "building", reason: null },
+      proposal: { name: "p1", status: "building", reason: null, removing: [] },
     },
     segments,
   };

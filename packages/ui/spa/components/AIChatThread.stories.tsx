@@ -6,7 +6,7 @@ import type {
   StudioPhase,
 } from "../hooks/conversationThread";
 import type { ChatThreadPart } from "./AIChatThread";
-import { SetupBuildFailedNotice } from "./proposals/SetupBuildFailedNotice";
+import { SetupNotOpenedNotice } from "./proposals/SetupNotOpenedNotice";
 
 /**
  * One conversation, three sessions (`docs/plans/onboarding-one-conversation.md`):
@@ -61,14 +61,20 @@ function setupThread(
       proposal:
         status === null
           ? null
-          : {
-              name: "a1b2c3d4e5f6a7b8c9d0",
-              status,
-              reason:
-                status === "failed"
-                  ? "src/routes/_site.blog.tsx(12,8): error TS2307: Cannot find module './blog.val' or its corresponding type declarations."
-                  : null,
-            },
+          : status === "failed"
+            ? {
+                name: null,
+                status,
+                reason:
+                  "Code mode is off for this site, so the changes could not be put in a proposal.",
+                removing: ["Blog", "Newsletter"],
+              }
+            : {
+                name: "a1b2c3d4e5f6a7b8c9d0",
+                status,
+                reason: null,
+                removing: ["Blog"],
+              },
     },
     segments,
   };
@@ -157,10 +163,10 @@ export const ArrivedNoBuildNeeded: Story = {
 };
 
 /**
- * The setup's build failed: the site opened as it was, with the notice, and
- * the assistant says the same.
+ * The setup could not open its proposal: the site opened as it was made,
+ * with the notice, and the assistant says the same.
  */
-export const ArrivedBuildFailed: Story = {
+export const ArrivedProposalNotOpened: Story = {
   args: { ...base, thread: view(setupThread("failed"), "content") },
 };
 
@@ -242,28 +248,59 @@ export const SetupGone: Story = {
   args: { ...base, thread: null },
 };
 
-/** The notice on the site when the setup's build failed. */
-export const BuildFailedNotice: StoryObj<typeof SetupBuildFailedNotice> = {
-  render: () => (
-    <div className="p-4">
-      <SetupBuildFailedNotice
-        reason={setupThread("failed").setup.proposal?.reason ?? null}
-        onOpen={() => {}}
-        onDismiss={() => {}}
-      />
-    </div>
-  ),
+const OWNERS = [
+  { name: "Kari Nordmann", email: "kari@example.com" },
+  { name: "Ola Hansen", email: "ola@example.com" },
+];
+
+/**
+ * The notice on the site when the setup could not open its proposal: why,
+ * what is still on the site, and who can change it.
+ */
+export const ProposalNotOpenedNotice: StoryObj<typeof SetupNotOpenedNotice> = {
+  render: () => {
+    const proposal = setupThread("failed").setup.proposal;
+    return (
+      <div className="p-4">
+        <SetupNotOpenedNotice
+          reason={proposal?.reason ?? null}
+          removing={proposal?.removing ?? []}
+          owners={OWNERS}
+          projectUrl="https://admin.val.build/~/acme/bakery"
+          onDismiss={() => {}}
+        />
+      </div>
+    );
+  },
 };
 
-/** The same, with no reason given: no Details. */
-export const BuildFailedNoticeWithoutReason: StoryObj<
-  typeof SetupBuildFailedNotice
+/** One owner, and no reason given. */
+export const ProposalNotOpenedOneOwner: StoryObj<typeof SetupNotOpenedNotice> =
+  {
+    render: () => (
+      <div className="p-4">
+        <SetupNotOpenedNotice
+          reason={null}
+          removing={[]}
+          owners={OWNERS.slice(0, 1)}
+          projectUrl="https://admin.val.build/~/acme/bakery"
+          onDismiss={() => {}}
+        />
+      </div>
+    ),
+  };
+
+/** Nobody known: the words say who can help, and nothing to click but Dismiss. */
+export const ProposalNotOpenedNobodyKnown: StoryObj<
+  typeof SetupNotOpenedNotice
 > = {
   render: () => (
     <div className="p-4">
-      <SetupBuildFailedNotice
-        reason={null}
-        onOpen={() => {}}
+      <SetupNotOpenedNotice
+        reason="Code mode is off for this site."
+        removing={["Blog"]}
+        owners={[]}
+        projectUrl={null}
         onDismiss={() => {}}
       />
     </div>

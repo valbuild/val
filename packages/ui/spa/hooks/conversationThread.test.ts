@@ -30,7 +30,7 @@ function thread(
         { role: "user", text: "A site for my bakery" },
         { role: "assistant", text: "Here is one to start from." },
       ],
-      proposal: { name: "p1", status: "building", reason: null },
+      proposal: { name: "p1", status: "building", reason: null, removing: [] },
     },
     segments,
   };
@@ -50,7 +50,12 @@ describe("a thread as content sends it", () => {
           { role: "tool", text: "left out" },
           "left out too",
         ],
-        proposal: { name: "p1", status: "failed", reason: "Type error" },
+        proposal: {
+          name: null,
+          status: "failed",
+          reason: "Code mode is off for this site.",
+          removing: ["Blog"],
+        },
       },
       segments: [{ phase: "code", sessionId: S1 }, { phase: "setup" }],
     });
@@ -63,7 +68,12 @@ describe("a thread as content sends it", () => {
           { role: "user", text: "A site for my bakery" },
           { role: "assistant", text: "Here is one." },
         ],
-        proposal: { name: "p1", status: "failed", reason: "Type error" },
+        proposal: {
+          name: null,
+          status: "failed",
+          reason: "Code mode is off for this site.",
+          removing: ["Blog"],
+        },
       },
       segments: [{ phase: "code", sessionId: S1 }],
     });
@@ -183,23 +193,30 @@ describe("what the assistant says first", () => {
       threadWelcome(
         {
           ...thread().setup,
-          proposal: { name: "p1", status: "other", reason: null },
+          proposal: { name: "p1", status: "other", reason: null, removing: [] },
         },
         "code",
       ),
     ).toMatch(/built in a proposal/);
   });
 
-  test("a failed build says the site is as it was, and how to fix it", () => {
+  test("a proposal that could not be opened: the site is made, and why not the changes", () => {
     expect(
       threadWelcome(
         {
           ...thread().setup,
-          proposal: { name: "p1", status: "failed", reason: "x" },
+          proposal: {
+            name: null,
+            status: "failed",
+            reason: "Code mode is off for this site.",
+            removing: [],
+          },
         },
         "code",
       ),
-    ).toMatch(/couldn't build .* Open them in code mode/);
+    ).toMatch(
+      /ready, made from the closest pre-made site, but I couldn't put the changes .* Code mode is off for this site\./,
+    );
   });
 
   test("content says code mode is off", () => {

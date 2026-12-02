@@ -34,20 +34,24 @@ D sends the person to `<site>/val?mode=code&setup=<setupSessionId>`.
   does not ask again.
 - **On the site, with `setup=<id>`**: the Studio reads the setup (§3) and
   then:
-  - **`proposal.name` is there, not failed**: it opens that proposal in code
-    mode, the way the `</>` menu does (`openProposal(name, true)`). The
-    address is carried, so `setup` and `mode` reach the proposal's Studio.
-    If the proposal is still building, the proposal's own build state is
-    what shows (the Studio's usual updating state), and Publish lights up
-    when it is built. Nothing new here: it is C's proposal, with its own
-    `build_state`.
-  - **`proposal.status === "failed"`**: the site opens normally. A notice
-    (`FloatingNotices`) says the changes could not be built, gives the
-    reason under Details, and offers **Open in code mode**, which opens the
-    proposal so the assistant can fix it. The proposal's own build failure,
-    with its own retry, is shown there as for any proposal.
-  - **No `proposal`** (no build was needed): plain `</>`. The site-code
-    proposal where the project allows it, otherwise the menu of proposals.
+  - **`status: "building"`, with `proposal.name`**: it opens that proposal
+    in code mode, the way the `</>` menu does (`openProposal(name, true)`).
+    The address is carried, so `setup` reaches the proposal's Studio. The
+    proposal's own build state is what shows there (the Studio's usual
+    updating state), and Publish lights up when it is built. A build that
+    fails inside the proposal is the proposal's own build error, with its
+    own retry, as for any proposal: nothing new.
+  - **`status: "failed"`** (`name: null`): the site was made from the
+    closest pre-made site, but the proposal for the person's changes could
+    not be opened, for example because code mode is off for the site. There
+    is no proposal to open. The site opens, and a notice
+    (`SetupNotOpenedNotice`) gives the setup's reason, what the setup meant
+    to remove that is still there (`removing`), and who can change it: the
+    project's owners by name, **Email** them, and **Open in Val Build**. The
+    Studio has no link to the exact setting, so it names who can change it.
+  - **`proposal: null`** (nothing was left to build): plain `</>`. The
+    site-code proposal where the project allows it, otherwise the menu of
+    proposals.
 - **On the site, no `setup`**: plain `</>`, as above.
 - **The setup cannot be read** (gone, older content, timeout): plain `</>`,
   with nothing said. A setup that is gone is not the person's problem, and
@@ -165,7 +169,7 @@ coordinator to land on `claude/onboarding-d-setup-assistant`. In short:
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | `?mode=code`, `?setup=` in the address                             | `proposals/codeMode.ts`                                                            | `codeMode.test.ts`                                   |
 | What `?mode=code` does on the site                                 | `proposals/codeModeArrival.ts` (`arriveInCodeMode`), called from `useProposalsBar` | `codeModeArrival.test.ts`                            |
-| The failed-build notice                                            | `components/proposals/SetupBuildFailedNotice.tsx`                                  | stories                                              |
+| The notice when no proposal could be opened                        | `components/proposals/SetupNotOpenedNotice.tsx`                                    | stories                                              |
 | The thread: shapes, store, `ai_get_thread`, prompt fields, welcome | `hooks/conversationThread.ts`                                                      | `conversationThread.test.ts`                         |
 | The socket's side                                                  | `useAIWebSocket` holds `createThreadRequests`                                      | `conversationThread.test.ts`                         |
 | `setup` / `continues` on the first prompt                          | `useAI`'s `sendMessage`, from `threadPromptFields`                                 | `conversationThread.test.ts`                         |
@@ -181,16 +185,16 @@ content host in `e2e/mock-content-host` would have to answer
 1. **Welcome: canned or a model turn?** _Default: canned_, from the setup's
    proposal status. Free, instant, the same after a reload. The model is told
    the person has just arrived from setup, and greeted.
-2. **The failed build's action.** _Default: "Open in code mode"_, to the
-   failed proposal, where the assistant can fix it and the build's own retry
-   is. There is no "rebuild" API for D's build that I know of; if C or D
-   have one, it is the better button.
+2. **`failed`.** _Settled by the coordinator_: it means no proposal could
+   be opened (`name: null`), not a failed build. The notice says why and who
+   can change it (§1); a build that fails inside an opened proposal is the
+   proposal's own error UI.
 3. **Do ordinary chats move sessions on a phase change too?** _Default: no_,
    threads only. It would change every existing chat, and the model in an
    ordinary chat has always seen code mode come and go in one session.
-4. **Setup messages' shape.** D's `messages` is read leniently as
-   `{ role: "user" | "assistant", text }` (also `content: string`); anything
-   else is left out. D: please confirm the shape.
+4. **Setup messages' shape.** _Settled_: `ai_thread.setup.messages` is
+   exactly `{ role: "user" | "assistant", text }[]` (D drops notes, and a
+   picture is the text "(a picture: <name>)"). Still read leniently.
 5. **Who may read a setup.** _Default: the person who ran it_, on that
    project. Anyone else gets `thread: null` and a normal chat; the sessions
    themselves are shared with the proposal as today.

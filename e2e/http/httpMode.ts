@@ -435,7 +435,13 @@ export type MockSetupInput = {
   summary: string;
   features: string[];
   messages: { role: "user" | "assistant"; text: string }[];
-  proposal: { name: string; status: string; reason?: string } | null;
+  /** As D's setup sends it: `name` is `null` when `status` is `failed`. */
+  proposal: {
+    name: string | null;
+    status: "building" | "failed";
+    reason?: string;
+    removing: string[];
+  } | null;
 };
 
 async function control<T>(
