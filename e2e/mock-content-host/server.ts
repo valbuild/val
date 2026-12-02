@@ -2628,7 +2628,29 @@ type TurnStop = "cancelled" | "disconnected" | "superseded" | "reset";
  */
 type RunningTurn = {
   promptId: string;
-  socket: WebSocket;
+  /**
+   * The socket its events and tool calls go to. Null while it is detached:
+   * the socket that asked closed (a reload), and the turn goes on, waiting
+   * for its author's next Studio to watch the chat with `resume`
+   * (valbuild/home `docs/plans/assistant-turns-across-reloads.md`).
+   */
+  socket: WebSocket | null;
+  /** Ends a detached turn as `disconnected` if no Studio comes back in time. */
+  detachedTimer: NodeJS.Timeout | null;
+  /**
+   * The tool calls it waits on, to send again to a Studio that re-attaches:
+   * `sent` once a Studio was sent one, so one sent again is `redelivered`.
+   */
+  calls: Map<string, { name: string; arguments: unknown; sent: boolean }>;
+  /** What a re-attaching Studio is sent of it: see `ai_turn_snapshot`. */
+  snapshot:
+    | (() => {
+        turnId: string;
+        afterSeq: number | null;
+        entries: MockTranscriptDraft[];
+        streaming: { text: string; thinking: string };
+      })
+    | null;
   controller: AbortController;
   /**
    * The tool call the turn is blocked on, and whether it waits on the person
@@ -2641,10 +2663,75 @@ type RunningTurn = {
 /** By chat: the turn running in it. One at a time, as `claimTurn` says. */
 const runningTurns = new Map<string, RunningTurn>();
 
-/** Stop the turns `socket` asked for: it closed, so nobody is left to answer. */
-function stopTurnsOf(socket: WebSocket, reason: TurnStop): void {
+/**
+ * How long a detached turn waits for its author to come back, as home's
+ * `detachedTurns.graceMs`: ten minutes.
+ */
+const DETACHED_GRACE_MS = 10 * 60 * 1000;
+
+/**
+ * The socket that asked closed: its turns are detached, not stopped, as home
+ * detaches them (#449). One nobody comes back to ends as `disconnected`.
+ */
+function detachTurnsOf(socket: WebSocket): void {
   for (const turn of runningTurns.values()) {
-    if (turn.socket === socket) turn.controller.abort(reason);
+    if (turn.socket !== socket) continue;
+    turn.socket = null;
+    turn.detachedTimer = setTimeout(() => {
+      turn.controller.abort("disconnected" satisfies TurnStop);
+    }, DETACHED_GRACE_MS);
+    turn.detachedTimer.unref();
+  }
+}
+
+/**
+ * `ai_watch_session` with `resume`: the author's own turn in the chat, left
+ * by a Studio that went away, goes on with this socket. Answered as home
+ * answers it: `ai_watching` naming the prompt, the turn's snapshot, then the
+ * calls it still waits on, sent again.
+ *
+ * Only a resumed watch is answered. The mock does not relay other people's
+ * turns (`ai_watched`), so a plain watch gets nothing back, and the Studio
+ * reads a shared chat again every few seconds, as it does from a content
+ * service that does not relay.
+ */
+function watchSession(
+  socket: WebSocket,
+  message: { sessionId?: unknown; resume?: unknown },
+): void {
+  if (typeof message.sessionId !== "string" || message.resume !== true) return;
+  const sessionId = message.sessionId;
+  const turn = runningTurns.get(sessionId);
+  if (turn === undefined || turn.socket !== null) return;
+  turn.socket = socket;
+  if (turn.detachedTimer !== null) clearTimeout(turn.detachedTimer);
+  turn.detachedTimer = null;
+  const send = (sent: unknown) => socket.send(JSON.stringify(sent));
+  send({
+    type: "ai_watching",
+    sessionId,
+    runningAuthorId: null,
+    runningPromptId: turn.promptId,
+  });
+  const snapshot = turn.snapshot?.();
+  if (snapshot) {
+    send({
+      type: "ai_turn_snapshot",
+      id: turn.promptId,
+      sessionId,
+      ...snapshot,
+    });
+  }
+  for (const [toolCallId, call] of turn.calls) {
+    send({
+      type: "ai_tool_call",
+      id: turn.promptId,
+      toolCallId,
+      name: call.name,
+      arguments: call.arguments,
+      ...(call.sent ? { redelivered: true } : {}),
+    });
+    call.sent = true;
   }
 }
 
@@ -2684,22 +2771,19 @@ async function playAiTurn(
         ? prompt.agents[0].systemPrompt
         : null,
   });
-  const send = (message: unknown): void => {
-    if (socket.readyState === socket.OPEN) {
-      socket.send(JSON.stringify(message));
-    }
-  };
   // One question at a time in a chat: see `RunningTurn`. Refused before a
   // script is taken, so the script is there for the prompt that does run.
   const holder = runningTurns.get(sessionId);
   if (holder !== undefined && holder.promptId !== messageId) {
-    send({
-      type: "ai_error",
-      id: messageId,
-      code: "session_busy",
-      message:
-        "Someone else is asking in this chat. Send yours when the answer is done.",
-    });
+    socket.send(
+      JSON.stringify({
+        type: "ai_error",
+        id: messageId,
+        code: "session_busy",
+        message:
+          "Someone else is asking in this chat. Send yours when the answer is done.",
+      }),
+    );
     return;
   }
   // The same prompt sent again takes the chat over from the first.
@@ -2707,13 +2791,25 @@ async function playAiTurn(
   const turn: RunningTurn = {
     promptId: messageId,
     socket,
+    detachedTimer: null,
+    calls: new Map(),
+    snapshot: null,
     controller: new AbortController(),
     waitingOn: null,
+  };
+  // To the socket the turn has now: none while it is detached, and the one
+  // that re-attached after that.
+  const send = (message: unknown): void => {
+    const to = turn.socket;
+    if (to !== null && to.readyState === to.OPEN) {
+      to.send(JSON.stringify(message));
+    }
   };
   runningTurns.set(sessionId, turn);
   try {
     await playClaimedTurn(prompt, turn, messageId, sessionId, imageKeys, send);
   } finally {
+    if (turn.detachedTimer !== null) clearTimeout(turn.detachedTimer);
     if (runningTurns.get(sessionId) === turn) runningTurns.delete(sessionId);
   }
 }
@@ -2773,6 +2869,15 @@ async function playClaimedTurn(
   let iteration = 1;
   /** The step's text so far: an entry of its own once the step is over. */
   let stepText = "";
+  turn.snapshot = () => ({
+    turnId,
+    afterSeq: chatSession.transcript.reduce<number | null>(
+      (last, entry) => (entry.turnId === turnId ? entry.seq : last),
+      null,
+    ),
+    entries: [...held],
+    streaming: { text: stepText, thinking: "" },
+  });
   const endStep = () => {
     if (stepText !== "") {
       held.push({
@@ -2877,6 +2982,11 @@ async function playClaimedTurn(
       name: step.name,
       arguments: args,
     });
+    turn.calls.set(toolCallId, {
+      name: step.name,
+      arguments: args,
+      sent: turn.socket !== null,
+    });
     send({
       type: "ai_tool_call",
       id: messageId,
@@ -2887,6 +2997,7 @@ async function playClaimedTurn(
     turn.waitingOn = { name: step.name, onPerson: step.timeoutMs === null };
     const answer = await Promise.race([answered, stopped]);
     turn.waitingOn = null;
+    turn.calls.delete(toolCallId);
     if (answer === "stopped") {
       pendingToolResults.delete(toolCallId);
       break;
@@ -5838,8 +5949,8 @@ wss.on("connection", (socket) => {
  */
 const aiWss = new WebSocketServer({ noServer: true });
 aiWss.on("connection", (socket) => {
-  // A closed tab's turns stop, as `cancelAIRequestsForConnection` stops them.
-  socket.on("close", () => stopTurnsOf(socket, "disconnected"));
+  // A closed tab's turns are detached, as home detaches them since #449.
+  socket.on("close", () => detachTurnsOf(socket));
   socket.on("message", (raw) => {
     let parsed: unknown;
     try {
@@ -5861,6 +5972,10 @@ aiWss.on("connection", (socket) => {
           turn.controller.abort("cancelled" satisfies TurnStop);
         }
       }
+      return;
+    }
+    if (message.type === "ai_watch_session") {
+      watchSession(socket, parsed as { sessionId?: unknown; resume?: unknown });
       return;
     }
     if (message.type === "ai_prompt") {

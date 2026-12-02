@@ -1,5 +1,9 @@
 import type { AITranscriptEntry } from "@valbuild/shared/internal";
-import { transcriptToChatMessages } from "./transcriptMessages";
+import {
+  chatMessagesOf,
+  transcriptToChatMessages,
+  type TurnSnapshot,
+} from "./transcriptMessages";
 
 const TURN = "turn-1";
 let seq = 0;
@@ -219,4 +223,77 @@ test("a turn still running shows what it has done so far", () => {
 test("who asked, in a chat several people write in", () => {
   const chat = read([asked("Hi", { authorId: "kari" }), said("Hello.")]);
   expect(chat[0].author).toEqual({ id: "kari", name: "Person kari" });
+});
+
+describe("a turn running when the chat is opened: the log, then the snapshot", () => {
+  const running = (snapshot: TurnSnapshot, entries: AITranscriptEntry[]) =>
+    chatMessagesOf(
+      "s1",
+      { complete: true, entries },
+      [],
+      (id) => ({ id, name: id }),
+      snapshot,
+    );
+
+  test("what the log has up to afterSeq, then the unwritten entries, then what is streaming", () => {
+    const log = [
+      asked("Go"),
+      said("Reading."),
+      called("t1", "read_file", { path: "a.ts" }),
+      answered("t1", "read_file", "x"),
+      // Written after the snapshot was taken: it arrives live, not from here.
+      said("Late."),
+    ];
+    const chat = running(
+      {
+        turnId: TURN,
+        afterSeq: 4,
+        entries: [
+          {
+            kind: "tool_call",
+            turnId: TURN,
+            iteration: 2,
+            toolCallId: "t2",
+            name: "search_code",
+            arguments: { query: "title" },
+          },
+        ],
+        streaming: { text: "Now the", thinking: "" },
+      },
+      log,
+    );
+    expect(chat[1]).toMatchObject({
+      status: "streaming",
+      parts: [
+        { kind: "text", text: "Reading." },
+        { kind: "tools", toolCallIds: ["t1", "t2"] },
+        { kind: "text", text: "Now the" },
+      ],
+    });
+    expect(
+      chat[1].toolActivities?.map((a) => [a.toolCallId, a.status]),
+    ).toEqual([
+      ["t1", "complete"],
+      ["t2", "pending"],
+    ]);
+  });
+
+  test("afterSeq null: none of the turn's entries are read from the log", () => {
+    const chat = running(
+      {
+        turnId: TURN,
+        afterSeq: null,
+        entries: [],
+        streaming: { text: "Hel", thinking: "Hm" },
+      },
+      [asked("Go"), said("Should not be here.")],
+    );
+    expect(chat[1]).toMatchObject({
+      status: "streaming",
+      parts: [
+        { kind: "thinking", text: "Hm" },
+        { kind: "text", text: "Hel" },
+      ],
+    });
+  });
 });
