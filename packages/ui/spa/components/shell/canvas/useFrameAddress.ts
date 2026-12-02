@@ -56,13 +56,25 @@ export function useFrameAddress({
   const leavingTo = useRef<string | null>(null);
   /** The documents the click listener is on: one each. */
   const listenedTo = useRef(new WeakSet<Document>());
+  /**
+   * Takes the click listeners off again: they are on the frame's documents,
+   * which this hook does not own, so they are removed rather than left for
+   * the documents to take with them.
+   */
+  const listening = useRef(new AbortController());
 
-  // The Studio loaded the frame: what it said about the last one is gone.
+  // The Studio loaded the frame: what it said about the last one is gone,
+  // and so are the listeners on its documents.
   useEffect(() => {
     fresh.current = true;
     lastSaid.current = null;
     leavingTo.current = null;
     setObservedPath(null);
+    return () => {
+      listening.current.abort();
+      listening.current = new AbortController();
+      listenedTo.current = new WeakSet();
+    };
   }, [frameKey]);
 
   const sayAt = useCallback(
@@ -105,7 +117,7 @@ export function useFrameAddress({
             const href = externalLinkOfClick(event, window.origin);
             if (href !== null) leavingTo.current = href;
           },
-          true,
+          { capture: true, signal: listening.current.signal },
         );
       }
     } catch {

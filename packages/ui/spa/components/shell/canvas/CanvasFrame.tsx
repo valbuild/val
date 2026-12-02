@@ -757,7 +757,14 @@ export function CanvasFrame({
     askedPath: openAt,
     onAddress,
   });
-  // Set while rendering, from the props it follows: see `loaded`.
+  /*
+   * Set while rendering, from the props it follows: see `loaded`. React's
+   * "storing information from previous renders" -- it re-renders at once,
+   * before committing, and the guard is false on that render, so it settles
+   * in one step. Not an effect: a render would commit first with the new
+   * `reloadKey` and the old `loaded.at`, remounting the frame at the stale
+   * route, and then again at the right one -- every reload a double load.
+   */
   if (loaded.url !== url || loaded.reloadKey !== reloadKey) {
     const catchingUp = loaded.reloadKey === reloadKey && url === observedPath;
     setLoaded(
