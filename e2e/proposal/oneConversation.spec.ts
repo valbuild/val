@@ -150,9 +150,11 @@ test("the setup's conversation, carried on in code mode, then in content, and th
 
   // A reload: the same thread, found by its session.
   await page.reload();
-  if (!(await studio.locator(".val-chat-editor-content").isVisible())) {
+  // The address keeps the assistant open (`?panel=ai`); without it, open it.
+  if (new URL(page.url()).searchParams.get("panel") !== "ai") {
     await studio.getByRole("button", { name: "AI assistant" }).first().click();
   }
+  await composer(page);
   await expect(
     studio
       .getByRole("region", { name: "Earlier: Code mode" })
