@@ -1,5 +1,15 @@
 # @valbuild/ui
 
+## 0.159.4
+
+### Patch Changes
+
+- [#1161](https://github.com/valbuild/val/pull/1161) [`18bbcaf`](https://github.com/valbuild/val/commit/18bbcafad6e3056b6adc8c6a8e1f5f202c0bf981) Thanks [@freekh](https://github.com/freekh)! - **An assistant turn now survives a reload of the Studio.** Reloading while the assistant is answering no longer stops it. The reloaded Studio takes the turn over: the chat shows what was said and done so far, including the step still being written, and the answer carries on where it was. A question or a code-mode card the assistant was waiting on is still there and can be answered. A change the assistant had already made before the reload is not made a second time. This needs the content service that keeps a turn running across a reload; with an older one, a reload stops the turn as before.
+
+- [#1157](https://github.com/valbuild/val/pull/1157) [`d88088a`](https://github.com/valbuild/val/commit/d88088a15edbc4e5b608fa23236c12938c339cb1) Thanks [@freekh](https://github.com/freekh)! - **The assistant's chat reads in the order things happened, and reads the same after a reload.** A turn now shows the assistant's thinking and text as they come, then the tools it ran, then more text, each where it happened, instead of every tool of the turn above all of its text. A long run of tools still collapses into one group, in place.
+
+  Reloading the page, or opening a chat again from History, now brings back every message, every tool call with its status and what it was about, the thinking, the code-mode and guide cards as they were left, and the line under each reply, in the same order. This needs the content service's new chat transcript. With a content service that does not have it yet, or for chats from before it was kept, the chat is shown as before.
+
 ## 0.159.3
 
 ### Patch Changes
