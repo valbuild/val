@@ -1,0 +1,358 @@
+import { Internal, initVal, type ValModule } from "@valbuild/core";
+import { createFilePatch } from "../../packages/ui/spa/components/fields/createFilePatch";
+import { createWorld, type Studio, type World } from "./world/createWorld";
+
+// See `smoke.scenario.test.ts` and the README for these two.
+jest.mock(
+  "@tanstack/react-start/server",
+  () => jest.requireActual("./world/tanstackStart"),
+  { virtual: true },
+);
+jest.mock("../../packages/ui/spa/validation/schemaValidationBridge", () =>
+  jest.requireActual("./world/noWorkerBridge"),
+);
+
+/**
+ * The Validate page (`/val/validate`), pressed as an editor presses it:
+ * "Check everything", **Fix**, **Fix everything**, **Undo**, and "Check
+ * again" -- through the page's own actions (`validateActions.ts`), its own
+ * rows (`buildValidateGroups`) and its own upload (`uploadLocalMediaFix`).
+ *
+ * The rule every test here holds the page to: **a row the page fixed does
+ * not come back on the next check**, and a row it shows offers what can be
+ * done about it. A Fix that "worked" and a check that then finds the same
+ * thing again, with nothing left to press, is the failure these are about.
+ *
+ * Hosted is the case that matters most: a project made from a template on
+ * admin.val.build keeps its files remote (`files: { remote: true }`), and
+ * every image the template came with is still a local file in the site's
+ * build, so the first thing an editor does on this page is Fix them all.
+ */
+
+/** A 1×1 PNG, and a second one with other bytes, so the two hash apart. */
+const PNG = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  ),
+  (ch) => ch.charCodeAt(0),
+);
+const PNG_2 = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  ),
+  (ch) => ch.charCodeAt(0),
+);
+const PDF = new TextEncoder().encode("%PDF-1.4 a test file");
+const MP4 = new TextEncoder().encode("not really an mp4, but bytes");
+
+const PNG_META = { width: 1, height: 1, mimeType: "image/png" };
+
+/**
+ * A template's media, as `tanstack/full` lays it out: an image directory
+ * with alt text, a file directory, a page whose fields pick from both, and a
+ * page field with an image of its own.
+ */
+function templateModules(config: { files?: { remote: true } }) {
+  const { s, c, config: valConfig } = initVal(config);
+  const imagesVal = c.define(
+    "/src/media/images.val.ts",
+    s.imagedir("/public/val/images", {
+      accept: "image/*",
+      alt: s.string().nullable(),
+    }),
+    {
+      "/public/val/images/hero.png": { ...PNG_META, alt: "A hero" },
+      "/public/val/images/card.png": { ...PNG_META, alt: null },
+    },
+  );
+  const filesVal = c.define(
+    "/src/media/files.val.ts",
+    s.filedir("/public/val/files", { accept: "application/pdf" }),
+    {
+      "/public/val/files/guide.pdf": { mimeType: "application/pdf" },
+    },
+  );
+  const videosVal = c.define(
+    "/src/media/videos.val.ts",
+    s.videodir("/public/val/videos", {
+      accept: "video/*",
+      alt: s.string().nullable(),
+    }),
+    {
+      "/public/val/videos/dusk.mp4": {
+        mimeType: "video/mp4",
+        width: 1280,
+        height: 640,
+        duration: 8,
+        alt: "Hills at dusk",
+        poster: {
+          path: "/public/val/videos/dusk-poster.png",
+          ...PNG_META,
+        },
+        posterTime: 0,
+      },
+    },
+  );
+  const pageVal = c.define(
+    "/src/routes/_site.index.val.ts",
+    s.object({
+      title: s.string(),
+      hero: s.image(imagesVal),
+      card: s.image(imagesVal).nullable(),
+      guide: s.file(filesVal),
+      clip: s.video(videosVal),
+      logo: s.image(),
+    }),
+    {
+      title: "Home",
+      hero: { path: "/public/val/images/hero.png" },
+      card: { path: "/public/val/images/card.png", alt: "Card" },
+      guide: { path: "/public/val/files/guide.pdf" },
+      clip: { path: "/public/val/videos/dusk.mp4" },
+      logo: { path: "/public/val/logo.png", ...PNG_META },
+    },
+  );
+  return {
+    config: valConfig,
+    modules: [imagesVal, filesVal, videosVal, pageVal] as ValModule<never>[],
+    imagesVal,
+    pageVal,
+  };
+}
+
+const PUBLIC_FILES = {
+  "/public/val/images/hero.png": PNG,
+  "/public/val/images/card.png": PNG_2,
+  "/public/val/files/guide.pdf": PDF,
+  "/public/val/videos/dusk.mp4": MP4,
+  "/public/val/videos/dusk-poster.png": PNG,
+  "/public/val/logo.png": PNG,
+};
+
+/** A row as the page shows it, in the words a test can compare. */
+function shown(studio: Studio) {
+  return studio.validate.rows().map((row) => ({
+    location: row.location,
+    action: row.action.kind,
+    ...(row.fixState ? { state: row.fixState.status } : {}),
+    ...(row.fixState?.status === "failed"
+      ? { failed: row.fixState.message }
+      : {}),
+  }));
+}
+
+/** The rows that still need something: what the top bar counts. */
+function open(studio: Studio) {
+  return shown(studio).filter(
+    (row) => row.state !== "fixed" && row.state !== "resolved",
+  );
+}
+
+/** What the page says the last check did. */
+function runStatus(studio: Studio) {
+  const run = studio.validate.run();
+  return run.status === "failed" ? `failed: ${run.message}` : run.status;
+}
+
+let world: World | null = null;
+afterEach(async () => {
+  await world?.dispose();
+  world = null;
+});
+
+/*
+ * Both kinds of hosted project: one built from a repository the content
+ * service reads (connected), and one made on admin.val.build from a
+ * template (no repository: its server is wired at no commit, and the
+ * template's files are only in the built site).
+ */
+describe.each([
+  { repository: "connected" as const },
+  { repository: "none" as const },
+])(
+  "hosted ($repository repository): a template's local files in a project with remote files",
+  ({ repository }) => {
+    const template = templateModules({ files: { remote: true } });
+
+    const start = async () => {
+      world = await createWorld({
+        config: template.config,
+        modules: template.modules,
+        server: "http",
+        publicFiles: PUBLIC_FILES,
+        repository,
+      });
+      return world.studio("editor");
+    };
+
+    test("Check everything lists every local file, each with Fix", async () => {
+      const studio = await start();
+      await studio.validate.checkEverything();
+      expect(runStatus(studio)).toBe("done");
+      // One row each, and nothing else: in particular not "the file is gone"
+      // with a Fix that removes the template's files from their directory.
+      expect(shown(studio)).toEqual([
+        { location: "/public/val/files/guide.pdf", action: "fix" },
+        { location: "/public/val/images/hero.png", action: "fix" },
+        { location: "/public/val/images/card.png", action: "fix" },
+        { location: "/public/val/videos/dusk.mp4", action: "fix" },
+        { location: "Logo", action: "fix" },
+      ]);
+    });
+
+    test("Fix everything, then Check again: nothing is left", async () => {
+      const studio = await start();
+      await studio.validate.checkEverything();
+      expect(open(studio).length).toBeGreaterThan(0);
+
+      await studio.validate.fixEverything();
+      expect(shown(studio).filter((row) => row.state === "failed")).toEqual([]);
+      expect(open(studio)).toEqual([]);
+
+      await world!.settle();
+      await studio.validate.checkEverything();
+      expect(runStatus(studio)).toBe("done");
+      expect(shown(studio)).toEqual([]);
+    });
+
+    test("Check again straight after Fix everything, before the saves have landed: nothing is left", async () => {
+      const studio = await start();
+      await studio.validate.checkEverything();
+      await studio.validate.fixEverything();
+
+      // No `settle`: an editor presses Check again as soon as the rows say
+      // "Fixed". The check has to be of what the page shows, fixes included.
+      await studio.validate.checkEverything();
+      expect(runStatus(studio)).toBe("done");
+      expect(shown(studio)).toEqual([]);
+    });
+
+    test("every row a check shows after Fix everything still offers something to do", async () => {
+      // The weaker promise, for when the strong one above is broken: a row
+      // with only **Open** on a file the page itself just moved leaves the
+      // editor nowhere to go.
+      const studio = await start();
+      await studio.validate.checkEverything();
+      await studio.validate.fixEverything();
+      await world!.settle();
+      await studio.validate.checkEverything();
+      expect(open(studio).filter((row) => row.action !== "fix")).toEqual([]);
+    });
+
+    test("Fix everything twice in a row changes nothing the second time", async () => {
+      const studio = await start();
+      await studio.validate.checkEverything();
+      await studio.validate.fixEverything();
+      const patches = studio.system.patchStore.allRecords().length;
+      await studio.validate.fixEverything();
+      expect(studio.system.patchStore.allRecords().length).toBe(patches);
+      expect(shown(studio).filter((row) => row.state === "failed")).toEqual([]);
+    });
+
+    test("Undo a fix, then Check again: its row is back with Fix, and fixing it again clears it", async () => {
+      const studio = await start();
+      await studio.validate.checkEverything();
+      await studio.validate.fixEverything();
+      await world!.settle();
+
+      const hero = studio.validate
+        .rows()
+        .find((row) => row.location === "/public/val/images/hero.png");
+      expect(hero?.fixState?.status).toBe("fixed");
+      await studio.validate.undo(hero!.id);
+      await world!.settle();
+
+      await studio.validate.checkEverything();
+      expect(shown(studio)).toEqual([
+        { location: "/public/val/images/hero.png", action: "fix" },
+      ]);
+
+      await studio.validate.fixEverything();
+      await world!.settle();
+      await studio.validate.checkEverything();
+      expect(shown(studio)).toEqual([]);
+    });
+
+    test("an image uploaded in a field is not an error before it is published", async () => {
+      // Not the template's files at all: what every hosted project does on its
+      // first day. The bytes are in the pending change; the check must find
+      // them there.
+      const studio = await start();
+      const destination = await studio.uploadDestination();
+      if (destination.status !== "ready") {
+        throw new Error(`uploads are not ready: ${destination.message}`);
+      }
+      const logoSchema = Internal.getSchema(template.pageVal)?.[
+        "executeSerialize"
+      ]();
+      if (logoSchema?.type !== "object") throw new Error("expected an object");
+      const schema = logoSchema.items.logo;
+      if (schema.type !== "image") throw new Error("expected an image");
+      const dataUrl = `data:image/png;base64,${Buffer.from(PNG_2).toString("base64")}`;
+      const { patch } = await createFilePatch(
+        ["logo"],
+        dataUrl,
+        "new-logo.png",
+        Internal.getSHA256Hash(PNG_2),
+        PNG_META,
+        "image",
+        { ...destination.remote, schema },
+      );
+      await studio.write(template.pageVal, patch, "image");
+      await world!.settle();
+
+      await studio.validate.checkEverything();
+      expect(shown(studio).filter((row) => row.location === "Logo")).toEqual(
+        [],
+      );
+    });
+  },
+);
+
+describe("local development: a media directory whose entries disagree with their files", () => {
+  test("Fix everything, then Check again: nothing is left", async () => {
+    const { s, c, config } = initVal({});
+    const imagesVal = c.define(
+      "/src/media/images.val.ts",
+      s.imagedir("/public/val/images", { accept: "image/*" }),
+      {
+        // Recorded wrong: the file is 1×1.
+        "/public/val/images/hero.png": {
+          width: 1200,
+          height: 600,
+          mimeType: "image/png",
+          alt: null,
+        },
+        // Recorded, and gone from the disk.
+        "/public/val/images/gone.png": { ...PNG_META, alt: null },
+      },
+    );
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({ logo: s.image() }),
+      // Recorded wrong too, in a field of its own.
+      { logo: { path: "/public/val/logo.png", ...PNG_META, width: 3 } },
+    );
+    world = await createWorld({
+      config,
+      modules: [imagesVal, pageVal],
+      server: "fs",
+      publicFiles: {
+        "/public/val/images/hero.png": PNG,
+        "/public/val/logo.png": PNG,
+      },
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(open(studio).length).toBeGreaterThan(0);
+    expect(open(studio).filter((row) => row.action !== "fix")).toEqual([]);
+
+    await studio.validate.fixEverything();
+    expect(shown(studio).filter((row) => row.state === "failed")).toEqual([]);
+    await world.settle();
+
+    await studio.validate.checkEverything();
+    expect(shown(studio)).toEqual([]);
+  });
+});

@@ -57,12 +57,20 @@ const repoRoot = mkdtempSync(join(tmpdir(), "val-scenario-repo-"));
  */
 export async function startContentHost(
   sourceText: Record<string, string>,
+  /**
+   * The repository's other files, by the same paths: a connected project's
+   * `public/` is in its repository, where the content service reads it.
+   */
+  binaryFiles: Record<string, Uint8Array> = {},
 ): Promise<ContentHost> {
   rmSync(repoRoot, { recursive: true, force: true });
-  for (const [path, text] of Object.entries(sourceText)) {
+  for (const [path, contents] of [
+    ...Object.entries(sourceText),
+    ...Object.entries(binaryFiles),
+  ]) {
     const file = join(repoRoot, path);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text);
+    writeFileSync(file, contents);
   }
   if (started === null) {
     started = (async () => {
