@@ -321,6 +321,11 @@ export function useProposalsBar({
   const [newProblem, setNewProblem] = useState<NewProposalProblem | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [reopening, setReopening] = useState<string | null>(null);
+  /*
+   * Closing one from All proposals: confirmed in a dialog over the list,
+   * which stays open behind it, so closing one is not the end of the list.
+   */
+  const [closingFromList, setClosingFromList] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const people = useCallback(
@@ -1534,25 +1539,34 @@ export function useProposalsBar({
     [client, go, newProposal.requestId, refresh],
   );
 
-  const close = useCallback(async () => {
-    if (here === null) return;
-    setBusy("closing");
-    setDialogError(null);
-    try {
-      await client.close(here.name);
-      setDialog(null);
-      // Nothing more happens here: a closed proposal takes no changes.
-      if (ready?.siteUrl) {
-        go(ready.siteUrl, "Opening the site…");
-      } else {
+  /*
+   * Closing the proposal this is leaves it: nothing more happens here, since a
+   * closed proposal takes no changes. Closing another, from All proposals,
+   * stays where it is, with the list showing it under Closed.
+   */
+  const close = useCallback(
+    async (name: string) => {
+      setBusy("closing");
+      setDialogError(null);
+      try {
+        await client.close(name);
+        setClosingFromList(null);
+        if (name === here?.name) {
+          setDialog(null);
+          if (ready?.siteUrl) {
+            go(ready.siteUrl, "Opening the site…");
+            return;
+          }
+        }
         await refresh();
+      } catch (error) {
+        setDialogError(error instanceof Error ? error.message : String(error));
+      } finally {
+        setBusy(null);
       }
-    } catch (error) {
-      setDialogError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(null);
-    }
-  }, [client, go, here, ready?.siteUrl, refresh]);
+    },
+    [client, go, here?.name, ready?.siteUrl, refresh],
+  );
 
   const rename = useCallback(
     async (displayName: string) => {
@@ -1734,6 +1748,7 @@ export function useProposalsBar({
   const openDialog = (next: Dialog) => {
     setDialogError(null);
     setNewProblem(null);
+    setClosingFromList(null);
     if (next === "new") setNewProposal(nextNewProposal());
     setDialog(next);
   };
@@ -1873,6 +1888,19 @@ export function useProposalsBar({
    * proposals) is open in its place.
    */
   const merged = currentJson?.status === "merged" && dialog === null;
+  const listClosingSummary =
+    closingFromList !== null && dialog === "all"
+      ? (all.find((p) => p.name === closingFromList) ?? null)
+      : null;
+  const listClosing =
+    listClosingSummary !== null && listClosingSummary.status === "open"
+      ? {
+          summary: listClosingSummary,
+          merging:
+            ready?.proposals.find((p) => p.name === closingFromList)?.status ===
+            "merging",
+        }
+      : null;
   const dialogs = (
     <>
       {currentSummary !== null && (
@@ -1984,7 +2012,9 @@ export function useProposalsBar({
             changes={currentSummary.changes}
             upgrade={currentSummary.upgrade === true}
             merging={currentJson?.status === "merging"}
-            onConfirm={() => void close()}
+            onConfirm={() => {
+              if (here !== null) void close(here.name);
+            }}
             closing={busy === "closing"}
             error={dialog === "close" ? dialogError : null}
             portalContainer={portalContainer}
@@ -2022,11 +2052,31 @@ export function useProposalsBar({
           setDialog(null);
           void openProposal(name);
         }}
+        onClose={(name) => {
+          setDialogError(null);
+          setClosingFromList(name);
+        }}
         onReopen={(name) => void reopen(name)}
         onNewProposal={() => openDialog("new")}
         reopening={reopening}
         portalContainer={portalContainer}
       />
+      {listClosing !== null && (
+        <CloseProposalDialog
+          open
+          onOpenChange={(isOpen) => {
+            if (!isOpen && busy !== "closing") setClosingFromList(null);
+          }}
+          displayName={listClosing.summary.displayName}
+          changes={listClosing.summary.changes}
+          upgrade={listClosing.summary.upgrade === true}
+          merging={listClosing.merging}
+          onConfirm={() => void close(listClosing.summary.name)}
+          closing={busy === "closing"}
+          error={dialogError}
+          portalContainer={portalContainer}
+        />
+      )}
     </>
   );
   /*

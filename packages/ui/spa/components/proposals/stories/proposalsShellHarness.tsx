@@ -314,6 +314,7 @@ export function ProposalsShell({
   const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState(newProblem);
   const [reopening, setReopening] = useState<string | null>(null);
+  const [closingFromList, setClosingFromList] = useState<string | null>(null);
   const [publishState, setPublishState] = useState<PublishProposalState>(
     initialPublishState ?? { kind: "checking" },
   );
@@ -395,6 +396,10 @@ export function ProposalsShell({
   }, [saveStep, location.kind]);
 
   const current = location.kind === "proposal" ? location.proposal : null;
+  const listClosing =
+    closingFromList !== null
+      ? all.find((p) => p.name === closingFromList && p.status === "open")
+      : undefined;
   const isUpgrade = current?.upgrade === true;
 
   const openPublish = () => {
@@ -974,6 +979,7 @@ export function ProposalsShell({
         proposals={all}
         now={NOW}
         onOpen={goTo}
+        onClose={setClosingFromList}
         onNewProposal={() => setDialog("new")}
         reopening={reopening}
         onReopen={(name) => {
@@ -988,6 +994,35 @@ export function ProposalsShell({
           }, 800);
         }}
       />
+      {dialog === "all" && listClosing !== undefined && (
+        <CloseProposalDialog
+          open
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setClosingFromList(null);
+          }}
+          displayName={listClosing.displayName}
+          changes={listClosing.changes}
+          upgrade={listClosing.upgrade === true}
+          onConfirm={() => {
+            setAll((list) =>
+              list.map((p) =>
+                p.name === listClosing.name
+                  ? {
+                      ...p,
+                      status: "closed",
+                      closedBy: { name: "Fredrik Ekholdt" },
+                    }
+                  : p,
+              ),
+            );
+            setClosingFromList(null);
+            if (current?.name === listClosing.name) {
+              setDialog(null);
+              setLocation({ kind: "site" });
+            }
+          }}
+        />
+      )}
     </>
   );
 }

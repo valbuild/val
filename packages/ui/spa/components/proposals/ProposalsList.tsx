@@ -17,14 +17,17 @@ const TABS: { tab: Tab; label: string }[] = [
 /**
  * All proposals: open, merged and closed. `docs/proposals.md`, Flow B.
  *
- * An open one is opened; a closed one is reopened, which is what makes
- * closing safe. Merged ones are history: what they became is in the site's.
+ * An open one is opened or closed; a closed one is reopened, which is what
+ * makes closing safe. Merged ones are history: what they became is in the
+ * site's. Closing is asked for here and confirmed by whoever renders the list
+ * (`CloseProposalDialog`), as it is from the switcher.
  */
 export function ProposalsList({
   proposals,
   loading = false,
   now = new Date(),
   onOpen,
+  onClose,
   onReopen,
   onNewProposal,
   reopening = null,
@@ -35,6 +38,8 @@ export function ProposalsList({
   /** For stories, so "2h ago" does not drift. */
   now?: Date;
   onOpen: (name: string) => void;
+  /** Asks to close an open one: the caller confirms before anything is closed. */
+  onClose: (name: string) => void;
   onReopen: (name: string) => void;
   onNewProposal: () => void;
   /** The proposal being reopened, if one is. */
@@ -108,6 +113,7 @@ export function ProposalsList({
                 proposal={proposal}
                 now={now}
                 onOpen={onOpen}
+                onClose={onClose}
                 onReopen={onReopen}
                 reopening={reopening === proposal.name}
               />
@@ -123,12 +129,14 @@ function ProposalRow({
   proposal,
   now,
   onOpen,
+  onClose,
   onReopen,
   reopening,
 }: {
   proposal: ProposalSummary;
   now: Date;
   onOpen: (name: string) => void;
+  onClose: (name: string) => void;
   onReopen: (name: string) => void;
   reopening: boolean;
 }) {
@@ -166,13 +174,24 @@ function ProposalRow({
         </div>
       </div>
       {proposal.status === "open" && (
-        <button
-          type="button"
-          onClick={() => onOpen(proposal.name)}
-          className="h-7 shrink-0 rounded-md border border-border-float px-2.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised"
-        >
-          Open
-        </button>
+        <>
+          {/* An upgrade is discarded, as the switcher says it. */}
+          <button
+            type="button"
+            onClick={() => onClose(proposal.name)}
+            aria-label={`${proposal.upgrade ? "Discard" : "Close"} “${proposal.displayName}”…`}
+            className="h-7 shrink-0 rounded-md px-2.5 text-xs font-medium text-fg-secondary hover:bg-bg-float-raised hover:text-fg-error-on-surface"
+          >
+            {proposal.upgrade ? "Discard…" : "Close…"}
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpen(proposal.name)}
+            className="h-7 shrink-0 rounded-md border border-border-float px-2.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised"
+          >
+            Open
+          </button>
+        </>
       )}
       {proposal.status === "closed" && (
         <button
