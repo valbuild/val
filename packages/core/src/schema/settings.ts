@@ -7,6 +7,8 @@ import {
 } from "../selector/SelectorProxy";
 import {
   ASSISTANT_SETTINGS_MAX_LENGTH,
+  AccessMemberSource,
+  AccessSettingsSource,
   AssistantSettingsSource,
   LocalesSettingsSource,
   SettingsSource,
@@ -24,6 +26,15 @@ import { image } from "./image";
 import { string } from "./string";
 import { enumSchema } from "./enum";
 import { localeTagError } from "../locale";
+import {
+  hasValPrefix,
+  isValPermission,
+  VAL_PERMISSIONS,
+} from "../access/permissions";
+import {
+  anyoneCanWriteSettings,
+  isAccessInEffect,
+} from "../access/resolveAccess";
 import {
   ValidationError,
   ValidationErrors,
@@ -94,6 +105,7 @@ type SectionValidate = (
  */
 const sectionValidators: Record<string, SectionValidate | undefined> = {
   locales: localesSectionErrors,
+  access: accessSectionErrors,
 };
 
 /**
@@ -478,6 +490,41 @@ export function settings(): SettingsSchema<SettingsSource> {
       undefined,
       "locales",
     ),
+    access: new SettingsSchema<AccessSettingsSource>(
+      {
+        roles: record(array(string()))
+          .nullable()
+          .describe(
+            "Each role, and the permissions it grants. Val's own start with 'val:' (val:publish, val:main:write); any other is the project's, and exists because a schema asks for it.",
+          ),
+        members: record(
+          new SettingsSchema<AccessMemberSource>({
+            roles: array(string())
+              .nullable()
+              .describe("The roles this person holds on top of Everyone's."),
+            locales: record(locale(), enumSchema("read", "write").nullable())
+              .nullable()
+              .describe(
+                "Unset: every language. Set: one level per language, 'write', 'read' or null for neither.",
+              ),
+          }),
+        )
+          .nullable()
+          .describe(
+            "Each person, by profile id or by email, and what they hold on top of Everyone's roles.",
+          ),
+        default: array(string())
+          .nullable()
+          .describe(
+            "The roles everyone gets, on top of their own. Unset with nothing else set: everyone may do everything.",
+          ),
+      },
+      false,
+      false,
+      false,
+      undefined,
+      "access",
+    ),
   });
 }
 
@@ -521,4 +568,140 @@ function localesSectionErrors(
     seen.add(tag);
   }
   return errors;
+}
+
+/**
+ * The rules about `access` that a single value cannot state.
+ *
+ * All of them are about the settings module alone — a role named that is not
+ * defined, a `val:` permission Val does not define, nobody left able to change
+ * settings — so they are errors: whoever is looking at the file can fix it
+ * there. Mismatches between settings and the schemas (a permission no schema
+ * asks for) are warnings and live elsewhere, because a section rule sees only
+ * this module.
+ *
+ * Reads defensively, as `localesSectionErrors` does: the file is hand-edited,
+ * and the per-key pass may be reporting its shape in the same breath.
+ */
+function accessSectionErrors(
+  src: Record<string, unknown>,
+): { path: (string | number)[]; message: string }[] {
+  const errors: { path: (string | number)[]; message: string }[] = [];
+  const roles = isPlainRecord(src["roles"]) ? src["roles"] : {};
+  const roleNames = Object.keys(roles);
+  const unknownRole = (name: string) =>
+    roleNames.length === 0
+      ? `'${name}' is not a role. No roles are defined yet.`
+      : `'${name}' is not a role. Roles: ${roleNames.join(", ")}.`;
+
+  for (const [name, permissions] of Object.entries(roles)) {
+    if (!Array.isArray(permissions)) {
+      continue;
+    }
+    permissions.forEach((permission: unknown, i) => {
+      if (
+        typeof permission === "string" &&
+        hasValPrefix(permission) &&
+        !isValPermission(permission)
+      ) {
+        errors.push({
+          path: ["roles", name, i],
+          message: `'${permission}' is not one of Val's permissions, and only Val may define one starting with 'val:'. Val's are: ${Object.keys(VAL_PERMISSIONS).join(", ")}.`,
+        });
+      }
+    });
+  }
+
+  const defaults = src["default"];
+  if (Array.isArray(defaults)) {
+    defaults.forEach((name: unknown, i) => {
+      if (typeof name === "string" && !hasOwn(roles, name)) {
+        errors.push({ path: ["default", i], message: unknownRole(name) });
+      }
+    });
+  }
+
+  const members = isPlainRecord(src["members"]) ? src["members"] : {};
+  for (const [key, entry] of Object.entries(members)) {
+    if (!isPlainRecord(entry) || !Array.isArray(entry["roles"])) {
+      continue;
+    }
+    entry["roles"].forEach((name: unknown, i) => {
+      if (typeof name === "string" && !hasOwn(roles, name)) {
+        errors.push({
+          path: ["members", key, "roles", i],
+          message: unknownRole(name),
+        });
+      }
+    });
+  }
+
+  const access = accessOf(src);
+  if (isAccessInEffect(access) && !anyoneCanWriteSettings(access)) {
+    errors.push({
+      path: [],
+      message:
+        "Nobody can change these settings: no role held by anyone grants 'val:settings:write'. Give it to a role someone holds, or to one in default.",
+    });
+  }
+  return errors;
+}
+
+/**
+ * The parts of a hand-edited section that have the right shape, for the rules
+ * that need to resolve it. What is the wrong shape is left out here and
+ * reported by the per-key pass.
+ */
+function accessOf(src: Record<string, unknown>): AccessSettingsSource {
+  const access: AccessSettingsSource = {};
+  const roles = src["roles"];
+  if (isPlainRecord(roles)) {
+    const valid: Record<string, string[]> = {};
+    for (const [name, permissions] of Object.entries(roles)) {
+      if (Array.isArray(permissions)) {
+        valid[name] = permissions.filter(
+          (p: unknown): p is string => typeof p === "string",
+        );
+      }
+    }
+    access.roles = valid;
+  } else if (roles === null) {
+    access.roles = null;
+  }
+  const members = src["members"];
+  if (isPlainRecord(members)) {
+    const valid: Record<string, AccessMemberSource> = {};
+    for (const [key, entry] of Object.entries(members)) {
+      if (isPlainRecord(entry)) {
+        const memberRoles = entry["roles"];
+        valid[key] = {
+          roles: Array.isArray(memberRoles)
+            ? memberRoles.filter(
+                (r: unknown): r is string => typeof r === "string",
+              )
+            : null,
+        };
+      }
+    }
+    access.members = valid;
+  } else if (members === null) {
+    access.members = null;
+  }
+  const defaults = src["default"];
+  if (Array.isArray(defaults)) {
+    access.default = defaults.filter(
+      (r: unknown): r is string => typeof r === "string",
+    );
+  } else if (defaults === null) {
+    access.default = null;
+  }
+  return access;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasOwn(record: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
 }
