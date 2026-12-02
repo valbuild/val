@@ -1,11 +1,14 @@
 import type { AITranscriptEntry } from "@valbuild/shared/internal";
 import {
+  compactMessages,
   compactTranscript,
   conversationThread,
   createThreadRequests,
   type AIGetThreadMessage,
   noteThreadSessionBorn,
   parseConversationThread,
+  promptThreadFields,
+  studioPhase,
   readThread,
   registerThreadRequester,
   setConversationThread,
@@ -135,6 +138,32 @@ describe("where the chat is in a thread", () => {
 
   test("no thread: an ordinary chat, whose prompt names nothing", () => {
     expect(threadPromptFields(null, "code")).toEqual({});
+  });
+});
+
+describe("what a prompt carries for the thread", () => {
+  test("the first prompt of a session not in the thread, even one an image upload minted", () => {
+    expect(promptThreadFields(thread(), S1, "code")).toEqual({
+      setup: "setup-1",
+    });
+    expect(
+      promptThreadFields(
+        thread([{ phase: "code", sessionId: S1 }]),
+        S2,
+        "content",
+      ),
+    ).toEqual({ continues: S1 });
+  });
+
+  test("nothing once the session is in the thread, or with no thread", () => {
+    expect(
+      promptThreadFields(
+        thread([{ phase: "code", sessionId: S1 }]),
+        S1,
+        "code",
+      ),
+    ).toEqual({});
+    expect(promptThreadFields(null, S1, "code")).toEqual({});
   });
 });
 
@@ -353,5 +382,53 @@ describe("the socket's side of ai_get_thread", () => {
     await expect(
       requests.request(() => false, { sessionId: S1 }, 5_000),
     ).resolves.toBe(null);
+  });
+});
+
+describe("an earlier part without a whole transcript", () => {
+  test("is drawn from its messages, the turn's tools counted on the answer", () => {
+    expect(
+      compactMessages([
+        {
+          role: "user",
+          content: [{ type: "text", text: "Make the header blue" }],
+          toolCalls: [{}, {}],
+        },
+        { role: "assistant", content: "Done: the header is blue." },
+        { role: "tool", content: "left out" },
+        { role: "user", content: "Thanks" },
+        { role: "assistant", content: "" },
+      ]),
+    ).toEqual([
+      { id: "message-0", role: "user", text: "Make the header blue", tools: 0 },
+      {
+        id: "message-1",
+        role: "assistant",
+        text: "Done: the header is blue.",
+        tools: 2,
+      },
+      { id: "message-3", role: "user", text: "Thanks", tools: 0 },
+    ]);
+  });
+});
+
+describe("the phase the Studio is in", () => {
+  test("is not known before /stat, nor in a proposal before its code mode is read", () => {
+    expect(studioPhase("unknown", null, null)).toBe(null);
+    expect(studioPhase("http", { name: "p1" }, null)).toBe(null);
+    expect(studioPhase("http", { name: "p1" }, { name: "p0", on: true })).toBe(
+      null,
+    );
+  });
+
+  test("is the proposal's code mode once read, and content on the site", () => {
+    expect(studioPhase("http", { name: "p1" }, { name: "p1", on: true })).toBe(
+      "code",
+    );
+    expect(studioPhase("http", { name: "p1" }, { name: "p1", on: false })).toBe(
+      "content",
+    );
+    expect(studioPhase("http", null, null)).toBe("content");
+    expect(studioPhase("fs", null, null)).toBe("content");
   });
 });

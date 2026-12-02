@@ -157,6 +157,22 @@ export function parseConversationThread(
   };
 }
 
+/**
+ * The phase a message sent now would be in, or `null` while that is not
+ * known: before `/stat` says where this Studio is, and in a proposal before
+ * the top bar has read its code mode. The site is always content.
+ */
+export function studioPhase(
+  mode: "http" | "fs" | "unknown",
+  proposal: { name: string } | null,
+  codeMode: { name: string; on: boolean } | null,
+): StudioPhase | null {
+  if (mode === "unknown") return null;
+  if (proposal === null) return "content";
+  if (codeMode === null || codeMode.name !== proposal.name) return null;
+  return codeMode.on ? "code" : "content";
+}
+
 /** What a thread is asked for by: the setup on arrival, a session after. */
 export type ThreadQuery = { setupId: string } | { sessionId: string };
 
@@ -336,6 +352,21 @@ export function threadPromptFields(
   }
 }
 
+/**
+ * What a prompt in `sessionId` carries for the thread: the fields of
+ * {@link threadPromptFields} while the session is not in the thread yet --
+ * its first prompt, whoever minted its id (an image attached first mints it
+ * at the upload) -- and nothing once it is.
+ */
+export function promptThreadFields(
+  thread: ConversationThread | null,
+  sessionId: string,
+  phase: StudioPhase,
+): ThreadPromptFields {
+  if (thread === null || threadHasSession(thread, sessionId)) return {};
+  return threadPromptFields(thread, phase);
+}
+
 /** The thread with `sessionId` as its next segment, unless it has it. */
 export function withSegment(
   thread: ConversationThread,
@@ -445,6 +476,53 @@ export function compactTranscript(
   return messages.filter(
     (message) => message.text.trim() !== "" || message.tools > 0,
   );
+}
+
+/**
+ * An earlier session's messages, compact, as `GET .../messages` has them:
+ * what an earlier part shows when its transcript is not whole -- a content
+ * service without one, or a chat from before it was kept -- as
+ * `chatMessagesOf` falls back for the chat itself. The tools of a turn are
+ * kept on the person's message there, and counted on the answer.
+ */
+export function compactMessages(
+  messages: {
+    role: string;
+    content: string | { type: string; text?: string }[];
+    toolCalls?: unknown[];
+  }[],
+): CompactMessage[] {
+  const compact: CompactMessage[] = [];
+  let tools = 0;
+  messages.forEach((message, index) => {
+    const text =
+      typeof message.content === "string"
+        ? message.content
+        : message.content
+            .flatMap((block) =>
+              block.type === "text" && block.text !== undefined
+                ? [block.text]
+                : [],
+            )
+            .join("\n");
+    if (message.role === "user") {
+      tools = message.toolCalls?.length ?? 0;
+      if (text.trim() !== "") {
+        compact.push({ id: `message-${index}`, role: "user", text, tools: 0 });
+      }
+    } else if (message.role === "assistant") {
+      if (text.trim() !== "" || tools > 0) {
+        compact.push({
+          id: `message-${index}`,
+          role: "assistant",
+          text,
+          tools,
+        });
+      }
+      tools = 0;
+    }
+  });
+  return compact;
 }
 
 function transcriptContentText(

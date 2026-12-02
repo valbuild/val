@@ -1,12 +1,20 @@
 import { Internal } from "@valbuild/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AITranscriptResponse } from "../components/ValProvider";
+import type {
+  AIMessagesResponse,
+  AITranscriptResponse,
+} from "../components/ValProvider";
 import type {
   ChatThreadPart,
   ChatThreadView,
 } from "../components/AIChatThread";
-import { setupIdOf, withoutSetupParam } from "../proposals/codeMode";
 import {
+  setupIdOf,
+  withSetupParam,
+  withoutSetupParam,
+} from "../proposals/codeMode";
+import {
+  compactMessages,
   compactTranscript,
   phaseLabel,
   readThread,
@@ -41,16 +49,28 @@ export function useThreadInChat({
   loadSession,
   newSession,
   readTranscript,
+  readMessages,
 }: {
-  /** The phase a message sent now would be in: from code mode. */
-  phase: StudioPhase;
+  /**
+   * The phase a message sent now would be in, from code mode; `null` while
+   * that is not known -- before `/stat` says where this Studio is, or before
+   * a proposal's code mode is read. Nothing is moved while it is `null`: a
+   * code session restored on a reload is not left for content and then
+   * opened again.
+   */
+  phase: StudioPhase | null;
   currentSessionId: string | null;
-  /** A turn runs, or a chat is loading: the chat is not moved now. */
+  /**
+   * A turn runs in the open chat (this tab's, from its send, or someone
+   * else's in a shared chat), or a chat is loading: the chat is not moved.
+   */
   busy: boolean;
   loadSession: (sessionId: string) => unknown;
   newSession: () => void;
   /** An earlier session's transcript; `null` from content without one. */
   readTranscript: (sessionId: string) => Promise<AITranscriptResponse | null>;
+  /** An earlier session's messages, for a transcript that is not whole. */
+  readMessages: (sessionId: string) => Promise<AIMessagesResponse>;
 }): {
   view: ChatThreadView | null;
   /** New chat: leaves the thread. */
@@ -61,10 +81,6 @@ export function useThreadInChat({
   const thread = useConversationThread();
   const threadRef = useRef(thread);
   threadRef.current = thread;
-  const currentSessionIdRef = useRef(currentSessionId);
-  currentSessionIdRef.current = currentSessionId;
-  const newSessionRef = useRef(newSession);
-  newSessionRef.current = newSession;
 
   // Read once: a setup in the address is where this chat starts.
   const [setupId] = useState(() =>
@@ -76,6 +92,17 @@ export function useThreadInChat({
    * New chat, say -- it would pull the person back into a thread they left.
    */
   const setupAnsweredRef = useRef(false);
+  /*
+   * Moved on each time the person leaves the thread: an answer to a question
+   * asked before then is about a chat they are no longer in.
+   */
+  const leftRef = useRef(0);
+  /*
+   * The setup came back with another chat open (a `?session=` from before):
+   * that chat is left for the setup's, by the move below, once nothing runs
+   * in it or loads into it.
+   */
+  const leaveOpenChatRef = useRef(false);
   useEffect(() => {
     const now = threadRef.current;
     if (currentSessionId !== null && now !== null) {
@@ -97,25 +124,15 @@ export function useThreadInChat({
     askedRef.current = key;
     let stale = false;
     let answered = false;
+    const left = leftRef.current;
     void readThread(query).then((found) => {
-      if (stale) return;
+      if (stale || left !== leftRef.current) return;
       answered = true;
-      if ("setupId" in query) setupAnsweredRef.current = true;
-      setConversationThread(found);
-      /*
-       * Arriving from the setup with another chat open (a `?session=` from
-       * before, or kept by the tab): the setup is what the person came for,
-       * so that chat is left, and they can pick it from the list again.
-       */
-      const open = currentSessionIdRef.current;
-      if (
-        "setupId" in query &&
-        found !== null &&
-        open !== null &&
-        !threadHasSession(found, open)
-      ) {
-        newSessionRef.current();
+      if ("setupId" in query) {
+        setupAnsweredRef.current = true;
+        leaveOpenChatRef.current = found !== null;
       }
+      setConversationThread(found);
     });
     return () => {
       stale = true;
@@ -130,69 +147,98 @@ export function useThreadInChat({
    */
   const movingRef = useRef<string | null>(null);
   useEffect(() => {
-    if (thread === null || busy) return;
+    if (thread === null || busy || phase === null) return;
+    const open = currentSessionId;
+    const inThread = open !== null && threadHasSession(thread, open);
+    if (inThread || open === null) leaveOpenChatRef.current = false;
     const position = threadPosition(thread, phase);
     if (position.kind === "segment") {
-      if (currentSessionId === position.sessionId) {
+      if (open === position.sessionId) {
         movingRef.current = null;
         return;
       }
       if (movingRef.current === position.sessionId) return;
       movingRef.current = position.sessionId;
+      leaveOpenChatRef.current = false;
       loadSession(position.sessionId);
       return;
     }
     movingRef.current = null;
-    if (
-      currentSessionId !== null &&
-      threadHasSession(thread, currentSessionId)
-    ) {
+    if (inThread || (open !== null && leaveOpenChatRef.current)) {
+      leaveOpenChatRef.current = false;
       newSession();
     }
   }, [thread, phase, currentSessionId, busy, loadSession, newSession]);
 
   /*
-   * Once the thread has a session, the address names it (`?session=`) and
-   * the session finds its thread: the setup comes out of the address, so a
-   * reload, or a link, opens the conversation where it is.
+   * The address always names where the conversation is, so a reload opens it
+   * there: the session (`?session=`) once the chat is in one of the
+   * thread's, and the setup (`?setup=`) while it is in a new one that has
+   * not been sent anything -- before the first message, and after code mode
+   * went on or off. Leaving the thread takes the setup out.
    */
-  const hasSegments = (thread?.segments.length ?? 0) > 0;
+  const locatorSetup =
+    thread === null
+      ? null
+      : currentSessionId === null
+        ? thread.setup.id
+        : threadHasSession(thread, currentSessionId)
+          ? null
+          : undefined;
   useEffect(() => {
-    if (!hasSegments || typeof window === "undefined") return;
-    const href = window.location.href;
-    const without = withoutSetupParam(href);
-    if (without !== href) {
-      window.history.replaceState(window.history.state, "", without);
-    }
-  }, [hasSegments]);
+    if (locatorSetup === undefined || thread === null) return;
+    replaceAddress(
+      locatorSetup === null
+        ? withoutSetupParam(window.location.href)
+        : withSetupParam(window.location.href, locatorSetup),
+    );
+  }, [locatorSetup, thread]);
 
   const transcripts = useEarlierTranscripts(
     thread,
     currentSessionId,
     readTranscript,
+    readMessages,
   );
 
   const view = useMemo<ChatThreadView | null>(
-    () => (thread === null ? null : threadView(thread, phase, transcripts.of)),
+    () =>
+      thread === null
+        ? null
+        : threadView(
+            thread,
+            phase ?? thread.segments.at(-1)?.phase ?? "code",
+            transcripts.of,
+          ),
     [thread, phase, transcripts],
   );
 
-  const onNewSession = useCallback(() => {
+  const leave = useCallback(() => {
+    leftRef.current += 1;
+    setupAnsweredRef.current = true;
+    leaveOpenChatRef.current = false;
     setConversationThread(null);
+    replaceAddress(withoutSetupParam(window.location.href));
+  }, []);
+  const onNewSession = useCallback(() => {
+    leave();
     newSession();
-  }, [newSession]);
+  }, [leave, newSession]);
   const onLoadSession = useCallback(
     (sessionId: string) => {
       const now = threadRef.current;
-      if (now !== null && !threadHasSession(now, sessionId)) {
-        setConversationThread(null);
-      }
+      if (now === null || !threadHasSession(now, sessionId)) leave();
       loadSession(sessionId);
     },
-    [loadSession],
+    [leave, loadSession],
   );
 
   return { view, onNewSession, onLoadSession };
+}
+
+function replaceAddress(href: string): void {
+  if (typeof window === "undefined" || href === window.location.href) return;
+  window.history.replaceState(window.history.state, "", href);
 }
 
 /**
@@ -262,11 +308,26 @@ function useEarlierTranscripts(
   thread: ConversationThread | null,
   currentSessionId: string | null,
   readTranscript: (sessionId: string) => Promise<AITranscriptResponse | null>,
+  readMessages: (sessionId: string) => Promise<AIMessagesResponse>,
 ): { of: (sessionId: string) => TranscriptState } {
   const [states, setStates] = useState<
     Record<string, "loading" | "failed" | "ready">
   >({});
   const [attempt, setAttempt] = useState(0);
+  /*
+   * The session the chat is in can still change -- code mode turned on
+   * again goes back to it -- so what was kept of it is read again the next
+   * time it is an earlier part.
+   */
+  useEffect(() => {
+    if (currentSessionId === null) return;
+    transcriptCache.delete(currentSessionId);
+    setStates((before) => {
+      if (before[currentSessionId] === undefined) return before;
+      const { [currentSessionId]: _dropped, ...rest } = before;
+      return rest;
+    });
+  }, [currentSessionId]);
   const wanted = useMemo(
     () =>
       (thread?.segments ?? [])
@@ -283,13 +344,10 @@ function useEarlierTranscripts(
           ? before
           : { ...before, [sessionId]: "loading" },
       );
-      readTranscript(sessionId)
-        .then((transcript) => {
+      readEarlierPart(sessionId, readTranscript, readMessages)
+        .then((compact) => {
           if (stale) return;
-          transcriptCache.set(
-            sessionId,
-            transcript === null ? [] : compactTranscript(transcript.entries),
-          );
+          transcriptCache.set(sessionId, compact);
           setStates((before) => ({ ...before, [sessionId]: "ready" }));
         })
         .catch((error) => {
@@ -301,7 +359,7 @@ function useEarlierTranscripts(
     return () => {
       stale = true;
     };
-  }, [wanted, readTranscript, attempt]);
+  }, [wanted, readTranscript, readMessages, attempt]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return useMemo(
     () => ({
@@ -315,4 +373,25 @@ function useEarlierTranscripts(
     }),
     [states, retry],
   );
+}
+
+/**
+ * An earlier part, compact: its transcript when content has the whole of
+ * it, and otherwise its messages, as the chat itself falls back
+ * (`chatMessagesOf`). A transcript that cannot be read is not a part that
+ * cannot be: the messages are read instead.
+ */
+export async function readEarlierPart(
+  sessionId: string,
+  readTranscript: (sessionId: string) => Promise<AITranscriptResponse | null>,
+  readMessages: (sessionId: string) => Promise<AIMessagesResponse>,
+): Promise<CompactMessage[]> {
+  const transcript = await readTranscript(sessionId).catch((error: unknown) => {
+    Internal.log.debug("Could not read an earlier part's transcript", error);
+    return null;
+  });
+  if (transcript !== null && transcript.complete) {
+    return compactTranscript(transcript.entries);
+  }
+  return compactMessages((await readMessages(sessionId)).messages);
 }

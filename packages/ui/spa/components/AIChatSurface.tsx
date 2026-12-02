@@ -9,10 +9,12 @@ import {
   useAIConnectionError,
   useAIModelSelection,
   useAvailableAIModel,
+  useCurrentProposal,
   useValMode,
 } from "./ValProvider";
 import { useSessionParam } from "./ValRouter";
 import { useThreadInChat } from "../hooks/useThreadInChat";
+import { studioPhase } from "../hooks/conversationThread";
 import { useCodeModeState } from "../proposals/codeMode";
 import { useAssistantAvailability } from "../hooks/useAssistantAvailability";
 import { EnableAssistantPrompt } from "./EnableAssistantPrompt";
@@ -92,7 +94,7 @@ function ConnectedChat({ className }: { className?: string }) {
     captureSendContext,
     steerMessage,
     uploadAiImage,
-    isStreaming,
+    turnRunning,
     isConnected,
     authError,
     newSession,
@@ -137,15 +139,17 @@ function ConnectedChat({ className }: { className?: string }) {
    * above, and a session of its own per phase underneath. See
    * `useThreadInChat`.
    */
-  const { aiGetSessionTranscript } = useAIContext();
-  const inCodeMode = useCodeModeState().proposal?.on === true;
+  const { aiGetSessionTranscript, aiGetSessionMessages } = useAIContext();
+  const codeMode = useCodeModeState().proposal;
+  const currentProposal = useCurrentProposal();
   const thread = useThreadInChat({
-    phase: inCodeMode ? "code" : "content",
+    phase: studioPhase(mode, currentProposal, codeMode),
     currentSessionId,
-    busy: isStreaming || isLoadingSession,
+    busy: turnRunning || isLoadingSession,
     loadSession,
     newSession,
     readTranscript: aiGetSessionTranscript,
+    readMessages: aiGetSessionMessages,
   });
 
   /**

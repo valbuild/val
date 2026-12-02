@@ -11,7 +11,10 @@ import {
   type StudioPhase,
   type ThreadQuery,
 } from "./conversationThread";
-import type { AITranscriptResponse } from "../components/ValProvider";
+import type {
+  AIMessagesResponse,
+  AITranscriptResponse,
+} from "../components/ValProvider";
 
 /**
  * The chat in a conversation carried on from the setup on val.build
@@ -82,21 +85,40 @@ function content(answer: (query: ThreadQuery) => ConversationThread | null) {
 }
 
 type Props = {
-  phase: StudioPhase;
+  phase: StudioPhase | null;
   currentSessionId: string | null;
   busy: boolean;
 };
 
-function chat(initial: Props) {
+const MESSAGES: AIMessagesResponse = {
+  messages: [
+    { role: "user", content: "Make the footer dark" },
+    { role: "assistant", content: "The footer is dark now." },
+  ],
+};
+
+function chat(
+  initial: Props,
+  transcript: (
+    sessionId: string,
+  ) => Promise<AITranscriptResponse | null> = async () => TRANSCRIPT,
+) {
   const loadSession = jest.fn<void, [string]>();
   const newSession = jest.fn<void, []>();
-  const readTranscript = jest.fn(async () => TRANSCRIPT);
+  const readTranscript = jest.fn(transcript);
+  const readMessages = jest.fn(async (_sessionId: string) => MESSAGES);
   const hook = renderHook(
     (props: Props) =>
-      useThreadInChat({ ...props, loadSession, newSession, readTranscript }),
+      useThreadInChat({
+        ...props,
+        loadSession,
+        newSession,
+        readTranscript,
+        readMessages,
+      }),
     { initialProps: initial },
   );
-  return { ...hook, loadSession, newSession, readTranscript };
+  return { ...hook, loadSession, newSession, readTranscript, readMessages };
 }
 
 afterEach(() => {
@@ -297,4 +319,140 @@ test("New chat after arriving from the setup stays a new chat", async () => {
   expect(asked).toEqual([{ setupId: "setup-1" }]);
   expect(conversationThread()).toBe(null);
   expect(result.current.view).toBe(null);
+});
+
+// ---------------------------------------------------------------------------
+// From review (valbuild/val#1168)
+// ---------------------------------------------------------------------------
+
+test("a setup answer with another chat open leaves it only once nothing runs in it", async () => {
+  at(`/val?setup=setup-1&session=${OTHER}`);
+  content(() => thread());
+  const { newSession, rerender } = chat({
+    phase: "code",
+    currentSessionId: OTHER,
+    busy: true,
+  });
+  await waitFor(() => expect(conversationThread()).not.toBe(null));
+  expect(newSession).not.toHaveBeenCalled();
+  rerender({ phase: "code", currentSessionId: OTHER, busy: false });
+  expect(newSession).toHaveBeenCalledTimes(1);
+});
+
+test("nothing moves while the phase is not known: a restored code session stays", () => {
+  setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+  content(() => null);
+  const { newSession, loadSession, rerender } = chat({
+    phase: null,
+    currentSessionId: S1,
+    busy: false,
+  });
+  rerender({ phase: "code", currentSessionId: S1, busy: false });
+  expect(newSession).not.toHaveBeenCalled();
+  expect(loadSession).not.toHaveBeenCalled();
+});
+
+test("code mode off before anything is sent: the address names the setup, and a reload finds the thread by it", async () => {
+  at(`/val?session=${S1}`);
+  setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+  content(() => thread([{ phase: "code", sessionId: S1 }]));
+  const first = chat({ phase: "code", currentSessionId: S1, busy: false });
+  expect(new URL(window.location.href).searchParams.get("setup")).toBe(null);
+  first.rerender({ phase: "content", currentSessionId: S1, busy: false });
+  expect(first.newSession).toHaveBeenCalledTimes(1);
+  // `newSession` takes `?session=` out (`onSessionCleared`).
+  at("/val");
+  first.rerender({ phase: "content", currentSessionId: null, busy: false });
+  expect(new URL(window.location.href).searchParams.get("setup")).toBe(
+    "setup-1",
+  );
+  first.unmount();
+
+  // The reload.
+  setConversationThread(null);
+  const again = chat({ phase: "content", currentSessionId: null, busy: false });
+  await waitFor(() =>
+    expect(
+      again.result.current.view?.earlier.map((part) => part.label),
+    ).toEqual(["Set up on val.build", "Code mode"]),
+  );
+  expect(again.loadSession).not.toHaveBeenCalled();
+  expect(again.result.current.view?.welcome).toMatch(/^Code mode is off/);
+});
+
+test("New chat before the first message takes the setup out, and a late answer does not bring the thread back", async () => {
+  at("/val?setup=setup-1");
+  let answer: (found: ConversationThread | null) => void = () => {};
+  registerThreadRequester(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  const { result } = chat({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+  });
+  act(() => result.current.onNewSession());
+  expect(new URL(window.location.href).searchParams.get("setup")).toBe(null);
+  await act(async () => answer(thread()));
+  expect(conversationThread()).toBe(null);
+  expect(result.current.view).toBe(null);
+});
+
+test("a session that was current again is read again once it is earlier", async () => {
+  const AGAIN = "55555555-5555-4555-8555-555555555555";
+  setConversationThread(thread([{ phase: "code", sessionId: AGAIN }]));
+  content(() => null);
+  const { result, rerender, readTranscript } = chat({
+    phase: "content",
+    currentSessionId: null,
+    busy: false,
+  });
+  await waitFor(() =>
+    expect(result.current.view?.earlier[1]?.messages.kind).toBe("ready"),
+  );
+  expect(readTranscript).toHaveBeenCalledTimes(1);
+  // Code mode on again: back in that session, which can change now.
+  rerender({ phase: "code", currentSessionId: AGAIN, busy: false });
+  rerender({ phase: "content", currentSessionId: null, busy: false });
+  await waitFor(() => expect(readTranscript).toHaveBeenCalledTimes(2));
+});
+
+test("an earlier part whose transcript is not whole is drawn from its messages", async () => {
+  const PARTIAL = "66666666-6666-4666-8666-666666666666";
+  const NONE = "77777777-7777-4777-8777-777777777777";
+  setConversationThread(
+    thread([
+      { phase: "code", sessionId: PARTIAL },
+      { phase: "content", sessionId: NONE },
+    ]),
+  );
+  content(() => null);
+  const { result, readMessages } = chat(
+    { phase: "code", currentSessionId: null, busy: false },
+    async (sessionId) =>
+      sessionId === PARTIAL ? { complete: false, entries: [] } : null,
+  );
+  await waitFor(() => expect(readMessages).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(result.current.view?.earlier[2]?.messages).toEqual({
+      kind: "ready",
+      list: [
+        {
+          id: "message-0",
+          role: "user",
+          text: "Make the footer dark",
+          tools: 0,
+        },
+        {
+          id: "message-1",
+          role: "assistant",
+          text: "The footer is dark now.",
+          tools: 0,
+        },
+      ],
+    }),
+  );
 });

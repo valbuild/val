@@ -192,6 +192,14 @@ export function setupIdOf(url: string): string | null {
   return id === null || id.trim() === "" ? null : id;
 }
 
+/** `url` naming setup `id`. */
+export function withSetupParam(url: string, id: string): string {
+  const next = new URL(url);
+  if (next.searchParams.get(SETUP_PARAM) === id) return url;
+  next.searchParams.set(SETUP_PARAM, id);
+  return next.href;
+}
+
 /** `url` without the setup parameter. */
 export function withoutSetupParam(url: string): string {
   const next = new URL(url);

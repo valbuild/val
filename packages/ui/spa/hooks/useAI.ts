@@ -169,7 +169,7 @@ import { randomUUID } from "../utils/randomUUID";
 import {
   conversationThread,
   noteThreadSessionBorn,
-  threadPromptFields,
+  promptThreadFields,
 } from "./conversationThread";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
@@ -1533,6 +1533,16 @@ export function useAI(
   // a successful send and cleared by whichever of response/error/cancelled
   // settles it.
   const inFlightPromptIdRef = useRef<string | null>(null);
+  /**
+   * Whether that prompt is running, as state: from the send, not from its
+   * first event, as `isStreaming` is. What says a chat must not be moved
+   * under its turn (`useThreadInChat`). Set with the ref, always.
+   */
+  const [promptInFlight, setPromptInFlight] = useState(false);
+  const setInFlightPrompt = useCallback((id: string | null) => {
+    inFlightPromptIdRef.current = id;
+    setPromptInFlight(id !== null);
+  }, []);
 
   /*
    * A proposal's chats are everyone's on the project (valbuild/home
@@ -1889,7 +1899,7 @@ export function useAI(
           // it is ours now. Its snapshot comes next; until it is drawn, the
           // turn's events wait (`resumeRef`).
           ownedPromptIdsRef.current.add(resumed);
-          inFlightPromptIdRef.current = resumed;
+          setInFlightPrompt(resumed);
           activeIdRef.current = resumed;
           setIsStreaming(true);
           const taken = {
@@ -2025,7 +2035,7 @@ export function useAI(
         });
         activeIdRef.current = null;
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
@@ -3962,7 +3972,7 @@ export function useAI(
         );
         activeIdRef.current = null;
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
@@ -4017,7 +4027,7 @@ export function useAI(
         // A late settle for an abandoned turn must not clear the tracking of a
         // newer one, or its streamed text is orphaned and Stop goes inert.
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
           setIsStreaming(false);
         }
         ownedPromptIdsRef.current.delete(message.id);
@@ -4236,11 +4246,10 @@ export function useAI(
        * A new session in a conversation carried on from the setup on
        * val.build (`conversationThread.ts`): its first prompt names the
        * setup, or the session it carries on, and content seeds it from
-       * their summaries. An existing session is in the thread already.
+       * their summaries. Not "unborn": an image attached first mints the
+       * session's id at its upload, and the first prompt is still its first.
        */
-      const threadFields = wasUnborn
-        ? threadPromptFields(conversationThread(), phase)
-        : {};
+      const threadFields = promptThreadFields(conversationThread(), sid, phase);
       const message: AIPromptMessage = {
         type: "ai_prompt",
         message: contentBlocks,
@@ -4328,7 +4337,7 @@ export function useAI(
       };
       const sent = sendWsMessage(message);
       if (sent) {
-        inFlightPromptIdRef.current = message.id;
+        setInFlightPrompt(message.id);
         ownedPromptIdsRef.current.add(message.id);
         if (inCodeModeRef.current) turnTimer.start(message.id);
         rideAlong?.sent();
@@ -4339,13 +4348,14 @@ export function useAI(
       }
       // Notify the session was "born" only after a successful send so a failed
       // first send doesn't leak an empty session id into the URL.
+      if (
+        sent &&
+        (threadFields.setup !== undefined ||
+          threadFields.continues !== undefined)
+      ) {
+        noteThreadSessionBorn(sid, phase);
+      }
       if (sent && wasUnborn) {
-        if (
-          threadFields.setup !== undefined ||
-          threadFields.continues !== undefined
-        ) {
-          noteThreadSessionBorn(sid, phase);
-        }
         onSessionBornRef.current?.(sid);
       }
       return sent;
@@ -4481,7 +4491,7 @@ export function useAI(
         });
       }
       chatRef.current?.completeAssistantMessage(id, { stopped: true });
-      inFlightPromptIdRef.current = null;
+      setInFlightPrompt(null);
       activeIdRef.current = null;
       setIsStreaming(false);
     }
@@ -4831,7 +4841,7 @@ export function useAI(
     sendWsMessage({ type: "ai_cancel", id });
     turnTimer.end(id);
     ownedPromptIdsRef.current.delete(id);
-    inFlightPromptIdRef.current = null;
+    setInFlightPrompt(null);
     if (activeIdRef.current === id) activeIdRef.current = null;
     setIsStreaming(false);
   }, [sendWsMessage, turnTimer]);
@@ -5123,6 +5133,11 @@ export function useAI(
     captureSendContext,
     uploadAiImage,
     isStreaming,
+    /**
+     * A turn runs in the open chat: this tab's, from the moment it is sent,
+     * or someone else's in a proposal's shared chat.
+     */
+    turnRunning: promptInFlight || turnBy !== null,
     /** Stop the running prompt. False when there is nothing running. */
     cancel,
     isLoadingSession,
