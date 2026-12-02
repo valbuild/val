@@ -30,6 +30,10 @@
       "module": "./internal/dist/valbuild-shared-internal.esm.js",
       "default": "./internal/dist/valbuild-shared-internal.cjs.js"
     },
+    "./codeTools": {
+      "module": "./codeTools/dist/valbuild-shared-codeTools.esm.js",
+      "default": "./codeTools/dist/valbuild-shared-codeTools.cjs.js"
+    },
     "./typecheck": {
       "module": "./typecheck/dist/valbuild-shared-typecheck.esm.js",
       "default": "./typecheck/dist/valbuild-shared-typecheck.cjs.js"
@@ -49,6 +53,7 @@
     "entrypoints": [
       "./index.ts",
       "./client/index.ts",
+      "./codeTools/index.ts",
       "./internal/index.ts",
       "./publish/index.ts",
       "./typecheck/index.ts",
@@ -70,6 +75,8 @@
     "dist",
     "client/dist",
     "client/package.json",
+    "codeTools/dist",
+    "codeTools/package.json",
     "internal/dist",
     "internal/package.json",
     "publish/dist",
