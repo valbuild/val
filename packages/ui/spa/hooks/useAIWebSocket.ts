@@ -512,8 +512,10 @@ export const AITurnStartedEvent = z.object({
 });
 
 /**
- * A tool ran in a watched turn, and how it went: the row the asker sees,
- * without the request to run it, which is theirs alone.
+ * A tool of the turn ran without this Studio being asked to run it, and how
+ * it went: in a watched turn, the asker's Studio ran it; in the asker's own
+ * turn, the server ran it, as the Studio let it (`ai_prompt.serverTools`,
+ * valbuild/home#455). Either way it is a row to draw, never a call to answer.
  */
 export const AIToolActivityEvent = z.object({
   type: z.literal("ai_tool_activity"),
@@ -521,7 +523,20 @@ export const AIToolActivityEvent = z.object({
   toolCallId: z.string(),
   name: z.string(),
   status: z.enum(["pending", "complete", "error"]),
+  /** With `pending`, when the server ran it: what it was called with. */
+  arguments: z.unknown().optional(),
 });
+
+/**
+ * A chat's name changed: the server ran `set_session_name` for the Studio
+ * (`serverTools`). Every Studio showing the chat names it so.
+ */
+export const AISessionNamedMessage = z.object({
+  type: z.literal("ai_session_named"),
+  sessionId: z.string(),
+  name: z.string(),
+});
+export type AISessionNamedMessage = z.infer<typeof AISessionNamedMessage>;
 
 /** That question's turn is over, however it ended. */
 export const AITurnEndedEvent = z.object({
@@ -547,6 +562,7 @@ export const AIWatchedMessage = z.object({
     AIErrorMessage,
     AITurnEndedEvent,
     AISteerStatusMessage,
+    AISessionNamedMessage,
   ]),
 });
 export type AIWatchedMessage = z.infer<typeof AIWatchedMessage>;
@@ -601,6 +617,8 @@ export const AIServerMessage = z.discriminatedUnion("type", [
   AIStepTimingMessage,
   AIToolCallProgressMessage,
   AIThinkingMessage,
+  AIToolActivityEvent,
+  AISessionNamedMessage,
 ]);
 
 export type AIServerMessage = z.infer<typeof AIServerMessage>;
@@ -639,6 +657,14 @@ export const AIPromptMessage = z.object({
    * `docs/proposals.md`, Flow H). Honoured only when the session is created.
    */
   proposal: z.string().optional(),
+  /**
+   * The Studio tools the server may run itself rather than send to this tab
+   * (valbuild/home#455): it runs those it knows, tells the Studio with
+   * `ai_tool_activity` and what each changed (`ai_session_named`), and sends
+   * the rest as `ai_tool_call`. Run there, a tool goes on while the tab
+   * reloads. A server that does not know the field sends every call.
+   */
+  serverTools: z.array(z.string()).max(100).optional(),
   agents: z.array(AIAgentDefinition).min(1),
 });
 export type AIPromptMessage = z.infer<typeof AIPromptMessage>;

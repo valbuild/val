@@ -2,6 +2,13 @@ import { expect, test } from "@playwright/test";
 import { mock, sessionCookie } from "./httpMode";
 import { openChatStudio, send, toolCalls } from "./assistant";
 
+declare global {
+  interface Window {
+    /** The Studio's turn trace, on the page with VAL_DEBUG on (`aiTurnTrace.ts`). */
+    __VAL_AI_TURNS__?: { text(): string; json(): string };
+  }
+}
+
 /**
  * An assistant turn's trace, read as a person reads it: from the console.
  *
@@ -111,10 +118,7 @@ test("a turn is traced from the socket, and readable from the console", async ({
   ).toBeVisible();
 
   const read = await page.evaluate(() => {
-    const bag: {
-      __VAL_AI_TURNS__?: { text(): string; json(): string };
-    } = window;
-    const turns = bag.__VAL_AI_TURNS__;
+    const turns = window.__VAL_AI_TURNS__;
     return turns === undefined
       ? null
       : { text: turns.text(), json: turns.json() };
