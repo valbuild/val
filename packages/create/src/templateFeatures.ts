@@ -203,8 +203,12 @@ export function globToRegExp(glob: string): RegExp {
     .replace(/\*\*/g, "\u0001")
     .replace(/\*/g, "[^/]*")
     .replace(/\?/g, "[^/]")
-    .replace(/\u0000/g, "(?:.*/)?")
-    .replace(/\u0001/g, ".*");
+    // The placeholders are swapped back with split/join rather than a regex:
+    // a control character in a regex literal is a lint error (no-control-regex).
+    .split("\u0000")
+    .join("(?:.*/)?")
+    .split("\u0001")
+    .join(".*");
   return new RegExp(`^${escaped}$`);
 }
 
