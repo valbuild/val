@@ -24,7 +24,29 @@ describe("describeElement", () => {
       text: "Worn for years, not weeks",
       classes: ["text-2xl"],
       selector: "section:nth-of-type(2) > h2",
+      ancestors: [{ tag: "section", classes: ["bg-subtle", "px-8"] }],
     });
+  });
+
+  test("names the elements around it that have classes, nearest first, within reach", () => {
+    const root = page(
+      `<main class="flex-1"><section class="relative isolate"><div><div class="flex flex-wrap gap-2"><a class="button">Go</a></div></div></section></main>`,
+    );
+    expect(describeElement(root.querySelector("a")!, root).ancestors).toEqual([
+      { tag: "div", classes: ["flex", "flex-wrap", "gap-2"] },
+      { tag: "section", classes: ["relative", "isolate"] },
+      { tag: "main", classes: ["flex-1"] },
+    ]);
+    const deep = page(
+      `${'<div class="x">'.repeat(10)}<span>in</span>${"</div>".repeat(10)}`,
+    );
+    expect(
+      describeElement(deep.querySelector("span")!, deep).ancestors,
+    ).toHaveLength(6);
+    const bare = page(`<div><p>no classes around</p></div>`);
+    expect(describeElement(bare.querySelector("p")!, bare)).not.toHaveProperty(
+      "ancestors",
+    );
   });
 
   test("an id ends the selector, since it is unique already", () => {

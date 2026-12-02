@@ -394,6 +394,12 @@ type RecordedPrompt = {
    * check (`usePageCheckSession`) and the commit summary.
    */
   hidden: boolean;
+  /**
+   * The system prompt the Studio sent with it (`agents[0].systemPrompt`):
+   * what the model was told before its first tool call, the project's map
+   * and instructions in code mode included.
+   */
+  systemPrompt: string | null;
 };
 
 type MockAiSession = {
@@ -631,6 +637,11 @@ type State = {
    */
   projectSource: Record<string, string> | null;
   /**
+   * How long `GET /v1/project-source` takes to answer: a real project's
+   * files are hundreds of KB read from storage, never instant.
+   */
+  projectSourceDelayMs: number;
+  /**
    * Val Build's quick preview (`POST /proposals/:name/quick-preview`): `null`
    * while Val Build does not build this project, which is the default and
    * what every spec that builds in the tab expects. Turned on by a test
@@ -696,6 +707,7 @@ function emptyState(): State {
     publishRequests: new Map(),
     publishJobs: new Map(),
     projectSource: null,
+    projectSourceDelayMs: 0,
   };
 }
 
@@ -2646,6 +2658,7 @@ async function playAiTurn(
     reportUsage?: boolean;
     reportTimings?: boolean;
     hidden?: boolean;
+    agents?: { systemPrompt?: unknown }[];
   },
 ): Promise<void> {
   /**
@@ -2666,6 +2679,10 @@ async function playAiTurn(
     text: promptTextOf(prompt.message),
     imageKeys,
     hidden: prompt.hidden === true,
+    systemPrompt:
+      typeof prompt.agents?.[0]?.systemPrompt === "string"
+        ? prompt.agents[0].systemPrompt
+        : null,
   });
   const send = (message: unknown): void => {
     if (socket.readyState === socket.OPEN) {
@@ -3062,7 +3079,15 @@ function publishTokenOf(req: IncomingMessage): string | null {
  * and a 304 with no body to a matching `If-None-Match` (`*`, a list, `W/`
  * ignored), so the Studio's code tools can ask on every call.
  */
-function projectSource(req: IncomingMessage, res: ServerResponse): void {
+async function projectSource(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  if (state.projectSourceDelayMs > 0) {
+    await new Promise((resolve) =>
+      setTimeout(resolve, state.projectSourceDelayMs),
+    );
+  }
   const body = {
     files: state.projectSource,
     publicFiles: null,
@@ -3242,7 +3267,7 @@ async function publishApi(
   }
   const route = `${req.method} ${rest}`;
   if (route === "GET /project-source") {
-    projectSource(req, res);
+    await projectSource(req, res);
     return;
   }
   if (
@@ -5285,8 +5310,10 @@ const controlPlane: Handler = async (req, res, url) => {
     // What a publish leaves the platform holding: the live build's files.
     const body = await readJsonBody<{
       files?: Record<string, string> | null;
+      delayMs?: number;
     }>(req);
     state.projectSource = body?.files ?? null;
+    state.projectSourceDelayMs = body?.delayMs ?? 0;
     json(res, 200, { ok: true });
     return;
   }
@@ -5845,6 +5872,7 @@ aiWss.on("connection", (socket) => {
           message?: unknown;
           reportUsage?: boolean;
           hidden?: boolean;
+          agents?: { systemPrompt?: unknown }[];
         },
       ).catch((err) => {
         console.error("[mock-content-host] ai turn failed", err);
