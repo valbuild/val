@@ -253,7 +253,9 @@ import {
   readProjectContext,
   type ProjectContext,
 } from "../proposals/projectContext";
+import { createDirectoryInstructionsGiven } from "../proposals/directoryInstructions";
 import {
+  pickedElementFiles,
   pickedElementSources,
   type PickedSources,
 } from "../proposals/projectMap";
@@ -1240,18 +1242,64 @@ export function useAI(
       ? projectContexts.current(proposal)
       : null;
   }, [projectContexts]);
+  /** Which directories' instructions this turn has had: `directoryInstructions.ts`. */
+  const directoryInstructionsGiven = useMemo(
+    () => createDirectoryInstructionsGiven(),
+    [],
+  );
   /**
-   * Where a picked element is in the code, in code mode: the model reads
-   * those files instead of searching for them (`pickedElementSources`).
+   * Where a picked element is in the code: the model reads those files
+   * instead of searching for them (`pickedElementSources`). In code mode,
+   * also the components around it and its stylesheets, with their text
+   * (`pickedElementFiles`): a change to how it looks needs them, and
+   * finding them one by one is most of a first change's replies.
    */
   const pickedSourcesOf = useCallback(
     (pointedAt: PickedElement | null): PickedSources => {
       const context = projectContextNow();
-      return pointedAt !== null && context !== null
-        ? pickedElementSources(pointedAt, context.project, context.map)
-        : {};
+      if (pointedAt === null || context === null) return {};
+      const sources = pickedElementSources(
+        pointedAt,
+        context.project,
+        context.map,
+      );
+      const inCodeMode = isInCodeMode(
+        hostedRef.current,
+        currentProposalRef.current?.name ?? null,
+        codeModeState().proposal,
+      );
+      if (!inCodeMode) return sources;
+      const withFiles = pickedElementFiles(
+        pointedAt,
+        sources,
+        context.project,
+        context.map,
+      );
+      const instructions = directoryInstructionsGiven.take(
+        [
+          ...(withFiles.files ?? []).map((file) => file.path),
+          ...(withFiles.notIncluded ?? []),
+        ],
+        context.project,
+      );
+      return instructions.length > 0
+        ? { ...withFiles, instructions }
+        : withFiles;
     },
-    [projectContextNow],
+    [projectContextNow, directoryInstructionsGiven],
+  );
+  /**
+   * The project's instructions for directories of these paths that this turn
+   * has not had: they go with a code tool's answer (`directoryInstructions`).
+   */
+  const directoryInstructionsOf = useCallback(
+    (paths: string[]) => {
+      const context = projectContextNow();
+      return context === null
+        ? []
+        : directoryInstructionsGiven.take(paths, context.project);
+    },
+    [projectContextNow, directoryInstructionsGiven],
   );
   /** How long each code mode turn takes, and in which tools: `turnTiming.ts`. */
   const turnTimer = useMemo(() => createTurnTimer(), []);
@@ -3076,6 +3124,7 @@ export function useAI(
                   ?.inputs ?? null);
           const build = proposalBuildControl(proposalBuildRef.current);
           void runCodeTool(toolName, message.arguments, {
+            directoryInstructions: directoryInstructionsOf,
             build:
               proposalName === null
                 ? build
@@ -3878,6 +3927,8 @@ export function useAI(
       }
       const model = sessionModelRef.current ?? chatModel;
       if (sessionModelRef.current === null) lockModel(model);
+      // A new turn: every directory's instructions may be given again.
+      directoryInstructionsGiven.newTurn();
       const pointedAt = takePointedAt(context, pageRef.current);
       lastPointedAtRef.current = pointedAt;
       // What the checks found that the assistant has not heard goes with
