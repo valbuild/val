@@ -25,7 +25,7 @@ const ops = new JSONOps();
  */
 const FOLLOW_UP_SETTLE_MS = 500;
 import { useValSystem } from "../stores/react/SystemContext";
-import { mintRender } from "../proposals/renders";
+import { latestRender, mintRender } from "../proposals/renders";
 import {
   codeModeContinuation,
   continuationOf,
@@ -248,10 +248,14 @@ import { useShellTour } from "../components/shell/shellTour";
 import type { GuideCardActions } from "../components/AIChatToolActivities";
 import { isInCodeMode } from "./assistantPersona";
 import {
+  createProjectContextHolder,
+  PROJECT_CONTEXT_WAIT_MS,
   readProjectContext,
   type ProjectContext,
 } from "../proposals/projectContext";
+import { createDirectoryInstructionsGiven } from "../proposals/directoryInstructions";
 import {
+  pickedElementFiles,
   pickedElementSources,
   type PickedSources,
 } from "../proposals/projectMap";
@@ -1198,31 +1202,30 @@ export function useAI(
    * files reaches the next one. The same files give the same text, so a
    * turn that moved nothing leaves the prompt as it was.
    */
-  const projectContextRef = useRef<{
-    proposal: string;
-    context: ProjectContext;
-  } | null>(null);
-  const refreshProjectContext = useCallback(
-    (proposal: string) => {
-      readProjectContext({
-        proposal: { name: proposal },
-        client: codeClients.proposals,
-        siteSource: codeClients.siteSource,
-        snapshot: codeClients.snapshot,
-      })
-        .then((context) => {
-          projectContextRef.current = { proposal, context };
-        })
-        .catch((error) => {
+  const projectContexts = useMemo(
+    () =>
+      createProjectContextHolder(
+        (proposal) =>
+          readProjectContext({
+            proposal: { name: proposal },
+            client: codeClients.proposals,
+            siteSource: codeClients.siteSource,
+            snapshot: codeClients.snapshot,
+          }),
+        (error) => {
           // Without them the assistant works as it would in a project that
           // has none, finding its way with list_files and read_file.
           Internal.log.debug(
             "Could not read the project's instructions and map for the assistant:",
             error,
           );
-        });
-    },
+        },
+      ),
     [codeClients],
+  );
+  const refreshProjectContext = useCallback(
+    (proposal: string) => projectContexts.refresh(proposal),
+    [projectContexts],
   );
   const codeModeNowHere = useCodeModeState().proposal;
   const inCodeModeNow = isInCodeMode(
@@ -1234,25 +1237,69 @@ export function useAI(
   inCodeModeRef.current = inCodeModeNow;
   /** The project as last read for this proposal, in code mode; else `null`. */
   const projectContextNow = useCallback((): ProjectContext | null => {
-    const read = projectContextRef.current;
-    return inCodeModeRef.current &&
-      read !== null &&
-      read.proposal === currentProposalRef.current?.name
-      ? read.context
+    const proposal = currentProposalRef.current?.name;
+    return inCodeModeRef.current && proposal !== undefined
+      ? projectContexts.current(proposal)
       : null;
-  }, []);
+  }, [projectContexts]);
+  /** Which directories' instructions this turn has had: `directoryInstructions.ts`. */
+  const directoryInstructionsGiven = useMemo(
+    () => createDirectoryInstructionsGiven(),
+    [],
+  );
   /**
-   * Where a picked element is in the code, in code mode: the model reads
-   * those files instead of searching for them (`pickedElementSources`).
+   * Where a picked element is in the code: the model reads those files
+   * instead of searching for them (`pickedElementSources`). In code mode,
+   * also the components around it and its stylesheets, with their text
+   * (`pickedElementFiles`): a change to how it looks needs them, and
+   * finding them one by one is most of a first change's replies.
    */
   const pickedSourcesOf = useCallback(
     (pointedAt: PickedElement | null): PickedSources => {
       const context = projectContextNow();
-      return pointedAt !== null && context !== null
-        ? pickedElementSources(pointedAt, context.project, context.map)
-        : {};
+      if (pointedAt === null || context === null) return {};
+      const sources = pickedElementSources(
+        pointedAt,
+        context.project,
+        context.map,
+      );
+      const inCodeMode = isInCodeMode(
+        hostedRef.current,
+        currentProposalRef.current?.name ?? null,
+        codeModeState().proposal,
+      );
+      if (!inCodeMode) return sources;
+      const withFiles = pickedElementFiles(
+        pointedAt,
+        sources,
+        context.project,
+        context.map,
+      );
+      const instructions = directoryInstructionsGiven.take(
+        [
+          ...(withFiles.files ?? []).map((file) => file.path),
+          ...(withFiles.notIncluded ?? []),
+        ],
+        context.project,
+      );
+      return instructions.length > 0
+        ? { ...withFiles, instructions }
+        : withFiles;
     },
-    [projectContextNow],
+    [projectContextNow, directoryInstructionsGiven],
+  );
+  /**
+   * The project's instructions for directories of these paths that this turn
+   * has not had: they go with a code tool's answer (`directoryInstructions`).
+   */
+  const directoryInstructionsOf = useCallback(
+    (paths: string[]) => {
+      const context = projectContextNow();
+      return context === null
+        ? []
+        : directoryInstructionsGiven.take(paths, context.project);
+    },
+    [projectContextNow, directoryInstructionsGiven],
   );
   /** How long each code mode turn takes, and in which tools: `turnTiming.ts`. */
   const turnTimer = useMemo(() => createTurnTimer(), []);
@@ -2984,6 +3031,7 @@ export function useAI(
             // carried none reads the one waiting by the composer.
             pointedAt: lastPointedAtRef.current ?? page?.pointedAt ?? null,
             noPage: NO_PREVIEW,
+            latestRender,
           }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === INTERACT_PAGE_TOOL.name) {
           const { toolCallId, id: messageId } = message;
@@ -3076,6 +3124,7 @@ export function useAI(
                   ?.inputs ?? null);
           const build = proposalBuildControl(proposalBuildRef.current);
           void runCodeTool(toolName, message.arguments, {
+            directoryInstructions: directoryInstructionsOf,
             build:
               proposalName === null
                 ? build
@@ -3878,6 +3927,8 @@ export function useAI(
       }
       const model = sessionModelRef.current ?? chatModel;
       if (sessionModelRef.current === null) lockModel(model);
+      // A new turn: every directory's instructions may be given again.
+      directoryInstructionsGiven.newTurn();
       const pointedAt = takePointedAt(context, pageRef.current);
       lastPointedAtRef.current = pointedAt;
       // What the checks found that the assistant has not heard goes with
@@ -4729,6 +4780,22 @@ export function useAI(
           if (messages === null) return;
           const proposal = await whenCodeModeOn(CONTINUE_WAIT_MS);
           markContinued(handoff);
+          /*
+           * Code mode came on this moment, and the project's map is read
+           * from this moment: sent now, the turn would go without it, and
+           * the model would search the whole site for what it names. This
+           * message is the Studio's own, so it waits for the read (within
+           * PROJECT_CONTEXT_WAIT_MS); one the person writes never does.
+           */
+          if (proposal !== null) {
+            if (projectContexts.current(proposal.name) === null) {
+              projectContexts.refresh(proposal.name);
+            }
+            await projectContexts.settled(
+              proposal.name,
+              PROJECT_CONTEXT_WAIT_MS,
+            );
+          }
           window.history.replaceState(
             window.history.state,
             "",

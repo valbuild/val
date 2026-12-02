@@ -67,6 +67,72 @@ describe("read_page", () => {
     });
   });
 
+  /*
+   * Reported live: after a green border, the assistant said "the quick
+   * preview didn't update the border. React doesn't repair mismatched
+   * inline styles when it hydrates" -- a quick preview does not hydrate the
+   * site (`QuickPreviewRender`, catalogue K31), so the page it read was not
+   * the quick preview of its change, and nothing told it so.
+   */
+  test("a page that does not show the latest change says so, and not why", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => ({ ...snapshot, renderId: "r-mx0abc-2" }),
+        pointedAt: null,
+        latestRender: () => "r-mx0abc-3",
+      },
+    );
+    expect(answer.isError).toBe(false);
+    expect(answer.result).toMatchObject({
+      success: true,
+      shows_latest_change: false,
+    });
+    const note = String(Reflect.get(Object(answer.result), "shows_note"));
+    expect(note).toContain("r-mx0abc-3");
+    expect(note).toContain("at");
+  });
+
+  test("a page that shows the latest change says that", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => ({ ...snapshot, renderId: "r-mx0abc-3" }),
+        pointedAt: null,
+        latestRender: () => "r-mx0abc-3",
+      },
+    );
+    expect(answer.result).toMatchObject({ shows_latest_change: true });
+    expect(Reflect.get(Object(answer.result), "shows_note")).toBeUndefined();
+  });
+
+  test("a page that has not said which change it shows is not called current", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => snapshot,
+        pointedAt: null,
+        latestRender: () => "r-mx0abc-3",
+      },
+    );
+    expect(answer.result).toMatchObject({ shows_latest_change: false });
+  });
+
+  test("with no change made, nothing is said about it", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => snapshot,
+        pointedAt: null,
+        latestRender: () => null,
+      },
+    );
+    expect(answer).toEqual({
+      result: { success: true, ...snapshot },
+      isError: false,
+    });
+  });
+
   test("picked with nothing pointed at says how to point", async () => {
     const answer = await runReadPage(
       { picked: true },
