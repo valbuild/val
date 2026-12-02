@@ -222,10 +222,14 @@ everything goes through review grants `val:proposal:write` to everyone,
 `val:proposal:merge` to its leads, and `val:main:write` to nobody — main then
 changes only by merging.
 
-**Projects without proposals.** Connected projects do not have proposals yet
-(`docs/plans/remove-patch-groups.md`: decided they will, held back until then).
-There, `val:proposal:write` gives nothing to edit with, and someone who holds
-only it has a read-only Studio. It does not fall back to `val:main:write`: a
+**Projects without proposals.** Managed projects and connected projects hosted
+by Val have proposals, and code mode with them; only a connected project on its
+**own hosting** (Vercel, Netlify) has none, deliberately, because a proposal is
+served at an address only the platform serves (valbuild/home:
+`server-side/src/db/dal/projects.ts`, `proposals AND (source_mode = 'managed' OR
+hosting = 'val')`; `docs/proposals.md`, "Rollout and testing"). On own hosting,
+`val:proposal:write` gives nothing to edit with, and someone who holds only it
+has a read-only Studio. It does not fall back to `val:main:write`: a
 permission that means something different depending on the project is one an
 admin cannot reason about.
 

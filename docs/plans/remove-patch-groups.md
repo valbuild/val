@@ -18,6 +18,13 @@
 > proposals for connected projects (decided 2026-10-17: they get them, and
 > keep held back until then), which Phase 6 waits on; Phase 7's docs.
 >
+> **Update, 2026-12-02: connected projects hosted by Val have had proposals
+> since 2026-10-18** (valbuild/home `docs/proposals.md`, "Rollout and
+> testing"; `docs/hosted-publishing.md`, "Connected projects", item 3). The
+> only projects without them are connected projects on their own hosting,
+> deliberately. The notes below that say "connected projects" have no
+> proposals were true when written and are kept as history.
+>
 > **2026-10-16, building Phases 1–3.** Landing order, decided: the 8.2 work
 > on `claude/proposals-feature-design-ctgmbc` goes to main first, in its own
 > PRs (with main merged in, `proposal_merge_commits` renumbered to
@@ -529,7 +536,9 @@ proposal.**
 - **Projects without proposals** (connected, hosted by us — publish jobs, no
   proposals yet): the failed publish pauses the branch until Try again or
   Discard, as before step 4, so rule 1 still holds there. When proposals
-  reach those projects they take this path.
+  reach those projects they take this path. _(Update 2026-12-02: they have —
+  connected projects hosted by Val got proposals on 2026-10-18 and take this
+  path; `moveFailed` answers `no-proposals` only where a project has none.)_
 
 **This reverses P4 for one case** ("nothing moves between branches unless an
 editor moved it"), and `proposals.md` has to say so: the editor pressed
@@ -641,4 +650,5 @@ Then simplify, in both:
    `publishingPatches` fallback.
 3. **Pausing on projects without proposals** (Phase 5) brings back, for them,
    the pause step 4 removed. Acceptable until proposals reach connected
-   projects hosted by us?
+   projects hosted by us? _(Answered by events, 2026-12-02: proposals reached
+   them on 2026-10-18, so the pause is gone there.)_
