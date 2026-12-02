@@ -389,6 +389,11 @@ export type MockAiToolCall = {
   isError: boolean;
   /** Played for a hidden prompt (the page check), not for the chat. */
   hidden: boolean;
+  /**
+   * Run by the server itself, as the Studio let it (`serverTools`): the
+   * Studio was told of it (`ai_tool_activity`), never asked to run it.
+   */
+  onServer: boolean;
 };
 
 export type MockAiState = {
@@ -400,6 +405,8 @@ export type MockAiState = {
     hidden: boolean;
     /** The system prompt it went with. */
     systemPrompt: string | null;
+    /** The tools the Studio lets the server run (`ai_prompt.serverTools`). */
+    serverTools: string[];
   }[];
   toolCalls: MockAiToolCall[];
   sessions: { id: string; name: string | null }[];
@@ -482,15 +489,16 @@ function mockOf(target: HttpTarget) {
     },
 
     /**
-     * Val Build makes quick previews for this project, each taking
-     * `delayMs`: off until a spec says so, as it is for a project Val Build
-     * does not build. It bundles nothing -- a quick preview with no files is
-     * the served build's browser half -- which is all a spec about WHEN one
-     * is made, and how the canvas takes it, needs.
-     *
-     * `fail`: every quick preview is refused with this, as Val Build
-     * refuses staged code that does not bundle.
+     * Whether the content server runs the Studio tools a prompt lets it
+     * (`serverTools`): on by default. Off, it acts as a server from before
+     * them, and the Studio runs every tool itself.
      */
+    async aiServerTools(enabled: boolean): Promise<void> {
+      await control(target, "ai-server-tools", {
+        method: "POST",
+        body: { enabled },
+      });
+    },
     /**
      * Code mode on the site: `</>` there, and the assistant's card, open
      * proposal `name` (seed it with {@link proposal} first) in code mode at
@@ -503,7 +511,16 @@ function mockOf(target: HttpTarget) {
         body: { proposal: name, address },
       });
     },
-
+    /**
+     * Val Build makes quick previews for this project, each taking
+     * `delayMs`: off until a spec says so, as it is for a project Val Build
+     * does not build. It bundles nothing -- a quick preview with no files is
+     * the served build's browser half -- which is all a spec about WHEN one
+     * is made, and how the canvas takes it, needs.
+     *
+     * `fail`: every quick preview is refused with this, as Val Build
+     * refuses staged code that does not bundle.
+     */
     async quickPreviews(
       options: { delayMs?: number; fail?: string } = {},
     ): Promise<void> {

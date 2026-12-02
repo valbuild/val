@@ -64,7 +64,7 @@ async function reloadOnNextRead(page: Page): Promise<void> {
     Object.defineProperty(studio, "postMessage", {
       configurable: true,
       writable: true,
-      value: (message: unknown, ...rest: [string]) => {
+      value: (message: unknown, targetOrigin: string) => {
         if (
           typeof message === "object" &&
           message !== null &&
@@ -74,7 +74,7 @@ async function reloadOnNextRead(page: Page): Promise<void> {
           location.reload();
           return;
         }
-        original.call(studio, message, ...rest);
+        Reflect.apply(original, studio, [message, targetOrigin]);
       },
     });
   });

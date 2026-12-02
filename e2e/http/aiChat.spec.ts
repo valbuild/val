@@ -537,6 +537,9 @@ test.describe("ai chat tools", () => {
   test("set_session_name names the conversation on the service", async ({
     page,
   }) => {
+    // A content server that does not run it itself (before `serverTools`):
+    // the Studio runs it, through its own route.
+    await mock.aiServerTools(false);
     await openChatStudio(page);
     await mock.aiScript({
       steps: [
@@ -553,6 +556,7 @@ test.describe("ai chat tools", () => {
 
     const [call] = await toolCalls(1);
     expect(call.isError).toBe(false);
+    expect(call.onServer).toBe(false);
     await expect
       .poll(
         async () =>
@@ -563,6 +567,49 @@ test.describe("ai chat tools", () => {
         },
       )
       .toContain("Rename the guides tag");
+  });
+
+  /**
+   * The server runs `set_session_name` itself when the Studio lets it
+   * (valbuild/home#455, `ai_prompt.serverTools`): the Studio is never asked
+   * to, draws the row from `ai_tool_activity`, and names the chat from
+   * `ai_session_named`. So the name lands even while no tab is attached.
+   */
+  test("set_session_name runs on the server: the row is drawn, and the chat is named, without the Studio running it", async ({
+    page,
+  }) => {
+    await openChatStudio(page);
+    await mock.aiScript({
+      steps: [
+        {
+          type: "tool",
+          name: "set_session_name",
+          arguments: { name: "Named by the server" },
+        },
+      ],
+      response: "Named it.",
+    });
+
+    await send(page, "Name this chat");
+
+    const [call] = await toolCalls(1);
+    // The Studio said it lets the server run it...
+    const [prompt] = (await mock.aiState()).prompts.slice(-1);
+    expect(prompt.serverTools).toContain("set_session_name");
+    // ...and the server ran it: the Studio never answered a call.
+    expect(call.onServer).toBe(true);
+    const studio = page.locator("#val-shadow-root");
+    await expect(studio.getByText("Named it.")).toBeVisible();
+    // The row for it ended as done, not left running.
+    await expect(studio.getByText("Naming session")).toBeVisible();
+    await expect(studio.getByText(/1 failed|running/i)).toHaveCount(0);
+    // The chat list has the name the server set, without a reload.
+    // The chat's own History (with its label as text), not the shell's icon.
+    await studio
+      .getByRole("button", { name: "History" })
+      .filter({ hasText: "History" })
+      .click();
+    await expect(studio.getByText("Named by the server")).toBeVisible();
   });
 
   /**
