@@ -106,6 +106,13 @@ import {
 } from "node:http";
 import path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
+import {
+  CODE_READ_TOOLS,
+  createDirectoryInstructionsGiven,
+  runCodeReadTool,
+  type DirectoryInstructionsGiven,
+} from "../../packages/shared/src/codeTools";
+import { proposalProject } from "../../packages/shared/src/publish/proposalProject";
 
 // #region config
 
@@ -2396,19 +2403,69 @@ const aiSessions: Handler = (req, res) => {
   });
 };
 
+/** What a tool the server runs works on, for one turn. */
+type MockServerToolContext = {
+  session: MockAiSession;
+  /** The proposal the Studio is in (`ai_prompt.proposal`), if it is one here. */
+  proposal: MockProposal | null;
+  /** Each directory's instructions once a turn, as the Studio gives them. */
+  given: DirectoryInstructionsGiven;
+};
+
+/**
+ * A code tool that only reads, as valbuild/home runs it (`#460`): with the
+ * Studio's own code, over the proposal's files laid on the live build's
+ * source, as `GET /proposals/:name/files` and `GET /project-source` answer
+ * them here.
+ */
+async function mockReadTool(
+  name: string,
+  args: unknown,
+  proposal: MockProposal,
+  given: DirectoryInstructionsGiven,
+): Promise<{ result: unknown; isError: boolean }> {
+  const files = () =>
+    Promise.resolve({
+      files: proposal.saved.files,
+      staged: stagedJson(proposal),
+    });
+  const answer = await runCodeReadTool(name, args, {
+    proposal: { name: proposal.name },
+    files,
+    siteSource: () => Promise.resolve(state.projectSource),
+    directoryInstructions: (paths) =>
+      given.take(
+        paths,
+        proposalProject(state.projectSource ?? {}, proposal.saved.files),
+      ),
+  });
+  return { result: answer.result, isError: answer.isError };
+}
+
 /**
  * The Studio tools this server runs itself when a prompt lets it
  * (`serverTools`), as valbuild/home's `studioToolsOnServer.ts` does: each
  * answers the model as the Studio's own would, and says what it changed.
+ * The code tools that read only in a proposal: on the site the Studio runs
+ * them (`runsHere`).
  */
 const MOCK_SERVER_TOOLS: Record<
   string,
   (
     args: unknown,
-    session: MockAiSession,
-  ) => { result: unknown; isError: boolean; changed?: unknown }
+    context: MockServerToolContext,
+  ) => Promise<{ result: unknown; isError: boolean; changed?: unknown }>
 > = {
-  set_session_name: (args, session) => {
+  ...Object.fromEntries(
+    CODE_READ_TOOLS.map((name) => [
+      name,
+      async (args: unknown, context: MockServerToolContext) =>
+        context.proposal === null
+          ? { result: { error: `${name} needs a proposal` }, isError: true }
+          : mockReadTool(name, args, context.proposal, context.given),
+    ]),
+  ),
+  set_session_name: async (args, { session }) => {
     const raw: unknown =
       typeof args === "object" && args !== null
         ? Reflect.get(args, "name")
@@ -2805,6 +2862,7 @@ async function playAiTurn(
     hidden?: boolean;
     agents?: { systemPrompt?: unknown }[];
     serverTools?: unknown;
+    proposal?: unknown;
   },
 ): Promise<void> {
   /**
@@ -2886,6 +2944,7 @@ async function playClaimedTurn(
     reportTimings?: boolean;
     hidden?: boolean;
     serverTools?: unknown;
+    proposal?: unknown;
   },
   turn: RunningTurn,
   messageId: string,
@@ -2986,6 +3045,13 @@ async function playClaimedTurn(
   let written = "";
   /** The last `renderId` a tool of this turn answered with. */
   let lastRenderId: string | null = null;
+  // The proposal the Studio is in, for the code tools that read; each
+  // directory's instructions once in this turn.
+  const inProposal =
+    typeof prompt.proposal === "string"
+      ? (state.proposals.get(prompt.proposal) ?? null)
+      : null;
+  const given = createDirectoryInstructionsGiven();
   for (const step of script.steps) {
     if (signal.aborted) break;
     if (step.type === "text") {
@@ -3030,9 +3096,12 @@ async function playClaimedTurn(
     const onServer = Object.hasOwn(MOCK_SERVER_TOOLS, step.name)
       ? MOCK_SERVER_TOOLS[step.name]
       : undefined;
+    const runsHere =
+      !CODE_READ_TOOLS.includes(step.name) || inProposal !== null;
     if (
       state.aiServerTools &&
       onServer !== undefined &&
+      runsHere &&
       serverTools.includes(step.name)
     ) {
       send({
@@ -3043,7 +3112,11 @@ async function playClaimedTurn(
         status: "pending",
         arguments: args,
       });
-      const ran = onServer(args, session);
+      const ran = await onServer(args, {
+        session,
+        proposal: inProposal,
+        given,
+      });
       if (ran.changed !== undefined) send(ran.changed);
       send({
         type: "ai_tool_activity",
