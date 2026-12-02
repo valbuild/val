@@ -63,10 +63,10 @@ UI silently changes what a content file means.
 export default c.define("/settings.val.ts", s.settings(), {
   access: {
     roles: {
-      editor: ["content:write", "assistant:use"],
-      publisher: ["content:write", "publish"],
-      translator: ["content:write", "assistant:use"],
-      admin: ["settings:read", "settings:write"],
+      editor: ["val:content:write", "val:assistant:use"],
+      publisher: ["val:content:write", "val:publish"],
+      translator: ["val:content:write", "val:assistant:use"],
+      admin: ["val:settings:read", "val:settings:write"],
     },
     members: {
       usr_7f3a91: ["publisher", "admin"],
@@ -99,7 +99,7 @@ duplicates cannot be expressed; and it is the same shape as `roles`.
 
 A role grants exactly the permissions it lists. Roles do not nest, rank or
 inherit: `publisher` is not "editor plus more", and an `admin` without
-`content:write` cannot edit content. Holding several roles is the union of them,
+`val:content:write` cannot edit content. Holding several roles is the union of them,
 with no tiebreak, because there is nothing to break a tie between.
 
 A hierarchy has to place every permission on one ladder, and permissions a
@@ -114,8 +114,8 @@ The cost is repetition, and `default` is what pays it: **put the baseline in
 
 ```ts
 roles: {
-  editor: ["content:write", "assistant:use"],
-  publisher: ["publish"],
+  editor: ["val:content:write", "val:assistant:use"],
+  publisher: ["val:publish"],
   finance: ["pricing:edit"],
 },
 default: ["editor"],
@@ -161,7 +161,7 @@ the person behind `"erik@company.com"` has a profile, the Access panel shows the
 row with their name and avatar, a note that it is stored by email, and a one-click
 "store as profile id". Rewriting it automatically on first login would be a write
 to the settings module that nobody asked for and that has no author — and it
-could only be made as someone holding `settings:write` anyway. The cost is that
+could only be made as someone holding `val:settings:write` anyway. The cost is that
 emails stay in the file until someone clicks.
 
 **The people picker lists project members only.** Its list comes from
@@ -174,11 +174,11 @@ will always have a few.
 
 ```ts
 export type ValPermission =
-  | "content:write" // PUT /patches, POST /upload/patches, patch groups
-  | "publish" // POST /save
-  | "settings:read" // the Settings section appears at all
-  | "settings:write" // its fields are editable
-  | "assistant:use"; // POST /ai/* — costs money, sends content to a model
+  | "val:content:write" // PUT /patches, POST /upload/patches, patch groups
+  | "val:publish" // POST /save
+  | "val:settings:read" // the Settings section appears at all
+  | "val:settings:write" // its fields are editable
+  | "val:assistant:use"; // POST /ai/* — costs money, sends content to a model
 
 /** A permission: one of Val's, or one a project invented for its schemas. */
 export type Permission = ValPermission | (string & {});
@@ -187,22 +187,44 @@ export type Permission = ValPermission | (string & {});
 Deliberately coarse. These say whether an action may happen at all; which
 _fields_ are involved is the schema's business.
 
-`publish` carries no resource prefix because it does not act on a resource: one
-commit ships content and settings together, so a `settings:publish` cannot
-exist.
+### Built-ins carry a `val:` prefix
+
+**Every permission Val defines starts with `val:`, and no project permission may.**
+You can tell which kind a permission is wherever you read it — in a role, in a
+schema, in a diff — without knowing the list:
+
+```ts
+roles: {
+  editor: ["val:content:write", "val:assistant:use"],
+  publisher: ["val:publish"],
+  seo: ["seo:edit"], // the project's own
+},
+```
+
+The stronger reason is forward compatibility. Without a reserved prefix, every
+built-in Val adds later may already be a name some project uses: if a project's
+schemas say `history:read` to mean something of their own, and Val then ships a
+`history:read` of its own, upgrading Val silently changes what that project's
+permission does. With the prefix, Val can add `val:history:read` and nothing a
+project has written can ever be the same string. The cost is a longer string in
+every role, once.
+
+After the prefix, `val:publish` has no resource segment because it does not act
+on a resource: one commit ships content and settings together, so a
+`val:settings:publish` could not exist.
 
 ### Implications
 
 **Val defines implications among its own built-ins, and never among project
 permissions.**
 
-- `settings:write` implies `settings:read`. A role with only `settings:write`
+- `val:settings:write` implies `val:settings:read`. A role with only `val:settings:write`
   would have editable fields in a panel that is not in its nav.
-- `content:write` or `publish` gives the discard controls (below).
+- `val:content:write` or `val:publish` gives the discard controls (below).
 
 There is no `content:read`. Reading content is not gated by any permission —
 only narrowed, by `hidden` and by locale scope — so it would gate nothing the
-session does not, and `publish` would have to imply it as well, which leaves it
+session does not, and `val:publish` would have to imply it as well, which leaves it
 distinguishing a viewer from `[]` and nothing else.
 
 `seo:edit` implying `seo:read` is the developer's to say, in the schema (see the
@@ -212,13 +234,13 @@ project's mean.
 ### Discarding is not a permission
 
 `DELETE /patches` has no permission of its own. **The discard controls appear if
-you have `content:write` or `publish`** — write, because adding to the pending
+you have `val:content:write` or `val:publish`** — write, because adding to the pending
 queue and taking your own contribution back out are one capability; publish,
 because reviewing means being able to reject as well as ship.
 
 It was a sixth permission for a while, on the grounds that discard reaches other
 people's unpublished work. Splitting it out creates a worse state than the one it
-guards against. A role of `["content:write"]` alone is an editor who can make
+guards against. A role of `["val:content:write"]` alone is an editor who can make
 pending changes and cannot undo them: the queue is theirs to fill and nobody's to
 empty, and "edit the value back" leaves the junk patch in it. Worse, an invalid
 patch blocks publish for the whole project and the remedy Val offers is to
@@ -396,7 +418,7 @@ on publish**, like any other content. Someone granted a role sees no difference
 until it ships, and every message about an access edit says "when published".
 
 It follows that access changes go live when _someone_ publishes, not when the
-admin who made them does. Publishing is not gated by `settings:write`, and
+admin who made them does. Publishing is not gated by `val:settings:write`, and
 settings ship in the same commit as content, so a publisher without access to the
 panel ships an admin's changes — seeing them read-only in the review, under the
 staged-content rule. That is how it has to be while publish is one commit for
@@ -410,7 +432,7 @@ error from warning:
 
 > **Refuse when nothing in the Studio can undo it. Warn when someone else can.**
 
-**Refuse: an edit that leaves nobody with `settings:write`.** The Studio will not
+**Refuse: an edit that leaves nobody with `val:settings:write`.** The Studio will not
 write the patch — not a dialog to confirm through, a refusal that says which edit
 would do it. The state is recoverable (edit the `.val.ts` by hand, or open the
 project locally, where every permission is granted), so this is not about an
@@ -420,7 +442,7 @@ errand for a developer.
 Computing "nobody" has three parts that are easy to get wrong:
 
 - Resolve against the source **as the patch would leave it**, not as it is.
-- `default` counts. If `default` grants `settings:write` then everyone has it and
+- `default` counts. If `default` grants `val:settings:write` then everyone has it and
   no member edit can be the last one — and conversely, **editing `default` is the
   dangerous edit**, because one field can remove it from everybody at once. A
   guard that only watches `members` misses the case that matters most.
@@ -434,7 +456,7 @@ whoever is looking at it can fix it.
 
 **Warn: an edit that lowers your own permissions.** Diff your own effective set
 before and after; if the edit would take anything away, say what. Losing your own
-`settings:write` is the case worth naming in the message, but it is a warning
+`val:settings:write` is the case worth naming in the message, but it is a warning
 rather than a refusal for exactly one reason — another admin can put it back.
 
 Deliberately not a refusal: stepping down from admin is a legitimate thing to do,
@@ -469,11 +491,11 @@ English in order to write Norwegian. **Write includes read** by construction: a
 language has one level, and `"write"` is the higher one, so there is nothing for a
 write to contradict.
 
-The level is a limit, not a grant. `"write"` means "where your `content:write`
-applies" — it gives nothing to someone who holds no `content:write` from their
+The level is a limit, not a grant. `"write"` means "where your `val:content:write`
+applies" — it gives nothing to someone who holds no `val:content:write` from their
 roles or `default`. That is why the values are levels rather than permission
-lists: `"nb-NO": ["content:write"]` would read as a grant, would bring back a
-`content:read` that exists nowhere else, and would make `"nb-NO": ["publish"]`
+lists: `"nb-NO": ["val:content:write"]` would read as a grant, would bring back a
+`content:read` that exists nowhere else, and would make `"nb-NO": ["val:publish"]`
 valid syntax for scoping something that is never scoped.
 
 **The record is complete**, under #608's rule for any record with a declared key
@@ -487,9 +509,9 @@ fix writes them, so nobody types them.
 `roles` is optional in the object form. A member who is a translator by virtue of
 `default` alone is just their `locales`.
 
-**Locale scope narrows exactly one thing: where you can type.** `content:write`
-is checked against it; `publish`, `settings:read`,
-`settings:write` and `assistant:use` are not, and none of them ever will be by
+**Locale scope narrows exactly one thing: where you can type.** `val:content:write`
+is checked against it; `val:publish`, `val:settings:read`,
+`val:settings:write` and `val:assistant:use` are not, and none of them ever will be by
 this mechanism. That is worth stating as a rule rather than leaving as an
 accident of which cases came up, because it is what keeps the model small: a
 member has a permission set and, separately, a level per language, and only
@@ -497,9 +519,9 @@ one permission consults them.
 
 It also closes a question that looked open. Scope hangs off the member's entry
 and so covers every role in it at once, which cannot say "Norwegian editor, and
-also a global reviewer" — but since `content:write` is the only scoped
+also a global reviewer" — but since `val:content:write` is the only scoped
 permission, the only configuration that needs per-role scope is one person
-holding `content:write` at two different extents, and there the wider grant
+holding `val:content:write` at two different extents, and there the wider grant
 simply subsumes the narrower. Member-level scope is enough.
 
 ### Discard is never locale-scoped
@@ -554,7 +576,7 @@ A link to a locale the member cannot read explains itself rather than 404ing.
 ## Validation
 
 The universe of valid permissions is **every permission referenced by a schema,
-plus the built-ins**. There is no separate registry: a permission exists because
+plus the built-ins** — and the `val:` prefix belongs to the built-ins alone. There is no separate registry: a permission exists because
 something checks it.
 
 The check cannot live in `executeValidate` — the Studio validates one module at a
@@ -578,6 +600,11 @@ clear the block**, not about how wrong the configuration is.
 Errors — self-contained, fixable in the file being edited:
 
 - A member references a role that `roles` does not define.
+- A role grants a `val:` permission Val does not define. It can never be valid:
+  nothing outside Val may give a `val:` permission a meaning.
+- A schema's `unless` names a `val:` permission Val does not define. Reported
+  against the schema, for the same reason; it is code, and its author is the one
+  who can fix it.
 - A member's `locales` names a language not in `locales.available`, or a level
   other than `"read"`, `"write"` or `null`. (A language missing from it is the
   completeness error #608 already reports, with `record:fill-keys` as the fix.)
@@ -605,6 +632,73 @@ is a plan. So either that lands first, or these ship Studio-only as non-blocking
 hints on the offending row. What must not happen is shipping them as errors in
 the meantime.
 
+## The Access panel: Val's permissions and the project's
+
+Editing a role, the panel lists permissions in three groups:
+
+- **Val** — the built-ins, each with a label and a line of description. These
+  are data in core, typed so that a new built-in does not compile without them:
+
+  ```ts
+  export const VAL_PERMISSIONS: Record<
+    ValPermission,
+    { label: string; description: string }
+  > = {
+    "val:content:write": {
+      label: "Edit content",
+      description: "Make changes, and discard pending ones.",
+    },
+    // …
+  };
+  ```
+
+- **This project** — every permission a schema references, each with **where it
+  is used**: the module and the field path, a record entry or array item shown
+  as "each entry" and a locale-keyed one as "each language", each linking to the
+  field. "Used in" is how an admin learns what granting `seo:edit` unlocks,
+  without reading code.
+- **Not used by any schema** — permissions the role grants that nothing
+  references any more: the warning case from Validation, shown where it can be
+  acted on. The panel offers to remove them and never does it on its own;
+  removing them is an edit to the settings module, and someone has to make it.
+
+The project group comes from the same pure function the validation warnings use,
+over the whole schema map, in core:
+
+```ts
+export type PermissionUse = {
+  moduleFilePath: string;
+  /** Field names from the module root; "*" for a record entry or array item. */
+  schemaPath: string[];
+  annotation: "hidden" | "readonly";
+};
+
+export function collectProjectPermissions(
+  schemas: Record<string, SerializedSchema>,
+): Map<string, PermissionUse[]>;
+```
+
+It walks schemas only, not source — an annotation on an empty record still
+declares its permission — and skips `val:` permissions. Since the panel and the
+warnings read the same map, they cannot disagree about which permissions exist.
+In the Studio it is memoised on the `schemaSha` from `/schema`, because it
+changes only when the schemas do and reference stability is load-bearing there
+(`architecture/stores.md`).
+
+To carry the permissions, the serialized annotation widens from a boolean:
+
+```ts
+hidden?: boolean | { unless: string[] }; // `unless: "x"` is stored as ["x"]
+readonly?: boolean | { unless: string[] };
+```
+
+Declaring project permissions in `val.config.ts` — which would type `unless` and
+turn a misspelt permission in a schema into a compile error rather than a
+warning, and give the panel real labels — is deliberately left out. It would
+reverse "a permission exists because something checks it" into "because it is
+declared", one more place to keep in step. Add it if misspellings in schemas turn
+out to be a real cost; the warning catches them meanwhile, only later.
+
 ## Worked examples
 
 All proposed API. Locale examples assume #608.
@@ -616,8 +710,8 @@ Two tiers — everyone edits, one person ships:
 ```ts
 access: {
   roles: {
-    editor: ["content:write", "assistant:use"],
-    publisher: ["content:write", "publish", "assistant:use"],
+    editor: ["val:content:write", "val:assistant:use"],
+    publisher: ["val:content:write", "val:publish", "val:assistant:use"],
   },
   members: { usr_7f3a91: ["publisher"] },
   default: ["editor"],
@@ -629,9 +723,9 @@ A locked settings panel — only Erik sees Access at all:
 ```ts
 access: {
   roles: {
-    editor: ["content:write", "assistant:use"],
-    publisher: ["publish"],
-    admin: ["settings:read", "settings:write"],
+    editor: ["val:content:write", "val:assistant:use"],
+    publisher: ["val:publish"],
+    admin: ["val:settings:read", "val:settings:write"],
   },
   members: { usr_a1: ["publisher"], usr_e2: ["publisher", "admin"] },
   default: ["editor"],
@@ -643,9 +737,9 @@ Agency and client — the client writes, the agency ships:
 ```ts
 access: {
   roles: {
-    "client-editor": ["content:write"],
-    agency: ["content:write", "publish",
-             "settings:read", "settings:write", "assistant:use"],
+    "client-editor": ["val:content:write"],
+    agency: ["val:content:write", "val:publish",
+             "val:settings:read", "val:settings:write", "val:assistant:use"],
   },
   members: { usr_dev: ["agency"], usr_pm: ["agency"] },
   default: ["client-editor"],
@@ -657,8 +751,8 @@ Locale teams — the shape locale scope exists for:
 ```ts
 access: {
   roles: {
-    translator: ["content:write", "assistant:use"],
-    lead: ["content:write", "publish"],
+    translator: ["val:content:write", "val:assistant:use"],
+    lead: ["val:content:write", "val:publish"],
   },
   members: {
     usr_ola: {
@@ -680,7 +774,7 @@ Restricted content, with permissions the project invented:
 ```ts
 access: {
   roles: {
-    editor: ["content:write"],
+    editor: ["val:content:write"],
     hr: ["hr:read", "hr:write"],
     finance: ["salary:read"],
   },
@@ -693,7 +787,7 @@ Bootstrapping, before anyone has logged in — email keys are for exactly this:
 
 ```ts
 access: {
-  roles: { admin: ["settings:read", "settings:write", "publish", "content:write"] },
+  roles: { admin: ["val:settings:read", "val:settings:write", "val:publish", "val:content:write"] },
   members: { "erik@company.com": ["admin"] },
   default: ["editor"],
 }
@@ -702,7 +796,7 @@ access: {
 A viewer is a role that grants nothing:
 
 ```ts
-roles: { viewer: [], editor: ["content:write"] },
+roles: { viewer: [], editor: ["val:content:write"] },
 members: { usr_intern: ["viewer"] },
 default: ["editor"],
 ```
@@ -711,7 +805,7 @@ default: ["editor"],
 real viewer, drop the baseline:
 
 ```ts
-roles: { editor: ["content:write"] },
+roles: { editor: ["val:content:write"] },
 members: { usr_intern: [], usr_anna: ["editor"] },
 default: [],
 ```
@@ -737,7 +831,7 @@ salary: s.number().hidden({ unless: ["hr:read", "finance:read"] }),
 A built-in as the permission — only people who can ship may backdate:
 
 ```ts
-publishedAt: s.date().readonly({ unless: "publish" }),
+publishedAt: s.date().readonly({ unless: "val:publish" }),
 ```
 
 Part of a section restricted, the rest everyone's — the fields are annotated,
@@ -820,7 +914,7 @@ Media and route:
 
 ```ts
 heroImage: s.image().readonly({ unless: "design:edit" }),
-slug: s.route("/blog/[slug]").readonly({ unless: "publish" }),
+slug: s.route("/blog/[slug]").readonly({ unless: "val:publish" }),
 ```
 
 Both on one field:
@@ -885,15 +979,15 @@ Scopes and what they mean, in a project with `en-US`, `nb-NO` and `fr-FR`:
 Given:
 
 ```ts
-roles:   { editor: ["content:write"], publisher: ["publish"] },
+roles:   { editor: ["val:content:write"], publisher: ["val:publish"] },
 members: { usr_boss: ["publisher"], "boss@company.com": ["admin"] },
 default: ["editor"],
 ```
 
-| User                      | Roles                      | Effective permissions                    |
-| ------------------------- | -------------------------- | ---------------------------------------- |
-| unlisted                  | editor                     | `content:write`                          |
-| `usr_boss` (a.k.a. boss@) | editor + publisher + admin | `content:write`, `publish`, `settings:*` |
+| User                      | Roles                      | Effective permissions                                |
+| ------------------------- | -------------------------- | ---------------------------------------------------- |
+| unlisted                  | editor                     | `val:content:write`                                  |
+| `usr_boss` (a.k.a. boss@) | editor + publisher + admin | `val:content:write`, `val:publish`, `val:settings:*` |
 
 Both entries match the same person, so they union — and the Studio warns,
 because `/profiles` gives it the email for `usr_boss`.
@@ -964,7 +1058,7 @@ access: {
 // almost certainly a mistake.
 access: {
   roles: {
-    editor: ["content:write"];
+    editor: ["val:content:write"];
   }
 }
 
