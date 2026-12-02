@@ -141,7 +141,8 @@ const needsTanstackApp =
  */
 const needsHttpApp =
   willRun("chromium-http") ||
-  // `codeModeFromSite.spec.ts` starts on the site and ends in the proposal.
+  // `codeModeFromSite.spec.ts` and `chatFromSiteCode.spec.ts` start on the
+  // site and end in the proposal.
   willRun("chromium-proposal") ||
   willRun("tanstack-http") ||
   willRun("http-warmup") ||

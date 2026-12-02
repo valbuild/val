@@ -17,8 +17,10 @@ import { INLINE_EDITOR_ATTRIBUTE } from "./inlineEditing";
  * shortcuts nor the browser, so nothing is scrolled or typed where the caret
  * is not. When the edit starts they are replayed into it
  * ({@link replayKeys}); when the Studio opens the field in its column instead,
- * they are dropped, which is what a key pressed on a page that is not being
- * typed in does anyway.
+ * they go with the answer (`inlineEditUnavailable`'s `keys`) and are typed
+ * into that field ({@link replayKeysIntoField}), where the column puts the
+ * caret: a word typed straight after the click is the field's whole, and not
+ * the tail that was typed after the column took the focus.
  *
  * Not held: Escape (Select's own way out, heard by the bridge), a modifier on
  * its own, and anything mid-composition, which belongs to an input method this
@@ -289,4 +291,153 @@ function isEditing(element: Element): boolean {
   if (!element.hasAttribute(INLINE_EDITOR_ATTRIBUTE)) return false;
   const editable = element.getAttribute("contenteditable");
   return editable !== null && editable !== "false";
+}
+
+/**
+ * The most keys the page hands the Studio with an answer: far more than
+ * anyone types in the moment it takes, and a bound on what a page can type
+ * into the Studio's own fields.
+ */
+export const MAX_HANDED_KEYS = 200;
+
+function isHeldKey(value: unknown): value is HeldKey {
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    typeof Reflect.get(value, "key") === "string" &&
+    typeof Reflect.get(value, "shiftKey") === "boolean" &&
+    typeof Reflect.get(value, "ctrlKey") === "boolean" &&
+    typeof Reflect.get(value, "metaKey") === "boolean" &&
+    typeof Reflect.get(value, "altKey") === "boolean"
+  );
+}
+
+/** Keys as they cross the frame: well formed, and not too many. */
+export function isHeldKeys(value: unknown): value is HeldKey[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_HANDED_KEYS &&
+    value.every(isHeldKey)
+  );
+}
+
+/**
+ * Press `keys` again in `field`, a text box of the Studio's that has the
+ * focus: the keys held on the page while the Studio was asked, once the
+ * Studio opened the field in its column instead ({@link holdKeys}).
+ *
+ * The same keys as {@link replayKeys}, and the same edits for them
+ * (`inputOf`), through `execCommand` so the field hears `input` as from the
+ * keyboard -- a controlled input's state follows -- and undo keeps them; by
+ * hand where that is missing (jsdom). Only into the field that has the
+ * focus, and that can be typed in: a key replayed anywhere else would be
+ * typed where nobody is looking.
+ */
+export function replayKeysIntoField(
+  field: HTMLInputElement | HTMLTextAreaElement,
+  keys: readonly HeldKey[],
+): void {
+  const doc = field.ownerDocument;
+  for (const key of keys) {
+    if (!isFocused(field) || field.readOnly || field.disabled) return;
+    const shortcut = key.ctrlKey || key.metaKey;
+    if (shortcut && key.key.toLowerCase() === "a") {
+      field.select();
+      continue;
+    }
+    if (moveInField(field, key)) continue;
+    if (shortcut || key.altKey) continue;
+    const input = inputOf(key);
+    if (input === null) continue;
+    if (
+      input.inputType === "insertParagraph" ||
+      input.inputType === "insertLineBreak"
+    ) {
+      if (!(field instanceof HTMLTextAreaElement)) continue;
+      editField(doc, field, { inputType: "insertLineBreak", data: "\n" });
+      continue;
+    }
+    editField(doc, field, input);
+  }
+}
+
+/** `field`, as the focused element of its document or its shadow root. */
+function isFocused(field: HTMLElement): boolean {
+  const root = field.getRootNode();
+  return (
+    (root instanceof Document || root instanceof ShadowRoot) &&
+    root.activeElement === field
+  );
+}
+
+/** A key that moves the caret in a text box, moved: true when it was one. */
+function moveInField(
+  field: HTMLInputElement | HTMLTextAreaElement,
+  key: HeldKey,
+): boolean {
+  const start = field.selectionStart ?? 0;
+  const end = field.selectionEnd ?? start;
+  const length = field.value.length;
+  let to: number;
+  switch (key.key) {
+    case "ArrowLeft":
+      to = start !== end && !key.shiftKey ? start : Math.max(0, start - 1);
+      break;
+    case "ArrowRight":
+      to = start !== end && !key.shiftKey ? end : Math.min(length, end + 1);
+      break;
+    case "Home":
+    case "ArrowUp":
+      to = 0;
+      break;
+    case "End":
+    case "ArrowDown":
+      to = length;
+      break;
+    default:
+      return false;
+  }
+  if (key.shiftKey) {
+    field.setSelectionRange(Math.min(start, to), Math.max(end, to));
+  } else {
+    field.setSelectionRange(to, to);
+  }
+  return true;
+}
+
+/** What the browser does for `input` in a text box. */
+function editField(
+  doc: Document,
+  field: HTMLInputElement | HTMLTextAreaElement,
+  input: Input,
+): void {
+  const command =
+    input.inputType === "deleteContentBackward"
+      ? { name: "delete", value: undefined }
+      : input.inputType === "deleteContentForward"
+        ? { name: "forwardDelete", value: undefined }
+        : { name: "insertText", value: input.data ?? "" };
+  if (typeof doc.execCommand === "function") {
+    if (doc.execCommand(command.name, false, command.value)) return;
+  }
+  const value = field.value;
+  let start = field.selectionStart ?? value.length;
+  let end = field.selectionEnd ?? start;
+  if (start === end) {
+    if (command.name === "delete") start = Math.max(0, start - 1);
+    else if (command.name === "forwardDelete") {
+      end = Math.min(value.length, end + 1);
+    }
+  }
+  const text = command.name === "insertText" ? (command.value ?? "") : "";
+  if (start === end && text === "") return;
+  field.value = value.slice(0, start) + text + value.slice(end);
+  const caret = start + text.length;
+  field.setSelectionRange(caret, caret);
+  field.dispatchEvent(
+    new InputEvent("input", {
+      inputType: input.inputType,
+      data: input.data,
+      bubbles: true,
+    }),
+  );
 }

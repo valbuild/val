@@ -648,6 +648,9 @@ export function PageWorkspace({
           path,
           id: (previous?.id ?? 0) + 1,
           added: how?.added === true,
+          ...(how?.typed !== undefined && how.typed.length > 0
+            ? { typed: how.typed }
+            : {}),
         }));
       }
     },

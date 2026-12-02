@@ -61,17 +61,34 @@ import { studioCodeToolDeps } from "../proposals/studioCodeTools";
 import type {
   AIChatHandle,
   AskUserQuestionAnswer,
+  ChatMessage,
   ChatMessageAttachment,
   SendContext,
 } from "../components/AIChat";
 import type { ProposalParticipant } from "../components/proposals/types";
-import { toolCallDetail } from "../components/aiToolCallWriting";
+import {
+  toolCallDetail,
+  toolCallDetailOfArguments,
+} from "../components/aiToolCallWriting";
 import {
   applyWatchedEvent,
-  toChatMessages,
   runningAsker,
   someoneElseAdded,
 } from "./sharedChat";
+import {
+  WRITE_TOOLS,
+  answeredBefore,
+  redeliveredWrite,
+  rememberAnswer,
+  rememberWrite,
+  tabStorage,
+} from "./redeliveredWrites";
+import {
+  CodeModeCardResult,
+  chatMessagesOf,
+  snapshotEntries,
+  type TurnSnapshot,
+} from "./transcriptMessages";
 import { AskUserQuestionArgs } from "./askUserQuestion";
 import {
   needsWebSearchConfirmation,
@@ -831,9 +848,43 @@ export function useAI(
     aiAuthError,
     aiGetSessions,
     aiGetSessionMessages,
+    aiGetSessionTranscript,
     aiSetSessionName,
     aiSessionImagesToPatchFile,
   } = useAIContext();
+  /**
+   * A chat as the content service has it: its messages, which the shared
+   * chat's bookkeeping reads (`takeServerMessages`), and what to show of it
+   * (`chatMessagesOf`): its transcript, in the order it happened, when there
+   * is one. A transcript that cannot be read is not a chat that cannot be:
+   * the messages are shown instead.
+   */
+  const readChat = useCallback(
+    async (
+      sessionId: string,
+      /** The chat's running turn, which this Studio re-attached to. */
+      snapshot?: TurnSnapshot,
+    ): Promise<{ messages: ServerMessage[]; shown: ChatMessage[] }> => {
+      const [res, transcript] = await Promise.all([
+        aiGetSessionMessages(sessionId),
+        aiGetSessionTranscript(sessionId).catch((err: unknown) => {
+          Internal.log.debug("Could not read the chat's transcript:", err);
+          return null;
+        }),
+      ]);
+      return {
+        messages: res.messages,
+        shown: chatMessagesOf(
+          sessionId,
+          transcript,
+          res.messages,
+          participantOfRef.current,
+          snapshot,
+        ),
+      };
+    },
+    [aiGetSessionMessages, aiGetSessionTranscript],
+  );
   const valSystem = useValSystem();
   // For the socket's handlers, which outlive a render: the system as it is now.
   const valSystemRef = useRef(valSystem);
@@ -983,6 +1034,14 @@ export function useAI(
         return source === undefined
           ? { status: "not-found" }
           : { status: "success", data: source };
+      },
+      /** Whether the store has this patch, saved or still local. */
+      isStaged(patchId: string): boolean {
+        return (
+          system?.patchStore
+            .allRecords()
+            .some((record) => record.patchId === patchId) ?? false
+        );
       },
       createPatchId(): PatchId {
         if (system === null) {
@@ -1553,6 +1612,19 @@ export function useAI(
    * bubble to a chat that had asked for nothing.
    */
   const ownedPromptIdsRef = useRef<Set<string>>(new Set());
+  /**
+   * The turn this Studio took over after a reload (`ai_watching`'s
+   * `runningPromptId`), and the events of it that came before its snapshot
+   * was drawn: held, then played in order, so the step in flight is drawn
+   * once and the calls sent again land on it. `held` is null once drawn.
+   */
+  /** Each tool call's name, by id: to know a write's answer from a read's. */
+  const callNamesRef = useRef<Map<string, string>>(new Map());
+  const resumeRef = useRef<{
+    promptId: string;
+    sessionId: string;
+    held: AIServerMessage[] | null;
+  } | null>(null);
   // Pending ask_user_question tool calls, as toolCallId -> the id of the
   // assistant message that opened the card. Needed to reject them on session
   // change, and to fail that specific turn if the result cannot be delivered.
@@ -1640,6 +1712,14 @@ export function useAI(
      * lost to a notice that could not be read.
      */
     const sendToolResult = (toolResult: AIToolResultMessage): void => {
+      // A write's answer is kept, so a reload before it reaches the content
+      // service sends it again rather than run the write again.
+      rememberAnswer(
+        tabStorage(),
+        callNamesRef.current.get(toolResult.toolCallId) ?? "",
+        toolResult.toolCallId,
+        { result: toolResult.result, isError: toolResult.isError === true },
+      );
       const name = currentProposalRef.current?.name ?? null;
       if (name === null) {
         turnTimer.toolAnswered(toolResult.toolCallId);
@@ -1672,6 +1752,35 @@ export function useAI(
      * in the chat ended by how it went: the one place that happens, so a
      * failed call shows as failed whichever tool it was.
      */
+    /**
+     * A write sent again after a reload (`redelivered`) whose patch the store
+     * has already: answered as done, and not applied a second time. True when
+     * it was answered so.
+     */
+    const answeredAsStaged = (call: {
+      id: string;
+      toolCallId: string;
+      redelivered?: boolean;
+    }): boolean => {
+      const decision = redeliveredWrite(tabStorage(), {
+        toolCallId: call.toolCallId,
+        redelivered: call.redelivered === true,
+        isStaged: (patchId) => valReads.isStaged(patchId),
+      });
+      if (decision.status === "run") return false;
+      sendToolResult({
+        type: "ai_tool_result",
+        toolCallId: call.toolCallId,
+        result: {
+          success: true,
+          patchId: decision.patchId,
+          message:
+            "Applied before the page was reloaded: the patch is staged, and was not applied again.",
+        },
+      });
+      chatRef.current?.completeToolCall(call.id, call.toolCallId);
+      return true;
+    };
     const answerToolCall = (
       messageId: string,
       toolCallId: string,
@@ -1697,6 +1806,47 @@ export function useAI(
       );
     };
     const handler = (message: AIServerMessage) => {
+      const resuming = resumeRef.current;
+      if (
+        resuming !== null &&
+        resuming.held !== null &&
+        message.type !== "ai_turn_snapshot" &&
+        "id" in message &&
+        message.id === resuming.promptId
+      ) {
+        resuming.held.push(message);
+        return;
+      }
+      if (message.type === "ai_turn_snapshot") {
+        if (
+          resuming === null ||
+          resuming.promptId !== message.id ||
+          message.sessionId !== sessionIdRef.current
+        ) {
+          return;
+        }
+        const snapshot: TurnSnapshot = {
+          id: message.id,
+          turnId: message.turnId,
+          afterSeq: message.afterSeq,
+          entries: snapshotEntries(message.entries),
+          streaming: message.streaming,
+        };
+        const sessionId = message.sessionId;
+        // The log as it is now: what it has of the turn up to `afterSeq` was
+        // written after the chat was first read, perhaps.
+        readChat(sessionId, snapshot)
+          .then((res) => {
+            if (sessionIdRef.current !== sessionId) return;
+            chatRef.current?.loadMessages(res.shown, message.id);
+            takeServerMessages(sessionId, res.messages);
+          })
+          .catch((err: unknown) => {
+            Internal.log.debug("Could not draw the resumed turn:", err);
+          })
+          .finally(() => playHeld(resuming));
+        return;
+      }
       if (message.type === "ai_steer_status") {
         const route = routeSteerStatus(
           message,
@@ -1728,6 +1878,31 @@ export function useAI(
       }
       if (message.type === "ai_watching") {
         if (message.sessionId !== sessionIdRef.current) return;
+        const resumed = message.runningPromptId;
+        if (resumed !== undefined && !ownedPromptIdsRef.current.has(resumed)) {
+          // This Studio's own turn, left running by the tab before a reload:
+          // it is ours now. Its snapshot comes next; until it is drawn, the
+          // turn's events wait (`resumeRef`).
+          ownedPromptIdsRef.current.add(resumed);
+          inFlightPromptIdRef.current = resumed;
+          activeIdRef.current = resumed;
+          setIsStreaming(true);
+          const taken = {
+            promptId: resumed,
+            sessionId: message.sessionId,
+            held: [],
+          };
+          resumeRef.current = taken;
+          // A content service that sends no snapshot (before #450): the
+          // turn's events go on anyway, as a message of their own.
+          setTimeout(() => {
+            if (taken.held === null) return;
+            if (activeIdRef.current === resumed) activeIdRef.current = null;
+            playHeld(taken);
+          }, SNAPSHOT_WAIT_MS);
+        }
+        // A plain watch of a chat that is not a proposal's: nothing relays.
+        if (sharedProposalNameRef.current === null) return;
         watchedSessionIdRef.current = message.sessionId;
         setWatchedSessionId(message.sessionId);
         // The viewer's own turn is nobody else's, as with `runningAsker`.
@@ -1751,17 +1926,11 @@ export function useAI(
           setTurnBy,
           sessionNamed: renameSession,
           turnEnded: (joinedMidway) => {
-            aiGetSessionMessages(sessionId)
+            readChat(sessionId)
               .then((res) => {
                 if (sessionIdRef.current !== sessionId) return;
                 if (joinedMidway) {
-                  chatRef.current?.loadMessages(
-                    toChatMessages(
-                      sessionId,
-                      res.messages,
-                      participantOfRef.current,
-                    ),
-                  );
+                  chatRef.current?.loadMessages(res.shown);
                 }
                 takeServerMessages(sessionId, res.messages);
               })
@@ -2006,6 +2175,26 @@ export function useAI(
         pendingQuestionsRef.current.set(message.toolCallId, message.id);
         reportWaitingOnPerson(message.toolCallId);
       } else if (message.type === "ai_tool_call") {
+        callNamesRef.current.set(message.toolCallId, message.name);
+        // Sent again after a reload, and answered before it by this tab: the
+        // same answer again, never the write a second time.
+        if (message.redelivered === true && WRITE_TOOLS.has(message.name)) {
+          const before = answeredBefore(tabStorage(), message.toolCallId);
+          if (before !== null) {
+            sendToolResult({
+              type: "ai_tool_result",
+              toolCallId: message.toolCallId,
+              result: before.result,
+              ...(before.isError ? { isError: true } : {}),
+            });
+            if (before.isError) {
+              chatRef.current?.errorToolCall(message.id, message.toolCallId);
+            } else {
+              chatRef.current?.completeToolCall(message.id, message.toolCallId);
+            }
+            return;
+          }
+        }
         // ask_user_question renders a question card instead of the plain tool
         // indicator, so it needs a validated question payload up front.
         let askQuestions: AskUserQuestions | undefined;
@@ -2056,6 +2245,7 @@ export function useAI(
             message.toolCallId,
             message.name,
             askQuestions,
+            toolCallDetailOfArguments(message.arguments),
           );
         }
         if (message.name === "request_code_mode") {
@@ -2318,7 +2508,9 @@ export function useAI(
               moduleSourceSnap.status === "success"
                 ? (moduleSourceSnap.data as Source | undefined)
                 : undefined;
+            if (answeredAsStaged(message)) return;
             const patchId = valReads.createPatchId();
+            rememberWrite(tabStorage(), message.toolCallId, patchId);
             const parentRef = valReads.getParentRef();
             if (parentRef === null) {
               sendToolResult({
@@ -2519,7 +2711,9 @@ export function useAI(
               return;
             }
 
+            if (answeredAsStaged(message)) return;
             const patchId = valReads.createPatchId();
+            rememberWrite(tabStorage(), toolCallId, patchId);
             const isRemote = isRemoteSchema(moduleSchema);
             const parentRef = valReads.getParentRef();
             if (parentRef === null) {
@@ -3838,6 +4032,13 @@ export function useAI(
       }
     };
 
+    /** The resumed turn's held events, in the order they came. */
+    function playHeld(resuming: { held: AIServerMessage[] | null }) {
+      const held = resuming.held ?? [];
+      resuming.held = null;
+      for (const message of held) handler(message);
+    }
+
     handleServerMessageRef.current = handler;
     return subscribeToWsMessages(handler);
   }, [
@@ -4437,10 +4638,15 @@ export function useAI(
       if (messageId === undefined || request === undefined) return;
       const moved: CodeModeRequest = { ...request, state: next };
       chatRef.current?.setCodeModeRequest(messageId, toolCallId, moved);
+      // The card as it was left goes with the answer, so the chat opened
+      // again draws it the same (`transcriptMessages.ts`).
+      const card: z.infer<typeof CodeModeCardResult> = {
+        codeModeCard: { state: next, where: request.where },
+      };
       const sent = sendWsMessage({
         type: "ai_tool_result",
         toolCallId,
-        result,
+        result: { ...result, ...card },
         ...(result.success ? {} : { isError: true }),
       });
       if (!sent) {
@@ -4565,7 +4771,36 @@ export function useAI(
     [sendWsMessage, refuseHeldPageRequests],
   );
 
+  /**
+   * Leave the chat on screen while its own turn runs: stop the turn, and stop
+   * listening to it.
+   *
+   * Without this the turn went on with nothing on screen to show it -- the
+   * next chat's transcript replaced it -- while this hook still answered its
+   * tools. A question or a request for code mode it asked after that was
+   * drawn nowhere, and since those wait on the person with no timeout, the
+   * content service held the chat for that turn for good: every message
+   * written in it afterwards was refused as `session_busy`
+   * (`e2e/proposal/chatTurnContinued.spec.ts`).
+   *
+   * Stopped rather than left running, because a turn nobody can see can
+   * still change content. Its prompt is no longer this chat's, so whatever
+   * the server still sends for it -- `ai_cancelled` included -- is not drawn
+   * into the chat opened next.
+   */
+  const leaveRunningTurn = useCallback(() => {
+    const id = inFlightPromptIdRef.current;
+    if (id === null) return;
+    sendWsMessage({ type: "ai_cancel", id });
+    turnTimer.end(id);
+    ownedPromptIdsRef.current.delete(id);
+    inFlightPromptIdRef.current = null;
+    if (activeIdRef.current === id) activeIdRef.current = null;
+    setIsStreaming(false);
+  }, [sendWsMessage, turnTimer]);
+
   const newSession = useCallback(() => {
+    leaveRunningTurn();
     rejectPendingQuestions("User started a new session.");
     sessionIdRef.current = null;
     setCurrentSessionId(null);
@@ -4575,7 +4810,7 @@ export function useAI(
     setTurnBy(null);
     chatRef.current?.clearMessages();
     onSessionClearedRef.current?.();
-  }, [chatRef, rejectPendingQuestions, lockModel]);
+  }, [chatRef, rejectPendingQuestions, lockModel, leaveRunningTurn]);
 
   const getSessions = useCallback(
     async (opts?: {
@@ -4606,6 +4841,16 @@ export function useAI(
 
   const loadSession = useCallback(
     async (sessionId: string): Promise<ServerMessage[] | null> => {
+      // The chat on screen, picked again while its own turn runs: it is
+      // open already. Reading it again would replace the running turn with
+      // the transcript the server has so far, which does not have it.
+      if (
+        sessionId === sessionIdRef.current &&
+        inFlightPromptIdRef.current !== null
+      ) {
+        return null;
+      }
+      leaveRunningTurn();
       rejectPendingQuestions("User switched to a different session.");
       // Not the chat it is leaving's model: the effect above holds this one
       // to the model it continues on. The same chat opened again keeps its
@@ -4616,10 +4861,8 @@ export function useAI(
       chatRef.current?.clearMessages();
       setIsLoadingSession(true);
       try {
-        const res = await aiGetSessionMessages(sessionId);
-        chatRef.current?.loadMessages(
-          toChatMessages(sessionId, res.messages, participantOfRef.current),
-        );
+        const res = await readChat(sessionId);
+        chatRef.current?.loadMessages(res.shown);
         takeServerMessages(sessionId, res.messages);
         onSessionBornRef.current?.(sessionId);
         return res.messages;
@@ -4636,10 +4879,11 @@ export function useAI(
     },
     [
       chatRef,
-      aiGetSessionMessages,
+      readChat,
       rejectPendingQuestions,
       takeServerMessages,
       lockModel,
+      leaveRunningTurn,
     ],
   );
 
@@ -4649,16 +4893,18 @@ export function useAI(
    * written. A socket that closes loses its watches, so a reconnect asks again.
    */
   useEffect(() => {
-    if (
-      sharedProposalName === null ||
-      currentSessionId === null ||
-      !isWsConnected
-    ) {
-      return;
-    }
+    if (currentSessionId === null || !isWsConnected) return;
     const sessionId = currentSessionId;
-    // `steering`: this Studio reads `ai_steer_status` inside `ai_watched`.
-    sendWsMessage({ type: "ai_watch_session", sessionId, steering: true });
+    // `resume`: this author's own turn in the chat, left running by the tab
+    // before a reload, comes back to this one (valbuild/home #449). For a
+    // proposal's chat the watch also relays everyone's turns; `steering`:
+    // this Studio reads `ai_steer_status` inside `ai_watched`.
+    sendWsMessage({
+      type: "ai_watch_session",
+      sessionId,
+      resume: true,
+      ...(sharedProposalName !== null ? { steering: true } : {}),
+    });
     return () => {
       sendWsMessage({ type: "ai_unwatch_session", sessionId });
       if (watchedSessionIdRef.current === sessionId) {
@@ -4710,8 +4956,22 @@ export function useAI(
           viewerIdRef.current,
         )
       ) {
+        // Only now the transcript: a read every few seconds is for the
+        // messages, and most find nothing new.
+        const transcript = await aiGetSessionTranscript(sid).catch(
+          (err: unknown) => {
+            Internal.log.debug("Could not read the chat's transcript:", err);
+            return null;
+          },
+        );
+        if (stopped || sessionIdRef.current !== sid) return;
         chatRef.current?.loadMessages(
-          toChatMessages(sid, res.messages, participantOfRef.current),
+          chatMessagesOf(
+            sid,
+            transcript,
+            res.messages,
+            participantOfRef.current,
+          ),
         );
       }
       takeServerMessages(sid, res.messages);
@@ -4725,6 +4985,7 @@ export function useAI(
     currentSessionId,
     watchedSessionId,
     aiGetSessionMessages,
+    aiGetSessionTranscript,
     chatRef,
     takeServerMessages,
   ]);
@@ -4898,6 +5159,13 @@ export type SharedChat = {
 
 /** How often an open shared chat is read again. */
 const SHARED_CHAT_POLL_MS = 4000;
+
+/**
+ * How long a resumed turn's events wait for its snapshot (`ai_turn_snapshot`)
+ * before they are played without it: a content service from before #450
+ * sends none.
+ */
+const SNAPSHOT_WAIT_MS = 3000;
 
 /**
  * How long an unanswered question from someone else counts as running.

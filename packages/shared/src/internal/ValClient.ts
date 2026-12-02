@@ -111,6 +111,7 @@ export const createValClient = (
         headers,
         body:
           anyReq.body !== undefined ? JSON.stringify(anyReq.body) : undefined,
+        ...(anyReq.keepalive === true ? { keepalive: true } : {}),
       }).then(async (res) => {
         const contentTypeHeaders = res.headers.get("content-type");
         if (res.status === 413) {
