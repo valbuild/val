@@ -798,9 +798,20 @@ The same rule that takes Publish away from someone who cannot publish:
 
 - No `val:proposal:write` — no "Start a proposal" or "New proposal".
 - No `val:proposal:merge` — no Merge in a proposal.
-- No `val:assistant:code-mode` — no `</>`, and the assistant never offers code
-  mode: it can ask for it itself (`request_code_mode`, a card in the chat), so
-  the tool is withheld, not only the button.
+- No `val:assistant:code-mode` — no `</>` in the top bar. The assistant keeps
+  `request_code_mode`, because a request that needs code should say so rather
+  than fail quietly, but its card (`CodeModeRequestCard`) gets a third variant
+  instead of the switch:
+
+  > **This needs a code change** · _the assistant's reason_ · You don't have
+  > access to code mode. Erik Nordahl and Cathy Lund can give it to you.
+  > **Not now** · **Request code mode**
+
+  folding to "Code mode requested" or "Code mode not turned on". The title is
+  the card's existing one for the site; the people named are those holding
+  `val:settings:write`. **Request code mode** sends the access request below;
+  until that exists the card has only **Not now**.
+
 - No `val:assistant:use` — no assistant, and so no code mode.
 - Neither `val:proposal:write` nor `val:proposal:merge` — no proposals list.
   A link to a proposal still opens, read-only: reading is never gated, and a
