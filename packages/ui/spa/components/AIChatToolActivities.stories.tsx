@@ -90,7 +90,8 @@ export const SingleToolDone: Story = {
 };
 
 // ---------------------------------------------------------------------------
-// 3. Errors
+// 3. Errors -- a muted warning on the row, never counted in the summary: the
+//    assistant reads a failed call and goes on, so it is not the person's.
 // ---------------------------------------------------------------------------
 
 export const WithError: Story = {
@@ -110,6 +111,30 @@ export const WithErrorExpanded: Story = {
       activity("create_patch", "error", 1),
       activity("validate_content", "complete", 2),
     ],
+    defaultExpanded: true,
+  },
+};
+
+/** A failed call with its own message, which is shown quietly under it. */
+export const WithErrorMessage: Story = {
+  args: {
+    activities: [
+      activity("get_source", "complete", 0),
+      {
+        ...activity("create_patch", "error", 1),
+        error:
+          "Validation failed at /content/blog.val.ts: title must be at most 80 characters.",
+      },
+      activity("create_patch", "complete", 2),
+    ],
+    defaultExpanded: true,
+  },
+};
+
+/** A tool the server ran itself failed: no message comes with it. */
+export const ServerToolError: Story = {
+  args: {
+    activities: [activity("set_session_name", "error", 0)],
     defaultExpanded: true,
   },
 };
