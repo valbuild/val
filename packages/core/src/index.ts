@@ -315,6 +315,20 @@ export {
   canDiscard,
   anyoneCanWriteSettings,
 } from "./access/resolveAccess";
+export {
+  type AccessFlag,
+  type AccessFlagInput,
+  type SerializedAccessFlags,
+  toAccessFlag,
+  serializeAccessFlags,
+  accessFlagOf,
+  accessFlagApplies,
+} from "./access/accessFlag";
+export {
+  type PermissionUse,
+  type CollectedPermissions,
+  collectPermissions,
+} from "./access/collectPermissions";
 export { type Locale, localeTagError, localeOfValue } from "./locale";
 export { type SerializedLocaleSchema, LocaleSchema } from "./schema/locale";
 export {

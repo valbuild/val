@@ -1,7 +1,10 @@
 # Roles and permissions
 
-> **Status: plan.** Nothing below is implemented yet. Locale scope additionally
-> depends on #608 landing.
+> **Status: in progress.** Built so far, in `packages/core/src/access/`: the
+> `access` settings section with its validation and `resolveAccess` (slice 1),
+> and `.hidden({ unless })` / `.readonly({ unless })` on every schema with
+> `collectPermissions` (slice 2). Nothing in the Studio reads them yet — a
+> `{ unless }` field still shows and is editable for everyone until slice 3.
 
 Who may do what in the Studio, declared as data in the settings module.
 
@@ -756,12 +759,25 @@ In the Studio it is memoised on the `schemaSha` from `/schema`, because it
 changes only when the schemas do and reference stability is load-bearing there
 (`architecture/stores.md`).
 
-To carry the permissions, the serialized annotation widens from a boolean:
+To carry the permissions, the serialized schema keeps its two booleans and
+gains two fields beside them (`accessFlag.ts`):
 
 ```ts
-hidden?: boolean | { unless: string[] }; // `unless: "x"` is stored as ["x"]
-readonly?: boolean | { unless: string[] };
+hidden: boolean;          // hidden from EVERYONE — `false` when `unless` is set
+readonly: boolean;
+hiddenUnless?: string[];  // `unless: "x"` is stored as ["x"]
+readonlyUnless?: string[];
 ```
+
+Not `hidden?: boolean | { unless: string[] }`, which was the first draft. A
+widened `hidden` is truthy for a `{ unless }` field, so every reader that tests
+`schema.hidden` — and there are many, in the Studio and outside it — would hide
+that field from everyone until it learnt the new shape, and a Studio older than
+the schema would do so for good. Two fields keep each of those readers right
+about what is hidden from everyone, show a `{ unless }` field until the reader
+resolves access, and leave a schema without `unless` serialized byte for byte
+as before. `accessFlagOf` reads the pair back as one value, and
+`accessFlagApplies(flag, access)` is the one place that decides it.
 
 Declaring project permissions in `val.config.ts` — which would type `unless` and
 turn a misspelt permission in a schema into a compile error rather than a

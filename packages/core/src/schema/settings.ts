@@ -39,6 +39,7 @@ import {
   ValidationError,
   ValidationErrors,
 } from "./validation/ValidationError";
+import { AccessFlag, serializeAccessFlags } from "../access/accessFlag";
 
 export type SerializedSettingsSchema = {
   type: "settings";
@@ -69,6 +70,10 @@ export type SerializedSettingsSchema = {
   customValidate?: boolean;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
   /**
    * Which of Val's sections this is, where it is one.
@@ -125,8 +130,8 @@ export class SettingsSchema<
   constructor(
     private readonly items: Record<string, Schema<SelectorSource>>,
     private readonly opt: boolean = false,
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     /**
      * Which section this is, where Val has rules about it beyond its keys.
@@ -316,8 +321,7 @@ export class SettingsSchema<
         ]),
       ),
       opt: this.opt,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
       section: this.section,
     };

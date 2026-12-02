@@ -278,6 +278,10 @@ function Showcase() {
         <p>
           {access.editable} — build {access.buildId} at {access.deploy.commit}
         </p>
+        <p>
+          {access.price} a month
+          {access.canonicalUrl ? ` · canonical: ${access.canonicalUrl}` : ""}
+        </p>
       </section>
     </main>
   );

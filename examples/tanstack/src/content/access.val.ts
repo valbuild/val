@@ -19,6 +19,18 @@ export default c.define(
     buildId: s.string().readonly().describe("Set by the build, not by hand"),
     /** Not shown at all — not as a disabled row, not as an empty label. */
     internalNote: s.string().hidden(),
+    /**
+     * Read-only for everyone except holders of `pricing:edit`, which a role in
+     * the settings module's `access` section grants. A permission the project
+     * invents exists because a schema asks for it, here.
+     */
+    price: s.number().readonly({ unless: "pricing:edit" }),
+    /**
+     * Hidden from everyone except holders of `seo:edit`. Hidden is not private:
+     * the value still reaches the browser, so this is for tidying a field away
+     * from people it is not for, never for keeping something secret.
+     */
+    canonicalUrl: s.string().nullable().hidden({ unless: "seo:edit" }),
     /** Restricted fields nested in a container, which is a separate path. */
     deploy: s.object({
       commit: s.string().readonly(),
@@ -44,6 +56,8 @@ export default c.define(
     editable: "Type here",
     buildId: "tanstack-example",
     internalNote: "Not on screen",
+    price: 49,
+    canonicalUrl: null,
     deploy: {
       commit: "0000000",
       token: "also not on screen",
