@@ -133,6 +133,14 @@ export function mintRender(needs: RenderNeeds): string {
 }
 
 /**
+ * The id of the last change minted, or `null` before any: what `read_page`
+ * says whether the page shows.
+ */
+export function latestRender(): string | null {
+  return renders.at(-1)?.id ?? null;
+}
+
+/**
  * The page in the preview, ready for render ids: each new document
  * connects, and is sent every id it can show. Returns the disconnect.
  */

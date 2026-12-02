@@ -189,6 +189,43 @@ Suggested order: build A, B and C first. If first turns are still spending
 replies on "where is X used" questions after that, prototype `run_script`
 with the read-only helpers and without TypeScript.
 
+## Decided
+
+The user's answers, as given, and what was built from each.
+
+1. Asked which candidates to build (A + A+, B + C, D, a real-model run),
+   the user picked **"Picked chain + file text (Recommended)"**, and added:
+   "Other harnesses uses bash, could we have something that allows a small
+   client side (sandboxed preferably) to create JS scripts that can be used
+   to dynamically figure out what to do? The scripts could get access to
+   some ts tools maybe that could help it find references or something -
+   might be too heavy for now but something I like to discuss ?"
+   - Built: **A + A+** (`pickedElementFiles`).
+   - Not chosen: B + C (the component catalog and styling conventions in
+     the map), D as root recipes, and the real-model run. None was built.
+   - The scripts idea is written up under "To discuss" above. Nothing was
+     built.
+2. Asked how to handle home, which this session could not read: **"You can
+   attach valbuild/home"**. That is how prompt caching was found to be on
+   already (G).
+3. The user then asked: **"Maybe the templates should have their own
+   agents.md files and code mode should pick them up?"** I proposed
+   per-directory `AGENTS.md`, given when the assistant works in that
+   directory, with the templates' layer recipes moved into those files. The
+   user answered **"Yes go ahead"**.
+   - Built: `directoryInstructions.ts` here, and templates#78.
+   - templates#78 is a draft until a Val release that reads these files is in
+     the templates. That was the parent session's call (released Studios read
+     only the root file), not the user's.
+4. **The styling rule** in the code-mode prompt ("classes and tokens, never
+   an inline `style`") came through the parent session, from the user's
+   own test: the green-border request was answered with an inline style.
+   Asked before val#1154 merged, the user answered **"sure keep"**.
+5. The user asked, later and in their own words: "we want the code mode
+   output to be tailored to an editor (not a developer) ... thinking can be
+   technical ... Maybe there are downsides to this (worse reasoning?) then
+   we should reconsider." That change is val#1155.
+
 ## How it is tested
 
 Never with a model. Each test gives a template-shaped project and a request

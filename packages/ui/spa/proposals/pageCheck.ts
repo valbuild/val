@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
+import { latestRender } from "./renders";
 import type { AIModel, AIModelInfo, AITool } from "../hooks/useAIWebSocket";
 import {
   NO_PREVIEW,
@@ -446,6 +447,8 @@ export async function runPageCheckTool(
       readPage: deps.readPage,
       pointedAt: null,
       noPage: NO_PREVIEW,
+      // A check judges the change, so it is told when the page is older.
+      latestRender,
     });
   }
   if (name === READ_PAGE_LOG_TOOL.name) {
