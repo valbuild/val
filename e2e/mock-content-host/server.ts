@@ -649,6 +649,11 @@ type State = {
    */
   projectSourceDelayMs: number;
   /**
+   * How long `POST /v1/{project}/patches` takes before it stores a patch: a
+   * slow save, so a test can reload the Studio while one is on its way.
+   */
+  patchSaveDelayMs: number;
+  /**
    * Val Build's quick preview (`POST /proposals/:name/quick-preview`): `null`
    * while Val Build does not build this project, which is the default and
    * what every spec that builds in the tab expects. Turned on by a test
@@ -715,6 +720,7 @@ function emptyState(): State {
     publishJobs: new Map(),
     projectSource: null,
     projectSourceDelayMs: 0,
+    patchSaveDelayMs: 0,
   };
 }
 
@@ -1387,6 +1393,9 @@ const savePatch: Handler = async (req, res) => {
   if (!body || typeof body.patchId !== "string") {
     json(res, 400, { message: "Invalid save-patch body" });
     return;
+  }
+  if (state.patchSaveDelayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, state.patchSaveDelayMs));
   }
   if (state.failPatches.save) {
     answerInternalError(res);
@@ -5427,6 +5436,12 @@ const controlPlane: Handler = async (req, res, url) => {
       proposal.git.takenIn.building = false;
     }
     json(res, 200, { ok: true, built: proposal.built });
+    return;
+  }
+  if (action === "patch-save-delay" && req.method === "PUT") {
+    const body = await readJsonBody<{ delayMs?: number }>(req);
+    state.patchSaveDelayMs = body?.delayMs ?? 0;
+    json(res, 200, { ok: true });
     return;
   }
   if (action === "project-source" && req.method === "PUT") {

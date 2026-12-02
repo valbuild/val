@@ -518,6 +518,18 @@ function mockOf(target: HttpTarget) {
     },
 
     /**
+     * How long each save of a patch (`POST /v1/{project}/patches`) takes
+     * before the patch is stored: a save still on its way when the Studio
+     * is reloaded. `0` (the default after a reset): at once.
+     */
+    async patchSaveDelay(delayMs: number): Promise<void> {
+      await control(target, "patch-save-delay", {
+        method: "PUT",
+        body: { delayMs },
+      });
+    },
+
+    /**
      * The files the site's live build was made from, as a publish leaves the
      * platform holding them (`GET /v1/project-source`): what the assistant's
      * code tools read, search and edit. `null`: never published.

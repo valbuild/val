@@ -1192,6 +1192,17 @@ export class PatchStore {
   }
 
   /**
+   * Whether leaving the page now could lose an edit: a patch the server has
+   * not got, or the bytes of one still being uploaded -- before its patch
+   * exists, so {@link pendingPatchIds} cannot see it. What the warning on
+   * leaving asks (`ValProvider`). A save already sent goes on without the
+   * page (`keepalive`), but an upload cannot: its bytes are too large.
+   */
+  hasUnsavedWork(): boolean {
+    return this.uploading > 0 || this.pendingPatchIds().length > 0;
+  }
+
+  /**
    * The server has these. They are no longer local-only.
    *
    * Takes the ids the SERVER named rather than the ids we sent: a partial accept
