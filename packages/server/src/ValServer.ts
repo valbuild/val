@@ -43,6 +43,7 @@ import {
   parseJob,
   AnalyticsBeacon,
   AIToolCallSummaries,
+  AITranscriptEntry,
   type ModuleVersion,
   type ProjectVersion,
   type ManifestJsonT,
@@ -4161,6 +4162,127 @@ export const ValServer = (
           options.valSecret,
           cookies,
           "ai/sessions/messages",
+          (data) => {
+            return execFetch(
+              getProfileAuthHeaders(authData, data, "application/json"),
+            );
+          },
+        );
+      },
+    },
+    "/ai/transcript": {
+      GET: async (req) => {
+        const cookies = req.cookies;
+        const auth = getAuth(cookies);
+        if (auth.error) {
+          return { status: 401, json: { message: auth.error } };
+        }
+        if (!options.project) {
+          return {
+            status: 500,
+            json: { message: "Project is not configured" },
+          };
+        }
+        const sessionId = (req.path || "").split("/").filter(Boolean)[0];
+        if (!sessionId) {
+          return {
+            status: 500,
+            json: { message: "Missing sessionId in path" },
+          };
+        }
+        const authDataRes = await getRemoteFileAuth();
+        if (authDataRes.status !== 200) {
+          return {
+            status: 500,
+            json: {
+              message: authDataRes.json.message,
+            },
+          };
+        }
+        const authData = authDataRes.json.remoteFileAuth;
+        const execFetch = async (headers: HeadersInit) => {
+          try {
+            const upstreamRes = await fetchFresh(
+              `${options.valContentUrl}/v1/${options.project}/ai/sessions/${encodeURIComponent(sessionId)}/transcript`,
+              { headers },
+            );
+            if (upstreamRes.status === 404) {
+              // A content service from before the transcript: the Studio
+              // reads `/ai/messages` instead.
+              return {
+                status: 404 as const,
+                json: { message: "No transcript for this chat" },
+              };
+            }
+            if (!upstreamRes.ok) {
+              const text = await upstreamRes.text();
+              return {
+                status: 500 as const,
+                json: {
+                  message: `AI session transcript failed: ${upstreamRes.status} ${text}`,
+                },
+              };
+            }
+            const json = z
+              .object({
+                complete: z.boolean(),
+                entries: z.array(z.unknown()),
+              })
+              .safeParse(await upstreamRes.json());
+            if (!json.success) {
+              return {
+                status: 500 as const,
+                json: {
+                  message:
+                    "Could not parse AI session transcript: " +
+                    fromError(json.error).toString(),
+                },
+              };
+            }
+            // Entry by entry: one this version cannot read (a kind added
+            // later) is left out, and the rest is still shown. A chat that
+            // lost an entry that way is not the whole chat any more.
+            const entries = json.data.entries.flatMap((entry) => {
+              const parsed = AITranscriptEntry.safeParse(entry);
+              return parsed.success ? [parsed.data] : [];
+            });
+            return {
+              status: 200 as const,
+              json: {
+                complete:
+                  json.data.complete &&
+                  entries.length === json.data.entries.length,
+                entries,
+              },
+            };
+          } catch (err) {
+            return {
+              status: 500 as const,
+              json: {
+                message:
+                  err instanceof Error
+                    ? err.message
+                    : "AI session transcript error",
+              },
+            };
+          }
+        };
+        if (serverOps.patchesAreLocal) {
+          return execFetch(
+            getProfileAuthHeaders(authData, null, "application/json"),
+          );
+        }
+        if (!options.valSecret) {
+          return {
+            status: 500,
+            json: { message: "Secret is not configured" },
+          };
+        }
+        return withAuth(
+          verifyJwt,
+          options.valSecret,
+          cookies,
+          "ai/sessions/transcript",
           (data) => {
             return execFetch(
               getProfileAuthHeaders(authData, data, "application/json"),
