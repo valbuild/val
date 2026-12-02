@@ -355,6 +355,64 @@ export function createAITurnTrace(options: {
     onTurn?.(turn.trace);
   };
 
+  /**
+   * A tool call ended: its result went out from the tab (`ai_tool_result`),
+   * or the server said one it ran itself is done (`ai_tool_activity`).
+   */
+  const callEnded = (
+    toolCallId: string,
+    at: number,
+    isError: boolean,
+    result: unknown,
+  ): void => {
+    const call = calls.get(toolCallId);
+    if (call === undefined) return;
+    const turn = call.turn;
+    advance(turn, at);
+    calls.delete(toolCallId);
+    turn.open.delete(toolCallId);
+    const ms = at - call.at;
+    const stats = (turn.trace.tools[call.name] ??= {
+      calls: 0,
+      ms: 0,
+      maxMs: 0,
+      errors: 0,
+      person: false,
+    });
+    stats.calls += 1;
+    stats.ms += ms;
+    stats.maxMs = Math.max(stats.maxMs, ms);
+    if (isError) stats.errors += 1;
+    const code = failureCodeOf(result);
+    if (code !== null) {
+      const failures = (stats.failures ??= {});
+      failures[code] = (failures[code] ?? 0) + 1;
+      // The stretch of tools it ended in: the last one it was part of.
+      const segment = [...turn.trace.timeline]
+        .reverse()
+        .find(
+          (each) =>
+            each.kind !== "model" && (each.names ?? []).includes(call.name),
+        );
+      if (segment !== undefined) {
+        (segment.failed ??= []).push({ name: call.name, code });
+      }
+    }
+    if (call.person) stats.person = true;
+    if (call.write && !isError) {
+      turn.lastWriteAt = at;
+      turn.lastWriteCallAt = call.at;
+      turn.trace.lastWriteMs = at - turn.start;
+      // What was shown before this write does not show it.
+      placePreviews(turn);
+    }
+    if (turn.open.size === 0) {
+      // The last result of the batch: the model has the turn again.
+      turn.trace.modelRoundTrips += 1;
+      turn.silent = true;
+    }
+  };
+
   return {
     sent(message) {
       const at = now();
@@ -421,52 +479,12 @@ export function createAITurnTrace(options: {
         return;
       }
       if (message.type === "ai_tool_result") {
-        const call = calls.get(message.toolCallId);
-        if (call === undefined) return;
-        const turn = call.turn;
-        advance(turn, at);
-        calls.delete(message.toolCallId);
-        turn.open.delete(message.toolCallId);
-        const ms = at - call.at;
-        const stats = (turn.trace.tools[call.name] ??= {
-          calls: 0,
-          ms: 0,
-          maxMs: 0,
-          errors: 0,
-          person: false,
-        });
-        stats.calls += 1;
-        stats.ms += ms;
-        stats.maxMs = Math.max(stats.maxMs, ms);
-        if (message.isError === true) stats.errors += 1;
-        const code = failureCodeOf(message.result);
-        if (code !== null) {
-          const failures = (stats.failures ??= {});
-          failures[code] = (failures[code] ?? 0) + 1;
-          // The stretch of tools it ended in: the last one it was part of.
-          const segment = [...turn.trace.timeline]
-            .reverse()
-            .find(
-              (each) =>
-                each.kind !== "model" && (each.names ?? []).includes(call.name),
-            );
-          if (segment !== undefined) {
-            (segment.failed ??= []).push({ name: call.name, code });
-          }
-        }
-        if (call.person) stats.person = true;
-        if (call.write && message.isError !== true) {
-          turn.lastWriteAt = at;
-          turn.lastWriteCallAt = call.at;
-          turn.trace.lastWriteMs = at - turn.start;
-          // What was shown before this write does not show it.
-          placePreviews(turn);
-        }
-        if (turn.open.size === 0) {
-          // The last result of the batch: the model has the turn again.
-          turn.trace.modelRoundTrips += 1;
-          turn.silent = true;
-        }
+        callEnded(
+          message.toolCallId,
+          at,
+          message.isError === true,
+          message.result,
+        );
       }
     },
 
@@ -527,6 +545,23 @@ export function createAITurnTrace(options: {
         calls.set(message.toolCallId, call);
         turn.open.set(message.toolCallId, call);
         trace.toolCalls += 1;
+      } else if (message.type === "ai_tool_activity") {
+        // One the server ran itself (`serverTools`): no call reaches the
+        // tab, so its start and end are the server's word for them.
+        if (message.status === "pending") {
+          const call: OpenCall = {
+            turn,
+            name: message.name,
+            at,
+            person: false,
+            write: false,
+          };
+          calls.set(message.toolCallId, call);
+          turn.open.set(message.toolCallId, call);
+          trace.toolCalls += 1;
+        } else {
+          callEnded(message.toolCallId, at, message.status === "error", null);
+        }
       } else if (message.type === "ai_web_search") {
         trace.webSearches += 1;
       } else if (message.type === "ai_usage") {

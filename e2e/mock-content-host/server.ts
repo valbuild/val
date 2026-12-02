@@ -389,6 +389,8 @@ type RecordedToolCall = {
   isError: boolean;
   /** Played for a hidden prompt (the page check), not for the chat. */
   hidden: boolean;
+  /** Run here, as the Studio let it (`serverTools`), not by the Studio. */
+  onServer: boolean;
 };
 
 /** A prompt the Studio sent, flattened to the parts a test asserts on. */
@@ -407,6 +409,8 @@ type RecordedPrompt = {
    * and instructions in code mode included.
    */
   systemPrompt: string | null;
+  /** The tools the Studio lets the server run (`ai_prompt.serverTools`). */
+  serverTools: string[];
 };
 
 type MockAiSession = {
@@ -585,6 +589,12 @@ type State = {
   /** Queued turns of the chat: one is consumed by each visible `ai_prompt`. */
   aiScripts: AiScript[];
   /**
+   * Whether this server runs the Studio tools a prompt lets it
+   * (`serverTools`, `MOCK_SERVER_TOOLS`). Off: it acts as a content server
+   * from before them, and sends every call to the Studio.
+   */
+  aiServerTools: boolean;
+  /**
    * Queued turns of the prompts the Studio sends for itself (`hidden: true`:
    * the page check, a commit summary), kept apart so they never take a turn
    * a test queued for the chat. G1 in `docs/handoff/code-mode-test-rig-plan.md`.
@@ -706,6 +716,7 @@ function emptyState(): State {
     aiImages: new Map(),
     aiSessions: new Map(),
     aiScripts: [],
+    aiServerTools: true,
     aiHiddenScripts: [],
     proposalAddresses: new Map(),
     aiPrompts: [],
@@ -2385,6 +2396,34 @@ const aiSessions: Handler = (req, res) => {
   });
 };
 
+/**
+ * The Studio tools this server runs itself when a prompt lets it
+ * (`serverTools`), as valbuild/home's `studioToolsOnServer.ts` does: each
+ * answers the model as the Studio's own would, and says what it changed.
+ */
+const MOCK_SERVER_TOOLS: Record<
+  string,
+  (
+    args: unknown,
+    session: MockAiSession,
+  ) => { result: unknown; isError: boolean; changed?: unknown }
+> = {
+  set_session_name: (args, session) => {
+    const raw: unknown =
+      typeof args === "object" && args !== null
+        ? Reflect.get(args, "name")
+        : undefined;
+    const name = String(raw ?? "").slice(0, 60);
+    session.name = name;
+    session.updatedAt = nowIso();
+    return {
+      result: { success: true },
+      isError: false,
+      changed: { type: "ai_session_named", sessionId: session.id, name },
+    };
+  },
+};
+
 /** `PATCH /v1/{project}/ai/sessions/{id}` — what `set_session_name` ends up as. */
 const aiRenameSession: Handler = async (req, res, url) => {
   const sessionId = url.pathname.split("/").at(-1) ?? "";
@@ -2765,6 +2804,7 @@ async function playAiTurn(
     reportTimings?: boolean;
     hidden?: boolean;
     agents?: { systemPrompt?: unknown }[];
+    serverTools?: unknown;
   },
 ): Promise<void> {
   /**
@@ -2789,6 +2829,11 @@ async function playAiTurn(
       typeof prompt.agents?.[0]?.systemPrompt === "string"
         ? prompt.agents[0].systemPrompt
         : null,
+    serverTools: Array.isArray(prompt.serverTools)
+      ? prompt.serverTools.filter(
+          (name): name is string => typeof name === "string",
+        )
+      : [],
   });
   // One question at a time in a chat: see `RunningTurn`. Refused before a
   // script is taken, so the script is there for the prompt that does run.
@@ -2840,6 +2885,7 @@ async function playClaimedTurn(
     reportUsage?: boolean;
     reportTimings?: boolean;
     hidden?: boolean;
+    serverTools?: unknown;
   },
   turn: RunningTurn,
   messageId: string,
@@ -2972,6 +3018,55 @@ async function playClaimedTurn(
       imageKeys,
       lastRenderId,
     );
+    /*
+     * A tool the Studio lets the server run (`serverTools`), and that the
+     * server knows how to: run here, as valbuild/home#455 does. The Studio
+     * is told with `ai_tool_activity`, and what the tool changed, and is
+     * never sent the call.
+     */
+    const serverTools = Array.isArray(prompt.serverTools)
+      ? prompt.serverTools
+      : [];
+    const onServer = Object.hasOwn(MOCK_SERVER_TOOLS, step.name)
+      ? MOCK_SERVER_TOOLS[step.name]
+      : undefined;
+    if (
+      state.aiServerTools &&
+      onServer !== undefined &&
+      serverTools.includes(step.name)
+    ) {
+      send({
+        type: "ai_tool_activity",
+        id: messageId,
+        toolCallId,
+        name: step.name,
+        status: "pending",
+        arguments: args,
+      });
+      const ran = onServer(args, session);
+      if (ran.changed !== undefined) send(ran.changed);
+      send({
+        type: "ai_tool_activity",
+        id: messageId,
+        toolCallId,
+        name: step.name,
+        status: ran.isError ? "error" : "complete",
+      });
+      state.aiToolCalls.push({
+        name: step.name,
+        arguments: args,
+        result: ran.result,
+        isError: ran.isError,
+        hidden: prompt.hidden === true,
+        onServer: true,
+      });
+      asked.toolCalls?.push({
+        toolCallId,
+        name: step.name,
+        isError: ran.isError,
+      });
+      continue;
+    }
     const answered = new Promise<{ result: unknown; isError: boolean }>(
       (resolve) => {
         pendingToolResults.set(toolCallId, resolve);
@@ -3059,6 +3154,7 @@ async function playClaimedTurn(
       result: answer.result,
       isError: answer.isError,
       hidden: prompt.hidden === true,
+      onServer: false,
     });
     asked.toolCalls?.push({
       toolCallId,
@@ -5210,6 +5306,12 @@ const controlPlane: Handler = async (req, res, url) => {
   if (action === "fail-next-seal" && req.method === "POST") {
     const body = await readJsonBody<{ message?: string }>(req);
     state.failNextSeal = body?.message ?? null;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "ai-server-tools" && req.method === "POST") {
+    const body = await readJsonBody<{ enabled?: boolean }>(req);
+    state.aiServerTools = body?.enabled !== false;
     json(res, 200, { ok: true });
     return;
   }

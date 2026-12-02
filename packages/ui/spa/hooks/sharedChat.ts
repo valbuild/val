@@ -80,6 +80,11 @@ export type WatchedChat = {
    * answer only from where it was when the watch began).
    */
   turnEnded: (joinedMidway: boolean) => void;
+  /**
+   * The chat was named (`ai_session_named`): by the server, running
+   * `set_session_name` for whoever asked. The chat list shows the name.
+   */
+  sessionNamed?: (sessionId: string, name: string) => void;
 };
 
 /**
@@ -162,6 +167,8 @@ export function applyWatchedEvent(
       status: "complete",
       ...(author ? { author } : {}),
     });
+  } else if (event.type === "ai_session_named") {
+    watched.sessionNamed?.(event.sessionId, event.name);
   } else if (event.type === "ai_turn_ended") {
     if (activeId.current === event.id) activeId.current = null;
     watched.askers.delete(event.id);
