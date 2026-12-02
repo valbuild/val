@@ -1790,6 +1790,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    */
   const [queueStopped, setQueueStopped] = useState(false);
   const composerDisabled = authError || !isConnected;
+  /** Free AI is spent: the composer stays, but nothing can be sent. */
+  const creditsOut = credits !== null && aiCreditsState(credits) === "out";
+  const creditsOutRef = useRef(creditsOut);
+  creditsOutRef.current = creditsOut;
 
   const focusComposer = useCallback(() => {
     editorRef.current?.focus();
@@ -1921,6 +1925,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
 
   const handleSend = useCallback(
     (suggestion?: string) => {
+      // Enter, a suggestion or the queue: none of them sends on spent credits.
+      if (creditsOutRef.current) return;
       let outgoing: string | ChatDocument;
       let displayText: string;
       let outgoingDoc: ChatDocument | undefined;
@@ -2123,6 +2129,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    */
   useEffect(() => {
     if (queue.length === 0 || busy || queuePaused || !isConnected) return;
+    // Spent free AI: what is queued waits, as written, for a key of their own.
+    if (creditsOut) return;
     // What the queue holds NOW, not at this render: an effect above may
     // have changed it in this same pass (`leftChat`, `steersTurnEnded`).
     const next = sendableHead(outboxRef.current.queue, shownSession);
@@ -2131,11 +2139,20 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     // it since this render, and must not be written over.
     setQueue((prev) => prev.filter((m) => m.id !== next.id));
     deliver(next);
-  }, [queue, busy, queuePaused, isConnected, deliver, setQueue, shownSession]);
+  }, [
+    queue,
+    busy,
+    queuePaused,
+    isConnected,
+    creditsOut,
+    deliver,
+    setQueue,
+    shownSession,
+  ]);
 
   /** Send the next queued message now: after a Stop or a failed turn. */
   const sendNext = useCallback(() => {
-    if (queue.length === 0 || busy) return;
+    if (queue.length === 0 || busy || creditsOutRef.current) return;
     const next = sendableHead(outboxRef.current.queue, shownSession);
     if (next === undefined) return;
     setQueueStopped(false);
@@ -2573,8 +2590,6 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       <div className="shrink-0 border-t border-border-primary bg-bg-primary p-3">
         {unavailable && !authError ? (
           <AIUnavailable {...unavailable} />
-        ) : credits !== null && aiCreditsState(credits) === "out" ? (
-          <AICreditsOutNotice credits={credits} />
         ) : together?.readOnly ? (
           <div className="flex items-center gap-2 rounded-md border border-border-primary bg-bg-secondary px-3 py-2 text-xs touch:text-sm text-fg-secondary">
             <span className="min-w-0 flex-1">{together.readOnly.message}</span>
@@ -2583,6 +2598,16 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         ) : (
           <>
             {aboveComposer}
+            {/*
+              Out of free AI: the notice goes above the composer rather than
+              in its place. A turn can still be running when the balance runs
+              out (it is reported after each step), so Stop has to stay, and
+              what the person was writing stays too, for when they come back
+              with a key of their own. Only sending is off (`creditsOut`).
+            */}
+            {credits !== null && creditsOut && (
+              <AICreditsOutNotice credits={credits} />
+            )}
             {credits !== null && aiCreditsState(credits) === "low" && (
               <AICreditsLowNotice credits={credits} />
             )}
@@ -2611,7 +2636,12 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                     />
                   ) : null
                 }
-                canSend={isConnected && !authError && selectedModel != null}
+                canSend={
+                  isConnected &&
+                  !authError &&
+                  selectedModel != null &&
+                  !creditsOut
+                }
                 onSend={() => {
                   setStaged(null);
                   handleSend(staged);
@@ -2800,7 +2830,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                         isUploading ||
                         hasPendingInlineImage ||
                         authError ||
-                        isEditorEmpty
+                        isEditorEmpty ||
+                        creditsOut
                       }
                       onClick={() => handleSend()}
                       aria-label={

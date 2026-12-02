@@ -123,3 +123,17 @@ export function aiCreditsLowMessage(credits: AICredits): string {
     changes === 1 ? "change" : "changes"
   }.`;
 }
+
+/**
+ * How long until free AI that is paused for the day should be asked about
+ * again: Val's daily ceiling resets at 00:00 UTC, and this is a few seconds
+ * past it, so the server's day has turned too.
+ */
+export function msUntilFreeAiDayTurns(now: Date): number {
+  const midnight = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() + 1,
+  );
+  return midnight - now.getTime() + 5_000;
+}

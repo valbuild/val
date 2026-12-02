@@ -1,8 +1,10 @@
 /**
  * @jest-environment jsdom
  */
-import { fireEvent, render, screen } from "@testing-library/react";
-import { AIChat } from "./AIChat";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { createRef, type ReactNode } from "react";
+import { AIChat, type AIChatHandle } from "./AIChat";
+import type { ChatEditorRef } from "./AIChatEditor";
 import type { AIModelInfo } from "../hooks/useAIWebSocket";
 import { AIErrorMessage } from "../hooks/useAIWebSocket";
 import { TooltipProvider } from "./designSystem/tooltip";
@@ -14,6 +16,7 @@ import {
   aiCreditsLowMessage,
   aiCreditsOutMessage,
   aiCreditsState,
+  msUntilFreeAiDayTurns,
 } from "./aiCreditsModel";
 
 // ESM-only, which this jest setup does not transform; the markdown is not
@@ -26,8 +29,8 @@ jest.mock("react-markdown", () => ({
 /**
  * Free AI from Val in the chat (valbuild/home `docs/plans/free-ai-credits.md`,
  * section 8): "Auto" and a percentage where the picker was, a warning with
- * the two ways on when little is left, and the composer replaced by what the
- * person can do when none is. Never tokens.
+ * the two ways on when little is left, and, when none is, what the person can
+ * do above a composer that keeps what they wrote but cannot send. Never tokens.
  */
 
 beforeEach(() => {
@@ -123,7 +126,7 @@ describe("free AI in the chat", () => {
     expect(screen.getByRole("button", { name: "Send message" })).toBeTruthy();
   });
 
-  test("out: the composer is replaced by what is kept and the two ways on", () => {
+  test("out: what is kept and the two ways on, above a composer that cannot send", () => {
     setup(
       credits({
         percentLeft: 0,
@@ -143,7 +146,8 @@ describe("free AI in the chat", () => {
         name: /Use your own OpenAI or Anthropic key/,
       }),
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+    const send = screen.getByRole("button", { name: "Send message" });
+    expect(send.hasAttribute("disabled")).toBe(true);
   });
 
   test("a project whose plan includes AI is not offered an upgrade", () => {
@@ -207,4 +211,133 @@ describe("credits as the content service sends them", () => {
       "3% of your free AI left — about 1 code change.",
     );
   });
+});
+
+/**
+ * Running out happens mid-turn: the balance is reported after each step.
+ * What the person was doing is not taken from them: the turn can still be
+ * stopped, what they were writing stays, and what they queued waits.
+ */
+describe("running out of free AI during a chat", () => {
+  const OUT = credits({
+    percentLeft: 0,
+    level: "out",
+    available: false,
+    reason: "spent",
+  });
+
+  function chat() {
+    const chatRef = createRef<AIChatHandle>();
+    const editorRef = createRef<ChatEditorRef>();
+    const sent: unknown[] = [];
+    const onCancel = jest.fn();
+    const view = (value: AICredits): ReactNode => (
+      <ValThemeProvider theme="dark" setTheme={() => {}} config={undefined}>
+        <ValPortalProvider>
+          <TooltipProvider>
+            <AIChat
+              ref={chatRef}
+              chatEditorRef={editorRef}
+              isConnected
+              authError={false}
+              mode="http"
+              models={[AUTO]}
+              selectedModel={AUTO.ref}
+              onSelectModel={() => {}}
+              onCancel={onCancel}
+              onSendMessage={(text) => {
+                sent.push(text);
+                return true;
+              }}
+              credits={value}
+            />
+          </TooltipProvider>
+        </ValPortalProvider>
+      </ValThemeProvider>
+    );
+    const { rerender } = render(view(credits()));
+    const composer = () => {
+      const editable = document.querySelector("[contenteditable]");
+      if (!editable) throw new Error("No composer");
+      return editable;
+    };
+    const write = (text: string) => {
+      act(() =>
+        editorRef.current?.setDocument([{ tag: "p", children: [text] }]),
+      );
+      fireEvent.keyDown(composer(), {
+        key: "Enter",
+        code: "Enter",
+        keyCode: 13,
+      });
+    };
+    return {
+      chatRef,
+      editorRef,
+      sent,
+      onCancel,
+      write,
+      composer,
+      setCredits: (value: AICredits) => rerender(view(value)),
+    };
+  }
+
+  test("a running turn can still be stopped when the balance runs out", () => {
+    const { chatRef, write, setCredits, onCancel } = chat();
+    write("Make the header sticky");
+    act(() => chatRef.current?.startAssistantMessage("turn-1"));
+    setCredits(OUT);
+    expect(
+      screen.getByText("You've used your free AI.", { exact: false }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+    expect(onCancel).toHaveBeenCalled();
+  });
+
+  test("what was being written stays, and goes once there is a way on", () => {
+    const { editorRef, composer, sent, setCredits } = chat();
+    const before = composer();
+    act(() =>
+      editorRef.current?.setDocument([
+        { tag: "p", children: ["Add a testimonials section"] },
+      ]),
+    );
+    setCredits(OUT);
+    // The same editor, not a new empty one.
+    expect(composer()).toBe(before);
+    expect(composer().textContent).toContain("Add a testimonials section");
+    // Enter does not send on spent credits.
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    expect(sent).toHaveLength(0);
+    expect(composer().textContent).toContain("Add a testimonials section");
+
+    // A key of their own, and the credits are gone: the draft is still there.
+    setCredits(credits());
+    fireEvent.keyDown(composer(), { key: "Enter", code: "Enter", keyCode: 13 });
+    expect(sent).toHaveLength(1);
+  });
+
+  test("what was queued behind the turn waits instead of being refused", () => {
+    const { chatRef, write, sent, setCredits } = chat();
+    write("First");
+    act(() => chatRef.current?.startAssistantMessage("turn-1"));
+    write("Second");
+    expect(sent).toHaveLength(1);
+    setCredits(OUT);
+    act(() => chatRef.current?.completeAssistantMessage("turn-1"));
+    expect(sent).toHaveLength(1);
+    expect(
+      screen.getByRole("region", { name: "Queued messages" }).textContent,
+    ).toContain("Second");
+    setCredits(credits());
+    expect(sent).toHaveLength(2);
+  });
+});
+
+test("a pause for the day is asked about again just after 00:00 UTC", () => {
+  expect(msUntilFreeAiDayTurns(new Date("2026-12-02T23:59:00Z"))).toBe(65_000);
+  // Across a month's end, and in any time zone: it is UTC's day.
+  expect(msUntilFreeAiDayTurns(new Date("2026-11-30T12:00:00Z"))).toBe(
+    12 * 3_600_000 + 5_000,
+  );
 });
