@@ -358,6 +358,12 @@ export type AiScriptStep =
       arguments?: unknown;
       /** How long to wait for the result. `null` waits indefinitely. */
       timeoutMs?: number | null;
+      /**
+       * The Studio's first answer never arrives, as when the tab is closed
+       * after it ran the call: the call is sent again (`redelivered`) to the
+       * Studio that re-attaches after a reload.
+       */
+      loseAnswer?: boolean;
     }
   /**
    * An `ai_usage` report — sent only if the prompt asked for them

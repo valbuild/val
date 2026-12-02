@@ -1,6 +1,13 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { mock, sessionCookie } from "./httpMode";
-import { composer, openChatStudio, send, toolCalls } from "./assistant";
+import {
+  openChatStudio,
+  readTranscript,
+  reloadChat,
+  send,
+  toolCalls,
+  transcript,
+} from "./assistant";
 
 /**
  * A reloaded chat reads exactly as it did before the reload.
@@ -24,38 +31,6 @@ test.use({
 test.beforeEach(async () => {
   await mock.reset();
 });
-
-function transcript(page: Page) {
-  return page.locator("#val-shadow-root").getByTestId("ai-transcript");
-}
-
-/**
- * The transcript as it reads, top to bottom, whitespace collapsed.
- *
- * But for one number: how long a turn took. Live it is the browser's clock,
- * from the question sent to the answer in; opened again it is the content
- * service's, from the question in to the answer out, which is the same turn
- * a few milliseconds shorter -- and so, now and then, a second less.
- */
-async function readTranscript(page: Page): Promise<string> {
-  const text = await transcript(page).innerText();
-  return text
-    .replace(/\s+/g, " ")
-    .replace(/\b\d+s ·/g, "Ns ·")
-    .trim();
-}
-
-/** Reload, and open the assistant again if the reload closed it. */
-async function reloadChat(page: Page): Promise<void> {
-  await page.reload();
-  const studio = page.locator("#val-shadow-root");
-  const open = studio.getByRole("button", { name: "AI assistant" });
-  await expect(open.or(transcript(page)).first()).toBeVisible({
-    timeout: 60_000,
-  });
-  if (!(await transcript(page).isVisible())) await open.click();
-  await composer(page);
-}
 
 /** Text, a tool, more text, two tools, and the answer. */
 const TURN = {
