@@ -240,6 +240,16 @@ every change pending on the site in it, and opens it in code mode. So
 — a role granted code mode alone would otherwise have no assistant to run it and
 nowhere to run it.
 
+Holding it is enough to open code mode anywhere, the site included, with no
+further check. Opening it from the site moves every change pending on main into
+the site-code proposal, other people's too — but it moves them into a proposal
+rather than editing main, and a rule that made `</>` depend on where it was
+pressed is one nobody would predict. Kept simple on purpose.
+
+**"Publish selected"** ships part of main's pending changes, by making a
+proposal of them and merging it. It needs `val:publish` and nothing more:
+everything it ships was already on main.
+
 ### Built-ins carry a `val:` prefix
 
 **Every permission Val defines starts with `val:`, and no project permission may.**
@@ -1127,18 +1137,6 @@ access: {
 
 // Local (fs) mode: every permission, no identity to resolve.
 ```
-
-## Open questions
-
-- **Opening code mode from the site.** `</>` on the site moves every change
-  pending on main into the site-code proposal, other people's included.
-  Someone with only `val:assistant:code-mode` cannot otherwise touch main's
-  pending changes. Proposed: opening code mode _from the site_ also requires
-  `val:main:write`; opening it inside an existing proposal does not.
-- **"Publish selected"** ships part of main's pending changes, by making a
-  proposal of them and merging it. It probably needs `val:publish` and nothing
-  more, since everything it ships was already on main — but that is worth
-  checking against how it is built before deciding.
 
 ## Not in this plan
 
