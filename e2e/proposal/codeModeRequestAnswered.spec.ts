@@ -54,16 +54,16 @@ function card(page: Page) {
 }
 
 /** Open the assistant and ask; the turn asks for code mode. */
-/** Open the assistant, unless it is open already (a reload keeps it open). */
+/**
+ * Open the assistant, unless it is open already (a reload keeps it open):
+ * its pane toggle says which with `aria-pressed`.
+ */
 async function openAssistant(page: Page): Promise<void> {
-  const editor = studioOf(page).locator(
-    '.val-chat-editor-content .ProseMirror[contenteditable="true"]',
-  );
-  if (!(await editor.isVisible())) {
-    await studioOf(page)
-      .getByRole("button", { name: "AI assistant" })
-      .first()
-      .click();
+  const panes = studioOf(page).getByRole("group", { name: "Workspace panes" });
+  await expect(panes).toBeVisible({ timeout: 120_000 });
+  const toggle = panes.getByRole("button", { name: "AI assistant" });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") {
+    await toggle.click();
   }
   await composer(page);
 }
