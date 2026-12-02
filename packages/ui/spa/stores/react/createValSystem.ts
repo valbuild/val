@@ -237,7 +237,9 @@ export function createValSystem(
            * `onProgress` and this is what fills it.
            *
            * A remote ref is split back to its file path, because the server keys
-           * files by path and a remote ref is a URL that encodes one.
+           * files by path and a remote ref is a URL that encodes one
+           * (`pendingRemoteFilePath`, which the check that looks for them uses
+           * too).
            */
           uploadFile: async ({
             patchId,
@@ -262,14 +264,18 @@ export function createValSystem(
             }
             let target = filePath;
             if (remote) {
-              const split = Internal.remote.splitRemoteRef(filePath);
-              if (split.status === "error") {
+              // Where the server keeps a remote file's pending bytes, and
+              // where everything that reads them asks.
+              const pendingPath =
+                Internal.remote.pendingRemoteFilePath(filePath);
+              if (pendingPath === null) {
+                const split = Internal.remote.splitRemoteRef(filePath);
                 return {
                   status: "error",
-                  message: `Could not read the file path out of a remote ref (${split.error}). This is most likely a Val bug.`,
+                  message: `Could not read the file path out of a remote ref (${split.status === "error" ? split.error : filePath}). This is most likely a Val bug.`,
                 };
               }
-              target = "/" + split.filePath;
+              target = pendingPath;
             }
             const body = JSON.stringify({
               filePath: target,

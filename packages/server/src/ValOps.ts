@@ -1991,18 +1991,27 @@ export abstract class ValOps {
 
   /**
    * Is a remote file's bytes in a pending patch? `not-pending` when no patch
-   * wrote it; `missing` when one did and its bytes are not there.
+   * wrote it; `missing` when one did and its bytes are not there. See
+   * `pendingRemoteFilePath` for where they are.
    */
   pendingBytesOf(
     fileLastUpdatedByPatchId: PatchAnalysis["fileLastUpdatedByPatchId"],
   ): (ref: string) => Promise<"present" | "missing" | "not-pending"> {
     return async (ref) => {
+      // Looked up by the ref, which is what the patch's `file` op names; read
+      // by the file path the ref names, which is where the bytes are kept.
       const fromPatch = fileLastUpdatedByPatchId[ref];
       if (!fromPatch) {
         return "not-pending";
       }
+      const filePath = fromPatch.remote
+        ? Internal.remote.pendingRemoteFilePath(ref)
+        : ref;
+      if (filePath === null) {
+        return "missing";
+      }
       const bytes = await this.getBase64EncodedBinaryFileFromPatch(
-        ref,
+        filePath,
         fromPatch.patchId,
         fromPatch.remote,
       );

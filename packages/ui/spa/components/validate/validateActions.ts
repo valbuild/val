@@ -47,6 +47,9 @@ export type ModuleCheckOutcome =
   | { status: "signed-out" }
   | { status: "failed"; details: string; action: "try-again" | "none" };
 
+const NOT_SAVED_CHECK =
+  "Nothing was checked: your latest changes have not been saved yet, and a check without them would not be of what you see.";
+
 export const SIGNED_OUT =
   "Your session has ended, so the check stopped. Sign in, then check again.";
 
@@ -62,6 +65,60 @@ export function shownPatchIds(system: System | null): PatchId[] | undefined {
     .chainRecords()
     .map((record) => record.patchId)
     .filter((patchId) => !store.isPending(patchId));
+}
+
+/**
+ * What the server is to check: the patches this Studio shows, once they are
+ * all on the server.
+ *
+ * - **Loaded**: this Studio's unpublished changes arrive a moment after the
+ *   page does. Asked before that, it named none, the server checked the
+ *   published content, and the page said it had checked everything.
+ * - **Saved**: a patch still on its way cannot be named (the server does not
+ *   have it), and leaving it out checks the content without it. That was
+ *   "Check again" straight after a Fix: the fix's own patch was still being
+ *   saved, so the row came back -- with a Fix that could no longer work,
+ *   because the file was no longer local in the Studio. So everything unsaved
+ *   is sent first, as Publish does (`patchSync.flush`).
+ *
+ * Neither forever: past `deadlineMs` it says which one it was waiting for.
+ */
+export type ChainToCheck =
+  | { status: "ok"; patchIds: PatchId[] | undefined }
+  | { status: "not-loaded" }
+  | { status: "not-saved" };
+
+export async function chainToCheck(
+  system: System | null,
+  deadlineMs: number,
+): Promise<ChainToCheck> {
+  if (system === null) {
+    return { status: "ok", patchIds: undefined };
+  }
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), deadlineMs);
+  try {
+    const loaded = await system.patchStore.whenChainSettled(giveUp.signal);
+    if (!loaded) {
+      return { status: "not-loaded" };
+    }
+    const gaveUp = new Promise<void>((resolve) => {
+      if (giveUp.signal.aborted) resolve();
+      giveUp.signal.addEventListener("abort", () => resolve());
+    });
+    // A save that fails is said where saves are said; here it is only a
+    // patch that is still not on the server, which the check below sees.
+    await Promise.race([
+      system.patchSync.flush().catch(() => undefined),
+      gaveUp,
+    ]);
+    if (system.patchStore.pendingPatchIds().length > 0) {
+      return { status: "not-saved" };
+    }
+    return { status: "ok", patchIds: shownPatchIds(system) };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** One module, as `/validate` answers for it. */
@@ -110,32 +167,19 @@ export async function checkEverything(
   const { client, system, session } = deps;
   const order = (Object.keys(schemas) as ModuleFilePath[]).sort();
   session.start(order);
-  /*
-   * Not before this Studio's unpublished changes have loaded. They arrive a
-   * moment after the page does, and the patches named below are the ones
-   * loaded THEN: pressed before that, this named none, the server checked
-   * the published content, and the page said it had checked everything.
-   * Not forever either: past the deadline the fields give up at, it says
-   * so, with Try again.
-   */
-  if (system !== null) {
-    const giveUp = new AbortController();
-    const timer = setTimeout(
-      () => giveUp.abort(),
-      deps.pendingChangesDeadlineMs,
+  // Of what the editor sees: see `chainToCheck`.
+  const chain = await chainToCheck(system, deps.pendingChangesDeadlineMs);
+  if (chain.status !== "ok") {
+    session.fail(
+      chain.status === "not-loaded"
+        ? "Nothing was checked: this Studio's unpublished changes have not finished loading, and a check without them would not be of what you see."
+        : NOT_SAVED_CHECK,
+      undefined,
+      "try-again",
     );
-    const loaded = await system.patchStore.whenChainSettled(giveUp.signal);
-    clearTimeout(timer);
-    if (!loaded) {
-      session.fail(
-        "Nothing was checked: this Studio's unpublished changes have not finished loading, and a check without them would not be of what you see.",
-        undefined,
-        "try-again",
-      );
-      return;
-    }
+    return;
   }
-  const patchIds = shownPatchIds(system);
+  const patchIds = chain.patchIds;
   for (const moduleFilePath of order) {
     if (session.shouldStop) {
       break;
@@ -176,7 +220,16 @@ export async function recheckHost(
 ): Promise<void> {
   const { client, system, session } = deps;
   session.setFix(rowId, { status: "fixing" });
-  const patchIds = shownPatchIds(system);
+  const chain = await chainToCheck(system, deps.pendingChangesDeadlineMs);
+  if (chain.status !== "ok") {
+    session.setFix(rowId, {
+      status: "failed",
+      message: NOT_SAVED_CHECK,
+      action: "try-again",
+    });
+    return;
+  }
+  const patchIds = chain.patchIds;
   for (const moduleFilePath of moduleFilePaths) {
     const outcome = await checkModule(client, moduleFilePath, patchIds);
     if (outcome.status === "checked") {
@@ -231,7 +284,19 @@ export async function fixRow(
     );
     return;
   }
-  const patchIds = shownPatchIds(system);
+  // Built on what the editor sees, like the check that found it: a fix
+  // made on content without the newest change is a patch on the wrong thing.
+  const chain = await chainToCheck(system, deps.pendingChangesDeadlineMs);
+  if (chain.status !== "ok") {
+    session.setFix(rowId, {
+      status: "failed",
+      message:
+        "Nothing was changed: your latest changes have not been saved yet, and a fix made without them could undo them.",
+      action: "try-again",
+    });
+    return;
+  }
+  const patchIds = chain.patchIds;
   const res = await client("/validate/fix", "POST", {
     body: {
       moduleFilePath: target.moduleFilePath,
