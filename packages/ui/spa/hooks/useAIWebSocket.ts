@@ -1,7 +1,11 @@
 import { Internal } from "@valbuild/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { AICreditsField, type AICredits } from "../components/aiCreditsModel";
+import {
+  AICreditsField,
+  msUntilFreeAiDayTurns,
+  type AICredits,
+} from "../components/aiCreditsModel";
 import {
   createThreadRequests,
   registerThreadRequester,
@@ -1031,6 +1035,33 @@ export function useAIWebSocket(
       ),
     [threadRequests],
   );
+
+  /*
+   * What free AI can do changes outside this tab: "Use your own key" and
+   * "Upgrade" both open admin in a new tab, and a pause for the day ends at
+   * 00:00 UTC. Without asking again, the composer would stay out of credits
+   * (and the picker hidden) after the person had done exactly what it asked.
+   * So: on coming back to the tab, ask for the models and the balance again,
+   * and when paused for the day, again just after midnight UTC.
+   */
+  const onFreeAi = credits !== null;
+  const pausedToday = credits?.reason === "paused_today";
+  useEffect(() => {
+    if (!onFreeAi) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshModels();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [onFreeAi, refreshModels]);
+  useEffect(() => {
+    if (!pausedToday) return;
+    const timer = setTimeout(
+      () => askForCreditsRef.current(),
+      msUntilFreeAiDayTurns(new Date()),
+    );
+    return () => clearTimeout(timer);
+  }, [pausedToday]);
 
   const connect = useCallback(async () => {
     if (!enabledRef.current) return;
