@@ -1,5 +1,23 @@
 # @valbuild/ui
 
+## 0.159.3
+
+### Patch Changes
+
+- [#1101](https://github.com/valbuild/val/pull/1101) [`031df11`](https://github.com/valbuild/val/commit/031df11ccf79cdde27d255a48c8e886b3ef184d4) Thanks [@freekh](https://github.com/freekh)! - **The assistant's chat no longer gets stuck after it is opened again mid-answer.** Picking the open chat from History while the assistant was still answering made the answer vanish, and if the assistant then asked for code mode or asked a question, that card was never shown. The chat stayed blocked waiting for it, and every new message was refused with "Someone else is asking in this chat" until a new chat was started. Opening the chat that is already open now leaves it as it is, and opening another chat stops the answer that is running first.
+
+- [#1155](https://github.com/valbuild/val/pull/1155) [`f0e04a8`](https://github.com/valbuild/val/commit/f0e04a81d923fe03f6d392809bdee546acda17f2) Thanks [@freekh](https://github.com/freekh)! - **Code mode talks about what you see, not the files it changed.** The assistant still works on the code precisely. When it tells you what it did, it describes the change as it looks on the page ("the buttons at the top of the front page are red now") or what you can now fill in, instead of listing files and classes. When something does not work, it says what you can do next. Ask which files changed, or write like a developer, and it answers like one.
+
+- [#1153](https://github.com/valbuild/val/pull/1153) [`6398d77`](https://github.com/valbuild/val/commit/6398d77b6e8a540826d77a3a7604e966d69c3d37) Thanks [@freekh](https://github.com/freekh)! - **The first turn in code mode knows your site.** When a conversation from the site carries on in a proposal by itself, it now waits (up to 5 seconds) for the Studio to read the project's `AGENTS.md` and its map of files before it is sent. Before, it went out the moment code mode came on, before they were read, so the assistant searched the whole site for files the map would have named, at the cost of many extra tool calls for a small change. A message you write yourself is never held.
+
+- [#1154](https://github.com/valbuild/val/pull/1154) [`1e122fa`](https://github.com/valbuild/val/commit/1e122fa8fe7c8f45b572fefb69a94d78ba8a3f74) Thanks [@freekh](https://github.com/freekh)! - **Code mode reads `AGENTS.md` files in your project's folders.** Besides the `AGENTS.md` (or `CLAUDE.md`) at the root, a project can now keep instructions for one part of its code in that folder, for example `src/components/AGENTS.md` for how components are styled. The assistant gets them when it works there: with the files of an element you pick, and with its first read or edit in that folder in each turn. So a folder can say as much as it needs to without making every message longer. Every `AGENTS.md` from the root down to the file applies, outermost first.
+
+- [#1154](https://github.com/valbuild/val/pull/1154) [`1e122fa`](https://github.com/valbuild/val/commit/1e122fa8fe7c8f45b572fefb69a94d78ba8a3f74) Thanks [@freekh](https://github.com/freekh)! - **In code mode, the assistant gets a picked element's code up front.** When you pick something in the preview and ask for a change to how it looks, the assistant is now given the components it is drawn by (for a hero's button: the button, the row it sits in and the section) and the stylesheet that styles it, along with the text of those files. It no longer has to read through them one at a time, so a first change like "make these buttons red, with more space between them" can start with the edit. Whole files only, about 16,000 characters at most and the nearest first. Anything that does not fit is named, so the assistant can read it.
+
+  The page has to be on this version of Val for the components around the element to be found. On an older one, only the element's own file is given, as before.
+
+- [#1153](https://github.com/valbuild/val/pull/1153) [`6398d77`](https://github.com/valbuild/val/commit/6398d77b6e8a540826d77a3a7604e966d69c3d37) Thanks [@freekh](https://github.com/freekh)! - **The assistant no longer explains a preview it read wrong.** `read_page` now says whether the page shows the assistant's latest change, and tells it to wait for that change when it does not. The code-mode instructions also say not to explain a preview that is missing a change with how React, hydration or builds work unless a tool said so. Before, an assistant that read an older page could tell you that "React doesn't repair mismatched inline styles when it hydrates", which is not how a quick preview works.
+
 ## 0.159.2
 
 ### Patch Changes
