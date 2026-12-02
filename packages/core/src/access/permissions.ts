@@ -10,11 +10,14 @@
  * FIELDS it may touch is the schema's business.
  */
 export type ValPermission =
-  | "val:content:write"
+  | "val:proposal:write"
+  | "val:main:write"
+  | "val:proposal:merge"
   | "val:publish"
+  | "val:assistant:use"
+  | "val:assistant:code-mode"
   | "val:settings:read"
-  | "val:settings:write"
-  | "val:assistant:use";
+  | "val:settings:write";
 
 export const VAL_PERMISSION_PREFIX = "val:";
 
@@ -28,13 +31,32 @@ export const VAL_PERMISSIONS: Record<
   ValPermission,
   { label: string; description: string }
 > = {
-  "val:content:write": {
-    label: "Edit content",
-    description: "Make changes, and discard pending ones.",
+  "val:proposal:write": {
+    label: "Propose changes",
+    description:
+      "Create proposals and edit inside them. Gives no editing on main.",
+  },
+  "val:main:write": {
+    label: "Edit the site",
+    description:
+      "Change main directly, without a proposal. Includes Propose changes.",
+  },
+  "val:proposal:merge": {
+    label: "Merge proposals",
+    description: "Merge a proposal into main.",
   },
   "val:publish": {
     label: "Publish",
-    description: "Ship pending changes, and discard them.",
+    description: "Ship the changes pending on main.",
+  },
+  "val:assistant:use": {
+    label: "Use the assistant",
+    description: "Sends content to a model, and costs per message.",
+  },
+  "val:assistant:code-mode": {
+    label: "Code mode",
+    description:
+      "The assistant changes the project's code, always in a proposal. Includes Use the assistant and Propose changes.",
   },
   "val:settings:read": {
     label: "See settings",
@@ -42,11 +64,8 @@ export const VAL_PERMISSIONS: Record<
   },
   "val:settings:write": {
     label: "Change settings",
-    description: "Edit the project's settings, this access list included.",
-  },
-  "val:assistant:use": {
-    label: "Use the assistant",
-    description: "Sends content to a model, and costs per message.",
+    description:
+      "Edit the project's settings, this access list included. Includes See settings.",
   },
 };
 
@@ -72,6 +91,12 @@ const IMPLIES: Partial<Record<ValPermission, ValPermission[]>> = {
   // Editable fields in a panel that is not in the navigation is not a
   // configuration anyone means.
   "val:settings:write": ["val:settings:read"],
+  // Two levels of one thing, not alternatives: someone trusted with the live
+  // site may still want a proposal for a risky change.
+  "val:main:write": ["val:proposal:write"],
+  // Code mode is the assistant's, and always runs in a proposal — even from the
+  // site, where `</>` opens the project's site-code proposal.
+  "val:assistant:code-mode": ["val:assistant:use", "val:proposal:write"],
 };
 
 /** A set of permissions closed over {@link IMPLIES}. */

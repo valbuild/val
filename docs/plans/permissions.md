@@ -63,9 +63,9 @@ UI silently changes what a content file means.
 export default c.define("/settings.val.ts", s.settings(), {
   access: {
     roles: {
-      editor: ["val:content:write", "val:assistant:use"],
-      publisher: ["val:content:write", "val:publish"],
-      translator: ["val:content:write", "val:assistant:use"],
+      editor: ["val:main:write", "val:assistant:use"],
+      publisher: ["val:main:write", "val:publish"],
+      translator: ["val:main:write", "val:assistant:use"],
       admin: ["val:settings:read", "val:settings:write"],
     },
     members: {
@@ -107,7 +107,7 @@ cost falls only on whoever edits the file by hand.
 
 A role grants exactly the permissions it lists. Roles do not nest, rank or
 inherit: `publisher` is not "editor plus more", and an `admin` without
-`val:content:write` cannot edit content. Holding several roles is the union of them,
+`val:main:write` cannot edit content. Holding several roles is the union of them,
 with no tiebreak, because there is nothing to break a tie between.
 
 A hierarchy has to place every permission on one ladder, and permissions a
@@ -122,7 +122,7 @@ The cost is repetition, and `default` is what pays it: **put the baseline in
 
 ```ts
 roles: {
-  editor: ["val:content:write", "val:assistant:use"],
+  editor: ["val:main:write", "val:assistant:use"],
   publisher: ["val:publish"],
   finance: ["pricing:edit"],
 },
@@ -182,11 +182,14 @@ will always have a few.
 
 ```ts
 export type ValPermission =
-  | "val:content:write" // PUT /patches, POST /upload/patches
-  | "val:publish" // POST /save
+  | "val:proposal:write" // create proposals, and edit in them
+  | "val:main:write" // edit main directly — PUT /patches on the site
+  | "val:proposal:merge" // merge a proposal into main
+  | "val:publish" // ship main's pending changes — POST /save
+  | "val:assistant:use" // the assistant — costs money, sends content to a model
+  | "val:assistant:code-mode" // the assistant changes the project's code
   | "val:settings:read" // the Settings section appears at all
-  | "val:settings:write" // its fields are editable
-  | "val:assistant:use"; // POST /ai/* — costs money, sends content to a model
+  | "val:settings:write"; // its fields are editable
 
 /** A permission: one of Val's, or one a project invented for its schemas. */
 export type Permission = ValPermission | (string & {});
@@ -194,6 +197,44 @@ export type Permission = ValPermission | (string & {});
 
 Deliberately coarse. These say whether an action may happen at all; which
 _fields_ are involved is the schema's business.
+
+### Proposals and main
+
+A **proposal** is its own branch, with its own pending changes, merged into main
+the way a pull request is. Editing **on main** is editing the site's own pending
+changes, which `val:publish` ships. So there are two kinds of writing, and they
+are two levels of one thing rather than alternatives:
+
+- **`val:proposal:write`** — create proposals and edit inside them. That is all
+  it means: on main it gives no editing at all, and typing into a field there
+  offers "Start a proposal" instead.
+- **`val:main:write`** — edit main directly. It implies `val:proposal:write`:
+  someone trusted with the live site may still want a proposal for a risky
+  change.
+
+They cannot be made mutually exclusive anyway. Roles are flat sets combined by
+union, so a person holding one role from `default` and another from their own
+entry has both, and nothing in the model could say "not both".
+
+Shipping is two permissions, because it happens two ways: `val:publish` ships
+main's pending changes, and `val:proposal:merge` merges a proposal. A team where
+everything goes through review grants `val:proposal:write` to everyone,
+`val:proposal:merge` to its leads, and `val:main:write` to nobody — main then
+changes only by merging.
+
+**Projects without proposals.** Connected projects do not have proposals yet
+(`docs/plans/remove-patch-groups.md`: decided they will, held back until then).
+There, `val:proposal:write` gives nothing to edit with, and someone who holds
+only it has a read-only Studio. It does not fall back to `val:main:write`: a
+permission that means something different depending on the project is one an
+admin cannot reason about.
+
+**Code mode always runs in a proposal**, even from the site: `</>` on the site
+saves what is pending, then gets or makes the project's site-code proposal with
+every change pending on the site in it, and opens it in code mode. So
+`val:assistant:code-mode` implies `val:assistant:use` and `val:proposal:write`
+— a role granted code mode alone would otherwise have no assistant to run it and
+nowhere to run it.
 
 ### Built-ins carry a `val:` prefix
 
@@ -203,7 +244,7 @@ schema, in a diff — without knowing the list:
 
 ```ts
 roles: {
-  editor: ["val:content:write", "val:assistant:use"],
+  editor: ["val:main:write", "val:assistant:use"],
   publisher: ["val:publish"],
   seo: ["seo:edit"], // the project's own
 },
@@ -226,9 +267,12 @@ on a resource: one commit ships content and settings together, so a
 **Val defines implications among its own built-ins, and never among project
 permissions.**
 
-- `val:settings:write` implies `val:settings:read`. A role with only `val:settings:write`
-  would have editable fields in a panel that is not in its nav.
-- `val:content:write` or `val:publish` gives the discard controls (below).
+- `val:settings:write` implies `val:settings:read`. A role with only
+  `val:settings:write` would have editable fields in a panel that is not in its
+  nav.
+- `val:main:write` implies `val:proposal:write` (see Proposals and main).
+- `val:assistant:code-mode` implies `val:assistant:use` and `val:proposal:write`.
+- The discard controls follow writing and shipping (below).
 
 There is no `content:read`. Reading content is not gated by any permission —
 only narrowed, by `hidden` and by locale scope — so it would gate nothing the
@@ -241,14 +285,19 @@ project's mean.
 
 ### Discarding is not a permission
 
-`DELETE /patches` has no permission of its own. **The discard controls appear if
-you have `val:content:write` or `val:publish`** — write, because adding to the pending
-queue and taking your own contribution back out are one capability; publish,
-because reviewing means being able to reject as well as ship.
+`DELETE /patches` has no permission of its own. **The discard controls follow
+whoever may change or ship those pending changes**:
+
+- **Inside a proposal**, `val:proposal:write` or `val:proposal:merge`.
+- **On main**, `val:main:write` or `val:publish`.
+
+Write, because adding to the pending changes and taking your own contribution
+back out are one capability. Ship, because reviewing means being able to reject
+as well as ship.
 
 It was a sixth permission for a while, on the grounds that discard reaches other
 people's unpublished work. Splitting it out creates a worse state than the one it
-guards against. A role of `["val:content:write"]` alone is an editor who can make
+guards against. A role of `["val:main:write"]` alone is an editor who can make
 pending changes and cannot undo them: the queue is theirs to fill and nobody's to
 empty, and "edit the value back" leaves the junk patch in it. Worse, an invalid
 patch blocks publish for the whole project and the remedy Val offers is to
@@ -499,10 +548,10 @@ English in order to write Norwegian. **Write includes read** by construction: a
 language has one level, and `"write"` is the higher one, so there is nothing for a
 write to contradict.
 
-The level is a limit, not a grant. `"write"` means "where your `val:content:write`
-applies" — it gives nothing to someone who holds no `val:content:write` from their
+The level is a limit, not a grant. `"write"` means "where your `val:main:write`
+applies" — it gives nothing to someone who holds no `val:main:write` from their
 roles or `default`. That is why the values are levels rather than permission
-lists: `"nb-NO": ["val:content:write"]` would read as a grant, would bring back a
+lists: `"nb-NO": ["val:main:write"]` would read as a grant, would bring back a
 `content:read` that exists nowhere else, and would make `"nb-NO": ["val:publish"]`
 valid syntax for scoping something that is never scoped.
 
@@ -517,20 +566,20 @@ fix writes them, so nobody types them.
 `roles` is optional in the object form. A member who is a translator by virtue of
 `default` alone is just their `locales`.
 
-**Locale scope narrows exactly one thing: where you can type.** `val:content:write`
-is checked against it; `val:publish`, `val:settings:read`,
-`val:settings:write` and `val:assistant:use` are not, and none of them ever will be by
-this mechanism. That is worth stating as a rule rather than leaving as an
-accident of which cases came up, because it is what keeps the model small: a
-member has a permission set and, separately, a level per language, and only
-one permission consults them.
+**Locale scope narrows exactly one thing: where you can type.** Writing —
+`val:main:write` and `val:proposal:write` alike — is checked against it; shipping
+(`val:publish`, `val:proposal:merge`), the assistant and settings are not, and
+none of them ever will be by this mechanism. That is worth stating as a rule
+rather than leaving as an accident of which cases came up, because it is what
+keeps the model small: a member has a permission set and, separately, a level
+per language, and only writing consults them.
 
 It also closes a question that looked open. Scope hangs off the member's entry
 and so covers every role in it at once, which cannot say "Norwegian editor, and
-also a global reviewer" — but since `val:content:write` is the only scoped
-permission, the only configuration that needs per-role scope is one person
-holding `val:content:write` at two different extents, and there the wider grant
-simply subsumes the narrower. Member-level scope is enough.
+also a global reviewer" — but since writing is the only thing scoped, the only
+configuration that needs per-role scope is one person holding a write permission
+at two different extents, and there the wider grant simply subsumes the
+narrower. Member-level scope is enough.
 
 ### Discard is never locale-scoped
 
@@ -652,7 +701,7 @@ Editing a role, the panel lists permissions in three groups:
     ValPermission,
     { label: string; description: string }
   > = {
-    "val:content:write": {
+    "val:main:write": {
       label: "Edit content",
       description: "Make changes, and discard pending ones.",
     },
@@ -718,8 +767,8 @@ Two tiers — everyone edits, one person ships:
 ```ts
 access: {
   roles: {
-    editor: ["val:content:write", "val:assistant:use"],
-    publisher: ["val:content:write", "val:publish", "val:assistant:use"],
+    editor: ["val:main:write", "val:assistant:use"],
+    publisher: ["val:main:write", "val:publish", "val:assistant:use"],
   },
   members: { usr_7f3a91: { roles: ["publisher"] } },
   default: ["editor"],
@@ -731,7 +780,7 @@ A locked settings panel — only Erik sees Access at all:
 ```ts
 access: {
   roles: {
-    editor: ["val:content:write", "val:assistant:use"],
+    editor: ["val:main:write", "val:assistant:use"],
     publisher: ["val:publish"],
     admin: ["val:settings:read", "val:settings:write"],
   },
@@ -745,8 +794,8 @@ Agency and client — the client writes, the agency ships:
 ```ts
 access: {
   roles: {
-    "client-editor": ["val:content:write"],
-    agency: ["val:content:write", "val:publish",
+    "client-editor": ["val:main:write"],
+    agency: ["val:main:write", "val:publish",
              "val:settings:read", "val:settings:write", "val:assistant:use"],
   },
   members: { usr_dev: { roles: ["agency"] }, usr_pm: { roles: ["agency"] } },
@@ -759,8 +808,8 @@ Locale teams — the shape locale scope exists for:
 ```ts
 access: {
   roles: {
-    translator: ["val:content:write", "val:assistant:use"],
-    lead: ["val:content:write", "val:publish"],
+    translator: ["val:main:write", "val:assistant:use"],
+    lead: ["val:main:write", "val:publish"],
   },
   members: {
     usr_ola: {
@@ -782,7 +831,7 @@ Restricted content, with permissions the project invented:
 ```ts
 access: {
   roles: {
-    editor: ["val:content:write"],
+    editor: ["val:main:write"],
     hr: ["hr:read", "hr:write"],
     finance: ["salary:read"],
   },
@@ -795,7 +844,7 @@ Bootstrapping, before anyone has logged in — email keys are for exactly this:
 
 ```ts
 access: {
-  roles: { admin: ["val:settings:read", "val:settings:write", "val:publish", "val:content:write"] },
+  roles: { admin: ["val:settings:read", "val:settings:write", "val:publish", "val:main:write"] },
   members: { "erik@company.com": { roles: ["admin"] } },
   default: ["editor"],
 }
@@ -804,7 +853,7 @@ access: {
 A viewer is a role that grants nothing:
 
 ```ts
-roles: { viewer: [], editor: ["val:content:write"] },
+roles: { viewer: [], editor: ["val:main:write"] },
 members: { usr_intern: { roles: ["viewer"] } },
 default: ["editor"],
 ```
@@ -813,7 +862,7 @@ default: ["editor"],
 real viewer, drop the baseline:
 
 ```ts
-roles: { editor: ["val:content:write"] },
+roles: { editor: ["val:main:write"] },
 members: { usr_intern: { roles: [] }, usr_anna: { roles: ["editor"] } },
 default: [],
 ```
@@ -987,15 +1036,15 @@ Scopes and what they mean, in a project with `en-US`, `nb-NO` and `fr-FR`:
 Given:
 
 ```ts
-roles:   { editor: ["val:content:write"], publisher: ["val:publish"] },
+roles:   { editor: ["val:main:write"], publisher: ["val:publish"] },
 members: { usr_boss: { roles: ["publisher"] }, "boss@company.com": { roles: ["admin"] } },
 default: ["editor"],
 ```
 
-| User                      | Roles                      | Effective permissions                                |
-| ------------------------- | -------------------------- | ---------------------------------------------------- |
-| unlisted                  | editor                     | `val:content:write`                                  |
-| `usr_boss` (a.k.a. boss@) | editor + publisher + admin | `val:content:write`, `val:publish`, `val:settings:*` |
+| User                      | Roles                      | Effective permissions                             |
+| ------------------------- | -------------------------- | ------------------------------------------------- |
+| unlisted                  | editor                     | `val:main:write`                                  |
+| `usr_boss` (a.k.a. boss@) | editor + publisher + admin | `val:main:write`, `val:publish`, `val:settings:*` |
 
 Both entries match the same person, so they union — and the Studio warns,
 because `/profiles` gives it the email for `usr_boss`.
@@ -1068,7 +1117,7 @@ access: {
 // almost certainly a mistake.
 access: {
   roles: {
-    editor: ["val:content:write"];
+    editor: ["val:main:write"];
   }
 }
 
@@ -1077,13 +1126,15 @@ access: {
 
 ## Open questions
 
-- **Proposals and "Publish selected".** Parts of this plan assume publishing is
-  one commit of everything pending; since it was written, patch groups have been
-  removed and proposals and "Publish selected" have landed
-  (`docs/plans/remove-patch-groups.md`). Does `val:publish` cover merging a
-  proposal? Is creating one something anyone with `val:content:write` may do, or
-  an action of its own? The rationale for "publish is not locale-gated" and "access
-  changes go live when anyone publishes" should be re-read against that.
+- **Opening code mode from the site.** `</>` on the site moves every change
+  pending on main into the site-code proposal, other people's included.
+  Someone with only `val:assistant:code-mode` cannot otherwise touch main's
+  pending changes. Proposed: opening code mode _from the site_ also requires
+  `val:main:write`; opening it inside an existing proposal does not.
+- **"Publish selected"** ships part of main's pending changes, by making a
+  proposal of them and merging it. It probably needs `val:publish` and nothing
+  more, since everything it ships was already on main — but that is worth
+  checking against how it is built before deciding.
 
 ## Not in this plan
 
