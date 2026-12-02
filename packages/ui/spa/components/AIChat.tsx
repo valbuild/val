@@ -405,8 +405,13 @@ export type AIChatHandle = {
   errorToolCall: (messageId: string, toolCallId: string) => void;
   /** Clear all messages (used when starting a new session) */
   clearMessages: () => void;
-  /** Bulk-load historical messages (e.g. when restoring a session) */
-  loadMessages: (messages: ChatMessage[]) => void;
+  /**
+   * Bulk-load historical messages (e.g. when restoring a session).
+   * `running` names the one of them still being written: a turn this Studio
+   * re-attached to after a reload (`ai_watch_session.resume`). It goes on
+   * as the message being written, so the turn's live events land on it.
+   */
+  loadMessages: (messages: ChatMessage[], running?: string) => void;
   /**
    * Sends `text` as the person's own message, the way a suggestion chip
    * does: shown in the chat, then sent. Ignored while a turn is running.
@@ -1689,9 +1694,26 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       setCompletedMessages([]);
       setCurrentMessage(null);
     },
-    loadMessages(messages: ChatMessage[]) {
-      setCurrentMessage(null);
-      setCompletedMessages(messages);
+    loadMessages(messages: ChatMessage[], running?: string) {
+      const live =
+        running === undefined
+          ? undefined
+          : messages.find((m) => m.id === running && m.role === "assistant");
+      setCurrentMessage(
+        live === undefined
+          ? null
+          : {
+              message: {
+                ...live,
+                status: "streaming",
+                parts: live.parts ?? [],
+              },
+              lastActivityAt: Date.now(),
+            },
+      );
+      setCompletedMessages(
+        live === undefined ? messages : messages.filter((m) => m !== live),
+      );
     },
     appendMessage(message: ChatMessage) {
       setCompletedMessages((prev) => [...prev, message]);

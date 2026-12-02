@@ -16,7 +16,10 @@ import {
 } from "../components/aiMessageParts";
 import { toolCallDetailOfArguments } from "../components/aiToolCallWriting";
 import type { TurnStats } from "../components/aiTurnStats";
-import type { AITranscriptEntry } from "@valbuild/shared/internal";
+import {
+  AITranscriptEntry as AITranscriptEntryShape,
+  type AITranscriptEntry,
+} from "@valbuild/shared/internal";
 import { AskUserQuestionArgs, AskUserQuestionResult } from "./askUserQuestion";
 import { isChecksContent, withoutRideAlong } from "../proposals/checksMessage";
 import type { AIMessagesResponse } from "../components/ValProvider";
@@ -39,6 +42,12 @@ export function transcriptToChatMessages(
   sessionId: string,
   entries: readonly AITranscriptEntry[],
   participantOf: (id: string) => ProposalParticipant,
+  /**
+   * The chat's last turn is running, and this Studio has it: its answer is
+   * named `id` (its prompt's, which the live events carry) and is still
+   * being written, ending in what is streaming of the step in flight.
+   */
+  running?: { id?: string; streaming: { text: string; thinking: string } },
 ): ChatMessage[] {
   const chat: ChatMessage[] = [];
   /** The answer being read: the turn's, or its part after a steer. */
@@ -173,10 +182,54 @@ export function transcriptToChatMessages(
       }
     }
   }
-  // A turn still running: what it has done so far. Keeping it running is
-  // the live turn's.
+  if (running !== undefined) {
+    const a = ensureAnswer();
+    if (running.id !== undefined) a.id = running.id;
+    a.parts = withThinking(a.parts, running.streaming.thinking);
+    a.content += running.streaming.text;
+    a.parts = withText(a.parts, running.streaming.text);
+    pushAnswer({ status: "streaming" });
+    return chat;
+  }
+  // A turn still running, that this Studio does not have: what it has done
+  // so far.
   pushAnswer({});
   return chat;
+}
+
+/** A transcript entry not in the chat's log yet, so with no `seq`. */
+export type UnwrittenEntry = AITranscriptEntry extends infer E
+  ? E extends AITranscriptEntry
+    ? Omit<E, "seq">
+    : never
+  : never;
+
+/**
+ * A running turn this Studio re-attached to, as `ai_turn_snapshot` has it:
+ * where the chat's log stops for it (`afterSeq`), what of it is not in the
+ * log yet, and what is streaming of the step in flight.
+ */
+export type TurnSnapshot = {
+  /** The turn's prompt id, which its live events carry. */
+  id?: string;
+  turnId: string;
+  afterSeq: number | null;
+  entries: UnwrittenEntry[];
+  streaming: { text: string; thinking: string };
+};
+
+/**
+ * A snapshot's entries, read one by one: one this version cannot read is left
+ * out, and the rest are drawn.
+ */
+export function snapshotEntries(raw: readonly unknown[]): UnwrittenEntry[] {
+  return raw.flatMap((entry): UnwrittenEntry[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const parsed = AITranscriptEntryShape.safeParse({ ...entry, seq: 0 });
+    if (!parsed.success) return [];
+    const { seq: _seq, ...unwritten } = parsed.data;
+    return [unwritten];
+  });
 }
 
 /** A question's content blocks: text, and images by link. */
@@ -372,12 +425,39 @@ export function chatMessagesOf(
   transcript: { complete: boolean; entries: AITranscriptEntry[] } | null,
   messages: AIMessagesResponse["messages"],
   participantOf: (id: string) => ProposalParticipant,
+  /**
+   * The chat's last turn is running and this Studio took it over: drawn from
+   * the log up to `afterSeq`, then the snapshot. The turn's entries the log
+   * has above `afterSeq` were written after the snapshot was taken, and come
+   * as live events instead: drawn from here they would be drawn twice.
+   */
+  snapshot?: TurnSnapshot,
 ): ChatMessage[] {
   if (transcript !== null && transcript.complete) {
+    if (snapshot === undefined) {
+      return transcriptToChatMessages(
+        sessionId,
+        transcript.entries,
+        participantOf,
+      );
+    }
+    const logged = transcript.entries.filter(
+      (entry) =>
+        entry.turnId !== snapshot.turnId ||
+        (snapshot.afterSeq !== null && entry.seq <= snapshot.afterSeq),
+    );
+    const after = snapshot.afterSeq ?? 0;
+    const unwritten = snapshot.entries.map(
+      (entry, i): AITranscriptEntry => ({ ...entry, seq: after + i + 1 }),
+    );
     return transcriptToChatMessages(
       sessionId,
-      transcript.entries,
+      [...logged, ...unwritten],
       participantOf,
+      {
+        ...(snapshot.id !== undefined ? { id: snapshot.id } : {}),
+        streaming: snapshot.streaming,
+      },
     );
   }
   return toChatMessages(sessionId, messages, participantOf);

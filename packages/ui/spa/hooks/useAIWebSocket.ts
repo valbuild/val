@@ -245,6 +245,13 @@ export const AIToolCallMessage = z.object({
   toolCallId: z.string(),
   name: z.string(),
   arguments: z.unknown(),
+  /**
+   * Sent again to a Studio that re-attached to its turn after a reload
+   * (`ai_watch_session.resume`): the tab that was sent it first went away
+   * before it answered, and may have run it. A read is run again; a write is
+   * checked against what is staged (`redeliveredWrites.ts`).
+   */
+  redelivered: z.boolean().optional(),
 });
 export type AIToolCallMessage = z.infer<typeof AIToolCallMessage>;
 
@@ -549,7 +556,33 @@ export const AIWatchingMessage = z.object({
   type: z.literal("ai_watching"),
   sessionId: z.string(),
   runningAuthorId: z.string().nullable(),
+  /**
+   * This socket took over the author's own turn running in the chat
+   * (`resume`): its prompt id, which its events and calls carry from now on.
+   */
+  runningPromptId: z.string().optional(),
 });
+
+/**
+ * What a Studio that re-attached to its running turn cannot read from the
+ * chat's log yet (valbuild/home `AITurnSnapshotMessage`), sent after
+ * `ai_watching` and before the calls sent again. Draw the log's entries,
+ * leaving out this turn's above `afterSeq` (all of them when it is null),
+ * then `entries`, then `streaming`, then the live events.
+ *
+ * `entries` are read one by one (`snapshotEntries`): one this version cannot
+ * read is left out rather than losing the whole snapshot.
+ */
+export const AITurnSnapshotMessage = z.object({
+  type: z.literal("ai_turn_snapshot"),
+  id: z.string(),
+  sessionId: z.string(),
+  turnId: z.string(),
+  afterSeq: z.number().int().nullable(),
+  entries: z.array(z.unknown()),
+  streaming: z.object({ text: z.string(), thinking: z.string() }),
+});
+export type AITurnSnapshotMessage = z.infer<typeof AITurnSnapshotMessage>;
 
 export const AIServerMessage = z.discriminatedUnion("type", [
   AIResponseMessage,
@@ -563,6 +596,7 @@ export const AIServerMessage = z.discriminatedUnion("type", [
   AIUsageMessage,
   AIWatchedMessage,
   AIWatchingMessage,
+  AITurnSnapshotMessage,
   AISteerStatusMessage,
   AIStepTimingMessage,
   AIToolCallProgressMessage,
@@ -697,6 +731,12 @@ export const AIWatchSessionMessage = z.object({
    * Studio released before steering would fail to parse it.
    */
   steering: z.boolean().optional(),
+  /**
+   * Take over this author's own turn in the chat when the tab that asked it
+   * went away (a reload): it is sent `ai_watching.runningPromptId`, an
+   * `ai_turn_snapshot` and the calls it still waits on (valbuild/home #449).
+   */
+  resume: z.boolean().optional(),
 });
 export type AIWatchSessionMessage = z.infer<typeof AIWatchSessionMessage>;
 

@@ -279,15 +279,26 @@ describe("a turn running when the chat is opened: the log, then the snapshot", (
   });
 
   test("afterSeq null: none of the turn's entries are read from the log", () => {
+    // Not written yet, not even the question: all of it is in the snapshot.
     const chat = running(
       {
         turnId: TURN,
         afterSeq: null,
-        entries: [],
+        entries: [
+          {
+            kind: "user",
+            turnId: TURN,
+            from: "person",
+            messageId: null,
+            content: "Go",
+            authorId: null,
+          },
+        ],
         streaming: { text: "Hel", thinking: "Hm" },
       },
-      [asked("Go"), said("Should not be here.")],
+      [said("Should not be here.")],
     );
+    expect(chat.map((m) => m.role)).toEqual(["user", "assistant"]);
     expect(chat[1]).toMatchObject({
       status: "streaming",
       parts: [

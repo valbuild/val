@@ -1,7 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mock, sessionCookie } from "./httpMode";
 import {
-  okResult,
   openChatStudio,
   reloadChat,
   send,
@@ -28,6 +27,8 @@ test.use({
   viewport: { width: 1600, height: 1000 },
 });
 
+const TAGS = "/content/tags.val.ts";
+
 test.beforeEach(async () => {
   await mock.reset();
 });
@@ -46,7 +47,7 @@ test("reloaded mid-turn: the turn goes on, the reloaded Studio runs its next too
       {
         type: "tool",
         name: "get_source",
-        arguments: { path: "/content/tags.val.ts" },
+        arguments: { module_file_path: "/content/tags.val.ts" },
       },
     ],
     response: "There are three tags.",
@@ -69,7 +70,7 @@ test("reloaded mid-turn: the turn goes on, the reloaded Studio runs its next too
   );
   const calls = await toolCalls(2);
   // Answered by the reloaded Studio, which read the module.
-  expect(okResult(calls[1])).toBeTruthy();
+  expect(calls[1]).toMatchObject({ name: "get_source", isError: false });
 });
 
 test("a question waiting on the person is still there after a reload, and answering it finishes the turn", async ({
@@ -114,3 +115,55 @@ test("a question waiting on the person is still there after a reload, and answer
     answers: [{ question: "Which page should I update?" }],
   });
 });
+
+test("a write whose answer was lost in the reload is answered again, and applied once", async ({
+  page,
+}) => {
+  await openChatStudio(page);
+  await mock.aiScript({
+    steps: [
+      {
+        type: "tool",
+        name: "create_patch",
+        // Run, and its answer lost as the page reloads: the call is still
+        // waiting, and is sent to the reloaded Studio again.
+        loseAnswer: true,
+        arguments: {
+          module_file_path: TAGS,
+          patch: [
+            { op: "replace", path: ["guides", "label"], value: "Guidebooks" },
+          ],
+        },
+      },
+    ],
+    response: "Renamed it.",
+  });
+  await send(page, "Rename the guides tag");
+  // The write ran here: it is staged before the reload.
+  await expect.poll(() => patchesOf(page, TAGS), { timeout: 30_000 }).toBe(1);
+
+  await reloadChat(page);
+
+  await expect(transcript(page)).toContainText("Renamed it.", {
+    timeout: 30_000,
+  });
+  const [call] = await toolCalls(1);
+  expect(call.isError).toBe(false);
+  // Answered with what it answered before the reload, not run a second time.
+  expect(await patchesOf(page, TAGS)).toBe(1);
+});
+
+/** How many patches the Studio's store holds for a module. */
+function patchesOf(page: Page, moduleFilePath: string): Promise<number> {
+  return page.evaluate((path) => {
+    const bag = window as unknown as {
+      __VAL_STORES__?: {
+        system: {
+          patchStore: { allRecords(): { moduleFilePath: string }[] };
+        };
+      };
+    };
+    const records = bag.__VAL_STORES__?.system.patchStore.allRecords() ?? [];
+    return records.filter((record) => record.moduleFilePath === path).length;
+  }, moduleFilePath);
+}

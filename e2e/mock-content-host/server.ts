@@ -357,6 +357,13 @@ type AiScriptStep =
       arguments?: unknown;
       /** How long to wait for the result. `null` waits indefinitely. */
       timeoutMs?: number | null;
+      /**
+       * The Studio's first answer to this call never arrives: the tab ran it
+       * and was closed (a reload) before its answer reached the service. The
+       * call is then still waiting, and sent again to a Studio that
+       * re-attaches, as `redelivered`.
+       */
+      loseAnswer?: boolean;
     }
   /**
    * An `ai_usage` report — sent only if the prompt asked for them
@@ -2545,6 +2552,9 @@ const pendingToolResults = new Map<
   (res: { result: unknown; isError: boolean }) => void
 >();
 
+/** Calls whose next answer is lost (`loseAnswer`): see `AiScriptStep`. */
+const answersToLose = new Set<string>();
+
 /** The image keys the Studio attached to a prompt, in the order it sent them. */
 function imageKeysOf(message: unknown): string[] {
   if (!Array.isArray(message)) return [];
@@ -2987,6 +2997,7 @@ async function playClaimedTurn(
       arguments: args,
       sent: turn.socket !== null,
     });
+    if (step.loseAnswer === true) answersToLose.add(toolCallId);
     send({
       type: "ai_tool_call",
       id: messageId,
@@ -5159,6 +5170,7 @@ const controlPlane: Handler = async (req, res, url) => {
     }
     runningTurns.clear();
     state = emptyState();
+    answersToLose.clear();
     countedDeployments = [];
     sketchpads.clear();
     buildBases = new Map();
@@ -5995,6 +6007,7 @@ aiWss.on("connection", (socket) => {
       return;
     }
     if (message.type === "ai_tool_result" && message.toolCallId) {
+      if (answersToLose.delete(message.toolCallId)) return;
       const waiting = pendingToolResults.get(message.toolCallId);
       if (waiting) {
         pendingToolResults.delete(message.toolCallId);

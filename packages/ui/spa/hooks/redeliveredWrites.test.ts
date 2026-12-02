@@ -1,5 +1,7 @@
 import {
   type StorageLike,
+  answeredBefore,
+  rememberAnswer,
   rememberWrite,
   redeliveredWrite,
 } from "./redeliveredWrites";
@@ -101,4 +103,43 @@ test("storage that throws is the same as none", () => {
       isStaged: () => true,
     }),
   ).toEqual({ status: "run" });
+});
+
+describe("a write's answer, sent again when the call is", () => {
+  test("a write answered before the reload is answered the same, not run again", () => {
+    const storage = memoryStorage();
+    rememberAnswer(storage, "create_patch", "t1", {
+      result: { success: true, patchId: "patch-1" },
+      isError: false,
+    });
+    expect(answeredBefore(storage, "t1")).toEqual({
+      result: { success: true, patchId: "patch-1" },
+      isError: false,
+    });
+  });
+
+  test("a read's answer is not kept: a read is run again", () => {
+    const storage = memoryStorage();
+    rememberAnswer(storage, "get_source", "t1", {
+      result: { source: "…" },
+      isError: false,
+    });
+    expect(answeredBefore(storage, "t1")).toBeNull();
+  });
+
+  test("an answer too large to keep is not kept, and the call is run again", () => {
+    const storage = memoryStorage();
+    rememberAnswer(storage, "write_files", "t1", {
+      result: { written: "x".repeat(200_000) },
+      isError: false,
+    });
+    expect(answeredBefore(storage, "t1")).toBeNull();
+  });
+
+  test("what was kept and cannot be read back is the same as nothing", () => {
+    const storage = memoryStorage();
+    storage.setItem("val:ai-answer:t1", "{not json");
+    expect(answeredBefore(storage, "t1")).toBeNull();
+    expect(answeredBefore(null, "t1")).toBeNull();
+  });
 });
