@@ -9,6 +9,7 @@ import type { Json, PatchId, ValidationErrors } from "@valbuild/core";
 import { applyPatch, JSONOps, type JSONValue } from "@valbuild/core/patch";
 import { result } from "@valbuild/core/fp";
 import type { ParentRef } from "@valbuild/shared/internal";
+import { CODE_READ_TOOLS } from "@valbuild/shared/codeTools";
 
 /**
  * The JSON patch applier, shared by every speculative validation below.
@@ -567,8 +568,15 @@ const SET_SESSION_NAME_TOOL: AITool = {
  * `ai_prompt.serverTools`): those that need nothing of this tab. Run there,
  * they go on while the tab reloads, and cost no round trip to it. A server
  * that does not run one sends it here as before, and it is run here.
+ *
+ * The code tools that only read (valbuild/home#460) run there with this
+ * Studio's own code (`runCodeReadTool`, `@valbuild/shared/codeTools`), and
+ * only in a proposal of the project: on the site they are still run here.
  */
-const SERVER_TOOLS: readonly string[] = ["set_session_name"];
+const SERVER_TOOLS: readonly string[] = [
+  "set_session_name",
+  ...CODE_READ_TOOLS,
+];
 
 const SHOW_COMPARE_VIEW_TOOL: AITool = {
   name: "show_compare_view",
