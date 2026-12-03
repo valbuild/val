@@ -9,6 +9,7 @@ import type { Json, PatchId, ValidationErrors } from "@valbuild/core";
 import { applyPatch, JSONOps, type JSONValue } from "@valbuild/core/patch";
 import { result } from "@valbuild/core/fp";
 import type { ParentRef } from "@valbuild/shared/internal";
+import { CODE_READ_TOOLS } from "@valbuild/shared/codeTools";
 
 /**
  * The JSON patch applier, shared by every speculative validation below.
@@ -85,6 +86,7 @@ import {
 } from "./redeliveredWrites";
 import {
   CodeModeCardResult,
+  toolErrorText,
   chatMessagesOf,
   snapshotEntries,
   type TurnSnapshot,
@@ -566,8 +568,15 @@ const SET_SESSION_NAME_TOOL: AITool = {
  * `ai_prompt.serverTools`): those that need nothing of this tab. Run there,
  * they go on while the tab reloads, and cost no round trip to it. A server
  * that does not run one sends it here as before, and it is run here.
+ *
+ * The code tools that only read (valbuild/home#460) run there with this
+ * Studio's own code (`runCodeReadTool`, `@valbuild/shared/codeTools`), and
+ * only in a proposal of the project: on the site they are still run here.
  */
-const SERVER_TOOLS: readonly string[] = ["set_session_name"];
+const SERVER_TOOLS: readonly string[] = [
+  "set_session_name",
+  ...CODE_READ_TOOLS,
+];
 
 const SHOW_COMPARE_VIEW_TOOL: AITool = {
   name: "show_compare_view",
@@ -1712,6 +1721,13 @@ export function useAI(
      * lost to a notice that could not be read.
      */
     const sendToolResult = (toolResult: AIToolResultMessage): void => {
+      // The failed call's own words, for its row: shown quietly under it.
+      const error = toolResult.isError
+        ? toolErrorText(toolResult.result)
+        : undefined;
+      if (error !== undefined) {
+        chatRef.current?.noteToolError(toolResult.toolCallId, error);
+      }
       // A write's answer is kept, so a reload before it reaches the content
       // service sends it again rather than run the write again.
       rememberAnswer(
@@ -4622,13 +4638,16 @@ export function useAI(
     ],
   );
 
-  /** Answer a `request_code_mode` card, and move it on. */
+  /**
+   * Answer a `request_code_mode` card, and move it on.
+   *
+   * Always as done, never as failed: the call puts a choice in front of the
+   * person, and whatever they chose is its answer, which the model reads
+   * from `note`. An error here painted the chat's row as failed and counted
+   * a fault in the turn's trace every time someone pressed the button.
+   */
   const answerCodeModeRequest = useCallback(
-    (
-      toolCallId: string,
-      next: CodeModeRequest["state"],
-      result: { success: boolean; note?: string; error?: string },
-    ) => {
+    (toolCallId: string, next: CodeModeRequest["state"], note: string) => {
       const messageId = pendingQuestionsRef.current.get(toolCallId);
       const request = codeModeRequestsRef.current.get(toolCallId);
       pendingQuestionsRef.current.delete(toolCallId);
@@ -4646,18 +4665,13 @@ export function useAI(
       const sent = sendWsMessage({
         type: "ai_tool_result",
         toolCallId,
-        result: { ...result, ...card },
-        ...(result.success ? {} : { isError: true }),
+        result: { success: true, note, ...card },
       });
       if (!sent) {
         failUndeliveredQuestion(messageId);
         return;
       }
-      if (result.success) {
-        chatRef.current?.completeToolCall(messageId, toolCallId);
-      } else {
-        chatRef.current?.errorToolCall(messageId, toolCallId);
-      }
+      chatRef.current?.completeToolCall(messageId, toolCallId);
     },
     [chatRef, sendWsMessage, failUndeliveredQuestion],
   );
@@ -4678,18 +4692,20 @@ export function useAI(
         request.where.siteCode &&
         openSiteCodeMode()
       ) {
-        answerCodeModeRequest(toolCallId, "asking", {
-          success: false,
-          note: "The Studio is opening code mode for the site: every change waiting to be published goes with it, and the page reloads there. Tell them to ask again once it has opened, and stop here.",
-        });
+        answerCodeModeRequest(
+          toolCallId,
+          "handed-over",
+          "The Studio is opening code mode for the site: every change waiting to be published goes with it, and the page reloads there. Tell them to ask again once it has opened, and stop here.",
+        );
         return;
       }
       if (request.where.kind === "site") {
         requestCodeModeMenu();
-        answerCodeModeRequest(toolCallId, "asking", {
-          success: false,
-          note: "The person was shown the proposals to open in code mode. The change is made in the one they choose, whose Studio opens with code mode on and this conversation in it, which carries on there by itself. Tell them to choose one, and stop here.",
-        });
+        answerCodeModeRequest(
+          toolCallId,
+          "handed-over",
+          "The person was shown the proposals to open in code mode. The change is made in the one they choose, whose Studio opens with code mode on and this conversation in it, which carries on there by itself. Tell them to choose one, and stop here.",
+        );
         return;
       }
       const turning: CodeModeRequest = { ...request, state: "turning-on" };
@@ -4697,10 +4713,11 @@ export function useAI(
       chatRef.current?.setCodeModeRequest(messageId, toolCallId, turning);
       void turnOnCodeMode().then((refused) => {
         if (refused === null) {
-          answerCodeModeRequest(toolCallId, "on", {
-            success: true,
-            note: "Code mode is on: everything pending was saved, and you can change the proposal's code now.",
-          });
+          answerCodeModeRequest(
+            toolCallId,
+            "on",
+            "Code mode is on: everything pending was saved, and you can change the proposal's code now.",
+          );
           return;
         }
         // Not answered: the card asks again, and its button is the retry.
@@ -4717,11 +4734,11 @@ export function useAI(
 
   const declineCodeMode = useCallback(
     (toolCallId: string) => {
-      answerCodeModeRequest(toolCallId, "declined", {
-        success: false,
-        error:
-          "The person chose not to turn on code mode now. Do not change code: say what the change would need, and do what content alone can.",
-      });
+      answerCodeModeRequest(
+        toolCallId,
+        "declined",
+        "The person chose not to turn on code mode now. Do not change code: say what the change would need, and do what content alone can.",
+      );
     },
     [answerCodeModeRequest],
   );
