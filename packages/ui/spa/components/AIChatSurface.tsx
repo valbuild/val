@@ -1,3 +1,7 @@
+import { hasPermission } from "@valbuild/core";
+import { useAccess } from "../hooks/useAccess";
+import { CodeModeAccessContext } from "./access/codeModeAccess";
+import { useWhoCanGrant, whoCanGiveIt } from "./access/whoCanGrant";
 import { useEffect, useRef } from "react";
 import { VAL_AI_SESSION_STORAGE_KEY } from "@valbuild/shared/internal";
 import { AIChat, type AIChatHandle } from "./AIChat";
@@ -161,93 +165,105 @@ function ConnectedChat({ className }: { className?: string }) {
     setAskAssistantImpl(sendMessage);
     return () => setAskAssistantImpl(null);
   }, [setAskAssistantImpl, sendMessage]);
+  /*
+   * Someone without code mode still sees a request that needs code, and who
+   * can give them code mode, rather than a switch that is not theirs.
+   */
+  const mayUseCodeMode = hasPermission(
+    useAccess().access,
+    "val:assistant:code-mode",
+  );
+  const admins = useWhoCanGrant();
+  const codeModeNoAccess = mayUseCodeMode ? null : whoCanGiveIt(admins);
 
   return (
-    <AIChat
-      ref={chatRef}
-      className={className}
-      chatEditorRef={chatEditorRef}
-      onSendMessage={sendMessage}
-      onSteerMessage={steerMessage}
-      onCaptureSendContext={captureSendContext}
-      aboveComposer={
-        checks !== null ? (
-          <>
-            <DependencyProgressBar
-              onFixIt={() =>
-                chatRef.current?.sendUserMessage(FIX_DEPENDENCIES_MESSAGE)
+    <CodeModeAccessContext.Provider value={codeModeNoAccess}>
+      <AIChat
+        ref={chatRef}
+        className={className}
+        chatEditorRef={chatEditorRef}
+        onSendMessage={sendMessage}
+        onSteerMessage={steerMessage}
+        onCaptureSendContext={captureSendContext}
+        aboveComposer={
+          checks !== null ? (
+            <>
+              <DependencyProgressBar
+                onFixIt={() =>
+                  chatRef.current?.sendUserMessage(FIX_DEPENDENCIES_MESSAGE)
+                }
+              />
+              <ChecksBar
+                proposalName={checks.proposalName}
+                onFixIt={() => chatRef.current?.sendUserMessage(FIX_IT_MESSAGE)}
+                retryPageCheck={checks.retryPageCheck}
+                pageCheckCanRun={checks.pageCheckCanRun}
+                retryChecks={checks.retryChecks}
+              />
+            </>
+          ) : undefined
+        }
+        pointedAt={page?.pointedAt ?? null}
+        onClearPointedAt={page ? () => page.setPointedAt(null) : undefined}
+        onCancel={cancel}
+        models={aiModels.models}
+        selectedModel={sessionModel ?? aiModels.selected}
+        onSelectModel={aiModels.select}
+        modelLocked={sessionModel !== null}
+        onUploadFile={uploadAiImage}
+        onNewSession={newSession}
+        isConnected={isConnected}
+        authError={authError}
+        unavailable={
+          unavailable
+            ? { message: unavailable.message, onRetry: unavailable.retry }
+            : undefined
+        }
+        mode={mode}
+        sessions={sessions}
+        currentSessionId={currentSessionId}
+        onLoadSession={loadSession}
+        onFetchSessions={getSessions}
+        onSetSessionName={setSessionName}
+        isLoadingSession={isLoadingSession}
+        onAnswerToolQuestions={answerToolQuestions}
+        onCancelToolQuestion={cancelToolQuestion}
+        onEnableCodeMode={enableCodeMode}
+        onDeclineCodeMode={declineCodeMode}
+        guideActions={guideActions}
+        // In a proposal its chats are everyone's on the project (valbuild/home
+        // `docs/proposals.md`, Flow H): names on messages, whose question runs,
+        // and who is in each chat.
+        together={
+          shared
+            ? {
+                viewerId: shared.viewerId,
+                people: shared.people,
+                turnBy: shared.turnBy,
+                header: <ShareChatLink people={shared.people} />,
+                sessionList: {
+                  title: "Chats in this proposal",
+                  people: shared.sessionPeople,
+                },
+              }
+            : undefined
+        }
+        emptyStateOverride={
+          // Connected and still no model means no key reaches one: offer to add
+          // it here rather than let the first message fail with "no key". Not
+          // before the socket is up, or the setup would flash while it loads.
+          isConnected && availableModel === null ? (
+            <AiSetup
+              className="block p-1"
+              unavailable={
+                <p className="py-12 text-center text-sm text-fg-secondary">
+                  No AI key is set up for this project yet.
+                </p>
               }
             />
-            <ChecksBar
-              proposalName={checks.proposalName}
-              onFixIt={() => chatRef.current?.sendUserMessage(FIX_IT_MESSAGE)}
-              retryPageCheck={checks.retryPageCheck}
-              pageCheckCanRun={checks.pageCheckCanRun}
-              retryChecks={checks.retryChecks}
-            />
-          </>
-        ) : undefined
-      }
-      pointedAt={page?.pointedAt ?? null}
-      onClearPointedAt={page ? () => page.setPointedAt(null) : undefined}
-      onCancel={cancel}
-      models={aiModels.models}
-      selectedModel={sessionModel ?? aiModels.selected}
-      onSelectModel={aiModels.select}
-      modelLocked={sessionModel !== null}
-      onUploadFile={uploadAiImage}
-      onNewSession={newSession}
-      isConnected={isConnected}
-      authError={authError}
-      unavailable={
-        unavailable
-          ? { message: unavailable.message, onRetry: unavailable.retry }
-          : undefined
-      }
-      mode={mode}
-      sessions={sessions}
-      currentSessionId={currentSessionId}
-      onLoadSession={loadSession}
-      onFetchSessions={getSessions}
-      onSetSessionName={setSessionName}
-      isLoadingSession={isLoadingSession}
-      onAnswerToolQuestions={answerToolQuestions}
-      onCancelToolQuestion={cancelToolQuestion}
-      onEnableCodeMode={enableCodeMode}
-      onDeclineCodeMode={declineCodeMode}
-      guideActions={guideActions}
-      // In a proposal its chats are everyone's on the project (valbuild/home
-      // `docs/proposals.md`, Flow H): names on messages, whose question runs,
-      // and who is in each chat.
-      together={
-        shared
-          ? {
-              viewerId: shared.viewerId,
-              people: shared.people,
-              turnBy: shared.turnBy,
-              header: <ShareChatLink people={shared.people} />,
-              sessionList: {
-                title: "Chats in this proposal",
-                people: shared.sessionPeople,
-              },
-            }
-          : undefined
-      }
-      emptyStateOverride={
-        // Connected and still no model means no key reaches one: offer to add
-        // it here rather than let the first message fail with "no key". Not
-        // before the socket is up, or the setup would flash while it loads.
-        isConnected && availableModel === null ? (
-          <AiSetup
-            className="block p-1"
-            unavailable={
-              <p className="py-12 text-center text-sm text-fg-secondary">
-                No AI key is set up for this project yet.
-              </p>
-            }
-          />
-        ) : undefined
-      }
-    />
+          ) : undefined
+        }
+      />
+    </CodeModeAccessContext.Provider>
   );
 }

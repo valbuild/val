@@ -108,7 +108,8 @@ import { ValThemeProvider, Themes } from "./ValThemeProvider";
 import { ValErrorProvider } from "./ValErrorProvider";
 import { ProjectLocalesProvider } from "../hooks/ProjectLocalesProvider";
 import { useAccessViewOf } from "../hooks/useAccessViewOf";
-import { AccessContext } from "../hooks/useAccess";
+import { AccessAdminsContext, AccessContext } from "../hooks/useAccess";
+import { namesOfAdmins } from "./access/adminNames";
 import { ValPortalProvider } from "./ValPortalProvider";
 import { ValFieldProvider } from "./ValFieldProvider";
 import { ValStoreProvider } from "../stores/react/ValStoreProvider";
@@ -1634,6 +1635,11 @@ export function ValProvider({
     email: currentEmail,
     where: proposal !== null ? "proposal" : "main",
   });
+  // Who can give someone access, by name: what every "you can't" names.
+  const accessAdmins = useMemo(
+    () => namesOfAdmins(accessView.settings, profiles),
+    [accessView.settings, profiles],
+  );
   const mayUseAssistant = hasPermission(accessView.access, "val:assistant:use");
   /*
    * One object per change to what it holds, not per render of this provider.
@@ -1754,87 +1760,89 @@ export function ValProvider({
   return (
     <ValContext.Provider value={contextValue}>
       <AccessContext.Provider value={accessView}>
-        <ValHoldsContext.Provider value={holdsStore}>
-          <TooltipProvider>
-            {/*
+        <AccessAdminsContext.Provider value={accessAdmins}>
+          <ValHoldsContext.Provider value={holdsStore}>
+            <TooltipProvider>
+              {/*
           Configured and connected are two different questions, and the studio
           answers them in two different places: whether to offer an assistant at
           all, and whether an affordance that needs a live conversation can do
           anything yet.
         */}
-            <AIChatActionsProvider
-              /*
-               * Shown unless the project has turned it off. An assistant nobody has
-               * decided about is still offered: the panel is where the offer is
-               * made, so hiding it would leave no way to accept.
-               */
-              isAIChatEnabled={
-                wsEnabled && assistant !== "off" && mayUseAssistant
-              }
-              /*
-               * "Online" is stricter, and deliberately: it is what decides whether
-               * an affordance that needs a LIVE conversation is offered (mentioning
-               * a field, chiefly), and an unconfigured assistant cannot take a
-               * message until someone has said yes.
-               */
-              isAIChatOnline={
-                wsEnabled &&
-                isWsConnected &&
-                assistant === "on" &&
-                mayUseAssistant
-              }
-            >
-              {theme !== undefined && setTheme ? (
-                <ValThemeProvider
-                  theme={theme}
-                  setTheme={setTheme}
-                  config={runtimeConfig}
-                  settingsTheme={settingsTheme}
-                >
-                  <ValStoreProvider
-                    system={system}
-                    valModules={valModules ?? null}
-                    stat={storeStat}
+              <AIChatActionsProvider
+                /*
+                 * Shown unless the project has turned it off. An assistant nobody has
+                 * decided about is still offered: the panel is where the offer is
+                 * made, so hiding it would leave no way to accept.
+                 */
+                isAIChatEnabled={
+                  wsEnabled && assistant !== "off" && mayUseAssistant
+                }
+                /*
+                 * "Online" is stricter, and deliberately: it is what decides whether
+                 * an affordance that needs a LIVE conversation is offered (mentioning
+                 * a field, chiefly), and an unconfigured assistant cannot take a
+                 * message until someone has said yes.
+                 */
+                isAIChatOnline={
+                  wsEnabled &&
+                  isWsConnected &&
+                  assistant === "on" &&
+                  mayUseAssistant
+                }
+              >
+                {theme !== undefined && setTheme ? (
+                  <ValThemeProvider
+                    theme={theme}
+                    setTheme={setTheme}
+                    config={runtimeConfig}
+                    settingsTheme={settingsTheme}
                   >
-                    <ValErrorProvider>
-                      <AutoPublishProvider>
-                        <ValPortalProvider>
-                          <ValRemoteProvider remoteFiles={remoteFiles}>
-                            <ValFieldProvider
-                              getDirectFileUploadSettings={
-                                getDirectFileUploadSettings
-                              }
-                              config={runtimeConfig}
-                            >
-                              {/*
+                    <ValStoreProvider
+                      system={system}
+                      valModules={valModules ?? null}
+                      stat={storeStat}
+                    >
+                      <ValErrorProvider>
+                        <AutoPublishProvider>
+                          <ValPortalProvider>
+                            <ValRemoteProvider remoteFiles={remoteFiles}>
+                              <ValFieldProvider
+                                getDirectFileUploadSettings={
+                                  getDirectFileUploadSettings
+                                }
+                                config={runtimeConfig}
+                              >
+                                {/*
                           Tell the host page when a module's source moves, so the
                           customer's own components behind the Studio show the
                           edit rather than the committed value.
                         */}
-                              <ValOverlayEmitter
-                                enabled={dispatchValEvents}
-                                pageHolds={pageHolds}
-                                pageHoldsVersions={pageHoldsVersions}
-                              />
-                              <LocalModulesErrorBanner />
-                              <HeldEditsBanner />
-                              <ProjectLocalesProvider>
-                                {children}
-                              </ProjectLocalesProvider>
-                              <StudioOutOfDateGate />
-                            </ValFieldProvider>
-                          </ValRemoteProvider>
-                        </ValPortalProvider>
-                      </AutoPublishProvider>
-                    </ValErrorProvider>
-                  </ValStoreProvider>
-                </ValThemeProvider>
-              ) : (
-                children
-              )}
-            </AIChatActionsProvider>
-          </TooltipProvider>
-        </ValHoldsContext.Provider>
+                                <ValOverlayEmitter
+                                  enabled={dispatchValEvents}
+                                  pageHolds={pageHolds}
+                                  pageHoldsVersions={pageHoldsVersions}
+                                />
+                                <LocalModulesErrorBanner />
+                                <HeldEditsBanner />
+                                <ProjectLocalesProvider>
+                                  {children}
+                                </ProjectLocalesProvider>
+                                <StudioOutOfDateGate />
+                              </ValFieldProvider>
+                            </ValRemoteProvider>
+                          </ValPortalProvider>
+                        </AutoPublishProvider>
+                      </ValErrorProvider>
+                    </ValStoreProvider>
+                  </ValThemeProvider>
+                ) : (
+                  children
+                )}
+              </AIChatActionsProvider>
+            </TooltipProvider>
+          </ValHoldsContext.Provider>
+        </AccessAdminsContext.Provider>
       </AccessContext.Provider>
     </ValContext.Provider>
   );

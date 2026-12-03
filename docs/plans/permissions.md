@@ -1,10 +1,49 @@
 # Roles and permissions
 
-> **Status: in progress.** Built so far, in `packages/core/src/access/`: the
-> `access` settings section with its validation and `resolveAccess` (slice 1),
-> and `.hidden({ unless })` / `.readonly({ unless })` on every schema with
-> `collectPermissions` (slice 2). Nothing in the Studio reads them yet — a
-> `{ unless }` field still shows and is editable for everyone until slice 3.
+> **Status: in progress.** Built: the `access` settings section with its
+> validation and `resolveAccess` (slice 1); `.hidden({ unless })` /
+> `.readonly({ unless })` on every schema and `collectPermissions` (slice 2);
+> and the Studio (slice 3, below). Not built yet: requesting access (it needs
+> the content service), and the validation warnings, which wait for
+> `docs/plans/validation-warnings.md`.
+
+## What slice 3 built, and where it differs from this plan
+
+Read this before the rest: the plan below is what was decided, and these are
+the places where building it decided something more.
+
+- **Fields read the schema as the person sees it.** The schema hooks hand out
+  `schemaAsSeenBy(schema, access, where)` (`packages/core/src/access/`), with
+  `hidden` and `readonly` already decided, so every existing reader of the two
+  flags is right without knowing access exists. A restriction from a
+  permission is copied down to everything inside it, which is "the restricted
+  ancestor wins" implemented once.
+- **Hidden from you is read-only for you**, and so is everything inside it.
+  The plan says a hidden container is "drawn only as far as it takes to reach
+  the patched field"; it is drawn whole instead, read-only, because the field
+  list cannot draw part of a container. The same rule makes a deep link to a
+  hidden field open read-only rather than blank.
+- **Writing where you are is a restriction from the root.** Without
+  `val:main:write` on the site, or `val:proposal:write` in a proposal, every
+  module is read-only as if its root said `.readonly({ unless })`; the settings
+  module takes `val:settings:write` in either place, and leaves the nav without
+  `val:settings:read`. So the canvas and the assistant follow it too.
+- **"A contributor on main can type" became a note above the page**, with
+  **Start a proposal** (`PageAccessNote`). Letting the first keystroke open a
+  proposal would have meant fields that accept input they then refuse.
+- **Locale scope is applied to the page that is open**, through the same
+  `localeScopeAt` the shell uses: a page in a language you read is read-only, a
+  page in one you cannot read says so. Rows of other languages inside one page
+  are not yet scoped one by one.
+- **Staged content is revealed in object and settings fields**, not yet in a
+  block list's inline rows or in array and record items hidden whole.
+- **"Why you can't change this" is a lock beside the label** of a field
+  read-only because of a permission, naming the permission and who can give it.
+  A plain `.readonly()` keeps its look.
+- **Set up access** writes a starting point rather than an empty section,
+  which the lockout guard would refuse: the person setting it up is the admin,
+  and Everyone keeps everything but changing settings.
+- **The code-mode card's third variant has Not now only** until requests exist.
 
 Who may do what in the Studio, declared as data in the settings module.
 

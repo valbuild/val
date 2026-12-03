@@ -14,6 +14,7 @@ import { FieldNotFound } from "./FieldNotFound";
 import { AnyField } from "./AnyField";
 import { useLocaleAccessAt } from "./access/useLocaleAccessAt";
 import { LocaleAccessNote } from "./access/LocaleAccessNote";
+import { PageAccessNote } from "./access/PageAccessNote";
 import { Fragment, useMemo } from "react";
 import { FieldPatchAuthors } from "./FieldPatchAuthors";
 import {
@@ -317,6 +318,7 @@ export function Module({
             // row, from search, from a validation error — and renders in full
             // once reached.
             <>
+              <PageAccessNote schema={schema} />
               <LocaleAccessNote {...localeAccess} />
               {localeAccess.level !== null && (
                 <AnyField

@@ -19,6 +19,7 @@ import {
 import type { SourcePath } from "@valbuild/core";
 import { hasPermission } from "@valbuild/core";
 import { useAccess } from "../../hooks/useAccess";
+import { registerNewProposal } from "../../proposals/newProposalRequest";
 import type { TopBarProposals } from "../shell/TopBar";
 import {
   SEQ_SETTLE_MS,
@@ -1747,6 +1748,27 @@ export function useProposalsBar({
     if (next === "new") setNewProposal(nextNewProposal());
     setDialog(next);
   };
+
+  /*
+   * "Start a proposal" asked for from elsewhere -- the note above a page
+   * someone may propose to but not edit. Offered only to someone who may
+   * start one, and only where this bar is.
+   */
+  const openNewRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    openNewRef.current = () => {
+      newInCodeMode.current = false;
+      openDialog("new");
+    };
+  });
+  const offersNewProposal = mayPropose && state.status !== "off";
+  useEffect(
+    () =>
+      offersNewProposal
+        ? registerNewProposal(() => openNewRef.current())
+        : undefined,
+    [offersNewProposal],
+  );
 
   const siteName = config?.project?.split("/")[1] ?? null;
   const upgrade = useUpgrade({

@@ -41,8 +41,15 @@ export function CodeModeRequestCard({
   request,
   onEnable,
   onDecline,
+  noAccess = null,
 }: {
   request: CodeModeRequest;
+  /**
+   * This person may not use code mode (`val:assistant:code-mode`): the
+   * sentence saying who can give it to them. The card still says the request
+   * needs code -- failing quietly would be worse -- and offers no switch.
+   */
+  noAccess?: string | null;
   /**
    * In a proposal: turn code mode on. On the site: choose a proposal to open
    * in code mode (the top bar's menu).
@@ -80,6 +87,39 @@ export function CodeModeRequestCard({
         <XCircle className="h-3 w-3" />
         <CodeXml className="h-3 w-3" />
         <span>Code mode not turned on</span>
+      </div>
+    );
+  }
+  if (noAccess !== null) {
+    return (
+      <div
+        role="group"
+        aria-label="The assistant needs code mode"
+        className="rounded-lg border border-border-proposal bg-bg-proposal-soft p-3"
+      >
+        <div className="flex items-center gap-2">
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-bg-proposal text-fg-on-proposal">
+            <CodeXml className="h-3.5 w-3.5" />
+          </span>
+          <span className="text-sm font-medium text-fg-primary">
+            This needs a code change
+          </span>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-fg-secondary">
+          {request.reason}
+        </p>
+        <p className="mt-1.5 text-xs leading-relaxed text-fg-secondary">
+          You don&rsquo;t have access to code mode. {noAccess}
+        </p>
+        <div className="mt-3 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onDecline}
+            className="inline-flex h-8 items-center rounded-md px-3 text-xs font-medium text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+          >
+            Not now
+          </button>
+        </div>
       </div>
     );
   }

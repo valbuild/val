@@ -117,3 +117,16 @@ export const AccessContext = createContext<AccessView>(UNRESTRICTED_ACCESS);
 export function useAccess(): AccessView {
   return useContext(AccessContext);
 }
+
+/**
+ * The people who can change what someone may do (the holders of
+ * `val:settings:write`), by name: what "who can give it to you" names.
+ *
+ * Worked out once by `ValProvider`, which has the profiles, so a lock drawn
+ * per field reads a context and imports no store.
+ */
+export const AccessAdminsContext = createContext<readonly string[]>([]);
+
+export function useWhoCanGrant(): readonly string[] {
+  return useContext(AccessAdminsContext);
+}

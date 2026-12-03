@@ -1,6 +1,7 @@
 import { Json, SerializedSchema, SourcePath } from "@valbuild/core";
 import { ShowInComponentsButton } from "./componentsView/openInComponents";
 import { Label } from "./Label";
+import { AccessLock } from "./access/AccessLock";
 import { fromCamelToTitleCase } from "../utils/prettifyText";
 import classNames from "classnames";
 import { ChevronDown, ChevronsDown, Plus, Sparkles } from "lucide-react";
@@ -236,7 +237,10 @@ export function Field({
                       {fromCamelToTitleCase(label)}
                     </button>
                   ) : (
-                    <Label>{label}</Label>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Label>{label}</Label>
+                      {schema !== undefined && <AccessLock schema={schema} />}
+                    </span>
                   ))}
                 {label && typeof label !== "string" && label}
                 {description && (
