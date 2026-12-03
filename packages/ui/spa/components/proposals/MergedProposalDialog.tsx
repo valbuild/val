@@ -37,7 +37,8 @@ export function MergedProposalDialog({
   /** The proposal its later changes went to, or null when there were none. */
   continuedIn: { displayName: string } | null;
   onOpenContinuation: () => void;
-  onNewProposal: () => void;
+  /** Absent for someone who may not start a proposal (`val:proposal:write`). */
+  onNewProposal?: () => void;
   onShowAllProposals: () => void;
   /** Absent when the site's address is not known: no button that cannot work. */
   onGoToSite?: () => void;
@@ -82,7 +83,7 @@ export function MergedProposalDialog({
             <List size={13} /> All proposals
           </button>
           <div className="flex flex-wrap justify-end gap-2">
-            {primary !== "new" && (
+            {primary !== "new" && onNewProposal !== undefined && (
               <button
                 type="button"
                 onClick={onNewProposal}
@@ -108,11 +109,11 @@ export function MergedProposalDialog({
               <button type="button" onClick={onGoToSite} className={PRIMARY}>
                 Go to the site <ArrowRight size={13} />
               </button>
-            ) : (
+            ) : onNewProposal !== undefined ? (
               <button type="button" onClick={onNewProposal} className={PRIMARY}>
                 <Plus size={13} /> New proposal
               </button>
-            )}
+            ) : null}
           </div>
         </div>
       </DialogContent>

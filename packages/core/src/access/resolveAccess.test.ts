@@ -4,6 +4,7 @@ import {
   AccessIdentity,
   anyoneCanWriteSettings,
   canDiscard,
+  holdersOf,
   canWrite,
   hasPermission,
   isAccessInEffect,
@@ -284,5 +285,23 @@ describe("isAccessInEffect and anyoneCanWriteSettings", () => {
 
   test("a section that says nothing cannot lock anyone out", () => {
     expect(anyoneCanWriteSettings({})).toBe(true);
+  });
+});
+
+describe("holdersOf", () => {
+  test("names the members whose roles grant it", () => {
+    expect(holdersOf(settings.access, "val:settings:write")).toEqual([
+      "Erik@Company.com",
+    ]);
+    expect(holdersOf(settings.access, "val:main:write")).toEqual(["usr_ola"]);
+  });
+
+  test("default granting it is everyone, and so is saying nothing", () => {
+    expect(holdersOf(settings.access, "val:proposal:write")).toBe("everyone");
+    expect(holdersOf(undefined, "val:publish")).toBe("everyone");
+  });
+
+  test("a permission nobody holds names nobody", () => {
+    expect(holdersOf(settings.access, "seo:edit")).toEqual([]);
   });
 });

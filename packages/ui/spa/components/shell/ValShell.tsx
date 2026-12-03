@@ -1,7 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ValBuildAccess } from "./useValBuildAccess";
-import { Internal, ModuleFilePath, SourcePath } from "@valbuild/core";
+import {
+  Internal,
+  ModuleFilePath,
+  SourcePath,
+  hasPermission,
+} from "@valbuild/core";
+import { useAccess } from "../../hooks/useAccess";
+import { SettingsNotShown } from "../access/SettingsNotShown";
 import type { JSONValue } from "@valbuild/core/patch";
 import {
   isCanvasSelectionColor,
@@ -1842,31 +1849,40 @@ const ValShellBody = memo(function ValShellBody({
     [shellConnected, shellStudioMode],
   );
   const settingsModule = data.settings?.moduleFilePath;
+  /*
+   * Settings are shown to someone who may see them (`val:settings:read`). The
+   * panel is still offered -- it is where everyone looks -- and says why it is
+   * empty rather than that the project has none.
+   */
+  const maySeeSettings = hasPermission(useAccess().access, "val:settings:read");
   const renderSettings = useCallback(
-    () => (
-      <>
-        {/*
-         * First, and only where the Studio is what builds the site: an
-         * upgrade is made in a proposal and published from there, which is
-         * the Studio's job for a managed project and nobody's here for a
-         * connected one.
-         */}
-        {updates !== null && <SiteUpdateSection upgrade={updates} />}
-        {/*
-         * A hosted project made from a template has no settings module, and
-         * Updates is what it opened Settings for: telling it how to add one
-         * is for a developer, who would see it in a project without Updates.
-         * Its variables and secrets are still shown -- a hosted site is
-         * where they are set from here.
-         */}
-        <ValSettingsSections
-          moduleFilePath={settingsModule}
-          explainMissingModule={updates === null}
-          valBuild={valBuild}
-        />
-      </>
-    ),
-    [settingsModule, updates, valBuild],
+    () =>
+      !maySeeSettings ? (
+        <SettingsNotShown />
+      ) : (
+        <>
+          {/*
+           * First, and only where the Studio is what builds the site: an
+           * upgrade is made in a proposal and published from there, which is
+           * the Studio's job for a managed project and nobody's here for a
+           * connected one.
+           */}
+          {updates !== null && <SiteUpdateSection upgrade={updates} />}
+          {/*
+           * A hosted project made from a template has no settings module, and
+           * Updates is what it opened Settings for: telling it how to add one
+           * is for a developer, who would see it in a project without Updates.
+           * Its variables and secrets are still shown -- a hosted site is
+           * where they are set from here.
+           */}
+          <ValSettingsSections
+            moduleFilePath={settingsModule}
+            explainMissingModule={updates === null}
+            valBuild={valBuild}
+          />
+        </>
+      ),
+    [settingsModule, updates, valBuild, maySeeSettings],
   );
   const logsTarget = useLogsTarget(valBuild, hosted);
   const logsPage =

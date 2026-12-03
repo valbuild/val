@@ -179,6 +179,40 @@ export function anyoneCanWriteSettings(access: AccessSettingsSource): boolean {
   return false;
 }
 
+/**
+ * Who holds a permission: the `members` keys (profile ids or emails) whose
+ * roles, with `default`'s, grant it — or `"everyone"` where `default` does.
+ *
+ * For "who can give you this": every message that says someone may not do
+ * something names the people who can change that, and those are the holders
+ * of `val:settings:write`. A project that has said nothing about access is
+ * `"everyone"` too.
+ */
+export function holdersOf(
+  access: AccessSettingsSource | undefined,
+  permission: string,
+): string[] | "everyone" {
+  if (access === undefined || !isAccessInEffect(access)) {
+    return "everyone";
+  }
+  const base = access.default ?? [];
+  if (permissionsOfRoles(access, base).has(permission)) {
+    return "everyone";
+  }
+  const holders: string[] = [];
+  for (const [key, entry] of Object.entries(access.members ?? {})) {
+    if (
+      isMemberEntry(entry) &&
+      permissionsOfRoles(access, [...base, ...(entry.roles ?? [])]).has(
+        permission,
+      )
+    ) {
+      holders.push(key);
+    }
+  }
+  return holders;
+}
+
 function permissionsOfRoles(
   access: AccessSettingsSource,
   roleNames: string[],

@@ -17,6 +17,8 @@ import {
   type ReactNode,
 } from "react";
 import type { SourcePath } from "@valbuild/core";
+import { hasPermission } from "@valbuild/core";
+import { useAccess } from "../../hooks/useAccess";
 import type { TopBarProposals } from "../shell/TopBar";
 import {
   SEQ_SETTLE_MS,
@@ -271,6 +273,14 @@ export function useProposalsBar({
   const mode = useValMode();
   const config = useValConfig();
   const statHere = useCurrentProposal();
+  /*
+   * What this person may do with proposals (`docs/plans/permissions.md`,
+   * "Hide what a person cannot use"): start one, merge one, use code mode.
+   */
+  const { access } = useAccess();
+  const mayPropose = hasPermission(access, "val:proposal:write");
+  const mayMerge = hasPermission(access, "val:proposal:merge");
+  const mayUseCodeMode = hasPermission(access, "val:assistant:code-mode");
   /*
    * Where this Studio is, before `/stat` has said: the proposal it was in
    * last time at this address, if any. See `rememberedProposal.ts`. Once
@@ -1755,7 +1765,14 @@ export function useProposalsBar({
 
   if (
     !locating &&
-    (state.status === "off" || (ready === null && here === null))
+    (state.status === "off" ||
+      (ready === null && here === null) ||
+      /*
+       * On the site, someone who can neither start a proposal nor merge one
+       * has nothing to do with the list. A link to a proposal still opens
+       * it: that is `here`, and reading is never gated.
+       */
+      (here === null && !mayPropose && !mayMerge))
   ) {
     return {
       proposals: undefined,
@@ -1798,10 +1815,14 @@ export function useProposalsBar({
       }
     },
     onOpenProposal: (name) => void openProposal(name),
-    onNewProposal: () => {
-      newInCodeMode.current = false;
-      openDialog("new");
-    },
+    ...(mayPropose
+      ? {
+          onNewProposal: () => {
+            newInCodeMode.current = false;
+            openDialog("new");
+          },
+        }
+      : {}),
     onShowAllProposals: () => {
       void refresh();
       openDialog("all");
@@ -1827,30 +1848,37 @@ export function useProposalsBar({
       : {}),
     previewProblem,
     ...(commit !== undefined ? { commit } : {}),
-    codeMode: {
-      on: codeOn,
-      onToggle: () => void toggleCodeMode(!codeOn),
-      busy: codeModeStore.busy,
-      turnedOn:
-        codeOn &&
-        codeModeJson?.changedBy != null &&
-        codeModeJson.changedAt != null
-          ? {
-              by:
-                codeModeJson.changedBy === viewer
-                  ? "you"
-                  : (people(codeModeJson.changedBy)?.name ?? "someone"),
-              ago: formatRelativeTime(codeModeJson.changedAt, Date.now()),
-            }
-          : null,
-      onOpenProposalInCodeMode: (name) => void openProposal(name, true),
-      ...(siteCodeMode ? { onOpenSiteCode: () => void openSiteCode() } : {}),
-      onNewProposalInCodeMode: () => {
-        newInCodeMode.current = true;
-        openDialog("new");
-      },
-      openMenuRequests: codeModeStore.menuRequests,
-    },
+    // No `</>` and no code-mode rows without `val:assistant:code-mode`.
+    ...(mayUseCodeMode
+      ? {
+          codeMode: {
+            on: codeOn,
+            onToggle: () => void toggleCodeMode(!codeOn),
+            busy: codeModeStore.busy,
+            turnedOn:
+              codeOn &&
+              codeModeJson?.changedBy != null &&
+              codeModeJson.changedAt != null
+                ? {
+                    by:
+                      codeModeJson.changedBy === viewer
+                        ? "you"
+                        : (people(codeModeJson.changedBy)?.name ?? "someone"),
+                    ago: formatRelativeTime(codeModeJson.changedAt, Date.now()),
+                  }
+                : null,
+            onOpenProposalInCodeMode: (name) => void openProposal(name, true),
+            ...(siteCodeMode
+              ? { onOpenSiteCode: () => void openSiteCode() }
+              : {}),
+            onNewProposalInCodeMode: () => {
+              newInCodeMode.current = true;
+              openDialog("new");
+            },
+            openMenuRequests: codeModeStore.menuRequests,
+          },
+        }
+      : {}),
     onRename: () => openDialog("rename"),
     onCopyLink: () => {
       // The address, on this page: whoever opens it lands where you are.
@@ -1940,7 +1968,7 @@ export function useProposalsBar({
           onOpenContinuation={() => {
             if (continuedIn !== null) void openProposal(continuedIn.name);
           }}
-          onNewProposal={() => openDialog("new")}
+          onNewProposal={mayPropose ? () => openDialog("new") : undefined}
           onShowAllProposals={() => {
             void refresh();
             openDialog("all");
@@ -2023,7 +2051,7 @@ export function useProposalsBar({
           void openProposal(name);
         }}
         onReopen={(name) => void reopen(name)}
-        onNewProposal={() => openDialog("new")}
+        onNewProposal={mayPropose ? () => openDialog("new") : undefined}
         reopening={reopening}
         portalContainer={portalContainer}
       />

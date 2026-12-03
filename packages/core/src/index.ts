@@ -314,6 +314,7 @@ export {
   canWrite,
   canDiscard,
   anyoneCanWriteSettings,
+  holdersOf,
 } from "./access/resolveAccess";
 export {
   type AccessFlag,
@@ -329,6 +330,8 @@ export {
   type CollectedPermissions,
   collectPermissions,
 } from "./access/collectPermissions";
+export { schemaAsSeenBy } from "./access/schemaAsSeen";
+export { readAccessSettings } from "./access/readAccessSettings";
 export { type Locale, localeTagError, localeOfValue } from "./locale";
 export { type SerializedLocaleSchema, LocaleSchema } from "./schema/locale";
 export {

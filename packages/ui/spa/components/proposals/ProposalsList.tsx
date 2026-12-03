@@ -36,7 +36,8 @@ export function ProposalsList({
   now?: Date;
   onOpen: (name: string) => void;
   onReopen: (name: string) => void;
-  onNewProposal: () => void;
+  /** Absent for someone who may not start a proposal (`val:proposal:write`). */
+  onNewProposal?: () => void;
   /** The proposal being reopened, if one is. */
   reopening?: string | null;
   defaultTab?: Tab;
@@ -50,14 +51,16 @@ export function ProposalsList({
           <GitBranch size={15} className="text-fg-proposal" />
           Proposals
         </h2>
-        <button
-          type="button"
-          onClick={onNewProposal}
-          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-fg-primary hover:bg-bg-float-raised"
-        >
-          <Plus size={14} />
-          New proposal
-        </button>
+        {onNewProposal !== undefined && (
+          <button
+            type="button"
+            onClick={onNewProposal}
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-fg-primary hover:bg-bg-float-raised"
+          >
+            <Plus size={14} />
+            New proposal
+          </button>
+        )}
       </div>
       <div
         role="tablist"

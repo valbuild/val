@@ -44,7 +44,14 @@ import {
   StudioSettingsFields,
   ThemeSettingsFields,
 } from "./SettingsPanel";
-import { AppWindow, KeyRound, Languages, Sparkles } from "lucide-react";
+import {
+  AppWindow,
+  KeyRound,
+  Languages,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+import { AccessSettingsTab } from "../access/AccessSettingsTab";
 import { PanelSkeleton } from "./PanelPrimitives";
 
 /**
@@ -359,6 +366,17 @@ function Sections({
                 });
               }}
               errors={localesErrors}
+              readonly={readonly}
+            />
+          ),
+        },
+        {
+          id: "access",
+          label: "Access",
+          icon: ShieldCheck,
+          content: (
+            <AccessSettingsTab
+              moduleFilePath={moduleFilePath}
               readonly={readonly}
             />
           ),

@@ -7,6 +7,7 @@ import type {
   InlineSelection,
 } from "@valbuild/shared/internal";
 import { useValSystem } from "../../../stores/react/SystemContext";
+import { useAccess } from "../../../hooks/useAccess";
 import { writePatch } from "../../../stores/react/writePatch";
 import { stringFieldPatch } from "../../fields/stringFieldPatch";
 import { richTextFieldPatch } from "../../fields/richTextFieldPatch";
@@ -184,6 +185,8 @@ export function useCanvasInlineEdit({
    * by the hook's unmount.
    */
   const system = val?.system ?? null;
+  // A field read-only for this person is not offered for editing on the page.
+  const { asSeenAll } = useAccess();
   const write = useDebouncedFieldWrite<{
     candidate: CanvasInlineEditCandidate;
     value: InlineEditValue;
@@ -217,7 +220,7 @@ export function useCanvasInlineEdit({
       const candidates = inlineEditCandidates(
         paths,
         system.sourceStore.allSources(),
-        system.schemaStore.all(),
+        asSeenAll(system.schemaStore.all()),
       );
       if (candidates.length === 0) return false;
       requestCount.current += 1;
@@ -229,7 +232,7 @@ export function useCanvasInlineEdit({
       setRequest(next);
       return true;
     },
-    [enabled, system],
+    [enabled, system, asSeenAll],
   );
 
   const begin = useCallback((started: CanvasInlineEditCandidate | null) => {
@@ -251,7 +254,7 @@ export function useCanvasInlineEdit({
         const [started] = inlineEditCandidates(
           [path],
           system.sourceStore.allSources(),
-          system.schemaStore.all(),
+          asSeenAll(system.schemaStore.all()),
         );
         if (started === undefined) return false;
         /*
@@ -273,7 +276,7 @@ export function useCanvasInlineEdit({
       );
       return true;
     },
-    [enabled, system, begin],
+    [enabled, system, begin, asSeenAll],
   );
 
   const onEdit = useCallback(

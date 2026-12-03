@@ -20,7 +20,16 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ComponentProps,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { hasPermission } from "@valbuild/core";
+import { useAccess } from "../../hooks/useAccess";
 import { cn } from "../designSystem/cn";
 import {
   Tooltip,
@@ -75,7 +84,8 @@ export type TopBarProposals = {
   open: ProposalSummary[];
   onOpenSite: () => void;
   onOpenProposal: (name: string) => void;
-  onNewProposal: () => void;
+  /** Absent for someone who may not start a proposal (`val:proposal:write`). */
+  onNewProposal?: () => void;
   onShowAllProposals: () => void;
   onSave: () => void;
   /**
@@ -1221,7 +1231,13 @@ function IconButton({
   );
 }
 
-export function PublishButton({
+/** The site's Publish, for someone who may (`val:publish`); nothing otherwise. */
+export function PublishButton(props: ComponentProps<typeof SitePublishButton>) {
+  const mayPublish = hasPermission(useAccess().access, "val:publish");
+  return mayPublish ? <SitePublishButton {...props} /> : null;
+}
+
+function SitePublishButton({
   pendingChanges,
   onPublish,
   publishState = "idle",

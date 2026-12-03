@@ -12,6 +12,8 @@ import { FieldSchemaError } from "./FieldSchemaError";
 import { FieldLoading } from "./FieldLoading";
 import { FieldNotFound } from "./FieldNotFound";
 import { AnyField } from "./AnyField";
+import { useLocaleAccessAt } from "./access/useLocaleAccessAt";
+import { LocaleAccessNote } from "./access/LocaleAccessNote";
 import { Fragment, useMemo } from "react";
 import { FieldPatchAuthors } from "./FieldPatchAuthors";
 import {
@@ -61,6 +63,8 @@ export function Module({
   showModuleGalleryChild: SourcePath | null;
 }) {
   const schemaAtPath = useSchemaAtPath(path);
+  // Read-only, or not shown, outside the languages this person works in.
+  const localeAccess = useLocaleAccessAt(path);
   const { path: maybeParentPath, schema: parentSchema } = useParent(path);
   const validationErrors = useValidationErrors(path);
   const pendingPatchesRes = usePendingPatches(path);
@@ -312,7 +316,18 @@ export function Module({
             // module hidden from the nav is still reached — from an `s.view()`
             // row, from search, from a validation error — and renders in full
             // once reached.
-            <AnyField key={path} path={path} schema={schema} ignoreHidden />
+            <>
+              <LocaleAccessNote {...localeAccess} />
+              {localeAccess.level !== null && (
+                <AnyField
+                  key={path}
+                  path={path}
+                  schema={schema}
+                  ignoreHidden
+                  readonly={localeAccess.level !== "write"}
+                />
+              )}
+            </>
           )}
         </div>
       </div>

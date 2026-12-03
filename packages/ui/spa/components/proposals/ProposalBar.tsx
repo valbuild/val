@@ -17,6 +17,8 @@ import type {
   StudioLocation,
 } from "./types";
 import { Spinner } from "../designSystem/spinner";
+import { hasPermission } from "@valbuild/core";
+import { useAccess } from "../../hooks/useAccess";
 
 type InProposal = Extract<StudioLocation, { kind: "proposal" }>;
 
@@ -465,6 +467,7 @@ export function ProposalPublishButton({
   blockedBy?: { errors: number; onShow: () => void };
   className?: string;
 }) {
+  const mayMerge = hasPermission(useAccess().access, "val:proposal:merge");
   if (location.proposal.status === "merged") {
     return (
       <button
@@ -479,6 +482,24 @@ export function ProposalPublishButton({
         <Check size={14} className="shrink-0" />
         <span className="truncate">Published</span>
       </button>
+    );
+  }
+  if (!mayMerge) {
+    /*
+     * Not an action, so not a button that pretends to be one: where Publish
+     * would be, the proposal's state, and who it is waiting for.
+     */
+    return (
+      <span
+        title="Saved. Someone who can merge proposals publishes it to the site."
+        className={cn(
+          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-proposal px-3 text-xs font-medium text-fg-proposal",
+          className,
+        )}
+      >
+        <Check size={14} className="shrink-0" />
+        <span className="truncate">Saved</span>
+      </span>
     );
   }
   if (
@@ -655,6 +676,9 @@ export function ProposalActionButton({
   const containerRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setIsOpen(false), []);
   useDismissOnOutsidePointer(containerRef, isOpen, close);
+  // Publishing a proposal merges it into the site, which needs its own
+  // permission: without it the steps stop at Save (`docs/plans/permissions.md`).
+  const mayMerge = hasPermission(useAccess().access, "val:proposal:merge");
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -677,6 +701,8 @@ export function ProposalActionButton({
    * Publish once there is not -- a disabled Save with nothing to do hid the
    * one step left behind the caret.
    */
+  // Without `val:proposal:merge` the "publish" step is `ProposalPublishButton`
+  // saying "Saved": the state, not an action.
   const action: ProposalNextAction = nextProposalAction(
     location,
     onBuild !== undefined,
@@ -894,23 +920,25 @@ export function ProposalActionButton({
               {build.label}
             </MenuItem>
           )}
-          <MenuItem
-            icon={<Upload size={14} />}
-            onClick={choose(onPublish)}
-            disabled={publishRefusedBy !== null}
-            detail={
-              publishRefusedBy ??
-              (location.unsaved > 0
-                ? commit !== undefined
-                  ? "Saves the changes, commits them, then merges the proposal into the site"
-                  : "Saves the changes first, then publishes the proposal"
-                : commit !== undefined
-                  ? "Commits what is not on the branch yet, then merges the proposal into the site"
-                  : "Merges the proposal into the site, as one change")
-            }
-          >
-            Publish to the site
-          </MenuItem>
+          {mayMerge && (
+            <MenuItem
+              icon={<Upload size={14} />}
+              onClick={choose(onPublish)}
+              disabled={publishRefusedBy !== null}
+              detail={
+                publishRefusedBy ??
+                (location.unsaved > 0
+                  ? commit !== undefined
+                    ? "Saves the changes, commits them, then merges the proposal into the site"
+                    : "Saves the changes first, then publishes the proposal"
+                  : commit !== undefined
+                    ? "Commits what is not on the branch yet, then merges the proposal into the site"
+                    : "Merges the proposal into the site, as one change")
+              }
+            >
+              Publish to the site
+            </MenuItem>
+          )}
         </div>
       )}
     </div>

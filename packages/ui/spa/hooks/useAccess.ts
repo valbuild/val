@@ -1,0 +1,119 @@
+import { createContext, useContext } from "react";
+import {
+  schemaAsSeenBy,
+  type ModuleFilePath,
+  type AccessSettingsSource,
+  type ResolvedAccess,
+  type SerializedSchema,
+} from "@valbuild/core";
+
+/**
+ * What the person at the keyboard may do, and the project's schemas as they
+ * see them (`docs/plans/permissions.md`).
+ *
+ * A conscience mechanism, not security: everything here decides what the
+ * Studio OFFERS. The server does not check any of it.
+ */
+export type AccessView = {
+  /** Resolved from the PUBLISHED settings: an access edit counts once it ships. */
+  access: ResolvedAccess;
+  /**
+   * The published `access` section it was resolved from, read defensively
+   * (`readAccessSettings`): for saying who holds what. `undefined` where the
+   * project has none.
+   */
+  settings: AccessSettingsSource | undefined;
+  /**
+   * A schema with `hidden` and `readonly` decided for this person
+   * (`schemaAsSeenBy`). The same object back for the same schema, so a reader
+   * comparing schemas by identity sees nothing move.
+   */
+  asSeen: (schema: SerializedSchema) => SerializedSchema;
+  /** {@link asSeen} over a whole project's schemas, kept the same way. */
+  asSeenAll: (
+    schemas: Record<ModuleFilePath, SerializedSchema>,
+  ) => Record<ModuleFilePath, SerializedSchema>;
+};
+
+/**
+ * One `AccessView` per resolved access, with its caches.
+ *
+ * Cached by schema identity, so a schema is walked once per access, and the
+ * store's own objects are what the walk keys on: `SchemaStore` hands back the
+ * same object for an unchanged module.
+ */
+export function accessViewOf(
+  access: ResolvedAccess,
+  /** Where edits go. See `schemaAsSeenBy`; omitted, writing is not checked. */
+  where?: "main" | "proposal",
+  settings?: AccessSettingsSource,
+): AccessView {
+  if (access.kind === "unrestricted") {
+    return { access, settings, asSeen: same, asSeenAll: same };
+  }
+  const seen = new WeakMap<SerializedSchema, SerializedSchema>();
+  const asSeen = (schema: SerializedSchema): SerializedSchema => {
+    const kept = seen.get(schema);
+    if (kept !== undefined) {
+      return kept;
+    }
+    const next = schemaAsSeenBy(schema, access, where);
+    seen.set(schema, next);
+    return next;
+  };
+  const seenAll = new WeakMap<
+    Record<ModuleFilePath, SerializedSchema>,
+    Record<ModuleFilePath, SerializedSchema>
+  >();
+  const asSeenAll = (
+    schemas: Record<ModuleFilePath, SerializedSchema>,
+  ): Record<ModuleFilePath, SerializedSchema> => {
+    const kept = seenAll.get(schemas);
+    if (kept !== undefined) {
+      return kept;
+    }
+    const { next, changed } = mapValues(schemas, asSeen);
+    const answer = changed ? next : schemas;
+    seenAll.set(schemas, answer);
+    return answer;
+  };
+  return { access, settings, asSeen, asSeenAll };
+}
+
+/**
+ * Each value through `map`, keys as they were — generic over the key so a
+ * branded key such as `ModuleFilePath` needs no cast.
+ */
+function mapValues<K extends string, V>(
+  record: Record<K, V>,
+  map: (value: V) => V,
+): { next: Record<K, V>; changed: boolean } {
+  const next = { ...record };
+  let changed = false;
+  for (const key in next) {
+    const value = map(record[key]);
+    changed ||= value !== record[key];
+    next[key] = value;
+  }
+  return { next, changed };
+}
+
+function same<T>(value: T): T {
+  return value;
+}
+
+/** Everyone may do everything: the answer outside a provider, and in local dev. */
+export const UNRESTRICTED_ACCESS: AccessView = accessViewOf({
+  kind: "unrestricted",
+});
+
+/**
+ * Provided once by `AccessProvider`, inside `ValProvider`. A field reads this
+ * context and nothing else, so asking costs it no subscription
+ * (`perFieldSubscriptions.test.ts`).
+ */
+export const AccessContext = createContext<AccessView>(UNRESTRICTED_ACCESS);
+
+export function useAccess(): AccessView {
+  return useContext(AccessContext);
+}
