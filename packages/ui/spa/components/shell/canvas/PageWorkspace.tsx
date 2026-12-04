@@ -131,6 +131,8 @@ export type PageWorkspaceProps = {
    */
   canvasRoute?: string;
   onCanvasRouteChange?: (route: string) => void;
+  /** The page went to another route by itself: see `SitePreview`. */
+  onCanvasRouteFollowed?: (route: string, how: { redirected: boolean }) => void;
   /** Routes Val tracks, offered as suggestions in the address bar. */
   canvasRoutes?: readonly string[];
   /**
@@ -308,6 +310,7 @@ export function PageWorkspace({
   onSelectModeChange,
   canvasRoute,
   onCanvasRouteChange,
+  onCanvasRouteFollowed,
   canvasRoutes,
   initialTransform,
   onTransformChange,
@@ -974,6 +977,7 @@ export function PageWorkspace({
       docked={isPhone}
       route={canvasRoute}
       onRouteChange={onCanvasRouteChange}
+      onRouteFollowed={onCanvasRouteFollowed}
       routes={canvasRoutes}
       /*
        * Leaving the canvas, said as well as drawn.
