@@ -20,6 +20,7 @@ import type { PatchStore } from "../../stores/PatchStore";
 import { jsonValuesLoadRequirements } from "../jsonValuesLoadRequirements";
 import { loadForReferenceScan } from "../loadForReferenceScan";
 import { getFileReferrers } from "../getReferencedFiles";
+import { getKeysOf } from "../getKeysOf";
 import {
   fetchMediaBlob,
   fetchMediaBytes,
@@ -229,6 +230,12 @@ type Located = { mediaType: "image" | "file" | "video" } & (
       entry: Record<string, Json>;
       existingKeys: readonly string[];
       referrers: MediaReferrer[];
+      /**
+       * The `s.keyOf()` fields naming the entry. They hold its KEY, which
+       * the upload changes to the ref, so they are pointed at the new one:
+       * left alone, each was "Key does not exist" on the next check.
+       */
+      keyRefs: SourcePath[];
     }
 );
 
@@ -299,7 +306,11 @@ async function imageOrFilePatches(
   if (built.status === "error") {
     return { ...built, retry: false };
   }
-  return { ...built.patches, what: filename };
+  return withKeyRefs(
+    { ...built.patches, what: filename },
+    located.kind === "entry" ? located.keyRefs : [],
+    built.patches.ref,
+  );
 }
 
 async function videoPatches(
@@ -398,7 +409,50 @@ async function videoPatches(
   if (built.status === "error") {
     return { ...built, retry: false };
   }
-  return { primary: built.primary, referrers: built.referrers, what };
+  return withKeyRefs(
+    { primary: built.primary, referrers: built.referrers, what },
+    located.keyRefs,
+    built.newKey,
+  );
+}
+
+/**
+ * The upload's patches, and the `s.keyOf()` fields naming the entry pointed
+ * at its new key -- in the same patch as the module's other referrers, so a
+ * module is written once.
+ */
+function withKeyRefs(
+  patches: UploadPatches,
+  keyRefs: readonly SourcePath[],
+  newKey: string,
+): UploadPatches {
+  if (keyRefs.length === 0) {
+    return patches;
+  }
+  const byModule = new Map<ModuleFilePath, Patch>(
+    patches.referrers.map(({ moduleFilePath, patch }) => [
+      moduleFilePath,
+      [...patch],
+    ]),
+  );
+  for (const keyRef of keyRefs) {
+    const [moduleFilePath, modulePath] =
+      Internal.splitModuleFilePathAndModulePath(keyRef);
+    const patch = byModule.get(moduleFilePath) ?? [];
+    patch.push({
+      op: "replace",
+      path: Internal.createPatchPath(modulePath),
+      value: newKey,
+    });
+    byModule.set(moduleFilePath, patch);
+  }
+  return {
+    ...patches,
+    referrers: [...byModule].map(([moduleFilePath, patch]) => ({
+      moduleFilePath,
+      patch,
+    })),
+  };
 }
 
 /** A file a video's reader could not read, and whether reading again can help. */
@@ -573,17 +627,20 @@ async function locate(
       retry: false,
     };
   }
-  const loaded = await loadForReferenceScan(
-    sourceStore,
-    jsonValuesLoadRequirements(schemas, {
-      kind: "file",
-      module: moduleFilePath,
-    }),
-    "upload this file",
-  );
-  if (loaded.status === "error") {
-    return { status: "error", message: loaded.message, retry: true };
+  for (const kind of ["file", "keyOf"] as const) {
+    const loaded = await loadForReferenceScan(
+      sourceStore,
+      jsonValuesLoadRequirements(schemas, { kind, module: moduleFilePath }),
+      "upload this file",
+    );
+    if (loaded.status === "error") {
+      return { status: "error", message: loaded.message, retry: true };
+    }
   }
+  // `getKeysOf` reads a module's root record, which a media directory is.
+  const keyRefs = recordModulePath
+    ? []
+    : getKeysOf(schemas, sourceStore.allSources(), moduleFilePath, key);
   const referrers: MediaReferrer[] = [];
   for (const referrer of getFileReferrers(
     schemas,
@@ -616,6 +673,7 @@ async function locate(
     entry,
     existingKeys: Object.keys(entries),
     referrers,
+    keyRefs,
   };
 }
 

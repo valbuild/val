@@ -552,3 +552,49 @@ describe("Fix everything pressed again while it is still at work", () => {
     expect(once).toBe(fresh.system.patchStore.allRecords().length);
   });
 });
+
+describe.each([
+  { repository: "connected" as const },
+  { repository: "none" as const },
+])(
+  "hosted ($repository repository): fields that name a directory entry by its key",
+  ({ repository }) => {
+    test("follow the entry when Fix moves it to remote storage", async () => {
+      const { s, c, config } = initVal({ files: { remote: true } });
+      const imagesVal = c.define(
+        "/src/media/images.val.ts",
+        s.imagedir("/public/val/images", { accept: "image/*" }),
+        { "/public/val/images/hero.png": { ...PNG_META, alt: null } },
+      );
+      const pageVal = c.define(
+        "/src/routes/_site.index.val.ts",
+        s.object({
+          featured: s.keyOf(imagesVal),
+          more: s.array(s.keyOf(imagesVal)),
+        }),
+        {
+          featured: "/public/val/images/hero.png",
+          more: ["/public/val/images/hero.png"],
+        },
+      );
+      world = await createWorld({
+        config,
+        modules: [imagesVal, pageVal] as ValModule<never>[],
+        server: "http",
+        publicFiles: { "/public/val/images/hero.png": PNG },
+        repository,
+      });
+      const studio = await world.studio("editor");
+      await studio.validate.checkEverything();
+      expect(shown(studio)).toEqual([
+        { location: "/public/val/images/hero.png", action: "fix" },
+      ]);
+
+      await studio.validate.fixEverything();
+      expect(shown(studio).filter((row) => row.state === "failed")).toEqual([]);
+      await world.settle();
+      await studio.validate.checkEverything();
+      expect(shown(studio)).toEqual([]);
+    });
+  },
+);
