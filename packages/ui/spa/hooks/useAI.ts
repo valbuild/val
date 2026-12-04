@@ -1,3 +1,4 @@
+import { finishedHere } from "../proposals/finishedProposal";
 import React, {
   useCallback,
   useEffect,
@@ -3349,26 +3350,27 @@ export function useAI(
           const toolCallId = message.toolCallId;
           const messageId = message.id;
           const proposalName = currentProposalRef.current?.name ?? null;
-          void runQuickPreviewTool(quickPreviewRunner()).then(
-            async ({ result, isError }) => {
-              // The quick preview of what is staged: see `proposals/renders.ts`.
-              const renderId =
-                proposalName !== null && !isError
-                  ? mintRender({
-                      inputs: await codeClients.proposals
-                        .get(proposalName)
-                        .then((proposal) => proposal.staged?.inputs ?? null)
-                        .catch(() => null),
-                      seq: null,
-                    })
-                  : null;
-              answerToolCall(messageId, toolCallId, {
-                result:
-                  renderId === null ? result : { ...Object(result), renderId },
-                isError,
-              });
-            },
-          );
+          void runQuickPreviewTool(
+            quickPreviewRunner(),
+            proposalName === null ? null : finishedHere(proposalName),
+          ).then(async ({ result, isError }) => {
+            // The quick preview of what is staged: see `proposals/renders.ts`.
+            const renderId =
+              proposalName !== null && !isError
+                ? mintRender({
+                    inputs: await codeClients.proposals
+                      .get(proposalName)
+                      .then((proposal) => proposal.staged?.inputs ?? null)
+                      .catch(() => null),
+                    seq: null,
+                  })
+                : null;
+            answerToolCall(messageId, toolCallId, {
+              result:
+                renderId === null ? result : { ...Object(result), renderId },
+              isError,
+            });
+          });
         } else if (isCodeTool(message.name)) {
           const toolCallId = message.toolCallId;
           const messageId = message.id;

@@ -97,6 +97,12 @@ import { randomProposalName } from "../../proposals/proposalNames";
 import { AllProposalsDialog } from "./ProposalsList";
 import { MergedProposalDialog } from "./MergedProposalDialog";
 import {
+  finishedHere,
+  finishedProposalOf,
+  reportFinished,
+  useFinishedProposal,
+} from "../../proposals/finishedProposal";
+import {
   asksForCodeMode,
   registerCodeModeTurnOn,
   registerSiteCodeOpen,
@@ -373,6 +379,30 @@ export function useProposalsBar({
         null);
 
   /*
+   * Merged or closed, as content last answered it: the store every write
+   * path asks (`finishedHere`) before it makes anything there, and that a
+   * typed refusal of a write updates at once (`reportFinishedRefusal`).
+   */
+  const finishedRefused = useFinishedProposal();
+  useEffect(() => {
+    if (currentJson === null) return;
+    reportFinished(currentJson.name, finishedProposalOf(currentJson));
+  }, [currentJson]);
+  // A write was refused as finished before this tab re-read the proposal:
+  // read it now, for who finished it and how the bar shows it.
+  const refusedHere =
+    here !== null &&
+    finishedRefused !== null &&
+    (finishedRefused.name === here.name || finishedRefused.name === null)
+      ? here.name
+      : null;
+  const openHere =
+    currentJson !== null && finishedProposalOf(currentJson) === null;
+  useEffect(() => {
+    if (refusedHere !== null && openHere) void refresh();
+  }, [refusedHere, openHere, refresh]);
+
+  /*
    * Where this Studio is going, while the browser gets there: opening a
    * proposal goes to its own address, through sign-in redirects, and the page
    * being left stays on screen until the next one replaces it. The switcher
@@ -575,7 +605,15 @@ export function useProposalsBar({
    * the assistant through `codeMode.ts`.
    */
   const codeModeJson = here !== null ? (currentJson?.codeMode ?? null) : null;
-  const codeOn = codeModeJson?.on === true;
+  /*
+   * Merged or closed: nothing is made in it, so code mode is off here
+   * whatever it was left as -- no `</>`, no automatic Build, no quick
+   * preview, and the assistant's code tools are refused (`finishedHere`).
+   */
+  const finishedNow =
+    finishedProposalOf(currentJson) ??
+    (here !== null ? finishedHere(here.name) : null);
+  const codeOn = codeModeJson?.on === true && finishedNow === null;
   const codeModeStore = useCodeModeState();
   /*
    * Everyone in the proposal sees the `</>` turn: someone else's switch is
@@ -1872,7 +1910,14 @@ export function useProposalsBar({
    * close onto it -- unless another dialog it led to (New proposal, All
    * proposals) is open in its place.
    */
-  const merged = currentJson?.status === "merged" && dialog === null;
+  const finished =
+    finishedProposalOf(currentJson) ??
+    (here !== null &&
+    finishedRefused !== null &&
+    (finishedRefused.name === here.name || finishedRefused.name === null)
+      ? finishedRefused.finished
+      : null);
+  const merged = finished !== null && dialog === null;
   const dialogs = (
     <>
       {currentSummary !== null && (
@@ -1931,6 +1976,10 @@ export function useProposalsBar({
       {currentJson !== null && (
         <MergedProposalDialog
           open={merged}
+          {...(finished !== null ? { finished } : {})}
+          {...(finished?.status === "closed"
+            ? { onReopen: () => void reopen(currentJson.name) }
+            : {})}
           displayName={currentJson.displayName}
           continuedIn={
             continuedIn !== null

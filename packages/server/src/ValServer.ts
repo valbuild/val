@@ -2767,6 +2767,21 @@ export const ValServer = (
                   ...savedSoFar(),
                 },
               };
+            } else if (createPatchRes.error.errorType === "proposal-finished") {
+              /*
+               * The proposal was merged or closed: nothing more is written
+               * to it. Its own answer, so the Studio stops and says so
+               * rather than re-syncing and retrying as after a conflict.
+               */
+              return {
+                status: 409,
+                json: {
+                  type: "proposal-finished",
+                  message: `This proposal was ${createPatchRes.error.finished.status}: nothing more is saved in it.`,
+                  finished: createPatchRes.error.finished,
+                  ...savedSoFar(),
+                },
+              };
             } else if (createPatchRes.error.errorType === "plan-refused") {
               /*
                * Val Build refused it for the plan. Passed on as its 403 rather
