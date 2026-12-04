@@ -22,6 +22,7 @@ import {
 } from "./client";
 import { ContentHostError, detailText, getContentHost } from "./contentHost";
 import { resolvePublishCredential } from "./credentials";
+import { NO_TIMER, type Timer } from "./timings";
 import {
   DeclareResponse,
   PromoteResponse,
@@ -60,6 +61,8 @@ export type PublishOptions = {
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   log?: (line: string) => void;
+  /** Times each step, for `val publish --timings`. */
+  timer?: Timer;
 };
 
 /** How many artifacts go up at once, and how often a lost one is retried. */
@@ -140,6 +143,7 @@ export async function runPublish(
     options.sleep ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const root = options.root ? path.resolve(options.root) : process.cwd();
+  const timer = options.timer ?? NO_TIMER;
 
   /*
    * Upload-only when there is a build to upload: `--artifacts`, or the
@@ -161,20 +165,26 @@ export async function runPublish(
   let collected: CollectedArtifacts | null = null;
   let layerRev: string | null = null;
   if (prebuilt) {
-    const fromDir = await collectPrebuilt(root, options.artifacts, log);
+    const fromDir = await timer.step("collect artifacts", () =>
+      collectPrebuilt(root, options.artifacts, log),
+    );
     if (fromDir.status === "error") return fromDir;
     collected = fromDir.collected;
     layerRev = fromDir.layerRev;
   }
 
-  const git = await resolveGit({ root, options, env });
+  const git = await timer.step("read git", () =>
+    resolveGit({ root, options, env }),
+  );
   if (git.status === "error") {
     return git;
   }
 
-  const read: ConfigRead = await findAndEvalValConfigFile(root).then(
-    (config) => ({ config, error: null }),
-    (error: unknown) => ({ config: null, error }),
+  const read: ConfigRead = await timer.step("read val.config", () =>
+    findAndEvalValConfigFile(root).then(
+      (config): ConfigRead => ({ config, error: null }),
+      (error: unknown): ConfigRead => ({ config: null, error }),
+    ),
   );
   const config = read.config;
   /*
@@ -198,12 +208,14 @@ export async function runPublish(
     return { status: "error", message: refusal };
   }
   const project = config?.project ?? env.VAL_PROJECT ?? null;
-  const credential = await resolvePublishCredential({
-    root,
-    project,
-    env,
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-  });
+  const credential = await timer.step("credential", () =>
+    resolvePublishCredential({
+      root,
+      project,
+      env,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    }),
+  );
   if (credential.status === "error") {
     return { status: "error", message: credential.message };
   }
@@ -219,7 +231,9 @@ export async function runPublish(
   try {
     if (collected === null) {
       log("Asking content what to build against");
-      const target = await client.buildTarget();
+      const target = await timer.step("build target", () =>
+        client.buildTarget(),
+      );
       /*
        * Wired at the PROJECT's branch, which content names, not the
        * checkout's: the build's Val saves its edits to the branch it is wired
@@ -233,22 +247,27 @@ export async function runPublish(
             `so the site saves its edits to ${wiredBranch}.`,
         );
       }
-      const build = await buildArtifacts({
-        root,
-        target,
-        project: project ?? "",
-        contentHost,
-        git: { commit: git.commit, branch: wiredBranch },
-        env,
-        log,
-        ...(options.typecheck === false ? { typecheck: false } : {}),
-      });
+      const build = await timer.step("build", (building) =>
+        buildArtifacts({
+          root,
+          target,
+          project: project ?? "",
+          contentHost,
+          git: { commit: git.commit, branch: wiredBranch },
+          env,
+          log,
+          ...(options.typecheck === false ? { typecheck: false } : {}),
+          timer: building,
+        }),
+      );
       if (build.status === "error") {
         return { status: "error", message: build.message };
       }
       built = build;
       for (const warning of build.warnings) log(`warn: ${warning}`);
-      const fromBuild = await collectPrebuilt(root, build.dir, log);
+      const fromBuild = await timer.step("collect artifacts", () =>
+        collectPrebuilt(root, build.dir, log),
+      );
       if (fromBuild.status === "error") return fromBuild;
       collected = fromBuild.collected;
       // Named when content already holds it; otherwise it is in the directory.
@@ -289,6 +308,7 @@ export async function runPublish(
         })),
       },
       dryRun: options.dryRun === true,
+      timer,
     });
   } catch (err) {
     return errorFrom(err);
@@ -341,8 +361,9 @@ async function publishDeclaredBuild(args: {
   totalBytes: number;
   body: Parameters<PublishClient["declare"]>[0];
   dryRun: boolean;
+  timer: Timer;
 }): Promise<PublishResult> {
-  const { client, log, sleep, artifacts, body, dryRun } = args;
+  const { client, log, sleep, artifacts, body, dryRun, timer } = args;
   const fileOf = new Map(
     artifacts.map((artifact) => [artifact.key, artifact.file]),
   );
@@ -355,7 +376,7 @@ async function publishDeclaredBuild(args: {
   let confirmed = false;
 
   for (let round = 1; round <= DECLARE_ROUNDS && !confirmed; round++) {
-    const declared = await declare(client, body);
+    const declared = await timer.step("declare", () => declare(client, body));
     if (declared.status === "refused") {
       return {
         status: "failed",
@@ -398,7 +419,12 @@ async function publishDeclaredBuild(args: {
               ` (${declared.response.have.length} already held)`
           : `Uploading ${count(slots.length, "artifact")} again`,
       );
-      const outcome = await uploadAll({ client, slots, fileOf, sleep });
+      const outcome = await timer.step("upload", async (uploading) => {
+        uploading.note(
+          `${count(slots.length, "artifact")}, ${formatBytes(bytes)}`,
+        );
+        return uploadAll({ client, slots, fileOf, sleep });
+      });
       for (const key of outcome.uploaded) {
         if (!uploadedKeys.has(key)) {
           uploadedKeys.add(key);
@@ -413,9 +439,8 @@ async function publishDeclaredBuild(args: {
       }
     }
 
-    const confirmation = await confirmArtifacts(
-      client,
-      declared.response.publishId,
+    const confirmation = await timer.step("confirm", () =>
+      confirmArtifacts(client, declared.response.publishId),
     );
     if (confirmation.status === "mismatch") {
       log(
@@ -458,12 +483,17 @@ async function publishDeclaredBuild(args: {
   }
 
   log("Verifying: content is building and rendering this as a canary");
-  let verified: VerifyResponse | StatusResponse;
-  try {
-    verified = await client.verify(publishId);
-  } catch (err) {
-    verified = await recoverWithStatus(err, client, publishId);
-  }
+  const verifying = publishId;
+  const verified: VerifyResponse | StatusResponse = await timer.step(
+    "verify (content builds and renders the canary)",
+    async () => {
+      try {
+        return await client.verify(verifying);
+      } catch (err) {
+        return recoverWithStatus(err, client, verifying);
+      }
+    },
+  );
   const summary: Summary = {
     publishId,
     artifacts: artifacts.length,
@@ -489,7 +519,10 @@ async function publishDeclaredBuild(args: {
     return { status: "verified", ...summary };
   }
 
-  const promoted = await promote(client, publishId);
+  const promoting = publishId;
+  const promoted = await timer.step("promote", () =>
+    promote(client, promoting),
+  );
   if (promoted.status === "superseded") {
     return { status: "superseded", message: promoted.message, ...summary };
   }

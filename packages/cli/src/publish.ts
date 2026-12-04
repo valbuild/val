@@ -6,6 +6,13 @@ import { formatBytes, isPrebuilt, runPublish } from "./publish/runPublish";
 import { installCommand, staleInstall } from "./publish/installCheck";
 import { changedFiles } from "./publish/changedFiles";
 import { validateOnce } from "./validate";
+import fs from "fs";
+import {
+  NO_TIMER,
+  type Timer,
+  formatTimings,
+  startTimings,
+} from "./publish/timings";
 
 /**
  * `val publish` - a built project in, a live site out.
@@ -30,7 +37,40 @@ export async function publish(options: {
   typecheck?: boolean;
   /** Repair what `val validate --fix` repairs before validating. */
   fix?: boolean;
+  /** Print how long each step took, when the publish ends (`--timings`). */
+  timings?: boolean;
+  /** Write the same steps as JSON to this file (`--timings-file`). */
+  timingsFile?: string;
 }): Promise<void> {
+  if (!options.timings && !options.timingsFile) {
+    return publishSteps(options, NO_TIMER);
+  }
+  const timings = startTimings(undefined, { fromProcessStart: true });
+  try {
+    await publishSteps(options, timings.timer);
+  } finally {
+    /*
+     * Whatever the outcome: a publish that failed at the canary took as long
+     * as one that did not, and is the one somebody is waiting on.
+     */
+    const read = timings.read();
+    if (options.timings) {
+      console.log(pc.dim("Timings:"));
+      for (const line of formatTimings(read)) console.log(pc.dim(`  ${line}`));
+    }
+    if (options.timingsFile) {
+      fs.writeFileSync(
+        options.timingsFile,
+        JSON.stringify({ exitCode: process.exitCode ?? 0, ...read }, null, 2),
+      );
+    }
+  }
+}
+
+async function publishSteps(
+  options: Parameters<typeof publish>[0],
+  timer: Timer,
+): Promise<void> {
   const projectRoot = options.root ? path.resolve(options.root) : process.cwd();
 
   // First, before anything reads node_modules: an install that is not the
@@ -38,7 +78,9 @@ export async function publish(options: {
   // project -- type errors that are not there, a layer of the old versions.
   // A build made elsewhere (`--artifacts`, or `.val/publish`) reads no install.
   if (!isPrebuilt(projectRoot, options.artifacts)) {
-    const stale = staleInstall(projectRoot);
+    const stale = await timer.step("install check", async () =>
+      staleInstall(projectRoot),
+    );
     if (stale.length > 0) {
       const install = installCommand(projectRoot);
       error(
@@ -83,13 +125,17 @@ export async function publish(options: {
         // Fixed files are left as written: the same as `val validate --fix`.
       }
     }
-    const errorCount = await validateOnce({
-      projectRoot,
-      fix: options.fix === true,
-      ...(prettier ? { prettier } : {}),
-      blockingOnly: true,
-      ...(options.strict ? { strict: true } : {}),
-    });
+    const errorCount = await timer.step("validate", (validating) =>
+      validateOnce({
+        projectRoot,
+        fix: options.fix === true,
+        ...(prettier ? { prettier } : {}),
+        blockingOnly: true,
+        ...(options.strict ? { strict: true } : {}),
+        // Only when asked: a publish that is not timed passes nothing new.
+        ...(validating === NO_TIMER ? {} : { timer: validating }),
+      }),
+    );
     if (errorCount > 0) {
       error(
         `Not published: ${errorCount} validation error${errorCount === 1 ? "" : "s"}.`,
@@ -151,6 +197,7 @@ export async function publish(options: {
     ...(options.dryRun ? { dryRun: options.dryRun } : {}),
     ...(options.typecheck === false ? { typecheck: false } : {}),
     log: (line) => console.log(pc.dim(line)),
+    timer,
   });
 
   switch (result.status) {

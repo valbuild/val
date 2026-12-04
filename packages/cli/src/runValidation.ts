@@ -24,6 +24,7 @@ import {
   resolveSchemaSourceFixes,
   type SchemaSourceSnapshot,
 } from "@valbuild/shared/internal";
+import { NO_TIMER, type Timer } from "./publish/timings";
 
 /**
  * Driving `val validate` over a project.
@@ -51,6 +52,7 @@ export async function* runValidation({
   project,
   remote,
   fs,
+  timer = NO_TIMER,
 }: {
   root: string;
   fix: boolean;
@@ -58,6 +60,8 @@ export async function* runValidation({
   project: string | undefined;
   remote: IValRemote;
   fs: IValFSHost;
+  /** Times loading the modules, for `val publish --timings`. */
+  timer?: Timer;
 }): AsyncGenerator<ValidationEvent> {
   const projectRoot = path.resolve(root);
   // One question per platform host for the whole run: each error is fixed by
@@ -65,7 +69,9 @@ export async function* runValidation({
   // otherwise cost a timeout per ref.
   const askHostProject = askOncePerHost();
 
-  const service = await createService(projectRoot, fs);
+  const service = await timer.step("load modules", () =>
+    createService(projectRoot, fs),
+  );
 
   // Modules registered in the project's val.modules. Files found on disk that
   // are not registered here are not validated; what (if anything) is reported
@@ -83,17 +89,20 @@ export async function* runValidation({
   // multiple val files. Use the full registry so cross-module references
   // resolve even against modules not in the validated subset.
   const snapshot: SchemaSourceSnapshot = { schemas: {}, sources: {} };
-  for (const moduleFilePath of registered) {
-    const valModule = await service.get(moduleFilePath, "" as ModulePath, {
-      validate: false,
-    });
-    if (valModule.schema) {
-      snapshot.schemas[moduleFilePath] = valModule.schema;
+  await timer.step("read schemas and sources", async (reading) => {
+    reading.note(`${registered.size} modules`);
+    for (const moduleFilePath of registered) {
+      const valModule = await service.get(moduleFilePath, "" as ModulePath, {
+        validate: false,
+      });
+      if (valModule.schema) {
+        snapshot.schemas[moduleFilePath] = valModule.schema;
+      }
+      if (valModule.source !== undefined) {
+        snapshot.sources[moduleFilePath] = valModule.source as Json;
+      }
     }
-    if (valModule.source !== undefined) {
-      snapshot.sources[moduleFilePath] = valModule.source as Json;
-    }
-  }
+  });
 
   /**
    * What to report for a `*.val.ts` file that val.modules does not register.
