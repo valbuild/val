@@ -1694,6 +1694,14 @@ export abstract class ValOps {
      * answer for it as checking them all. Wins over `patchesByModule`.
      */
     onlyModules?: readonly ModuleFilePath[],
+    /**
+     * The content of `.jsonValues()` entries as the pending changes leave it,
+     * by module and key. Checked instead of what the entry's file holds: the
+     * module's source keeps an entry's marker while a patch edits inside it,
+     * so without this a check never saw an edit to an entry -- and the
+     * Validate page listed a file it had just fixed, on every check.
+     */
+    jsonEntries?: Partial<Record<ModuleFilePath, Record<string, Json>>>,
   ): Promise<{
     errors: Record<
       ModuleFilePath,
@@ -1787,6 +1795,7 @@ export abstract class ValOps {
         schema,
         source,
         path,
+        jsonEntries?.[path],
       );
       for (const [sourcePathS, entryErrors] of Object.entries(
         jsonValuesErrors,
@@ -3581,10 +3590,38 @@ export abstract class ValOps {
       : await this.getBinaryFile(filePath);
     return buffer === null ? null : bufferReader(buffer);
   }
-  protected abstract getBinaryFileMetadata<T extends "file" | "image">(
+  /**
+   * What a published file's bytes say about it, read through
+   * {@link getBinaryFile} -- so every mode that can read a published file can
+   * also check one. Http mode had a stub here that answered "Not
+   * implemented", and the Validate page listed every local image of a hosted
+   * project as that, with nothing to press, while a wrong width went unfound.
+   */
+  protected async getBinaryFileMetadata<T extends "file" | "image">(
     filePath: string,
     type: T,
-  ): Promise<OpsMetadata<T>>;
+  ): Promise<OpsMetadata<T>> {
+    const buffer = await this.getBinaryFile(filePath);
+    if (!buffer) {
+      return {
+        errors: [{ message: "File not found", filePath }],
+      };
+    }
+    const mimeType = guessMimeTypeFromPath(filePath);
+    if (!mimeType) {
+      const name = filePath.split("/").pop() ?? filePath;
+      const dot = name.lastIndexOf(".");
+      return {
+        errors: [
+          {
+            message: `Could not guess mime type of file ext: ${dot >= 0 ? name.slice(dot) : ""}`,
+            filePath,
+          },
+        ],
+      };
+    }
+    return createMetadataFromBuffer(type, mimeType, buffer);
+  }
   abstract deletePatches(patchIds: PatchId[]): Promise<
     | {
         deleted: PatchId[];

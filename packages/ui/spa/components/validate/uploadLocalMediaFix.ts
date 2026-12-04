@@ -485,6 +485,18 @@ async function locate(
 ): Promise<Located | Failure> {
   const [moduleFilePath, modulePath] =
     Internal.splitModuleFilePathAndModulePath(sourcePath);
+  // A read, before the module's source is looked at: inside a `.jsonValues()`
+  // entry the source holds a marker until someone asks for the entry, and the
+  // Validate page is often the first to. Without it, Fix on an image in an
+  // entry that no editor had opened failed every time.
+  const read = await sourceStore.get(sourcePath, null);
+  if (read.status === "error") {
+    return {
+      status: "error",
+      message: `Val could not read this file's content, so nothing was uploaded: ${read.message}`,
+      retry: true,
+    };
+  }
   const moduleSchema = schemas[moduleFilePath];
   const moduleSource = sourceStore.moduleSource(moduleFilePath);
   if (moduleSchema === undefined || moduleSource === undefined) {

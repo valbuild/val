@@ -2,6 +2,7 @@ import {
   DEFAULT_VAL_REMOTE_HOST,
   FileSource,
   Internal,
+  type Json,
   MediaSource,
   ModuleFilePath,
   Source,
@@ -52,7 +53,73 @@ export type StudioCheckInput = {
   fileLastUpdatedByPatchId: PatchAnalysis["fileLastUpdatedByPatchId"];
   /** How remote hosts are asked about refs. Tests replace it. */
   network?: RemoteNetwork;
+  /**
+   * Where a `.jsonValues()` record's entries are read from. `"pending"`: as
+   * the pending changes leave them ({@link pendingJsonEntriesOf}), which is
+   * what `/validate` asks for whenever it applied any. Otherwise each entry's
+   * own file -- base. The module's source holds markers either way, and a
+   * marker names the entry's FILE, which an edit inside the entry does not
+   * change.
+   */
+  jsonEntries?: "pending";
 };
+
+/**
+ * A `.jsonValues()` record's entries as the pending changes leave them: what
+ * `/json` serves the Studio, read through the same head. `undefined` for any
+ * other module, or when the entries could not be read -- then the check reads
+ * each entry's file, as it always did.
+ */
+export async function pendingJsonEntriesOf(
+  ops: ValOps,
+  schemas: Schemas,
+  sources: Sources,
+  moduleFilePath: ModuleFilePath,
+): Promise<Record<string, Json> | undefined> {
+  const serialized = schemas[moduleFilePath]?.["executeSerialize"]();
+  if (serialized?.type !== "record" || serialized.jsonValues !== true) {
+    return undefined;
+  }
+  const source = sources[moduleFilePath];
+  if (source === null || typeof source !== "object" || Array.isArray(source)) {
+    return undefined;
+  }
+  const keys = Object.keys(source);
+  if (keys.length === 0) {
+    return undefined;
+  }
+  const res = await ops.getJsonEntries(
+    moduleFilePath,
+    { keys },
+    { applyPatches: true },
+  );
+  if (res.status !== "success") {
+    return undefined;
+  }
+  const entries: Record<string, Json> = {};
+  for (const { key, content } of res.entries) {
+    if (content !== null) {
+      entries[key] = content as Json;
+    }
+  }
+  return entries;
+}
+
+/** The module's source with its entries filled in, for a fix inside one. */
+function withJsonEntries(
+  source: Source | undefined,
+  entries: Record<string, Json> | undefined,
+): Source | undefined {
+  if (
+    entries === undefined ||
+    source === null ||
+    typeof source !== "object" ||
+    Array.isArray(source)
+  ) {
+    return source;
+  }
+  return { ...source, ...entries } as Source;
+}
 
 export type StudioModuleCheck =
   | {
@@ -86,9 +153,17 @@ export async function checkModuleForStudio(
   if (!schemas[moduleFilePath]) {
     return { status: "unknown-module" };
   }
-  const validation = await ops.validateSources(schemas, sources, undefined, [
-    moduleFilePath,
-  ]);
+  const jsonEntries =
+    input.jsonEntries === "pending"
+      ? await pendingJsonEntriesOf(ops, schemas, sources, moduleFilePath)
+      : undefined;
+  const validation = await ops.validateSources(
+    schemas,
+    sources,
+    undefined,
+    [moduleFilePath],
+    jsonEntries ? { [moduleFilePath]: jsonEntries } : undefined,
+  );
   const moduleErrors = validation.errors[moduleFilePath];
   if (moduleErrors?.invalidSource) {
     return {
@@ -363,9 +438,17 @@ export async function fixForStudio(
   if (!schema) {
     return { status: "unknown-module" };
   }
-  const validation = await ops.validateSources(schemas, sources, undefined, [
-    moduleFilePath,
-  ]);
+  const jsonEntries =
+    input.jsonEntries === "pending"
+      ? await pendingJsonEntriesOf(ops, schemas, sources, moduleFilePath)
+      : undefined;
+  const validation = await ops.validateSources(
+    schemas,
+    sources,
+    undefined,
+    [moduleFilePath],
+    jsonEntries ? { [moduleFilePath]: jsonEntries } : undefined,
+  );
   const found = await findError(
     ops,
     validation.errors[moduleFilePath]?.validations ?? {},
@@ -392,7 +475,7 @@ export async function fixForStudio(
     found.sourcePath,
     found.error,
     {},
-    found.moduleSource ?? sources[moduleFilePath],
+    found.moduleSource ?? withJsonEntries(sources[moduleFilePath], jsonEntries),
     schema["executeSerialize"](),
   );
   if (!res) {

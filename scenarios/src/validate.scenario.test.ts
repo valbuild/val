@@ -356,3 +356,118 @@ describe("local development: a media directory whose entries disagree with their
     expect(shown(studio)).toEqual([]);
   });
 });
+
+describe.each([
+  { repository: "connected" as const },
+  { repository: "none" as const },
+])(
+  "hosted ($repository repository): a project that keeps its files local",
+  ({ repository }) => {
+    const modulesWith = (logoWidth: number) => {
+      const { s, c, config } = initVal({});
+      const imagesVal = c.define(
+        "/src/media/images.val.ts",
+        s.imagedir("/public/val/images", { accept: "image/*" }),
+        { "/public/val/images/hero.png": { ...PNG_META, alt: null } },
+      );
+      const pageVal = c.define(
+        "/src/routes/_site.index.val.ts",
+        s.object({ hero: s.image(imagesVal), logo: s.image() }),
+        {
+          hero: { path: "/public/val/images/hero.png" },
+          logo: { path: "/public/val/logo.png", ...PNG_META, width: logoWidth },
+        },
+      );
+      return {
+        config,
+        modules: [imagesVal, pageVal] as ValModule<never>[],
+      };
+    };
+    const start = async (logoWidth: number) => {
+      const { config, modules } = modulesWith(logoWidth);
+      world = await createWorld({
+        config,
+        modules,
+        server: "http",
+        publicFiles: {
+          "/public/val/images/hero.png": PNG,
+          "/public/val/logo.png": PNG,
+        },
+        repository,
+      });
+      return world.studio("editor");
+    };
+
+    test("files that match what is recorded are not rows", async () => {
+      // Each one read and compared, not reported as a check the server
+      // cannot make ("Not implemented: image") with nothing to press.
+      const studio = await start(1);
+      await studio.validate.checkEverything();
+      expect(runStatus(studio)).toBe("done");
+      expect(shown(studio)).toEqual([]);
+    });
+
+    if (repository === "connected") {
+      test("a wrong width is found, fixed, and gone on the next check", async () => {
+        const studio = await start(3);
+        await studio.validate.checkEverything();
+        expect(runStatus(studio)).toBe("done");
+        expect(open(studio).map((row) => row.action)).toEqual(["fix"]);
+
+        await studio.validate.fixEverything();
+        expect(shown(studio).filter((row) => row.state === "failed")).toEqual(
+          [],
+        );
+        await world!.settle();
+        await studio.validate.checkEverything();
+        expect(shown(studio)).toEqual([]);
+      });
+    }
+  },
+);
+
+describe.each([
+  { repository: "connected" as const },
+  { repository: "none" as const },
+])(
+  "hosted ($repository repository): an image inside a `.jsonValues()` entry",
+  ({ repository }) => {
+    test("Fix, then Check again: nothing is left", async () => {
+      const { s, c, config } = initVal({ files: { remote: true } });
+      const postsVal = c.define(
+        "/src/content/posts.val.ts",
+        s
+          .record(s.object({ title: s.string(), photo: s.image() }))
+          .jsonValues(),
+        {
+          first: c.json(() =>
+            Promise.resolve({
+              default: {
+                title: "First",
+                photo: { path: "/public/val/first.png", ...PNG_META },
+              },
+            }),
+          ),
+        },
+      );
+      world = await createWorld({
+        config,
+        modules: [postsVal] as ValModule<never>[],
+        server: "http",
+        publicFiles: { "/public/val/first.png": PNG },
+        repository,
+      });
+      const studio = await world.studio("editor");
+      await studio.validate.checkEverything();
+      expect(runStatus(studio)).toBe("done");
+      expect(open(studio).map((row) => row.action)).toEqual(["fix"]);
+
+      await studio.validate.fixEverything();
+      expect(shown(studio).filter((row) => row.state === "failed")).toEqual([]);
+      await world.settle();
+      await studio.validate.checkEverything();
+      expect(runStatus(studio)).toBe("done");
+      expect(shown(studio)).toEqual([]);
+    });
+  },
+);
