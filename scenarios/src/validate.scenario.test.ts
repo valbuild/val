@@ -834,3 +834,198 @@ describe("hosted: a remote image in rich text whose ref is out of date", () => {
     expect(states[0]).toMatchObject({ status: "failed", action: "open" });
   });
 });
+
+/** What a row says, and what it offers. */
+function said(studio: Studio) {
+  return studio.validate.rows().map((row) => ({
+    location: row.location,
+    message: row.message,
+    action: row.action.kind,
+  }));
+}
+
+const VIDEO_META = {
+  mimeType: "video/mp4",
+  width: 1,
+  height: 1,
+  duration: 1,
+};
+
+describe("local development: a video whose files are gone, or whose poster is not what it says", () => {
+  test("each file is listed, with the field to choose it again", async () => {
+    const { s, c, config } = initVal({});
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({ intro: s.video(), outro: s.video() }),
+      {
+        intro: { path: "/public/val/gone.mp4", ...VIDEO_META },
+        outro: {
+          path: "/public/val/outro.mp4",
+          ...VIDEO_META,
+          poster: {
+            path: "/public/val/outro-poster.png",
+            width: 800,
+            height: 600,
+            mimeType: "image/png",
+          },
+          captions: [
+            { path: "/public/val/outro-en.vtt", srclang: "en" },
+            { path: "/public/val/outro-nb.vtt", srclang: "nb" },
+          ],
+        },
+      },
+    );
+    world = await createWorld({
+      config,
+      modules: [pageVal] as ValModule<never>[],
+      server: "fs",
+      publicFiles: {
+        "/public/val/outro.mp4": MP4,
+        "/public/val/outro-poster.png": PNG,
+        "/public/val/outro-en.vtt": new TextEncoder().encode("WEBVTT\n"),
+      },
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(said(studio)).toEqual([
+      {
+        location: "Intro",
+        message:
+          "The video /public/val/gone.mp4 is not in the project. Choose the video again.",
+        action: "open",
+      },
+      {
+        location: "Outro",
+        message:
+          "The poster does not match its file: width 800 → 1, height 600 → 1. Take the poster again.",
+        action: "open",
+      },
+      {
+        location: "Outro",
+        message:
+          "The caption track nb /public/val/outro-nb.vtt is not in the project. Choose it again, or remove the track.",
+        action: "open",
+      },
+    ]);
+  });
+});
+
+describe.each([
+  {
+    repository: "connected" as const,
+    // Any ref can be edited by hand in a repository, so each is asked.
+    rows: [
+      {
+        location: "Intro",
+        message:
+          "The video is not at its address: remote.val.build answered 404.",
+        action: "open",
+      },
+      {
+        location: "Intro",
+        message:
+          "The poster is not at its address: remote.val.build answered 404.",
+        action: "open",
+      },
+    ],
+  },
+  {
+    repository: "none" as const,
+    // Only the Studio writes a managed project's refs: one published ref
+    // answers for its host, as for an image.
+    rows: [
+      {
+        location: "remote.val.build",
+        message: expect.stringContaining(
+          "remote.val.build does not have the files it is asked for.",
+        ),
+        action: "try-again",
+      },
+    ],
+  },
+])(
+  "hosted ($repository repository): a remote video its host does not have",
+  ({ repository, rows }) => {
+    test("the video and its poster are asked of the host, as an image is", async () => {
+      const { s, c, config } = initVal({ files: { remote: true } });
+      const ref = (file: string) =>
+        `https://remote.val.build/file/p/proj/b/01/v/0.0.1/h/0000000000/f/111111111111/p/public/val/${file}`;
+      const pageVal = c.define(
+        "/src/routes/_site.index.val.ts",
+        s.object({ intro: s.video() }),
+        {
+          intro: {
+            path: ref("intro.mp4"),
+            ...VIDEO_META,
+            poster: { path: ref("intro-poster.png"), ...PNG_META },
+          },
+        },
+      );
+      world = await createWorld({
+        config,
+        modules: [pageVal] as ValModule<never>[],
+        server: "http",
+        repository,
+      });
+      const studio = await world.studio("editor");
+      await studio.validate.checkEverything();
+      expect(runStatus(studio)).toBe("done");
+      expect(said(studio)).toEqual(rows);
+    });
+  },
+);
+
+describe.each([
+  { repository: "connected" as const },
+  { repository: "none" as const },
+])(
+  "hosted ($repository repository): a local video with a caption track whose file is gone",
+  ({ repository }) => {
+    test("Fix says which file, and offers the field", async () => {
+      const { s, c, config } = initVal({ files: { remote: true } });
+      const pageVal = c.define(
+        "/src/routes/_site.index.val.ts",
+        s.object({ intro: s.video() }),
+        {
+          intro: {
+            path: "/public/val/intro.mp4",
+            ...VIDEO_META,
+            captions: [
+              { path: "/public/val/intro-en.vtt", srclang: "en" },
+              { path: "/public/val/gone.vtt", srclang: "nb" },
+            ],
+          },
+        },
+      );
+      world = await createWorld({
+        config,
+        modules: [pageVal] as ValModule<never>[],
+        server: "http",
+        repository,
+        publicFiles: {
+          "/public/val/intro.mp4": MP4,
+          "/public/val/intro-en.vtt": new TextEncoder().encode("WEBVTT\n"),
+        },
+      });
+      const studio = await world.studio("editor");
+      await studio.validate.checkEverything();
+      expect(runStatus(studio)).toBe("done");
+      const fixable = shown(studio).filter((row) => row.action === "fix");
+      expect(fixable.length).toBeGreaterThan(0);
+
+      await studio.validate.fixEverything();
+      const failed = studio.validate
+        .rows()
+        .map((row) => row.fixState)
+        .filter((state) => state?.status === "failed");
+      expect(failed).toEqual([
+        {
+          status: "failed",
+          message: expect.stringContaining("gone.vtt"),
+          action: "open",
+        },
+      ]);
+    });
+  },
+);

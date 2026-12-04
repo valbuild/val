@@ -167,6 +167,13 @@ export type RemoteFilesCheckInput = {
    * synthesizes for it, so there is no schema here to judge it by.
    */
   existenceOnly?: boolean;
+  /**
+   * With `existenceOnly`: what the refs are, for the rows -- "file" when not
+   * said -- and what a ref on a host that dropped the project is, for the
+   * sentence saying the Studio cannot repoint it: "a file in a media
+   * directory" when not said.
+   */
+  existence?: { noun: string; cannotMove: string };
   head?: HeadRemoteFile;
   /** How a platform ref's host is asked which project it serves. */
   askHostProject?: AskHostProject;
@@ -212,7 +219,7 @@ export async function checkRemoteFiles(
   /** Refs still to ask a host about, by host. */
   const toAsk = new Map<
     string,
-    { sourcePath: SourcePath; ref: string; published: boolean }[]
+    { sourcePath: SourcePath; ref: string; noun: string; published: boolean }[]
   >();
 
   const sorted = Object.entries(input.remoteFiles).sort(([a], [b]) =>
@@ -229,7 +236,7 @@ export async function checkRemoteFiles(
       });
       continue;
     }
-    let noun = "file";
+    let noun = input.existence?.noun ?? "file";
     if (!input.existenceOnly) {
       const schema = input.schemaAt(sourcePath);
       if (schema?.type !== "image" && schema?.type !== "file") {
@@ -271,7 +278,7 @@ export async function checkRemoteFiles(
           ? {
               // A directory's key: the fields picking from it hold the same
               // ref, and would have to follow. Not built yet.
-              message: `${moved.why}. Pointing a file in a media directory at ${moved.to} is not something the Studio can do yet.`,
+              message: `${moved.why}. Pointing ${input.existence?.cannotMove ?? "a file in a media directory"} at ${moved.to} is not something the Studio can do yet.`,
               value,
             }
           : {
@@ -289,6 +296,8 @@ export async function checkRemoteFiles(
     refs.push({
       sourcePath,
       ref,
+      // "file" for a field's: how its rows have always read.
+      noun: input.existence?.noun ?? "file",
       published: input.isPublished(sourcePath, ref),
     });
     toAsk.set(parsed.remoteHost, refs);
@@ -320,7 +329,12 @@ export async function checkRemoteFiles(
  */
 async function askHost(
   host: string,
-  refs: { sourcePath: SourcePath; ref: string; published: boolean }[],
+  refs: {
+    sourcePath: SourcePath;
+    ref: string;
+    noun: string;
+    published: boolean;
+  }[],
   sampleByHost: boolean,
   head: HeadRemoteFile,
 ): Promise<{
@@ -362,7 +376,7 @@ async function askHost(
       refErrors.push({
         sourcePath: r.sourcePath,
         error: {
-          message: `The file is not at its address: ${hostName(host)} answered ${answer.httpStatus}.`,
+          message: `The ${r.noun} is not at its address: ${hostName(host)} answered ${answer.httpStatus}.`,
         },
       });
     } else {

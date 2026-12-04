@@ -286,7 +286,11 @@ export async function fixRow(
         : {
             status: "failed",
             message: uploaded.message,
-            action: uploaded.retry ? "try-again" : "none",
+            action: uploaded.retry
+              ? "try-again"
+              : uploaded.open
+                ? "open"
+                : "none",
           },
     );
     return;

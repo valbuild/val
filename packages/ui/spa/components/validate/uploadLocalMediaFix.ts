@@ -58,6 +58,11 @@ export type UploadLocalMediaResult =
       message: string;
       /** Whether pressing Fix again can help. */
       retry: boolean;
+      /**
+       * A file it needs is not there: the field or entry is where to choose
+       * it again or take it out, and Fix can work once that is done.
+       */
+      open?: true;
     };
 
 type Failure = Extract<UploadLocalMediaResult, { status: "error" }>;
@@ -268,12 +273,19 @@ async function imageOrFilePatches(
     fetchImpl,
   );
   if (fetched.status === "error") {
-    return {
-      status: "error",
-      message: `${fetched.message} Nothing was uploaded.`,
-      // A file that is not there will not be there on a second press.
-      retry: !fetched.notFound,
-    };
+    return fetched.notFound
+      ? {
+          status: "error",
+          message: `${notThere(fetched.message)} Choose it again${located.kind === "entry" ? ", or remove it," : ""} and then Fix.`,
+          // A file that is not there will not be there on a second press.
+          retry: false,
+          open: true,
+        }
+      : {
+          status: "error",
+          message: `${fetched.message} Nothing was uploaded.`,
+          retry: true,
+        };
   }
   let target: LocalMediaUploadTarget;
   if (located.kind === "entry") {
@@ -331,7 +343,18 @@ async function videoPatches(
     }
     const fetched = await fetchMediaBlob(url, filename, undefined, fetchImpl);
     if (fetched.status === "error") {
-      throw new UnreadableFile(fetched.message, !fetched.notFound);
+      throw fetched.notFound
+        ? new UnreadableFile(
+            // All or nothing: a video half uploaded is one no page can play.
+            `${notThere(fetched.message)} Choose it again or remove it from the video, and then Fix.`,
+            false,
+            true,
+          )
+        : new UnreadableFile(
+            `${fetched.message} Nothing was uploaded.`,
+            true,
+            false,
+          );
     }
     return new Uint8Array(await fetched.blob.arrayBuffer());
   };
@@ -370,10 +393,18 @@ async function videoPatches(
       sha256: sha256Hex,
     });
   } catch (err) {
+    if (err instanceof UnreadableFile) {
+      return {
+        status: "error",
+        message: err.message,
+        retry: err.retry,
+        ...(err.gone ? { open: true } : {}),
+      };
+    }
     return {
       status: "error",
       message: `${err instanceof Error ? err.message : String(err)} Nothing was uploaded.`,
-      retry: err instanceof UnreadableFile ? err.retry : true,
+      retry: true,
     };
   }
   if (files.length === 0) {
@@ -460,10 +491,17 @@ function withKeyRefs(
 }
 
 /** A file a video's reader could not read, and whether reading again can help. */
+/** "Could not read x (HTTP 404)": said as a file that is not there. */
+function notThere(message: string): string {
+  return `${message.replace(/\.$/, "")}: it is not where the site serves it, so nothing was uploaded.`;
+}
+
 class UnreadableFile extends Error {
   constructor(
     message: string,
     readonly retry: boolean,
+    /** Not there at all: see `open` on the result. */
+    readonly gone: boolean,
   ) {
     super(message);
   }

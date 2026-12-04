@@ -11,7 +11,7 @@ import {
   ValidationFix,
 } from "@valbuild/core";
 import type { Patch } from "@valbuild/core/patch";
-import { isStudioFix } from "@valbuild/shared/internal";
+import { isStudioFix, traverseSchemaSource } from "@valbuild/shared/internal";
 import {
   createFixPatch,
   FixPatchRemainingError,
@@ -26,6 +26,7 @@ import type { FixFiles } from "./fixFiles";
 import { galleryEntryOf } from "./galleryEntryKey";
 import { getValidationErrorFileRef } from "./getValidationErrorFileRef";
 import { fallbackRefOf } from "./remoteHostCheck";
+import { videoPathsOf } from "./videoRemote";
 import {
   checkRemoteFiles,
   type RemoteHostProblem,
@@ -219,6 +220,10 @@ export async function checkModuleForStudio(
   for (const [sourcePath, found] of Object.entries(mediaDir.errors)) {
     add(sourcePath as SourcePath, found);
   }
+  const videos = await checkVideoFiles(ops, input);
+  for (const [sourcePath, found] of Object.entries(videos.errors)) {
+    add(sourcePath as SourcePath, found);
+  }
   for (const [sourcePath, found] of Object.entries(errors)) {
     errors[sourcePath as SourcePath] = await Promise.all(
       found.map((error) => goneInsteadOfNoMetadata(ops, input, error)),
@@ -227,7 +232,11 @@ export async function checkModuleForStudio(
   return {
     status: "ok",
     errors,
-    remoteHosts: [...remote.hosts, ...mediaDir.hosts],
+    remoteHosts: mergeHosts([
+      ...remote.hosts,
+      ...mediaDir.hosts,
+      ...videos.hosts,
+    ]),
   };
 }
 
@@ -453,6 +462,241 @@ async function checkMediaDirEntries(
     );
   }
   return { errors, hosts: remote.hosts };
+}
+
+/** One host row per host, however many passes asked it. */
+function mergeHosts(hosts: RemoteHostProblem[]): RemoteHostProblem[] {
+  const byHost = new Map<string, RemoteHostProblem>();
+  for (const problem of hosts) {
+    const seen = byHost.get(problem.host);
+    byHost.set(
+      problem.host,
+      seen
+        ? {
+            ...seen,
+            sourcePaths: [
+              ...new Set([...seen.sourcePaths, ...problem.sourcePaths]),
+            ],
+          }
+        : problem,
+    );
+  }
+  return [...byHost.values()];
+}
+
+/** One of the files a video value names, as a person names it. */
+type VideoFile = {
+  /** Where in the video the path is: `["poster", "path"]`. */
+  at: string[];
+  path: string;
+  /** "video", "poster", "caption track nb". */
+  noun: string;
+};
+
+/**
+ * The files every video in the module names -- the video, its poster and
+ * each caption track -- against the files themselves. The video schema checks
+ * none of them: what it can see is the value, and a value naming a file that
+ * is gone looks the same as one naming a file that is there.
+ *
+ * - **Local**: is it there? Read as any other file is: from the pending patch
+ *   that wrote it if there is one, else only where published files can be
+ *   read (`ValOps.canReadPublishedFiles`). A poster's recorded size and type
+ *   are compared with its bytes as well.
+ * - **Remote**: is it on its host? Asked as a media directory's entries are
+ *   (`existenceOnly`): a video's ref carries no hash of a schema to judge.
+ *
+ * Every error is at the VIDEO's path and names the file: a path into a video
+ * is not one `resolvePath` or the Studio's rows can follow, and the field is
+ * where a poster is taken again or a caption track is removed. None has a
+ * fix, so the row offers the field.
+ *
+ * Not checked, deliberately: the video's own width, height and duration
+ * against its bytes, which are read in the browser from the upload
+ * (`videosetCheckAllFilesPatch` says why), and the segments of a local HLS
+ * stream, which are followed from its playlists only by `val validate`.
+ */
+async function checkVideoFiles(
+  ops: ValOps,
+  input: StudioCheckInput,
+): Promise<{
+  errors: Record<SourcePath, ValidationError[]>;
+  hosts: RemoteHostProblem[];
+}> {
+  const errors: Record<SourcePath, ValidationError[]> = {};
+  const add = (sourcePath: SourcePath, error: ValidationError) => {
+    errors[sourcePath] = (errors[sourcePath] ?? []).concat(error);
+  };
+  const schema = input.schemas[input.moduleFilePath]?.["executeSerialize"]();
+  const source = input.sources[input.moduleFilePath];
+  if (!schema || source === undefined) {
+    return { errors, hosts: [] };
+  }
+  const videos: {
+    sourcePath: SourcePath;
+    fromSet: boolean;
+    value: Record<string, unknown>;
+  }[] = [];
+  try {
+    traverseSchemaSource(
+      source,
+      schema,
+      input.moduleFilePath as string as SourcePath,
+      ({ source: value, schema: at, path }) => {
+        if (at.type === "video" && isEntries(value)) {
+          videos.push({
+            sourcePath: path,
+            fromSet: Boolean(at.referencedModule),
+            value,
+          });
+        }
+      },
+    );
+  } catch {
+    // A module whose source does not fit its schema: the schema's own
+    // validation says so, and there are no videos to read.
+    return { errors, hosts: [] };
+  }
+  const files = opsFixFiles(ops, input.fileLastUpdatedByPatchId);
+  /** Remote refs, one set per kind of file: `checkRemoteFiles` takes one per path. */
+  const remoteByNoun = new Map<string, Record<SourcePath, MediaSource>>();
+  for (const { sourcePath, fromSet, value } of videos) {
+    for (const file of videoFilesOf(value)) {
+      if (file.at[0] === "path" && (fromSet || !hasVideoMetadata(value))) {
+        // A set's video is the set's entry to check; one with metadata
+        // missing is the schema's `video:add-metadata`, which says when the
+        // file is gone (`goneInsteadOfNoMetadata`).
+        continue;
+      }
+      if (Internal.isRemoteMediaPath(file.path)) {
+        const refs = remoteByNoun.get(file.noun) ?? {};
+        refs[sourcePath] = { path: file.path };
+        remoteByNoun.set(file.noun, refs);
+        continue;
+      }
+      if (!file.path.startsWith("/public/")) {
+        continue;
+      }
+      const fromPatch = input.fileLastUpdatedByPatchId[file.path] ?? null;
+      if (fromPatch === null && !ops.canReadPublishedFiles()) {
+        // Nowhere to read it from: see `checkMediaDirEntries`.
+        continue;
+      }
+      if (file.at[0] !== "poster") {
+        if ((await ops.openBinaryFile(file.path, fromPatch)) === null) {
+          add(sourcePath, { message: goneMessage(file), value });
+        }
+        continue;
+      }
+      let buffer: Buffer;
+      try {
+        buffer = await files.readFile(file.path);
+      } catch {
+        add(sourcePath, { message: goneMessage(file), value });
+        continue;
+      }
+      const poster = value.poster;
+      if (!isEntries(poster)) {
+        continue;
+      }
+      const actual = await extractImageMetadata(file.path, buffer);
+      const mismatches = (["width", "height", "mimeType"] as const).filter(
+        (field) =>
+          poster[field] !== undefined &&
+          actual[field] !== undefined &&
+          actual[field] !== null &&
+          poster[field] !== actual[field],
+      );
+      if (mismatches.length > 0) {
+        add(sourcePath, {
+          message: `The poster does not match its file: ${mismatches
+            .map(
+              (field) =>
+                `${field} ${String(poster[field])} → ${String(actual[field])}`,
+            )
+            .join(", ")}. Take the poster again.`,
+          value,
+        });
+      }
+    }
+  }
+  if (remoteByNoun.size === 0) {
+    return { errors, hosts: [] };
+  }
+
+  const sampleByHost = ops.sourceMode() === "managed";
+  const published = sampleByHost
+    ? (await ops.getSources()).sources[input.moduleFilePath]
+    : undefined;
+  const publishedRef = (sourcePath: SourcePath, noun: string) => {
+    if (published === undefined) {
+      return undefined;
+    }
+    try {
+      const [, modulePath] =
+        Internal.splitModuleFilePathAndModulePath(sourcePath);
+      const video = Internal.resolvePath(modulePath, published, schema).source;
+      return videoFilesOf(video).find((file) => file.noun === noun)?.path;
+    } catch {
+      return undefined;
+    }
+  };
+  const hosts: RemoteHostProblem[] = [];
+  for (const [noun, remoteFiles] of remoteByNoun) {
+    const checked = await checkRemoteFiles({
+      remoteFiles,
+      existenceOnly: true,
+      existence: { noun, cannotMove: `a ${noun}` },
+      schemaAt: () => undefined,
+      isPublished: (sourcePath, ref) => publishedRef(sourcePath, noun) === ref,
+      pendingBytes: ops.pendingBytesOf(input.fileLastUpdatedByPatchId),
+      sampleByHost,
+      ...input.network,
+    });
+    for (const [path, found] of Object.entries(checked.errors)) {
+      for (const error of found) {
+        add(path as SourcePath, error);
+      }
+    }
+    hosts.push(...checked.hosts);
+  }
+  return { errors, hosts: mergeHosts(hosts) };
+}
+
+function videoFilesOf(video: unknown): VideoFile[] {
+  return videoPathsOf(video).map(({ at, path }) => {
+    if (at[0] === "path") {
+      return { at, path, noun: "video" };
+    }
+    if (at[0] === "poster") {
+      return { at, path, noun: "poster" };
+    }
+    const track =
+      isEntries(video) && Array.isArray(video.captions)
+        ? video.captions[Number(at[1])]
+        : undefined;
+    const lang =
+      isEntries(track) && typeof track.srclang === "string"
+        ? track.srclang
+        : at[1];
+    return { at, path, noun: `caption track ${lang}` };
+  });
+}
+
+function hasVideoMetadata(video: Record<string, unknown>): boolean {
+  return (["mimeType", "width", "height", "duration"] as const).every(
+    (field) => video[field] !== undefined,
+  );
+}
+
+function goneMessage(file: VideoFile): string {
+  if (file.noun === "video") {
+    return `The video ${file.path} is not in the project. Choose the video again.`;
+  }
+  if (file.noun === "poster") {
+    return `The poster ${file.path} is not in the project. Take the poster again.`;
+  }
+  return `The ${file.noun} ${file.path} is not in the project. Choose it again, or remove the track.`;
 }
 
 export type StudioFixResult =
