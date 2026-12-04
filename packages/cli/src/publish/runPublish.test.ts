@@ -90,7 +90,14 @@ describe("val publish", () => {
       { "val.config.ts": "export const config = undefined;\n" },
       "could not be read",
     ],
-    ["no config at all", {}, "There is no val.config.ts"],
+    // Val modules with the config gone: still a Val project, so still
+    // refused. A checkout with no Val at all is a plain TanStack Start app,
+    // and is published (anyStartApp.test.ts).
+    [
+      "Val modules and no config",
+      { "val.modules.ts": "export default { modules: [] };\n" },
+      "There is no val.config.ts",
+    ],
   ])(
     "refuses to build a checkout with %s",
     async (_, files: Record<string, string>, reason) => {

@@ -73,7 +73,8 @@ Options:
   --fix                    Repair what "val validate --fix" repairs before validating.
                            When it changes files, it stops so they can be committed
   --skip-validation        Publish without running "val validate" first. It runs by
-                           default, and an error stops the publish
+                           default, and an error stops the publish. A project with no
+                           val.config or val.modules has nothing to validate
   --strict                 Let a validation warning stop the publish too
   --no-typecheck           Build without typechecking the project. It runs by default,
                            before anything is built, and a type error stops the

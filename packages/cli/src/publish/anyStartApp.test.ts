@@ -55,21 +55,19 @@ function inClient(name: string, marker: string): boolean {
 }
 
 describe("the front door: val publish, run on a Start app with no Val in it", () => {
-  test.failing(
-    "validation has nothing to say about a project with no Val modules",
-    () => {
-      // Today `val validate` -- which `val publish` runs unless told
-      // --skip-validation -- throws: "Could not find 'val.modules.ts' nor
-      // 'val.modules.js' in project root".
-      expect(report("template").validation).toEqual({ errors: 0 });
-    },
-  );
+  test("does not validate, since there is no Val content to validate", () => {
+    // `val validate` throws on a project with no val.modules.ts, and
+    // `val publish` used to run it regardless (valProject.ts).
+    expect(report("template").validation).toEqual({
+      ran: false,
+      reason: "no-val",
+    });
+  });
 
-  test.failing("a project with no val.config.ts is published", () => {
-    // Today `runPublish` refuses it before building: the check that the Val
-    // app's media is remote (`remoteFilesRefusal`) reads a missing
-    // val.config.ts as `files: { remote: true }` missing. A project with no
-    // Val has no media for the check to protect.
+  test("is published, with no val.config.ts", () => {
+    // The check that the Val app's media is remote (`remoteFilesRefusal`)
+    // used to read a missing val.config.ts as the setting missing. A project
+    // with no Val has no media for it to protect.
     expect(report("template").publish).toEqual({
       status: "live",
       message: null,
@@ -143,9 +141,11 @@ describe("what real apps add to the template", () => {
     },
   );
 
-  test.failing("a build that fails says why", () => {
-    // Today `buildArtifacts` keeps the first line of rolldown's message,
-    // which is "Build failed with 1 error:" -- the cause is on the next line.
-    expect(report("src-directory").build.message).toContain("src/app.tsx");
+  test("a build that fails says why", () => {
+    // `buildArtifacts` used to keep the first line of rolldown's message,
+    // "Build failed with 1 error:", and the cause is on the next line.
+    expect(report("src-directory").build.message).toContain(
+      "Cannot resolve entry module src/app.tsx",
+    );
   });
 });

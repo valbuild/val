@@ -22,6 +22,7 @@ import {
 } from "./client";
 import { ContentHostError, detailText, getContentHost } from "./contentHost";
 import { resolvePublishCredential } from "./credentials";
+import { hasVal } from "./valProject";
 import {
   DeclareResponse,
   PromoteResponse,
@@ -192,8 +193,16 @@ export async function runPublish(
    * A directory of artifacts built elsewhere is the exception: it may have no
    * config beside it, or none this machine can evaluate, and the server's own
    * check still stands there.
+   *
+   * So is a project with no Val in it at all: any TanStack Start app can be
+   * published, and one with no Val has no media for the check to protect.
+   * "No Val" is no `val.config` AND no `val.modules` on disk -- the shortened
+   * `initVal()` above still leaves its file there, and is still refused.
    */
-  const refusal = remoteFilesRefusal(read, { building: !prebuilt });
+  const refusal = remoteFilesRefusal(read, {
+    building: !prebuilt,
+    hasVal: hasVal(root),
+  });
   if (refusal !== null) {
     return { status: "error", message: refusal };
   }
@@ -797,7 +806,7 @@ type ConfigRead =
  */
 function remoteFilesRefusal(
   read: ConfigRead,
-  { building }: { building: boolean },
+  { building, hasVal }: { building: boolean; hasVal: boolean },
 ): string | null {
   if (read.config !== null) {
     return read.config.files?.remote === true
@@ -805,6 +814,7 @@ function remoteFilesRefusal(
       : APP_MODE_REQUIRES_REMOTE_FILES;
   }
   if (!building) return null;
+  if (!hasVal) return null;
   if (read.error !== null) {
     const reason =
       read.error instanceof Error ? read.error.message : String(read.error);

@@ -6,6 +6,7 @@ import { formatBytes, isPrebuilt, runPublish } from "./publish/runPublish";
 import { installCommand, staleInstall } from "./publish/installCheck";
 import { changedFiles } from "./publish/changedFiles";
 import { validateOnce } from "./validate";
+import { publishValidation } from "./publish/valProject";
 
 /**
  * `val publish` - a built project in, a live site out.
@@ -73,7 +74,18 @@ export async function publish(options: {
   // from the Studio. Every site made on /new starts with its template's
   // images local, so counting those would refuse its first publish: they are
   // warnings, and refuse a publish only under --strict.
-  if (!options.skipValidation) {
+  //
+  // A project with no Val in it -- any TanStack Start app -- has no content
+  // to validate, and is published without the step.
+  const validation = publishValidation(projectRoot, options);
+  if (!validation.run && validation.reason === "no-val") {
+    console.log(
+      pc.dim(
+        "No val.config or val.modules in this project, so there is no Val content to validate.",
+      ),
+    );
+  }
+  if (validation.run) {
     const before = options.fix ? changedFiles(projectRoot) : null;
     let prettier: typeof import("prettier") | undefined;
     if (options.fix) {

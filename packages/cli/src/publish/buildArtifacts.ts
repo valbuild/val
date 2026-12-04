@@ -10,6 +10,7 @@ import {
 } from "@valbuild/shared/typecheck/node";
 import { installCommand } from "./installCheck";
 import { pinSkewAdvice } from "./pinSkewAdvice";
+import { buildFailureMessage } from "./buildFailure";
 
 /**
  * `val publish`'s build: the site, built from the checkout, as the artifacts
@@ -578,12 +579,7 @@ export async function buildArtifacts(options: {
         ),
       };
     }
-    return {
-      status: "error",
-      message: `The site could not be built: ${
-        e instanceof Error ? e.message.split("\n")[0] : String(e)
-      }`,
-    };
+    return { status: "error", message: buildFailureMessage(e) };
   }
 }
 

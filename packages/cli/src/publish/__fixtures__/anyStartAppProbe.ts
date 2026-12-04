@@ -27,6 +27,7 @@ import { createPublishClient } from "../client";
 import { buildArtifacts } from "../buildArtifacts";
 import { runPublish } from "../runPublish";
 import { validateOnce } from "../../validate";
+import { publishValidation } from "../valProject";
 
 const TOKEN = "val_pt_probe";
 const COMMIT = "1234567890abcdef1234567890abcdef12345678";
@@ -295,10 +296,13 @@ function moved(from: string, to: string): Record<string, string | null> {
 export type ScenarioReport = {
   name: string;
   /**
-   * What `val validate` -- which `val publish` runs first -- counts as
-   * errors, or why it threw.
+   * The validation `val publish` runs first: not run, and why; or what
+   * `val validate` counted as errors, or why it threw.
    */
-  validation: { errors: number } | { threw: string };
+  validation:
+    | { ran: false; reason: string }
+    | { ran: true; errors: number }
+    | { ran: true; threw: string };
   publish: { status: string; message: string | null };
   build: {
     status: string;
@@ -352,16 +356,20 @@ async function run(scenario: Scenario): Promise<ScenarioReport> {
   const root = writeProject(scenario.files);
   const fake = await startFakeContentService({ token: TOKEN });
   try {
-    const validation = await validateOnce({
-      projectRoot: root,
-      fix: false,
-      blockingOnly: true,
-    }).then(
-      (errors) => ({ errors }),
-      (error: unknown) => ({
-        threw: error instanceof Error ? error.message : String(error),
-      }),
-    );
+    const decision = publishValidation(root, {});
+    const validation: ScenarioReport["validation"] = !decision.run
+      ? { ran: false, reason: decision.reason }
+      : await validateOnce({
+          projectRoot: root,
+          fix: false,
+          blockingOnly: true,
+        }).then(
+          (errors) => ({ ran: true, errors }),
+          (error: unknown) => ({
+            ran: true,
+            threw: error instanceof Error ? error.message : String(error),
+          }),
+        );
     const published = await runPublish({
       root,
       commit: COMMIT,
