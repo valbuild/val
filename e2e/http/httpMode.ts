@@ -492,6 +492,11 @@ function mockOf(target: HttpTarget) {
       });
     },
 
+    /** The site's address, as home answers it beside the proposals: none until a spec sets one. */
+    async siteUrl(url: string | null): Promise<void> {
+      await control(target, "site-url", { method: "POST", body: { url } });
+    },
+
     /**
      * Whether the content server runs the Studio tools a prompt lets it
      * (`serverTools`): on by default. Off, it acts as a server from before

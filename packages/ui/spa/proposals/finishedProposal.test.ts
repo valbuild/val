@@ -1,4 +1,13 @@
-import { finishedProposalOf, finishedRefusalOf } from "./finishedProposal";
+import {
+  describeFinished,
+  finishedHere,
+  finishedProposalOf,
+  finishedRefusalOf,
+  reportFinished,
+  reportFinishedAtThisAddress,
+  reportFinishedRefusal,
+  resetFinished,
+} from "./finishedProposal";
 import { ProposalsApiError, type ProposalJson } from "./proposalsClient";
 
 const NAME = "0123456789abcdef0123";
@@ -82,5 +91,54 @@ describe("content's refusal of a write to a finished proposal", () => {
     });
     expect(finishedRefusalOf(moved)).toBeNull();
     expect(finishedRefusalOf(new Error("fetch failed"))).toBeNull();
+  });
+});
+
+describe("this tab's finished proposal", () => {
+  afterEach(() => resetFinished());
+
+  test("is what content last answered for it, and a reopen clears it", () => {
+    reportFinished(NAME, { status: "closed", at: "2026-12-01T10:00:00.000Z" });
+    expect(finishedHere(NAME)).toEqual({
+      status: "closed",
+      at: "2026-12-01T10:00:00.000Z",
+    });
+    expect(finishedHere("fedcba9876543210fedc")).toBeNull();
+    reportFinished(NAME, null);
+    expect(finishedHere(NAME)).toBeNull();
+  });
+
+  test("a refused write tells it at once, and only a finished one", () => {
+    expect(reportFinishedRefusal(NAME, new Error("fetch failed"))).toBe(false);
+    expect(finishedHere(NAME)).toBeNull();
+    const refused = new ProposalsApiError(409, "Conflict", {
+      details: { code: "proposal-finished", status: "merged", at: null },
+    });
+    expect(reportFinishedRefusal(NAME, refused)).toBe(true);
+    expect(finishedHere(NAME)).toEqual({
+      status: "merged",
+      at: null,
+      continuedIn: null,
+    });
+  });
+
+  test("a save refused at this address is this tab's proposal, whatever its name", () => {
+    reportFinishedAtThisAddress({ status: "closed", at: null });
+    expect(finishedHere(NAME)).toEqual({ status: "closed", at: null });
+  });
+
+  test("says what happened, with the day", () => {
+    expect(
+      describeFinished({
+        status: "merged",
+        at: "2026-12-02T10:00:00.000Z",
+        continuedIn: null,
+      }),
+    ).toBe(
+      "This proposal was merged on 2 December 2026: its changes are on the site. Nothing more can be changed in it.",
+    );
+    expect(describeFinished({ status: "closed", at: null })).toBe(
+      "This proposal was closed. Nothing more can be changed in it unless it is reopened.",
+    );
   });
 });

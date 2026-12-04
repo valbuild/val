@@ -77,6 +77,7 @@ test("a merged proposal's address says it was merged and its changes are on the 
   page,
 }) => {
   await mock.proposal(MOCK_PROPOSAL, { status: "merged", at: MERGED_AT });
+  await mock.siteUrl("https://site.example");
   await openHttpStudio(page);
   await expectFinished(
     page,
@@ -102,6 +103,38 @@ test("a tab open when the proposal is closed elsewhere turns read-only, and does
 
   await expectFinished(page, /closed on/, ["Reopen", "New proposal"]);
   // And its next write never left: nothing was refused, nothing retried.
+  expect((await mock.state()).patches).toEqual([]);
+});
+
+test("an edit made after the proposal was closed elsewhere is refused once, said, and kept rather than retried", async ({
+  page,
+}) => {
+  await mock.proposal(MOCK_PROPOSAL);
+  await openHttpStudio(page, "/val/~/src/content/site.val.ts");
+  const editor = studio(page).getByRole("textbox").first();
+  await expect(editor).toBeVisible({ timeout: 60_000 });
+
+  // Closed by someone else; this tab has not re-read the proposal yet.
+  const closed = await page.request.post(
+    `/api/val/proposals-api/${MOCK_PROPOSAL}/close`,
+  );
+  expect(closed.ok(), await closed.text()).toBe(true);
+  const saves: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "PUT" &&
+      request.url().includes("/api/val/patches")
+    ) {
+      saves.push(request.url());
+    }
+  });
+  await editor.fill("Typed after it was closed");
+
+  // Content's refusal is what tells this tab: it says so at once.
+  await expectFinished(page, /closed on/, ["Reopen", "New proposal"]);
+  await page.waitForTimeout(3_000);
+  // One save, refused; never re-synced and sent again as after a conflict.
+  expect(saves.length).toBe(1);
   expect((await mock.state()).patches).toEqual([]);
 });
 

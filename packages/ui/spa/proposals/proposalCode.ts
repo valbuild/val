@@ -1,4 +1,14 @@
 import { changesCode } from "./changesCode";
+import { describeFinished, type FinishedProposal } from "./finishedProposal";
+
+/** A tool that changes the proposal's code or builds it: refused in a finished one. */
+function makesSomething(name: string, input: Record<string, unknown>): boolean {
+  return (
+    changesCode(name, input) ||
+    name === "build_proposal" ||
+    name === "typecheck"
+  );
+}
 import type { AITool } from "../hooks/useAIWebSocket";
 import type { ProposalBuildOutcome as Outcome } from "@valbuild/shared/publish";
 import { proposalProject } from "@valbuild/shared/publish";
@@ -527,7 +537,17 @@ export const QUICK_PREVIEW_DEADLINE_MS = 170_000;
 
 export async function runQuickPreviewTool(
   quickPreview: (() => Promise<QuickPreviewResult>) | null,
+  /** The proposal it would show, merged or closed: nothing is built in it. */
+  finished: FinishedProposal | null = null,
 ): Promise<CodeToolAnswer> {
+  if (finished !== null) {
+    return toAnswer(
+      failure(
+        "proposal-finished",
+        `${describeFinished(finished)} Nothing was built. Tell the person.`,
+      ),
+    );
+  }
   return toAnswer(
     await runTool(() => quickPreviewOutcome(quickPreview), {
       kind: "reads",
@@ -747,6 +767,13 @@ export type CodeToolDeps = {
    * words. Absent: every write asks first.
    */
   codeModeHere?: () => boolean | null;
+  /**
+   * Whether the proposal was merged or closed, as this tab knows
+   * (`finishedHere`): then nothing is made in it, and a tool that would
+   * change or build its code is refused before it asks anything. Absent:
+   * content's refusal is the answer (`toolOutcome.ts`).
+   */
+  finished?: () => FinishedProposal | null;
   /** A person's name by profile id, for who turned code mode off. */
   nameOf?: (profileId: string) => string | null;
   /**
@@ -945,6 +972,16 @@ async function runCodeToolNow(
     failure(code, error, { kind });
   const snapshot = snapshotOf(deps);
   {
+    const finished =
+      deps.proposal !== null && makesSomething(name, input)
+        ? (deps.finished?.() ?? null)
+        : null;
+    if (finished !== null) {
+      return fail(
+        "proposal-finished",
+        `${describeFinished(finished)} Nothing was done. Do not try again here: tell the person, who can start a new proposal${finished.status === "closed" ? " or reopen this one" : ""}.`,
+      );
+    }
     if (
       deps.proposal !== null &&
       deps.codeMode !== undefined &&
