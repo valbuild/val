@@ -262,6 +262,13 @@ export async function fixRow(
   if (target?.kind !== "full" || !target.fix || system === null) {
     return;
   }
+  // A second press while the first is at work, or after it is done -- Fix
+  // everything pressed twice: each press listed the rows when it was pressed
+  // -- would make the same change twice.
+  const before = session.getSnapshot().fixes[rowId]?.status;
+  if (before === "fixing" || before === "fixed" || before === "resolved") {
+    return;
+  }
   session.setFix(rowId, { status: "fixing" });
   if (isStudioUploadFix(target.fix)) {
     // Uploaded from the browser, as any Studio upload is: the server has
@@ -326,7 +333,23 @@ export async function fixRow(
     return;
   }
   if (res.json.patch.length === 0) {
-    session.setFix(rowId, { status: "resolved" });
+    // Nothing to change can mean two things. Nothing is wrong any more --
+    // someone fixed it, or put the file back. Or the fix could not be made,
+    // and the server says why in `remainingErrors`: that row read "Fixed"
+    // and was back on the next check, with the same Fix that had just done
+    // nothing.
+    const remaining = res.json.remainingErrors.map((error) => error.message);
+    session.setFix(
+      rowId,
+      remaining.length === 0
+        ? { status: "resolved" }
+        : {
+            status: "failed",
+            message: `Nothing was changed: ${unique(remaining).join(" ")}`,
+            // What is left is in the content: the field is where to fix it.
+            action: "open",
+          },
+    );
     return;
   }
   const created = await system.patchStore.createPatch(
@@ -359,7 +382,9 @@ export async function fixRows(
 
 /**
  * The rows **Fix everything** presses -- or, given a group, **Fix all in this
- * file**: every row offering Fix that has not been fixed yet.
+ * file**: every row offering Fix that has not been fixed yet, is not being
+ * fixed, and did not fail in a way that pressing it again cannot change (the
+ * row says what to do instead).
  */
 export function fixableRowIds(
   groups: readonly ValidateGroup[],
@@ -372,7 +397,12 @@ export function fixableRowIds(
       (row) =>
         row.action.kind === "fix" &&
         row.fixState?.status !== "fixed" &&
-        row.fixState?.status !== "resolved",
+        row.fixState?.status !== "resolved" &&
+        row.fixState?.status !== "fixing" &&
+        !(
+          row.fixState?.status === "failed" &&
+          (row.fixState.action ?? "try-again") !== "try-again"
+        ),
     )
     .map((row) => row.id);
 }
@@ -461,4 +491,8 @@ function hostOf(remoteHost: string): string {
   } catch {
     return remoteHost;
   }
+}
+
+function unique(messages: readonly string[]): string[] {
+  return [...new Set(messages)];
 }

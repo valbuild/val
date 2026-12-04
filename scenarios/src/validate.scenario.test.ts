@@ -471,3 +471,84 @@ describe.each([
     });
   },
 );
+
+describe("hosted: a remote image whose ref is out of date and whose file cannot be downloaded", () => {
+  test("Fix says it could not, and offers the field, rather than Fixed", async () => {
+    const { s, c, config } = initVal({ files: { remote: true } });
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({ logo: s.image() }),
+      {
+        logo: {
+          path: "https://remote.val.build/file/p/proj/b/01/v/0.0.1/h/0000000000/f/111111111111/p/public/val/logo.png",
+          ...PNG_META,
+        },
+      },
+    );
+    world = await createWorld({
+      config,
+      modules: [pageVal] as ValModule<never>[],
+      server: "http",
+      repository: "none",
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(shown(studio)).toEqual([{ location: "Logo", action: "fix" }]);
+
+    await studio.validate.fixEverything();
+    // Not "Fixed": the server made no change, and said why.
+    const [logo] = studio.validate.rows();
+    expect(logo?.fixState).toEqual({
+      status: "failed",
+      message:
+        "Nothing was changed: The file is no longer at its address (HTTP 404). Choose the file again.",
+      action: "open",
+    });
+    // And Fix everything does not press it again: it did all it could.
+    await studio.validate.fixEverything();
+    expect(studio.system.patchStore.allRecords()).toEqual([]);
+  });
+});
+
+describe("Fix everything pressed again while it is still at work", () => {
+  test("makes each change once", async () => {
+    const template = templateModules({ files: { remote: true } });
+    world = await createWorld({
+      config: template.config,
+      modules: template.modules,
+      server: "http",
+      publicFiles: PUBLIC_FILES,
+      repository: "none",
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    const rows = open(studio).length;
+
+    await Promise.all([
+      studio.validate.fixEverything(),
+      studio.validate.fixEverything(),
+    ]);
+    expect(shown(studio).filter((row) => row.state === "failed")).toEqual([]);
+    const once = studio.system.patchStore.allRecords().length;
+
+    await world.settle();
+    await studio.validate.checkEverything();
+    expect(shown(studio)).toEqual([]);
+    // As many patches as one press makes: one more check of the same project
+    // and one press gives the count to compare with.
+    await world.dispose();
+    world = await createWorld({
+      config: template.config,
+      modules: template.modules,
+      server: "http",
+      publicFiles: PUBLIC_FILES,
+      repository: "none",
+    });
+    const fresh = await world.studio("editor");
+    await fresh.validate.checkEverything();
+    expect(open(fresh).length).toBe(rows);
+    await fresh.validate.fixEverything();
+    expect(once).toBe(fresh.system.patchStore.allRecords().length);
+  });
+});

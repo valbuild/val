@@ -709,7 +709,10 @@ async function fetchBytes(url: string): ReturnType<FixFiles["readRemoteFile"]> {
     if (!res.ok) {
       return {
         status: "error",
-        error: `The file could not be downloaded from its address: HTTP ${res.status}.`,
+        error:
+          res.status === 404 || res.status === 410
+            ? `The file is no longer at its address (HTTP ${res.status}). Choose the file again.`
+            : `The file could not be downloaded from its address: HTTP ${res.status}.`,
       };
     }
     const fileBuffer = Buffer.from(await res.arrayBuffer());
