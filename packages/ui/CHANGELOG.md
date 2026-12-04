@@ -1,5 +1,19 @@
 # @valbuild/ui
 
+## 0.159.7
+
+### Patch Changes
+
+- [#1169](https://github.com/valbuild/val/pull/1169) [`a732b41`](https://github.com/valbuild/val/commit/a732b41f729ec069ebca98525f9ce42feb311dc4) Thanks [@freekh](https://github.com/freekh)! - The preview's address bar now shows where the page really is.
+
+  - Follow a link on the page and the bar follows it, on Val's pages and on any other page of your site. When the link goes to a page Val edits, the editor goes there too (but not after a redirect).
+  - A link to another site shows that site's whole address, with a globe instead of the link icon.
+  - New **Back** and **Forward** buttons beside the bar step through the pages the preview has shown. From another site, Back returns to the page you left.
+  - Picking the page that is already shown, from the list or with Enter, loads it again.
+  - Reload reloads the page you are on, not the one the preview was first opened at.
+
+- [#1174](https://github.com/valbuild/val/pull/1174) [`cc468db`](https://github.com/valbuild/val/commit/cc468db5da10b57832e8e91970b10556cb52f12c) Thanks [@freekh](https://github.com/freekh)! - When Val Build pauses every update because something is wrong on its end, the Studio's update section now says that Security fixes are waiting on it too, rather than that the site's vulnerable packages have no fix yet.
+
 ## 0.159.6
 
 ### Patch Changes
