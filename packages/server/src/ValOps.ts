@@ -92,6 +92,7 @@ import {
   schemaVersionOf,
   type ModuleVersion,
   type ProjectVersion,
+  richTextImageSchema,
 } from "@valbuild/shared/internal";
 import type { SketchpadStore } from "./sketchpads/SketchpadStore";
 import { draftOverlay } from "./draftOverlay";
@@ -1981,7 +1982,15 @@ export abstract class ValOps {
       remoteFiles,
       sampleByHost,
       ...network,
-      schemaAt: (sourcePath) => valueAt(sourcePath, sources)?.schema,
+      schemaAt: (sourcePath) => {
+        const schema = valueAt(sourcePath, sources)?.schema;
+        // A rich text image's `src` resolves to the rich text: its image
+        // schema is the `img` option. Without this, no remote image in rich
+        // text was ever checked against its host or its hash.
+        return schema?.type === "richtext"
+          ? (richTextImageSchema(schema) ?? schema)
+          : schema;
+      },
       isPublished: (sourcePath, ref) => {
         if (!baseSources) {
           return false;
@@ -2093,7 +2102,19 @@ export abstract class ValOps {
           ],
         };
       }
-      const type = schemaAtPath instanceof ImageSchema ? "image" : "file";
+      const serializedAtPath = schemaAtPath["executeSerialize"]();
+      // A rich text image's `src` resolves to the RICH TEXT: its image schema
+      // is the `img` option (`null` for `img: true`, an image with no options).
+      // Read as a file, its width and height were never compared.
+      const richTextImage =
+        serializedAtPath.type === "richtext"
+          ? richTextImageSchema(serializedAtPath)
+          : null;
+      const type =
+        schemaAtPath instanceof ImageSchema ||
+        serializedAtPath.type === "richtext"
+          ? "image"
+          : "file";
       const filePath = value.path;
       const fileData: { patchId: PatchId; remote: boolean } | null =
         fileLastUpdatedByPatchId?.[filePath] || null;
@@ -2155,11 +2176,10 @@ export abstract class ValOps {
       // `accept` against the RECORDED mime type, and hands it on as a file
       // to read -- so a PNG recorded as a PNG in a field that takes WebP was
       // read, found to match what was recorded, and reported nowhere.
-      const serializedAtPath = schemaAtPath["executeSerialize"]();
       const accepts =
         serializedAtPath.type === "image" || serializedAtPath.type === "file"
           ? serializedAtPath.options?.accept
-          : undefined;
+          : richTextImage?.options?.accept;
       if (
         accepts !== undefined &&
         typeof metadata.mimeType === "string" &&

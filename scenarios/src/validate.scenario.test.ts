@@ -740,3 +740,97 @@ describe("local development: a project with remote files and no project id", () 
     });
   });
 });
+
+describe("local development: images in rich text whose recorded details are wrong", () => {
+  test("are found, fixed, and gone on the next check", async () => {
+    const { s, c, config } = initVal({});
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({ body: s.richtext({ img: true }) }),
+      {
+        body: [
+          {
+            tag: "p",
+            children: [
+              // Recorded 50 wide: the file is 1×1.
+              {
+                tag: "img",
+                src: { path: "/public/val/wide.png", ...PNG_META, width: 50 },
+              },
+              // Recorded as a JPEG: the file is a PNG.
+              {
+                tag: "img",
+                src: {
+                  path: "/public/val/typed.png",
+                  ...PNG_META,
+                  mimeType: "image/jpeg",
+                },
+              },
+            ],
+          },
+        ],
+      },
+    );
+    world = await createWorld({
+      config,
+      modules: [pageVal] as ValModule<never>[],
+      server: "fs",
+      publicFiles: {
+        "/public/val/wide.png": PNG,
+        "/public/val/typed.png": PNG_2,
+      },
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(open(studio).length).toBe(2);
+    expect(open(studio).filter((row) => row.action !== "fix")).toEqual([]);
+
+    await studio.validate.fixEverything();
+    expect(shown(studio).filter((row) => row.state === "failed")).toEqual([]);
+    await world.settle();
+    await studio.validate.checkEverything();
+    expect(shown(studio)).toEqual([]);
+  });
+});
+
+describe("hosted: a remote image in rich text whose ref is out of date", () => {
+  test("is found, as the same image in a field is", async () => {
+    const { s, c, config } = initVal({ files: { remote: true } });
+    const stale =
+      "https://remote.val.build/file/p/proj/b/01/v/0.0.1/h/0000000000/f/111111111111/p/public/val/logo.png";
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({ logo: s.image(), body: s.richtext({ img: true }) }),
+      {
+        logo: { path: stale, ...PNG_META },
+        body: [
+          {
+            tag: "p",
+            children: [{ tag: "img", src: { path: stale, ...PNG_META } }],
+          },
+        ],
+      },
+    );
+    world = await createWorld({
+      config,
+      modules: [pageVal] as ValModule<never>[],
+      server: "http",
+      repository: "none",
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(shown(studio)).toEqual([
+      { location: "Body / 0 / Children / 0 / Src", action: "fix" },
+      { location: "Logo", action: "fix" },
+    ]);
+
+    // Its file is not at the address either: Fix says so for both, the
+    // same way, rather than "no longer there" for the one in rich text.
+    await studio.validate.fixEverything();
+    const states = studio.validate.rows().map((row) => row.fixState);
+    expect(states[0]).toEqual(states[1]);
+    expect(states[0]).toMatchObject({ status: "failed", action: "open" });
+  });
+});

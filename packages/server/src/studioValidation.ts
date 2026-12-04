@@ -703,9 +703,13 @@ function mediaTypeAt(
       sources[moduleFilePath],
       schema["executeSerialize"](),
     );
+    // A rich text image's `src` resolves to the rich text, whose images
+    // are images: without this, Fix on one said "no longer there".
     return atPath.type === "image" || atPath.type === "file"
       ? atPath.type
-      : undefined;
+      : atPath.type === "richtext"
+        ? "image"
+        : undefined;
   } catch {
     return undefined;
   }
