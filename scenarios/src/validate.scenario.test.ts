@@ -1037,8 +1037,8 @@ describe("local development: fields picking an entry that Fix removed from its d
       "/src/media/images.val.ts",
       s.imagedir("/public/val/images", { accept: "image/*" }),
       {
-        "/public/val/images/gone.png": PNG_META,
-        "/public/val/images/kept.png": PNG_META,
+        "/public/val/images/gone.png": { ...PNG_META, alt: null },
+        "/public/val/images/kept.png": { ...PNG_META, alt: null },
       },
     );
     const fontsVal = c.define(
