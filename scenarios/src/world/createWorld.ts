@@ -148,6 +148,7 @@ import {
 } from "./frames";
 import { startFakeClock, type Clock } from "./clock";
 import { installXmlHttpRequest } from "./xmlHttpRequest";
+import { installFileReader } from "./fileReader";
 import { startContentHost, type ContentHost } from "./contentHost";
 import {
   createProposalsClient,
@@ -178,6 +179,29 @@ import {
   buildOnTheirPush,
   type BuildOnPushOutcome,
 } from "../../../packages/ui/spa/proposals/buildOnTheirPush";
+import { buildValidateGroups } from "../../../packages/ui/spa/components/validate/buildValidateGroups";
+import {
+  checkEverything as checkEverythingWith,
+  fixableRowIds,
+  fixRow,
+  fixRows,
+  undoFix,
+  type ValidateActionsDeps,
+} from "../../../packages/ui/spa/components/validate/validateActions";
+import {
+  ValidateSession,
+  type CheckRun,
+} from "../../../packages/ui/spa/components/validate/validateSession";
+import {
+  uploadDestinationOf,
+  uploadLocalMediaFix,
+  type UploadDestination,
+} from "../../../packages/ui/spa/components/validate/uploadLocalMediaFix";
+import {
+  askRemoteSettings,
+  type RemoteFilesState,
+} from "../../../packages/ui/spa/hooks/useRemoteSettings";
+import type { ValidateGroup } from "../../../packages/ui/spa/components/validate/ValidatePageView";
 
 /**
  * A world a scenario runs in: Val's real server behind a network the test
@@ -600,6 +624,37 @@ export type Studio = {
   expectWork(since: number, budget: WorkBudget): void;
   /** A surface: the Studio's own value at a field, as a field reads it. */
   reads(surface: string, module: AnyModule, fieldPath: string[]): void;
+  /** The Validate page (`/val/validate`), driven as its buttons drive it. */
+  validate: StudioValidate;
+  /**
+   * Where this Studio's uploads of remote files go: `/remote/settings`, asked
+   * once as `useRemoteSettings` asks it, and the bucket the Studio picks.
+   */
+  uploadDestination(): Promise<UploadDestination>;
+};
+
+/**
+ * The Validate page of one Studio: its buttons are the page's own actions
+ * (`validateActions.ts`), its rows are the page's own (`buildValidateGroups`
+ * over the session and the Studio's own errors), and a **Fix** that uploads
+ * is the page's own (`uploadLocalMediaFix`), reading the bytes back over the
+ * network as the browser does.
+ */
+export type StudioValidate = {
+  /** "Check everything" / "Check again". */
+  checkEverything(): Promise<void>;
+  /** Where the last check is. */
+  run(): CheckRun;
+  /** The page's groups, as it renders them. */
+  groups(): ValidateGroup[];
+  /** Every row, flattened, in the page's order. */
+  rows(): ValidateGroup["rows"];
+  /** **Fix everything**: every row that offers Fix and is not fixed yet. */
+  fixEverything(): Promise<void>;
+  /** **Fix** on one row. */
+  fix(rowId: string): Promise<void>;
+  /** **Undo** on a fixed row; resolves once the discard has answered. */
+  undo(rowId: string): Promise<void>;
 };
 
 /** At most, or exactly, this many of a kind of work. */
@@ -703,6 +758,23 @@ export type WorldOptions = {
   config: ValConfig;
   modules: AnyModule[];
   /**
+   * The site's own static files, by path from the project root
+   * (`/public/val/hero.png`): what its build serves from `public/`, at the
+   * path without `/public`. Written into the project directory in fs mode;
+   * in http mode the built site serves them, and they are in the project's
+   * repository, where the content service reads them (a connected project).
+   */
+  publicFiles?: Record<string, Uint8Array>;
+  /**
+   * http only: whether the build was made from a repository the content
+   * service reads (`"connected"`, the default: the app's server is given the
+   * commit and branch it was built at), or from none (`"none"`: a project
+   * made on admin.val.build from a template, whose server is wired at no
+   * commit, so its published files -- the template's -- are out of Val's
+   * reach and only the built site has them).
+   */
+  repository?: "connected" | "none";
+  /**
    * Where pending edits live, as an app's server decides it:
    * - `memory`: the host holds the source and the patches (`sourceFiles`, a
    *   patch store passed to both `initValServer` and `initValContent`).
@@ -782,8 +854,8 @@ type ServerHost =
 type HttpOptions = {
   apiKey: string;
   valSecret: string;
-  gitCommit: string;
-  gitBranch: string;
+  gitCommit?: string;
+  gitBranch?: string;
   valContentUrl: string;
   contentVersion?: ValContentVersion;
   proposal?: ValProposal;
@@ -802,7 +874,13 @@ async function hostFor(
 ): Promise<ServerHost> {
   const mode = options.server;
   if (mode === "http") {
-    const contentHost = await startContentHost(sourceText);
+    const connected = options.repository !== "none";
+    // A connected project: its repository has the site's `public/` too.
+    const contentHost = await startContentHost(
+      sourceText,
+      connected ? (options.publicFiles ?? {}) : {},
+      connected ? "connected" : "managed",
+    );
     const [org, project] = contentHost.project.split("/");
     // As `e2e/http/httpMode.ts` mints one: the login round trip goes to
     // admin.val.build, which is not what these scenarios are about. The
@@ -824,8 +902,12 @@ async function hostFor(
       http: {
         apiKey: contentHost.apiKey,
         valSecret: VAL_SECRET,
-        gitCommit: contentHost.initialCommit,
-        gitBranch: contentHost.branch,
+        ...(connected
+          ? {
+              gitCommit: contentHost.initialCommit,
+              gitBranch: contentHost.branch,
+            }
+          : {}),
         valContentUrl: contentHost.url,
         ...(options.contentVersion !== undefined
           ? { contentVersion: options.contentVersion }
@@ -873,6 +955,11 @@ async function hostFor(
     const file = join(root, path);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, text);
+  }
+  for (const [path, bytes] of Object.entries(options.publicFiles ?? {})) {
+    const file = join(root, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, bytes);
   }
   const previous = process.cwd();
   process.chdir(root);
@@ -1139,6 +1226,7 @@ export async function createWorld(options: WorldOptions): Promise<World> {
   const serverForBuild = (registry: ValModules) =>
     withStaticFiles(
       host,
+      options.publicFiles ?? {},
       initValServer(registry, serverConfig, {
         ...hostOptions(host),
         draftMode: draftModeOf(apiDraftMode),
@@ -1348,6 +1436,8 @@ export async function createWorld(options: WorldOptions): Promise<World> {
   const uninstallXhr = installXmlHttpRequest(
     toContentHost(host, withSession(host, network.fetchFor("browser:xhr"))),
   );
+  // The browser's file reading, for a file read back before it is uploaded.
+  const uninstallFileReader = installFileReader();
   const studios: Array<{
     studio: Studio;
     stop: () => void;
@@ -1583,6 +1673,85 @@ export async function createWorld(options: WorldOptions): Promise<World> {
         ...(seq !== undefined ? { seq } : {}),
       };
     };
+    // `/remote/settings`, asked once as `useRemoteSettings` asks it; the
+    // Studio picks a bucket at random, and the first is as good.
+    let remoteFiles: Promise<RemoteFilesState> | null = null;
+    const uploadDestination = async (): Promise<UploadDestination> => {
+      remoteFiles ??= askRemoteSettings(client).then(({ state }) => state);
+      const state = await remoteFiles;
+      return uploadDestinationOf(
+        state,
+        state.status === "ready" ? (state.buckets[0] ?? null) : null,
+      );
+    };
+
+    /** The Validate page, as `ValidateRoute` binds it. See `StudioValidate`. */
+    function validateFor(): StudioValidate {
+      const session = new ValidateSession();
+      const browserFetch = withSession(
+        host,
+        network.fetchFor(`studio:${name}`),
+      );
+      const deps: ValidateActionsDeps = {
+        client,
+        system,
+        session,
+        pendingChangesDeadlineMs: 60_000,
+        uploadLocalMedia: async (sourcePath, fix) => {
+          return uploadLocalMediaFix(
+            {
+              system,
+              schemas: system.schemaStore.all(),
+              destination: await uploadDestination(),
+              fetch: (url) => browserFetch(url, { method: "GET" }),
+            },
+            sourcePath,
+            fix,
+          );
+        },
+      };
+      const built = () => {
+        const snapshot = session.getSnapshot();
+        const ownErrors = system.validationStore.surfacedErrors();
+        return buildValidateGroups({
+          ownPaths: (Object.keys(ownErrors) as SourcePath[]).filter(
+            (path) => (ownErrors[path]?.length ?? 0) > 0,
+          ),
+          ownErrors,
+          results: snapshot.results,
+          fixes: snapshot.fixes,
+          schemas: system.schemaStore.all(),
+          // What `useSourceMode` reads: the last `/stat`.
+          sourceMode:
+            "data" in stat && stat.data ? (stat.data.sourceMode ?? null) : null,
+        });
+      };
+      const targetsOf = (rowIds: string[]) => {
+        const { targets } = built();
+        return rowIds.map((rowId) => ({
+          rowId,
+          target: targets.get(rowId),
+        }));
+      };
+      return {
+        checkEverything: () =>
+          checkEverythingWith(deps, system.schemaStore.all()),
+        run: () => session.getSnapshot().run,
+        groups: () => built().groups,
+        rows: () => built().groups.flatMap((group) => group.rows),
+        fixEverything: () =>
+          fixRows(deps, targetsOf(fixableRowIds(built().groups))),
+        fix: (rowId) => fixRow(deps, rowId, built().targets.get(rowId)),
+        async undo(rowId) {
+          let discarded: Promise<unknown> = Promise.resolve();
+          undoFix(session, rowId, (patchIds) => {
+            discarded = system.discard(patchIds);
+          });
+          await discarded;
+        },
+      };
+    }
+
     const studio: Studio = {
       name,
       system,
@@ -1659,6 +1828,8 @@ export async function createWorld(options: WorldOptions): Promise<World> {
       errors() {
         return system.status.current().errors.map((error) => error.message);
       },
+      validate: validateFor(),
+      uploadDestination,
       reads(surface, module, fieldPath) {
         const path = sourcePathOf(module, fieldPath);
         const moduleFilePath = moduleFilePathOf(module);
@@ -2575,6 +2746,7 @@ export async function createWorld(options: WorldOptions): Promise<World> {
       await Promise.all(studios.map(({ polling }) => polling));
       clock.stop();
       uninstallXhr();
+      uninstallFileReader();
       if (host.mode === "fs") host.restore();
       if (host.mode === "http") {
         // Whatever is still on its way to the app finishes first: its answer
@@ -2805,12 +2977,23 @@ function writeProjectShell(root: string, modulePaths: string[]): void {
  * `/public`). An edge, like the network: it is the framework's, not Val's.
  * Memory mode has no disk, and its published files are remote.
  */
-function withStaticFiles(host: ServerHost, api: Handler): Handler {
-  if (host.mode !== "fs") return api;
+function withStaticFiles(
+  host: ServerHost,
+  publicFiles: Record<string, Uint8Array>,
+  api: Handler,
+): Handler {
+  if (host.mode === "memory") return api;
   return async (request) => {
     const { pathname } = new URL(request.url);
     if (pathname.startsWith("/api/val") || request.method !== "GET") {
       return api(request);
+    }
+    if (host.mode === "http") {
+      // The built site's `public/`: in its bundle, not on Val's side.
+      const bytes = publicFiles[`/public${decodeURIComponent(pathname)}`];
+      return bytes === undefined
+        ? new Response(null, { status: 404 })
+        : new Response(new Uint8Array(bytes), { status: 200 });
     }
     const file = join(host.root, "public", decodeURIComponent(pathname));
     if (!file.startsWith(join(host.root, "public")) || !existsSync(file)) {

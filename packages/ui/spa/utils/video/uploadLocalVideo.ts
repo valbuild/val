@@ -266,6 +266,8 @@ export function videosetEntryUploadPatches(args: {
 }):
   | {
       status: "ok";
+      /** The entry's key after the upload: its video's ref. */
+      newKey: string;
       primary: { moduleFilePath: ModuleFilePath; patch: Patch };
       referrers: { moduleFilePath: ModuleFilePath; patch: Patch }[];
     }
@@ -319,6 +321,7 @@ export function videosetEntryUploadPatches(args: {
   }
   return {
     status: "ok",
+    newKey,
     primary: { moduleFilePath: args.moduleFilePath, patch },
     referrers: Array.from(byModule.entries()).map(([moduleFilePath, ops]) => ({
       moduleFilePath,

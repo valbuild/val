@@ -57,12 +57,22 @@ const repoRoot = mkdtempSync(join(tmpdir(), "val-scenario-repo-"));
  */
 export async function startContentHost(
   sourceText: Record<string, string>,
+  /**
+   * The repository's other files, by the same paths: a connected project's
+   * `public/` is in its repository, where the content service reads it.
+   */
+  binaryFiles: Record<string, Uint8Array> = {},
+  /** `managed`: a project with no repository, made on admin.val.build. */
+  sourceMode: "managed" | "connected" = "connected",
 ): Promise<ContentHost> {
   rmSync(repoRoot, { recursive: true, force: true });
-  for (const [path, text] of Object.entries(sourceText)) {
+  for (const [path, contents] of [
+    ...Object.entries(sourceText),
+    ...Object.entries(binaryFiles),
+  ]) {
     const file = join(repoRoot, path);
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text);
+    writeFileSync(file, contents);
   }
   if (started === null) {
     started = (async () => {
@@ -97,6 +107,16 @@ export async function startContentHost(
   server.on("request", count);
   await new Promise<void>((resolve) => server.listen(port, resolve));
   const url = `http://localhost:${port}`;
+  if (sourceMode !== "connected") {
+    const set = await fetch(`${url}/__test__/source-mode`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceMode }),
+    });
+    if (!set.ok) {
+      throw new Error(`the mock content host refused ${sourceMode}`);
+    }
+  }
   return {
     url,
     apiKey: API_KEY,

@@ -1588,6 +1588,8 @@ export const ValServer = (
         schemas: await serverOps.getSchemas(),
         sources,
         fileLastUpdatedByPatchId: analysis.fileLastUpdatedByPatchId,
+        // Base was asked for when no patch was: the entries' files are base.
+        ...(patchOps.patches.length > 0 ? { jsonEntries: "pending" } : {}),
       },
     };
   };

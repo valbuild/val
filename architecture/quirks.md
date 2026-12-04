@@ -390,6 +390,19 @@ appends socket messages. Both feed the same fold, which keeps the last entry per
 commit sha — so anything reading that list has to sort before folding, or a
 finished build gets overwritten by the pending one it replaced.
 
+**A remote file's pending bytes are stored under its FILE PATH, and its patch
+names it by its REF.** A `file` op with `remote: true` has the full ref in
+`filePath` (`https://remote.val.build/file/p/…/p/public/val/hero.png`), and
+`analyzePatches` keys `fileLastUpdatedByPatchId` by that ref. The bytes are
+not there: the Studio's upload sends them to `/public/val/hero.png`, and
+`/api/val/files`, publish and the mock content host all read them from there.
+So a lookup goes by the ref and reads by `Internal.remote.pendingRemoteFilePath`
+-- the one place that says which path. `pendingBytesOf` once read by the ref,
+and the Validate page reported every file its own Fix had just uploaded as
+"in your unpublished changes, but its file is not", with nothing to press.
+`remoteFileCheck.test.ts` fakes that lookup; `studioValidationPendingRemote.test.ts`
+and `scenarios/src/validate.scenario.test.ts` are what run the real one.
+
 ## A draft `fetchVal` reads the head, and a module nobody edited is not read at all
 
 The model is [content-versions.md](./content-versions.md). Until phase 6 of

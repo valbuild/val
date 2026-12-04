@@ -3297,30 +3297,6 @@ export class ValOpsHttp extends ValOps {
     }
   }
 
-  protected override async getBinaryFileMetadata<T extends "file" | "image">(
-    filePath: string,
-    type: T,
-  ): Promise<OpsMetadata<T>> {
-    // TODO: call get metadata on this instance which caches + returns the metadata for this filepath / commit
-    // something like this:
-    // const params = new URLSearchParams();
-    // params.set("path", filePath);
-    // params.set("type", type);
-    // return fetch(new URL(`${this.route}/files/metadata?${params}`, baseUrl)).then(
-    //   (res) => {
-    //     return res.json();
-    //   }
-    // );
-    return {
-      errors: [
-        {
-          message: "Not implemented: " + type,
-          filePath,
-        },
-      ],
-    };
-  }
-
   override async deletePatches(patchIds: PatchId[]): Promise<
     | {
         deleted: PatchId[];

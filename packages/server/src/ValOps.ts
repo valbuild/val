@@ -92,6 +92,7 @@ import {
   schemaVersionOf,
   type ModuleVersion,
   type ProjectVersion,
+  richTextImageSchema,
 } from "@valbuild/shared/internal";
 import type { SketchpadStore } from "./sketchpads/SketchpadStore";
 import { draftOverlay } from "./draftOverlay";
@@ -1694,6 +1695,14 @@ export abstract class ValOps {
      * answer for it as checking them all. Wins over `patchesByModule`.
      */
     onlyModules?: readonly ModuleFilePath[],
+    /**
+     * The content of `.jsonValues()` entries as the pending changes leave it,
+     * by module and key. Checked instead of what the entry's file holds: the
+     * module's source keeps an entry's marker while a patch edits inside it,
+     * so without this a check never saw an edit to an entry -- and the
+     * Validate page listed a file it had just fixed, on every check.
+     */
+    jsonEntries?: Partial<Record<ModuleFilePath, Record<string, Json>>>,
   ): Promise<{
     errors: Record<
       ModuleFilePath,
@@ -1787,6 +1796,7 @@ export abstract class ValOps {
         schema,
         source,
         path,
+        jsonEntries?.[path],
       );
       for (const [sourcePathS, entryErrors] of Object.entries(
         jsonValuesErrors,
@@ -1972,7 +1982,15 @@ export abstract class ValOps {
       remoteFiles,
       sampleByHost,
       ...network,
-      schemaAt: (sourcePath) => valueAt(sourcePath, sources)?.schema,
+      schemaAt: (sourcePath) => {
+        const schema = valueAt(sourcePath, sources)?.schema;
+        // A rich text image's `src` resolves to the rich text: its image
+        // schema is the `img` option. Without this, no remote image in rich
+        // text was ever checked against its host or its hash.
+        return schema?.type === "richtext"
+          ? (richTextImageSchema(schema) ?? schema)
+          : schema;
+      },
       isPublished: (sourcePath, ref) => {
         if (!baseSources) {
           return false;
@@ -1991,18 +2009,27 @@ export abstract class ValOps {
 
   /**
    * Is a remote file's bytes in a pending patch? `not-pending` when no patch
-   * wrote it; `missing` when one did and its bytes are not there.
+   * wrote it; `missing` when one did and its bytes are not there. See
+   * `pendingRemoteFilePath` for where they are.
    */
   pendingBytesOf(
     fileLastUpdatedByPatchId: PatchAnalysis["fileLastUpdatedByPatchId"],
   ): (ref: string) => Promise<"present" | "missing" | "not-pending"> {
     return async (ref) => {
+      // Looked up by the ref, which is what the patch's `file` op names; read
+      // by the file path the ref names, which is where the bytes are kept.
       const fromPatch = fileLastUpdatedByPatchId[ref];
       if (!fromPatch) {
         return "not-pending";
       }
+      const filePath = fromPatch.remote
+        ? Internal.remote.pendingRemoteFilePath(ref)
+        : ref;
+      if (filePath === null) {
+        return "missing";
+      }
       const bytes = await this.getBase64EncodedBinaryFileFromPatch(
-        ref,
+        filePath,
         fromPatch.patchId,
         fromPatch.remote,
       );
@@ -2075,7 +2102,19 @@ export abstract class ValOps {
           ],
         };
       }
-      const type = schemaAtPath instanceof ImageSchema ? "image" : "file";
+      const serializedAtPath = schemaAtPath["executeSerialize"]();
+      // A rich text image's `src` resolves to the RICH TEXT: its image schema
+      // is the `img` option (`null` for `img: true`, an image with no options).
+      // Read as a file, its width and height were never compared.
+      const richTextImage =
+        serializedAtPath.type === "richtext"
+          ? richTextImageSchema(serializedAtPath)
+          : null;
+      const type =
+        schemaAtPath instanceof ImageSchema ||
+        serializedAtPath.type === "richtext"
+          ? "image"
+          : "file";
       const filePath = value.path;
       const fileData: { patchId: PatchId; remote: boolean } | null =
         fileLastUpdatedByPatchId?.[filePath] || null;
@@ -2133,6 +2172,26 @@ export abstract class ValOps {
       const currentValueMetadata = value;
 
       const fieldErrors: Record<SourcePath, ValidationError[]> = {};
+      // What the bytes ARE, against what the field takes. The schema checks
+      // `accept` against the RECORDED mime type, and hands it on as a file
+      // to read -- so a PNG recorded as a PNG in a field that takes WebP was
+      // read, found to match what was recorded, and reported nowhere.
+      const accepts =
+        serializedAtPath.type === "image" || serializedAtPath.type === "file"
+          ? serializedAtPath.options?.accept
+          : richTextImage?.options?.accept;
+      if (
+        accepts !== undefined &&
+        typeof metadata.mimeType === "string" &&
+        !Internal.mimeTypeMatchesAccept(metadata.mimeType, accepts)
+      ) {
+        fieldErrors[sourcePath] = [
+          {
+            message: `This ${type} is ${metadata.mimeType}, and this field takes ${accepts}. Choose another ${type}.`,
+            value: { filePath, mimeType: metadata.mimeType, accept: accepts },
+          },
+        ];
+      }
       for (const field of getFieldsForType(type)) {
         const fieldMetadata = metadata[field];
         const fieldSourcePath = Internal.createValPathOfItem(sourcePath, field);
@@ -3572,10 +3631,38 @@ export abstract class ValOps {
       : await this.getBinaryFile(filePath);
     return buffer === null ? null : bufferReader(buffer);
   }
-  protected abstract getBinaryFileMetadata<T extends "file" | "image">(
+  /**
+   * What a published file's bytes say about it, read through
+   * {@link getBinaryFile} -- so every mode that can read a published file can
+   * also check one. Http mode had a stub here that answered "Not
+   * implemented", and the Validate page listed every local image of a hosted
+   * project as that, with nothing to press, while a wrong width went unfound.
+   */
+  protected async getBinaryFileMetadata<T extends "file" | "image">(
     filePath: string,
     type: T,
-  ): Promise<OpsMetadata<T>>;
+  ): Promise<OpsMetadata<T>> {
+    const buffer = await this.getBinaryFile(filePath);
+    if (!buffer) {
+      return {
+        errors: [{ message: "File not found", filePath }],
+      };
+    }
+    const mimeType = guessMimeTypeFromPath(filePath);
+    if (!mimeType) {
+      const name = filePath.split("/").pop() ?? filePath;
+      const dot = name.lastIndexOf(".");
+      return {
+        errors: [
+          {
+            message: `Could not guess mime type of file ext: ${dot >= 0 ? name.slice(dot) : ""}`,
+            filePath,
+          },
+        ],
+      };
+    }
+    return createMetadataFromBuffer(type, mimeType, buffer);
+  }
   abstract deletePatches(patchIds: PatchId[]): Promise<
     | {
         deleted: PatchId[];

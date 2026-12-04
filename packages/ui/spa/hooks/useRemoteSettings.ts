@@ -66,48 +66,13 @@ export function useRemoteSettings(
     }
     function loadRemoteSettings() {
       retries++;
-      client("/remote/settings", "GET", {})
-        .then((res) => {
-          if (stopped) return;
-          if (res.status === 200) {
-            setRemoteFiles({
-              status: "ready",
-              coreVersion: res.json.coreVersion,
-              buckets: res.json.remoteFileBuckets.map(
-                (bucket) => bucket.bucket,
-              ),
-              publicProjectId: res.json.publicProjectId,
-              ...(res.json.remoteHost !== undefined
-                ? { remoteHost: res.json.remoteHost }
-                : {}),
-            });
-            return;
-          }
-          if ("errorCode" in res.json && res.json.errorCode) {
-            setRemoteFiles({
-              status: "inactive",
-              reason: res.json.errorCode,
-              message: res.json.message,
-            });
-          } else {
-            setRemoteFiles({
-              status: "inactive",
-              reason: "unknown-error",
-              message: "An unknown error has occurred",
-            });
-          }
-          retryLater(res.status);
-        })
-        .catch((err) => {
-          if (stopped) return;
-          Internal.log.error("Error getting remote settings", err);
-          setRemoteFiles({
-            status: "inactive",
-            reason: "unknown-error",
-            message: "An unknown error has occurred",
-          });
-          retryLater(null);
-        });
+      void askRemoteSettings(client).then(({ state, status }) => {
+        if (stopped) return;
+        setRemoteFiles(state);
+        if (state.status !== "ready") {
+          retryLater(status);
+        }
+      });
     }
     setRemoteFiles({ status: "loading" });
     loadRemoteSettings();
@@ -117,4 +82,59 @@ export function useRemoteSettings(
     };
   }, [requiresRemoteFiles, authorized, client]);
   return remoteFiles;
+}
+
+/**
+ * `/remote/settings`, asked once, and what the answer means for uploads:
+ * `status` is the HTTP status (`null` when nothing answered), for deciding
+ * whether to ask again (`shouldRetryRemoteSettings`).
+ */
+export async function askRemoteSettings(
+  client: ValClient,
+): Promise<{ state: RemoteFilesState; status: number | null }> {
+  try {
+    const res = await client("/remote/settings", "GET", {});
+    if (res.status === 200) {
+      return {
+        status: res.status,
+        state: {
+          status: "ready",
+          coreVersion: res.json.coreVersion,
+          buckets: res.json.remoteFileBuckets.map((bucket) => bucket.bucket),
+          publicProjectId: res.json.publicProjectId,
+          ...(res.json.remoteHost !== undefined
+            ? { remoteHost: res.json.remoteHost }
+            : {}),
+        },
+      };
+    }
+    if ("errorCode" in res.json && res.json.errorCode) {
+      return {
+        status: res.status,
+        state: {
+          status: "inactive",
+          reason: res.json.errorCode,
+          message: res.json.message,
+        },
+      };
+    }
+    return {
+      status: res.status,
+      state: {
+        status: "inactive",
+        reason: "unknown-error",
+        message: "An unknown error has occurred",
+      },
+    };
+  } catch (err) {
+    Internal.log.error("Error getting remote settings", err);
+    return {
+      status: null,
+      state: {
+        status: "inactive",
+        reason: "unknown-error",
+        message: "An unknown error has occurred",
+      },
+    };
+  }
 }

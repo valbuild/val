@@ -127,6 +127,12 @@ export async function validateJsonValuesEntries(
   schema: Schema<SelectorSource>,
   source: unknown,
   modulePath: ModuleFilePath,
+  /**
+   * Entries whose content is already known -- as the pending changes leave
+   * it -- by key. Checked instead of loading the entry's file, and checked
+   * even when the marker has no file to load (an entry a patch added).
+   */
+  knownEntries?: Record<string, Json>,
 ): Promise<JsonValuesEntriesValidation> {
   const out: Record<SourcePath, ValidationError[]> = {};
   const loadedEntries: Record<string, Json> = {};
@@ -163,13 +169,20 @@ export async function validateJsonValuesEntries(
       ];
       continue;
     }
+    const known =
+      knownEntries !== undefined && Object.hasOwn(knownEntries, key)
+        ? knownEntries[key]
+        : undefined;
     const thunk = Internal.getJsonImport(marker);
-    if (!thunk) {
+    if (known === undefined && !thunk) {
       continue;
     }
     let content: Json;
     try {
-      content = (await thunk()).default as Json;
+      content =
+        known !== undefined
+          ? known
+          : (((await thunk?.()) ?? { default: null }).default as Json);
     } catch (err) {
       out[entryPath] = [
         {

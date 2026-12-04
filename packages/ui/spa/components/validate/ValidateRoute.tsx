@@ -1,25 +1,14 @@
-import {
-  Internal,
-  ModuleFilePath,
-  PatchId,
-  SourcePath,
-  ValidationError,
-} from "@valbuild/core";
-import type { Patch } from "@valbuild/core/patch";
+import { ModuleFilePath, SourcePath, ValidationError } from "@valbuild/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnyField } from "../AnyField";
 import { FieldErrorsOwned } from "../FieldErrorsOwner";
 import { useAllValidationErrors } from "../ValErrorProvider";
 import { useSchemaAtPath, useSchemas } from "../ValFieldProvider";
-import { useClient, useDeletePatches } from "../ValProvider";
+import { useClient, useDeletePatches, useSourceMode } from "../ValProvider";
 import { useNavigation, VAL_REVIEW_ROUTE } from "../ValRouter";
 import { useValSystem } from "../../stores/react/SystemContext";
 import { copyText } from "../../utils/copyText";
-import {
-  buildValidateGroups,
-  titleOf,
-  type ModuleCheckResult,
-} from "./buildValidateGroups";
+import { buildValidateGroups, titleOf } from "./buildValidateGroups";
 import {
   ValidatePageView,
   type FullCheckState,
@@ -31,7 +20,15 @@ import {
   type CheckRun,
 } from "./validateSession";
 import { useUploadLocalMedia } from "./useUploadLocalMedia";
-import { isStudioUploadFix } from "../../utils/uploadLocalMedia";
+import {
+  checkEverything as checkEverythingWith,
+  fixableRowIds,
+  fixRow,
+  fixRows,
+  recheckHost,
+  undoFix,
+  type ValidateActionsDeps,
+} from "./validateActions";
 import { Spinner } from "../designSystem/spinner";
 import { DEMO_FULL_CHECK_OFF, useValDemo } from "../../demo/ValDemoContext";
 import { PENDING_CHANGES_DEADLINE_MS } from "../shell/PendingChangesGate";
@@ -52,6 +49,7 @@ export function ValidateRoute() {
   const session = useValidateSession();
   const uploadLocalMedia = useUploadLocalMedia();
   const demo = useValDemo();
+  const sourceMode = useSourceMode();
 
   /*
    * Which of the Studio's own errors this page lists: the ones it was opened
@@ -81,241 +79,45 @@ export function ValidateRoute() {
         results: session.results,
         fixes: session.fixes,
         schemas: schemaData,
+        sourceMode,
       }),
-    [ownPaths, ownErrors, session.results, session.fixes, schemaData],
+    [
+      ownPaths,
+      ownErrors,
+      session.results,
+      session.fixes,
+      schemaData,
+      sourceMode,
+    ],
   );
 
-  /** The patches this Studio is showing, so the server checks the same content. */
-  const shownPatchIds = useCallback((): PatchId[] | undefined => {
-    if (val === null) {
-      return undefined;
-    }
-    const store = val.system.patchStore;
-    // A patch still on its way to the server is one the server cannot apply:
-    // naming it would make it check something else than it says it did.
-    return store
-      .chainRecords()
-      .map((record) => record.patchId)
-      .filter((patchId) => !store.isPending(patchId));
-  }, [val]);
-
-  /** One module, as `/validate` answers for it. */
-  const checkModule = useCallback(
-    async (
-      moduleFilePath: ModuleFilePath,
-      patchIds: PatchId[] | undefined,
-    ): Promise<ModuleCheckOutcome> => {
-      const res = await client("/validate", "POST", {
-        body: { moduleFilePath, ...(patchIds ? { patchIds } : {}) },
-      });
-      if (res.status === 200) {
-        return {
-          status: "checked",
-          result:
-            res.json.invalidSource !== undefined
-              ? { status: "invalid-source", message: res.json.invalidSource }
-              : {
-                  status: "ok",
-                  errors: res.json.errors,
-                  remoteHosts: res.json.remoteHosts ?? [],
-                },
-        };
-      }
-      if (res.status === 404) {
-        return { status: "gone" };
-      }
-      if (res.status === 401) {
-        return { status: "signed-out" };
-      }
-      return {
-        status: "failed",
-        action: retryCanHelp(res.status) ? "try-again" : "none",
-        details:
-          res.status === null
-            ? "The server could not be reached."
-            : `POST /validate → ${res.status}${"json" in res && res.json && "message" in res.json ? `: ${res.json.message}` : ""}`,
-      };
-    },
-    [client],
+  const deps = useMemo<ValidateActionsDeps>(
+    () => ({
+      client,
+      system: val?.system ?? null,
+      session: validateSession,
+      uploadLocalMedia,
+      pendingChangesDeadlineMs: PENDING_CHANGES_DEADLINE_MS,
+    }),
+    [client, val, uploadLocalMedia],
   );
 
   const checkEverything = useCallback(async () => {
     if (!schemaData) {
       return;
     }
-    const order = (Object.keys(schemaData) as ModuleFilePath[]).sort();
-    validateSession.start(order);
-    /*
-     * Not before this Studio's unpublished changes have loaded. They arrive a
-     * moment after the page does, and the patches named below are the ones
-     * loaded THEN: pressed before that, this named none, the server checked
-     * the published content, and the page said it had checked everything.
-     * Not forever either: past the deadline the fields give up at, it says
-     * so, with Try again.
-     */
-    if (val !== null) {
-      const giveUp = new AbortController();
-      const timer = setTimeout(
-        () => giveUp.abort(),
-        PENDING_CHANGES_DEADLINE_MS,
-      );
-      const loaded = await val.system.patchStore.whenChainSettled(
-        giveUp.signal,
-      );
-      clearTimeout(timer);
-      if (!loaded) {
-        validateSession.fail(
-          "Nothing was checked: this Studio's unpublished changes have not finished loading, and a check without them would not be of what you see.",
-          undefined,
-          "try-again",
-        );
-        return;
-      }
-    }
-    const patchIds = shownPatchIds();
-    for (const moduleFilePath of order) {
-      if (validateSession.shouldStop) {
-        break;
-      }
-      const outcome = await checkModule(moduleFilePath, patchIds);
-      if (outcome.status === "checked") {
-        validateSession.recordModule(moduleFilePath, outcome.result);
-      } else if (outcome.status === "gone") {
-        // Gone since the schemas were read: nothing to check.
-        validateSession.skipModule();
-      } else if (outcome.status === "signed-out") {
-        validateSession.fail(SIGNED_OUT, undefined, "sign-in");
-        return;
-      } else {
-        const checked = progressOf(validateSession.getSnapshot().run);
-        validateSession.fail(
-          `The check stopped after ${checked} of ${order.length} files: Val could not check ${moduleFilePath}.`,
-          outcome.details,
-          outcome.action,
-        );
-        return;
-      }
-    }
-    validateSession.finish(Date.now());
-  }, [checkModule, schemaData, shownPatchIds, val]);
+    await checkEverythingWith(deps, schemaData);
+  }, [deps, schemaData]);
 
-  /**
-   * **Try again** on a host: the modules it holds files of are checked again,
-   * and only what that host's files answered is taken from it. The rest of
-   * each module stays as the run found it -- including a row fixed since,
-   * which would otherwise vanish with its **Undo**.
-   */
   const recheck = useCallback(
-    async (
-      rowId: string,
-      host: string,
-      moduleFilePaths: readonly ModuleFilePath[],
-    ) => {
-      validateSession.setFix(rowId, { status: "fixing" });
-      const patchIds = shownPatchIds();
-      for (const moduleFilePath of moduleFilePaths) {
-        const outcome = await checkModule(moduleFilePath, patchIds);
-        if (outcome.status === "checked") {
-          validateSession.retryHost(moduleFilePath, host, outcome.result);
-        } else if (outcome.status !== "gone") {
-          validateSession.setFix(
-            rowId,
-            outcome.status === "signed-out"
-              ? { status: "failed", message: SIGNED_OUT, action: "sign-in" }
-              : {
-                  status: "failed",
-                  message: `Val could not check ${moduleFilePath} again. ${outcome.details}`,
-                  action: outcome.action,
-                },
-          );
-          return;
-        }
-      }
-      // Answered: the row is either gone, or back with the host's new answer.
-      validateSession.setFix(rowId, undefined);
-    },
-    [checkModule, shownPatchIds],
+    (rowId: string, host: string, moduleFilePaths: readonly ModuleFilePath[]) =>
+      recheckHost(deps, rowId, host, moduleFilePaths),
+    [deps],
   );
 
   const fix = useCallback(
-    async (rowId: string) => {
-      const target = targets.get(rowId);
-      if (target?.kind !== "full" || !target.fix || val === null) {
-        return;
-      }
-      validateSession.setFix(rowId, { status: "fixing" });
-      if (isStudioUploadFix(target.fix)) {
-        // Uploaded from the browser, as any Studio upload is: the server has
-        // no credential to upload with in every mode, and the bytes have to
-        // be stored with the patch anyway. See `uploadLocalMedia.ts`.
-        const uploaded = await uploadLocalMedia(target.sourcePath, target.fix);
-        validateSession.setFix(
-          rowId,
-          uploaded.status === "ok"
-            ? {
-                status: "fixed",
-                summary: uploaded.summary,
-                patchIds: uploaded.patchIds,
-              }
-            : {
-                status: "failed",
-                message: uploaded.message,
-                action: uploaded.retry ? "try-again" : "none",
-              },
-        );
-        return;
-      }
-      const patchIds = shownPatchIds();
-      const res = await client("/validate/fix", "POST", {
-        body: {
-          moduleFilePath: target.moduleFilePath,
-          sourcePath: target.sourcePath,
-          fix: target.fix,
-          ...(patchIds ? { patchIds } : {}),
-        },
-      });
-      if (res.status !== 200) {
-        validateSession.setFix(rowId, {
-          status: "failed",
-          message:
-            res.status === null
-              ? "Val could not be reached, so nothing was changed."
-              : res.status === 401
-                ? "Your session has ended, so nothing was changed. Sign in, then fix it again."
-                : res.json.message,
-          // A refusal (not fixable here, or no longer there) answers the same
-          // way next time, so it offers nothing to press.
-          action:
-            res.status === 401
-              ? "sign-in"
-              : retryCanHelp(res.status)
-                ? "try-again"
-                : "none",
-        });
-        return;
-      }
-      if (res.json.patch.length === 0) {
-        validateSession.setFix(rowId, { status: "resolved" });
-        return;
-      }
-      const created = await val.system.patchStore.createPatch(
-        target.moduleFilePath,
-        res.json.patch,
-      );
-      if (created.status !== "created") {
-        validateSession.setFix(rowId, {
-          status: "failed",
-          message: `The change could not be saved, so nothing was changed: ${created.message}`,
-        });
-        return;
-      }
-      validateSession.setFix(rowId, {
-        status: "fixed",
-        summary: summaryOf(res.json.patch),
-        patchIds: [created.record.patchId],
-      });
-    },
-    [client, shownPatchIds, targets, uploadLocalMedia, val],
+    (rowId: string) => fixRow(deps, rowId, targets.get(rowId)),
+    [deps, targets],
   );
 
   const onRowAction = useCallback(
@@ -340,14 +142,9 @@ export function ValidateRoute() {
         case "review":
           navigation.navigate(VAL_REVIEW_ROUTE);
           return;
-        case "undo": {
-          const patchIds = session.fixes[rowId]?.patchIds;
-          if (patchIds && patchIds.length > 0) {
-            deletePatches(patchIds);
-          }
-          validateSession.setFix(rowId, undefined);
+        case "undo":
+          undoFix(validateSession, rowId, deletePatches);
           return;
-        }
         case "copy": {
           const row = groups
             .flatMap((group) => group.rows)
@@ -364,28 +161,17 @@ export function ValidateRoute() {
           return;
       }
     },
-    [deletePatches, fix, groups, navigation, recheck, session.fixes, targets],
+    [deletePatches, fix, groups, navigation, recheck, targets],
   );
 
   const fixAll = useCallback(
-    async (rowIds: string[]) => {
-      for (const rowId of rowIds) {
-        await fix(rowId);
-      }
-    },
-    [fix],
+    (rowIds: string[]) =>
+      fixRows(
+        deps,
+        rowIds.map((rowId) => ({ rowId, target: targets.get(rowId) })),
+      ),
+    [deps, targets],
   );
-  const fixableIn = (groupId?: string) =>
-    groups
-      .filter((group) => groupId === undefined || group.id === groupId)
-      .flatMap((group) => group.rows)
-      .filter(
-        (row) =>
-          row.action.kind === "fix" &&
-          row.fixState?.status !== "fixed" &&
-          row.fixState?.status !== "resolved",
-      )
-      .map((row) => row.id);
 
   const now = useNow(session.run.status === "done");
   // The demo's server has no full check (it answers 501), so the page offers
@@ -411,8 +197,8 @@ export function ValidateRoute() {
         schemaData === undefined ? null : () => void checkEverything()
       }
       onStop={() => validateSession.requestStop()}
-      onFixEverything={() => void fixAll(fixableIn())}
-      onFixGroup={(groupId) => void fixAll(fixableIn(groupId))}
+      onFixEverything={() => void fixAll(fixableRowIds(groups))}
+      onFixGroup={(groupId) => void fixAll(fixableRowIds(groups, groupId))}
       onRowAction={onRowAction}
     />
   );
@@ -453,77 +239,6 @@ function pathsWithErrors(
   );
 }
 
-type ModuleCheckOutcome =
-  | { status: "checked"; result: ModuleCheckResult }
-  /** Not in the project any more. */
-  | { status: "gone" }
-  | { status: "signed-out" }
-  | { status: "failed"; details: string; action: "try-again" | "none" };
-
-/**
- * Whether asking again can answer differently: the server did not answer, or
- * failed on its side. A refusal -- and a 501, a server without the check --
- * answers the same way every time.
- */
-function retryCanHelp(status: number | null): boolean {
-  return status === null || (status >= 500 && status !== 501);
-}
-
-const SIGNED_OUT =
-  "Your session has ended, so the check stopped. Sign in, then check again.";
-
-function progressOf(run: CheckRun): number {
-  return run.status === "running" ? run.checked : 0;
-}
-
-/**
- * What a fix wrote, in a line: `width 1, height 1`. A fix that replaces a
- * whole media value is summed up by what it read from the file.
- */
-function summaryOf(patch: Patch): string {
-  return patch
-    .flatMap((op) => {
-      if (op.op === "remove" && op.path.length > 0) {
-        // An entry of a media directory whose file is gone.
-        return [`removed ${op.path[op.path.length - 1]}`];
-      }
-      if ((op.op !== "add" && op.op !== "replace") || op.path.length === 0) {
-        return [];
-      }
-      const value = op.value;
-      const field = op.path[op.path.length - 1];
-      if (field === "path" && typeof value === "string") {
-        // A ref pointed at another host: the host is the news, not the URL.
-        const ref = Internal.remote.splitRemoteRef(value);
-        return [
-          ref.status === "success"
-            ? `address on ${hostOf(ref.remoteHost)}`
-            : `address ${value}`,
-        ];
-      }
-      if (typeof value === "string" || typeof value === "number") {
-        return [`${field} ${value}`];
-      }
-      if (
-        typeof value === "object" &&
-        value !== null &&
-        !Array.isArray(value)
-      ) {
-        // `path` is an address, and `alt` is the editor's: a fix carries it
-        // over, it never changes it.
-        return Object.entries(value).flatMap(([key, field]) =>
-          key !== "path" &&
-          key !== "alt" &&
-          (typeof field === "string" || typeof field === "number")
-            ? [`${key} ${field}`]
-            : [],
-        );
-      }
-      return [];
-    })
-    .join(", ");
-}
-
 /** How long ago, in words; re-read every half minute while it is shown. */
 function useNow(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -536,15 +251,6 @@ function useNow(active: boolean): number {
     return () => clearInterval(timer);
   }, [active]);
   return now;
-}
-
-/** `3f9a2c1.valstart.dev`, from `https://3f9a2c1.valstart.dev/_val`. */
-function hostOf(remoteHost: string): string {
-  try {
-    return new URL(remoteHost).host;
-  } catch {
-    return remoteHost;
-  }
 }
 
 function agoOf(at: number, now: number): string {

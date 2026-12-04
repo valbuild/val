@@ -144,10 +144,13 @@ const PROJECT_BRANCH = process.env.MOCK_CONTENT_BRANCH ?? "main";
  *
  * Read once rather than per request -- it is a property of the project, and a
  * mock that could change it mid-run would be modelling something the real
- * service cannot do without a deploy.
+ * service cannot do without a deploy. The one exception is between projects:
+ * the scenarios run one mock for many worlds, and a world with no repository
+ * is a managed project (`POST /__test__/source-mode`, undone by a reset).
  */
-const SOURCE_MODE: "managed" | "connected" =
+const DEFAULT_SOURCE_MODE: "managed" | "connected" =
   process.env.MOCK_CONTENT_SOURCE_MODE === "managed" ? "managed" : "connected";
+let SOURCE_MODE = DEFAULT_SOURCE_MODE;
 
 /**
  * The people who can be editing.
@@ -5348,6 +5351,7 @@ const controlPlane: Handler = async (req, res, url) => {
     }
     runningTurns.clear();
     state = emptyState();
+    SOURCE_MODE = DEFAULT_SOURCE_MODE;
     answersToLose.clear();
     countedDeployments = [];
     sketchpads.clear();
@@ -5363,6 +5367,18 @@ const controlPlane: Handler = async (req, res, url) => {
     for (const branch of new Set([PROJECT_BRANCH, ...chainVersions.keys()])) {
       bumpChainVersion(branch);
     }
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "source-mode" && req.method === "POST") {
+    // A new project, before its app has asked anything: see `SOURCE_MODE`.
+    const body = await readJsonBody<{ sourceMode?: unknown }>(req);
+    const sourceMode = body?.sourceMode;
+    if (sourceMode !== "managed" && sourceMode !== "connected") {
+      json(res, 400, { message: "sourceMode: managed or connected" });
+      return;
+    }
+    SOURCE_MODE = sourceMode;
     json(res, 200, { ok: true });
     return;
   }
