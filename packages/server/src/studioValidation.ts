@@ -11,7 +11,11 @@ import {
   ValidationFix,
 } from "@valbuild/core";
 import type { Patch } from "@valbuild/core/patch";
-import { isStudioFix, traverseSchemaSource } from "@valbuild/shared/internal";
+import {
+  isStudioFix,
+  richTextImageSchema,
+  traverseSchemaSource,
+} from "@valbuild/shared/internal";
 import {
   createFixPatch,
   FixPatchRemainingError,
@@ -219,6 +223,9 @@ export async function checkModuleForStudio(
   const mediaDir = await checkMediaDirEntries(ops, input);
   for (const [sourcePath, found] of Object.entries(mediaDir.errors)) {
     add(sourcePath as SourcePath, found);
+  }
+  for (const [sourcePath, error] of galleryPicksGone(input, errors)) {
+    add(sourcePath, [error]);
   }
   const videos = await checkVideoFiles(ops, input);
   for (const [sourcePath, found] of Object.entries(videos.errors)) {
@@ -462,6 +469,128 @@ async function checkMediaDirEntries(
     );
   }
   return { errors, hosts: remote.hosts };
+}
+
+/**
+ * Fields that pick from a media directory (`s.image(images)`, `s.file(files)`,
+ * `s.font(fonts)`, `s.video(videos)`, a rich text `img: s.image(images)`)
+ * whose path the directory, as it is NOW, does not have.
+ *
+ * The schema only asks when the directory it was evaluated with lacks the
+ * path (`galleryMarker`): a gallery change since the build is resolved
+ * against the current one, but an entry REMOVED since was still in the built
+ * one, so nothing was asked. That is what this page's own Fix does to an
+ * entry whose file is gone, and the fields naming it then passed every check.
+ *
+ * Asked against `input.sources`, the head: a removal that is only pending is
+ * still a removal. A path already reported for its gallery is not reported
+ * twice. No fix: the field is where another is chosen.
+ */
+function galleryPicksGone(
+  input: StudioCheckInput,
+  errors: Record<SourcePath, ValidationError[]>,
+): [SourcePath, ValidationError][] {
+  const schema = input.schemas[input.moduleFilePath]?.["executeSerialize"]();
+  const source = input.sources[input.moduleFilePath];
+  if (!schema || source === undefined) {
+    return [];
+  }
+  const picks: {
+    sourcePath: SourcePath;
+    path: string;
+    gallery: string;
+    noun: "image" | "file" | "video";
+  }[] = [];
+  const pick = (
+    sourcePath: SourcePath,
+    value: unknown,
+    gallery: string | undefined,
+    noun: "image" | "file" | "video",
+  ) => {
+    if (gallery && isEntries(value) && typeof value.path === "string") {
+      picks.push({ sourcePath, path: value.path, gallery, noun });
+    }
+  };
+  try {
+    traverseSchemaSource(
+      source,
+      schema,
+      input.moduleFilePath as string as SourcePath,
+      ({ source: value, schema: at, path }) => {
+        if (at.type === "image" || at.type === "file" || at.type === "video") {
+          pick(path, value, at.referencedModule, at.type);
+        } else if (at.type === "richtext") {
+          const img = richTextImageSchema(at);
+          if (img?.referencedModule) {
+            forEachRichTextImage(value, path, (srcPath, src) =>
+              pick(srcPath, src, img.referencedModule, "image"),
+            );
+          }
+        }
+      },
+    );
+  } catch {
+    // Source that does not fit its schema: the schema's own errors say so.
+    return [];
+  }
+  const found: [SourcePath, ValidationError][] = [];
+  for (const { sourcePath, path, gallery, noun } of picks) {
+    const entries = input.sources[gallery as ModuleFilePath];
+    if (!isEntries(entries)) {
+      continue;
+    }
+    if (Internal.media.galleryKeyOf(path, (key) => key in entries) !== null) {
+      continue;
+    }
+    if (
+      (errors[sourcePath] ?? []).some((error) =>
+        error.message.includes(`'${path}'`),
+      )
+    ) {
+      continue;
+    }
+    const what =
+      noun === "image"
+        ? "The gallery does not have an image"
+        : noun === "file"
+          ? "The gallery does not have a file"
+          : "The set does not have a video";
+    found.push([
+      sourcePath,
+      {
+        message: `${what} at '${path}'. Choose another ${noun}.`,
+        value: { path },
+      },
+    ]);
+  }
+  return found;
+}
+
+/** Every `img` node's `src` in a rich text value, with its source path. */
+function forEachRichTextImage(
+  nodes: unknown,
+  path: SourcePath,
+  callback: (srcPath: SourcePath, src: unknown) => void,
+): void {
+  if (!Array.isArray(nodes)) {
+    return;
+  }
+  nodes.forEach((node, index) => {
+    const nodePath = Internal.createValPathOfItem(path, index);
+    if (!nodePath || !isEntries(node)) {
+      return;
+    }
+    if (node.tag === "img") {
+      const srcPath = Internal.createValPathOfItem(nodePath, "src");
+      if (srcPath) {
+        callback(srcPath, node.src);
+      }
+    }
+    const childrenPath = Internal.createValPathOfItem(nodePath, "children");
+    if (childrenPath) {
+      forEachRichTextImage(node.children, childrenPath, callback);
+    }
+  });
 }
 
 /** One host row per host, however many passes asked it. */

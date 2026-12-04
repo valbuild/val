@@ -1029,3 +1029,83 @@ describe.each([
     });
   },
 );
+
+describe("local development: fields picking an entry that Fix removed from its directory", () => {
+  test("are listed on the next check, with the field to choose another", async () => {
+    const { s, c, config } = initVal({});
+    const imagesVal = c.define(
+      "/src/media/images.val.ts",
+      s.imagedir("/public/val/images", { accept: "image/*" }),
+      {
+        "/public/val/images/gone.png": PNG_META,
+        "/public/val/images/kept.png": PNG_META,
+      },
+    );
+    const fontsVal = c.define(
+      "/src/media/fonts.val.ts",
+      s.fontdir("/public/val/fonts"),
+      {
+        "/public/val/fonts/gone.woff2": { mimeType: "font/woff2" },
+      },
+    );
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({
+        logo: s.image(imagesVal),
+        banner: s.image(imagesVal),
+        body: s.richtext({ img: s.image(imagesVal) }),
+        heading: s.font(fontsVal),
+      }),
+      {
+        logo: { path: "/public/val/images/gone.png" },
+        banner: { path: "/public/val/images/kept.png" },
+        body: [
+          {
+            tag: "p",
+            children: [
+              { tag: "img", src: { path: "/public/val/images/gone.png" } },
+            ],
+          },
+        ],
+        heading: { path: "/public/val/fonts/gone.woff2" },
+      },
+    );
+    world = await createWorld({
+      config,
+      modules: [imagesVal, fontsVal, pageVal] as ValModule<never>[],
+      server: "fs",
+      publicFiles: { "/public/val/images/kept.png": PNG },
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(shown(studio)).toEqual([
+      { location: "/public/val/fonts/gone.woff2", action: "fix" },
+      { location: "/public/val/images/gone.png", action: "fix" },
+    ]);
+
+    await studio.validate.fixEverything();
+    await world.settle();
+    await studio.validate.checkEverything();
+    expect(said(studio)).toEqual([
+      {
+        location: "Logo",
+        message:
+          "The gallery does not have an image at '/public/val/images/gone.png'. Choose another image.",
+        action: "open",
+      },
+      {
+        location: "Body / 0 / Children / 0 / Src",
+        message:
+          "The gallery does not have an image at '/public/val/images/gone.png'. Choose another image.",
+        action: "open",
+      },
+      {
+        location: "Heading",
+        message:
+          "The gallery does not have a file at '/public/val/fonts/gone.woff2'. Choose another file.",
+        action: "open",
+      },
+    ]);
+  });
+});
