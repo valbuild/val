@@ -879,6 +879,7 @@ async function hostFor(
     const contentHost = await startContentHost(
       sourceText,
       connected ? (options.publicFiles ?? {}) : {},
+      connected ? "connected" : "managed",
     );
     const [org, project] = contentHost.project.split("/");
     // As `e2e/http/httpMode.ts` mints one: the login round trip goes to
@@ -1720,6 +1721,9 @@ export async function createWorld(options: WorldOptions): Promise<World> {
           results: snapshot.results,
           fixes: snapshot.fixes,
           schemas: system.schemaStore.all(),
+          // What `useSourceMode` reads: the last `/stat`.
+          sourceMode:
+            "data" in stat && stat.data ? (stat.data.sourceMode ?? null) : null,
         });
       };
       const targetsOf = (rowIds: string[]) => {

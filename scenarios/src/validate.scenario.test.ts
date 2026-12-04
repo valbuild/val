@@ -598,3 +598,145 @@ describe.each([
     });
   },
 );
+
+describe("local development: an image with no size recorded, whose file is gone", () => {
+  test("is listed as gone, with the field to choose it again, not a Fix that cannot work", async () => {
+    const { s, c, config } = initVal({});
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({ logo: s.image(), banner: s.image() }),
+      {
+        logo: { path: "/public/val/gone.png" },
+        // There, so it is still Fix: recording its size is what fixes it.
+        banner: { path: "/public/val/banner.png" },
+      },
+    );
+    world = await createWorld({
+      config,
+      modules: [pageVal] as ValModule<never>[],
+      server: "fs",
+      publicFiles: { "/public/val/banner.png": PNG },
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(
+      studio.validate.rows().map((row) => ({
+        location: row.location,
+        message: row.message,
+        action: row.action.kind,
+      })),
+    ).toEqual([
+      {
+        location: "Logo",
+        message:
+          "The image /public/val/gone.png is not in the project. Choose the image again.",
+        action: "open",
+      },
+      {
+        location: "Banner",
+        message: "Image metadata is missing: width, height and mimeType.",
+        action: "fix",
+      },
+    ]);
+
+    await studio.validate.fixEverything();
+    await world.settle();
+    await studio.validate.checkEverything();
+    expect(shown(studio)).toEqual([{ location: "Logo", action: "open" }]);
+  });
+});
+
+describe("local development: an image a field does not accept", () => {
+  test("is listed, with the field to choose another", async () => {
+    const { s, c, config } = initVal({});
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({ logo: s.image({ accept: "image/webp" }) }),
+      { logo: { path: "/public/val/logo.png", ...PNG_META } },
+    );
+    world = await createWorld({
+      config,
+      modules: [pageVal] as ValModule<never>[],
+      server: "fs",
+      publicFiles: { "/public/val/logo.png": PNG },
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(
+      studio.validate.rows().map((row) => ({
+        location: row.location,
+        message: row.message,
+        action: row.action.kind,
+      })),
+    ).toEqual([
+      {
+        location: "Logo",
+        message:
+          "This image is image/png, and this field takes image/webp. Choose another image.",
+        action: "open",
+      },
+    ]);
+  });
+});
+
+describe.each([
+  { repository: "connected" as const, action: "command" },
+  { repository: "none" as const, action: "open" },
+])(
+  "hosted ($repository repository): an error only `val validate --fix` can fix",
+  ({ repository, action }) => {
+    test(`offers ${action}`, async () => {
+      // A remote image in a project that keeps its files local: the CLI
+      // downloads it. Without a repository there is nowhere to run it.
+      const { s, c, config } = initVal({});
+      const pageVal = c.define(
+        "/src/routes/_site.index.val.ts",
+        s.object({ logo: s.image() }),
+        {
+          logo: {
+            path: "https://remote.val.build/file/p/proj/b/01/v/0.0.1/h/0000000000/f/111111111111/p/public/val/logo.png",
+            ...PNG_META,
+          },
+        },
+      );
+      world = await createWorld({
+        config,
+        modules: [pageVal] as ValModule<never>[],
+        server: "http",
+        repository,
+      });
+      const studio = await world.studio("editor");
+      await studio.validate.checkEverything();
+      expect(runStatus(studio)).toBe("done");
+      expect(shown(studio)).toEqual([{ location: "Logo", action }]);
+    });
+  },
+);
+
+describe("local development: a project with remote files and no project id", () => {
+  test("Fix says what is missing and where it comes from", async () => {
+    const { s, c, config } = initVal({ files: { remote: true } });
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({ logo: s.image() }),
+      { logo: { path: "/public/val/logo.png", ...PNG_META } },
+    );
+    world = await createWorld({
+      config,
+      modules: [pageVal] as ValModule<never>[],
+      server: "fs",
+      publicFiles: { "/public/val/logo.png": PNG },
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(shown(studio)).toEqual([{ location: "Logo", action: "fix" }]);
+    await studio.validate.fixEverything();
+    expect(studio.validate.rows()[0]?.fixState).toEqual({
+      status: "failed",
+      message: expect.stringContaining("https://admin.val.build"),
+      action: "none",
+    });
+  });
+});

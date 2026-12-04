@@ -15,6 +15,7 @@ import type { Patch } from "@valbuild/core/patch";
 import { richTextImageSchema } from "@valbuild/shared/internal";
 import type { System } from "../../stores/createSystem";
 import type { RemoteFilesState } from "../../hooks/useRemoteSettings";
+import { getRemoteFilesError } from "../fields/remoteFilesError";
 import type { SourceStore } from "../../stores/SourceStore";
 import type { PatchStore } from "../../stores/PatchStore";
 import { jsonValuesLoadRequirements } from "../jsonValuesLoadRequirements";
@@ -186,7 +187,10 @@ export function uploadDestinationOf(
     // no Try again. The message says what is wrong in its own words.
     return {
       status: "unavailable",
-      message: `Val cannot upload files for this project, so nothing was uploaded: ${remoteFiles.message}`,
+      // The Studio's own sentence for why, which says what to do about it
+      // (`val login`, the project id and where it comes from), rather than
+      // the server's, which is written for the log.
+      message: `Nothing was uploaded. ${getRemoteFilesError(remoteFiles.reason)}`,
       retry: false,
     };
   }

@@ -4,7 +4,7 @@ import { AnyField } from "../AnyField";
 import { FieldErrorsOwned } from "../FieldErrorsOwner";
 import { useAllValidationErrors } from "../ValErrorProvider";
 import { useSchemaAtPath, useSchemas } from "../ValFieldProvider";
-import { useClient, useDeletePatches } from "../ValProvider";
+import { useClient, useDeletePatches, useSourceMode } from "../ValProvider";
 import { useNavigation, VAL_REVIEW_ROUTE } from "../ValRouter";
 import { useValSystem } from "../../stores/react/SystemContext";
 import { copyText } from "../../utils/copyText";
@@ -49,6 +49,7 @@ export function ValidateRoute() {
   const session = useValidateSession();
   const uploadLocalMedia = useUploadLocalMedia();
   const demo = useValDemo();
+  const sourceMode = useSourceMode();
 
   /*
    * Which of the Studio's own errors this page lists: the ones it was opened
@@ -78,8 +79,16 @@ export function ValidateRoute() {
         results: session.results,
         fixes: session.fixes,
         schemas: schemaData,
+        sourceMode,
       }),
-    [ownPaths, ownErrors, session.results, session.fixes, schemaData],
+    [
+      ownPaths,
+      ownErrors,
+      session.results,
+      session.fixes,
+      schemaData,
+      sourceMode,
+    ],
   );
 
   const deps = useMemo<ValidateActionsDeps>(

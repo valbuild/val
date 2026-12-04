@@ -24,6 +24,7 @@ import {
 } from "./extractMetadata";
 import type { FixFiles } from "./fixFiles";
 import { galleryEntryOf } from "./galleryEntryKey";
+import { getValidationErrorFileRef } from "./getValidationErrorFileRef";
 import { fallbackRefOf } from "./remoteHostCheck";
 import {
   checkRemoteFiles,
@@ -218,10 +219,62 @@ export async function checkModuleForStudio(
   for (const [sourcePath, found] of Object.entries(mediaDir.errors)) {
     add(sourcePath as SourcePath, found);
   }
+  for (const [sourcePath, found] of Object.entries(errors)) {
+    errors[sourcePath as SourcePath] = await Promise.all(
+      found.map((error) => goneInsteadOfNoMetadata(ops, input, error)),
+    );
+  }
   return {
     status: "ok",
     errors,
     remoteHosts: [...remote.hosts, ...mediaDir.hosts],
+  };
+}
+
+const ADD_METADATA_FIXES: readonly ValidationFix[] = [
+  "image:add-metadata",
+  "file:add-metadata",
+  "video:add-metadata",
+];
+
+/**
+ * "No size recorded" on a file that is not there is not fixed by recording
+ * one: the fix reads the bytes, so it failed with "Could not read" every
+ * time, behind a Fix that kept being offered. Said as what it is, with no
+ * fix: the field is where to choose the file again.
+ *
+ * Only where a miss means gone: a published file this server can read
+ * (`ValOps.canReadPublishedFiles`), not one in a pending change (those are
+ * read from the patch), and not remote.
+ */
+async function goneInsteadOfNoMetadata(
+  ops: ValOps,
+  input: StudioCheckInput,
+  error: ValidationError,
+): Promise<ValidationError> {
+  if (!error.fixes?.some((fix) => ADD_METADATA_FIXES.includes(fix))) {
+    return error;
+  }
+  const filePath = getValidationErrorFileRef(error);
+  if (
+    !filePath ||
+    !filePath.startsWith("/public/") ||
+    input.fileLastUpdatedByPatchId[filePath] !== undefined ||
+    !ops.canReadPublishedFiles()
+  ) {
+    return error;
+  }
+  if ((await ops.getBinaryFile(filePath)) !== null) {
+    return error;
+  }
+  const what = error.fixes.includes("image:add-metadata")
+    ? "image"
+    : error.fixes.includes("video:add-metadata")
+      ? "video"
+      : "file";
+  return {
+    message: `The ${what} ${filePath} is not in the project. Choose the ${what} again.`,
+    value: error.value,
   };
 }
 
@@ -459,25 +512,45 @@ export async function fixForStudio(
   if (!found) {
     return { status: "not-found" };
   }
-  const res = await createFixPatch(
-    {
-      // Nothing a Studio fix runs reads `projectRoot`: every byte goes through
-      // `files`. An empty root means a fix that slipped past that fails to
-      // find its file rather than reading one off this server's disk.
-      projectRoot: "",
-      // A re-derived ref stays on the host it was on. Moving refs to another
-      // host is its own fix (step 6 of the plan), not a side effect of this.
-      remoteHost: found.remoteHost ?? DEFAULT_VAL_REMOTE_HOST,
-      files: opsFixFiles(ops, input.fileLastUpdatedByPatchId),
-      askHostProject: input.network?.askHostProject,
-    },
-    true,
-    found.sourcePath,
-    found.error,
-    {},
-    found.moduleSource ?? withJsonEntries(sources[moduleFilePath], jsonEntries),
-    schema["executeSerialize"](),
-  );
+  let res: Awaited<ReturnType<typeof createFixPatch>>;
+  try {
+    res = await createFixPatch(
+      {
+        // Nothing a Studio fix runs reads `projectRoot`: every byte goes through
+        // `files`. An empty root means a fix that slipped past that fails to
+        // find its file rather than reading one off this server's disk.
+        projectRoot: "",
+        // A re-derived ref stays on the host it was on. Moving refs to another
+        // host is its own fix (step 6 of the plan), not a side effect of this.
+        remoteHost: found.remoteHost ?? DEFAULT_VAL_REMOTE_HOST,
+        files: opsFixFiles(ops, input.fileLastUpdatedByPatchId),
+        askHostProject: input.network?.askHostProject,
+      },
+      true,
+      found.sourcePath,
+      found.error,
+      {},
+      found.moduleSource ??
+        withJsonEntries(sources[moduleFilePath], jsonEntries),
+      schema["executeSerialize"](),
+    );
+  } catch (err) {
+    // A fix that throws -- a file it has to read that is not there -- is a
+    // fix that could not be made, said the way every other one is: a 500
+    // put "POST /validate/fix failed" on the row, behind a Try again that
+    // failed the same way every time.
+    return {
+      status: "ok",
+      patch: [],
+      remainingErrors: [
+        {
+          ...found.error,
+          message: err instanceof Error ? err.message : String(err),
+          fixes: undefined,
+        },
+      ],
+    };
+  }
   if (!res) {
     return { status: "not-found" };
   }

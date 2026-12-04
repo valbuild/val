@@ -2151,6 +2151,27 @@ export abstract class ValOps {
       const currentValueMetadata = value;
 
       const fieldErrors: Record<SourcePath, ValidationError[]> = {};
+      // What the bytes ARE, against what the field takes. The schema checks
+      // `accept` against the RECORDED mime type, and hands it on as a file
+      // to read -- so a PNG recorded as a PNG in a field that takes WebP was
+      // read, found to match what was recorded, and reported nowhere.
+      const serializedAtPath = schemaAtPath["executeSerialize"]();
+      const accepts =
+        serializedAtPath.type === "image" || serializedAtPath.type === "file"
+          ? serializedAtPath.options?.accept
+          : undefined;
+      if (
+        accepts !== undefined &&
+        typeof metadata.mimeType === "string" &&
+        !Internal.mimeTypeMatchesAccept(metadata.mimeType, accepts)
+      ) {
+        fieldErrors[sourcePath] = [
+          {
+            message: `This ${type} is ${metadata.mimeType}, and this field takes ${accepts}. Choose another ${type}.`,
+            value: { filePath, mimeType: metadata.mimeType, accept: accepts },
+          },
+        ];
+      }
       for (const field of getFieldsForType(type)) {
         const fieldMetadata = metadata[field];
         const fieldSourcePath = Internal.createValPathOfItem(sourcePath, field);

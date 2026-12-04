@@ -255,6 +255,32 @@ describe("the Studio's full check", () => {
       });
     });
 
+    test("a fix that cannot read its file says so, rather than failing the request", async () => {
+      // Pressed on a row from a check made while the file was there: the
+      // check now says it is gone, but a row already on screen can still be
+      // pressed. A throw here was a 500, and "POST /validate/fix failed".
+      const ops = setup({
+        title: "Hello",
+        hero: { path: "/public/val/hero.png" },
+        doc: null,
+      });
+      const input = await sourcesOf(ops);
+      fs.rmSync(path.join(root, "public/val/hero.png"));
+      const res = await fixForStudio(ops, {
+        moduleFilePath: PAGE,
+        ...input,
+        sourcePath: `${PAGE}?p="hero"` as SourcePath,
+        fix: "image:add-metadata",
+      });
+      expect(res.status).toBe("ok");
+      if (res.status !== "ok") return;
+      expect(res.patch).toEqual([]);
+      expect(res.remainingErrors.map((error) => error.fixes)).toEqual([
+        undefined,
+      ]);
+      expect(res.remainingErrors[0]?.message).toMatch(/hero\.png/);
+    });
+
     test("a file whose mime type does not match its extension is reported, with nothing to fix", async () => {
       // `FileSchema` decides this before any byte is read, and offers no fix:
       // which of the two is wrong is not something the server can know. The
