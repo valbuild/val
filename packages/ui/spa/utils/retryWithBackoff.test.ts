@@ -58,6 +58,27 @@ describe("a request to Val Build", () => {
     expect(asked()).toBe(1);
   });
 
+  test("abandoned before it starts, or by being told it is retried, is not asked at all", async () => {
+    const before = new AbortController();
+    before.abort();
+    const first = flaky([]);
+    await expect(
+      retryWithBackoff(first.request, { signal: before.signal }),
+    ).rejects.toThrow("abandoned");
+    expect(first.asked()).toBe(0);
+
+    const during = new AbortController();
+    const second = flaky([down()]);
+    await expect(
+      retryWithBackoff(second.request, {
+        signal: during.signal,
+        wait: async () => {},
+        onRetry: () => during.abort(),
+      }),
+    ).rejects.toThrow("abandoned");
+    expect(second.asked()).toBe(1);
+  });
+
   test("abandoned while waiting is not asked again", async () => {
     const abort = new AbortController();
     const { request, asked } = flaky([down(), down()]);

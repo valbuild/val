@@ -57,7 +57,12 @@ export async function retryWithBackoff<T>(
   const wait =
     options.wait ??
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const abandoned = () =>
+    new DOMException("The request was abandoned.", "AbortError");
   for (let attempt = 1; ; attempt++) {
+    // Abandoned before this attempt -- before the first, or by `onRetry`:
+    // no request is started for it.
+    if (options.signal?.aborted) throw abandoned();
     try {
       return await request();
     } catch (error) {
