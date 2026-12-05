@@ -1,5 +1,15 @@
 # @valbuild/ui
 
+## 0.159.9
+
+### Patch Changes
+
+- [#1178](https://github.com/valbuild/val/pull/1178) [`1a9e1c1`](https://github.com/valbuild/val/commit/1a9e1c11606f632a651e596d6b849d65a2fc3b91) Thanks [@freekh](https://github.com/freekh)! - **Close a proposal from All proposals.** Each open proposal in the list now has **Close…** next to **Open** (**Discard…** for an upgrade). It asks before closing, as closing from the proposal's own menu does, and the list stays open. You can reopen it from the Closed tab.
+
+- [#1181](https://github.com/valbuild/val/pull/1181) [`5bc131e`](https://github.com/valbuild/val/commit/5bc131eef3774adc26767aacbb3efcfe16f7941f) Thanks [@freekh](https://github.com/freekh)! - The assistant keeps a change to what you picked on that element. Pick the buttons at the top of a page and ask for them in red, and only those buttons change: the theme's brand colour, which recolours buttons, links and brand sections across the site, changes only when you ask for the change everywhere.
+
+  The Studio also refuses a call to a tool the assistant was not offered in that turn, instead of running it. The assistant is told which tools it can use, and nothing is changed.
+
 ## 0.159.8
 
 ### Patch Changes
