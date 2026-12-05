@@ -80,3 +80,69 @@ export function reconcile(features: Features): {
   }
   return { features, warning: null };
 }
+
+/**
+ * `--without blog,docs`: features to take out of the template by their id in
+ * the catalog, for the templates that have more than MCP to choose from. Also
+ * `--without=blog`, and given more than once.
+ *
+ * Not checked against a template here, because the template is not known yet:
+ * `unknownWithout` does that once it is.
+ */
+export function parseWithout(args: string[]): {
+  ids: string[];
+  rest: string[];
+  /** `--without` at the end, with no ids after it. */
+  missingValue: boolean;
+} {
+  const ids: string[] = [];
+  const rest: string[] = [];
+  let missingValue = false;
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    let value: string | undefined;
+    if (arg === "--without") {
+      value = args[index + 1];
+      if (value === undefined || value.startsWith("-")) {
+        missingValue = true;
+        continue;
+      }
+      index++;
+    } else if (arg.startsWith("--without=")) {
+      value = arg.slice("--without=".length);
+    } else {
+      rest.push(arg);
+      continue;
+    }
+    for (const id of value.split(",")) {
+      const trimmed = id.trim();
+      if (trimmed !== "" && !ids.includes(trimmed)) ids.push(trimmed);
+    }
+  }
+  return { ids, rest, missingValue };
+}
+
+/**
+ * `--without mcp` is `--no-mcp`, and `--without imageUploads` is
+ * `--no-image-uploads`: the answers after both are taken into account. Saying
+ * the opposite with the other flag (`--without mcp --mcp`) is a contradiction,
+ * reported like `--mcp --no-mcp` rather than resolved: `--without` would remove
+ * the feature while the answer said it was kept.
+ */
+export function withWithout(flags: FeatureFlags, ids: string[]): FeatureFlags {
+  const answers = { ...flags.answers };
+  let contradiction = flags.contradiction;
+  for (const { on, feature } of FLAGS) {
+    if (!ids.includes(feature)) continue;
+    if (answers[feature] === true) {
+      contradiction = contradiction ?? `${on} and --without ${feature}`;
+    }
+    answers[feature] = false;
+  }
+  return { ...flags, answers, contradiction };
+}
+
+/** The ids `--without` named that the chosen template has no feature for. */
+export function unknownWithout(ids: string[], available: string[]): string[] {
+  return ids.filter((id) => !available.includes(id));
+}
