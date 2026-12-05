@@ -1,6 +1,7 @@
 import { proposalProject } from "../publish/proposalProject";
 import type { TypecheckProgress, TypecheckResult } from "./typecheckProject";
 import { newErrors, type TypeErrorEntry } from "./typecheckProject";
+import { lockfileMatches } from "./lockfileSpecifiers";
 
 /*
  * The typecheck of a proposal whose dependencies are its own (valbuild/home
@@ -22,7 +23,14 @@ export const MAX_REPORTED_ERRORS = 200;
 /** What the typecheck is doing, as it says so. */
 export type ProposalTypecheckStep =
   | { step: "reading" }
-  | { step: "lockfile" }
+  | {
+      step: "lockfile";
+      /**
+       * Why one is computed: the site has none on record, or the one on
+       * record was not made from the site's package.json.
+       */
+      reason?: "none-on-record" | "does-not-match";
+    }
   | { step: "checking"; which: "site" | "proposal"; detail: string };
 
 /** A new type error as content keeps it: a file always, a position always. */
@@ -125,21 +133,27 @@ export async function runProposalTypecheck<T>(
   const site = (await deps.siteSource()) ?? {};
   const recorded = await deps.siteDependencyFiles();
   let computed: string | null = null;
-  const baseLockfile = async (): Promise<string> => {
-    const lockfile = recorded[LOCKFILE] ?? site[LOCKFILE] ?? computed;
-    if (lockfile !== null) return lockfile;
-    // A site made before proposals carried dependencies has no lockfile on
-    // record: the base is checked against one computed from its package.json,
-    // as `pnpm install` would make it.
+  const computeBase = async (
+    reason: "none-on-record" | "does-not-match",
+  ): Promise<string> => {
     const packageJson = site["package.json"];
     if (packageJson === undefined) {
       throw new Error(
         "The site has no package.json, so there is nothing to check the proposal against.",
       );
     }
-    deps.onStep?.({ step: "lockfile" });
+    deps.onStep?.({ step: "lockfile", reason });
     computed = await deps.computeLockfile(packageJson, deps.signal);
     return computed;
+  };
+  const kept = recorded[LOCKFILE] ?? site[LOCKFILE] ?? null;
+  const baseLockfile = async (): Promise<string> => {
+    if (computed !== null) return computed;
+    if (kept !== null) return kept;
+    // A site made before proposals carried dependencies has no lockfile on
+    // record: the base is checked against one computed from its package.json,
+    // as `pnpm install` would make it.
+    return computeBase("none-on-record");
   };
   const baseWorkspace = recorded[WORKSPACE] ?? site[WORKSPACE] ?? null;
   const withoutLockfile = (files: Record<string, string>) => {
@@ -167,6 +181,32 @@ export async function runProposalTypecheck<T>(
           }),
       },
     );
+  /*
+   * The base is there only to say which errors the site already had, so a
+   * lockfile on record that an install refuses is not the end of the check.
+   * It happens when the site's package.json was written since by something
+   * that did not record a lockfile beside it: the pair no longer belongs
+   * together, and a frozen install says so (ERR_PNPM_OUTDATED_LOCKFILE). The
+   * base is checked again against one computed from what the site's
+   * package.json asks for, once.
+   */
+  const checkSite = async () => {
+    const lockfile = await baseLockfile();
+    try {
+      return await checkOne("site", site, lockfile, baseWorkspace);
+    } catch (error) {
+      if (lockfile !== kept || !refusedAsOutdated(error)) throw error;
+      // Only a pair known not to belong together is replaced: a lockfile or
+      // package.json that cannot be read says nothing either way.
+      if (lockfileMatches(kept, site).matches !== false) throw error;
+      return checkOne(
+        "site",
+        site,
+        await computeBase("does-not-match"),
+        baseWorkspace,
+      );
+    }
+  };
   const next = await checkOne(
     "proposal",
     project,
@@ -175,10 +215,7 @@ export async function runProposalTypecheck<T>(
   );
   // After the proposal, not beside it: the worker that loaded the compiler
   // for the first reuses it for the second.
-  const base =
-    next.errors.length === 0
-      ? null
-      : await checkOne("site", site, await baseLockfile(), baseWorkspace);
+  const base = next.errors.length === 0 ? null : await checkSite();
   const errors = newErrors(base?.errors ?? [], next.errors).map(reportedError);
   const typecheck = await deps.client.reportTypecheck(deps.name, {
     inputs,
@@ -186,6 +223,17 @@ export async function runProposalTypecheck<T>(
     ...(errors.length > MAX_REPORTED_ERRORS ? { count: errors.length } : {}),
   });
   return { status: "checked", inputs, errors, typecheck };
+}
+
+/**
+ * An install refused the lockfile because it was not made from the
+ * package.json files: pnpm's code, or the words it and adept say it in.
+ */
+export function refusedAsOutdated(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /ERR_PNPM_OUTDATED_LOCKFILE|pnpm-lock\.yaml is not up to date with/.test(
+    message,
+  );
 }
 
 /** New errors by file, each file's in order: how the dialog lists them. */

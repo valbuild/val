@@ -38,6 +38,12 @@ export {
   type Locked,
 } from "./lockedVersions";
 export { LockfileError } from "./pnpmLockfile";
+export {
+  lockfileMatches,
+  packageJsonPathOf,
+  type LockfileMatch,
+  type SpecifierMismatch,
+} from "./lockfileSpecifiers";
 export { UnsupportedLayoutError } from "./pnpmLayout";
 export {
   BUNDLED_TYPESCRIPT,
