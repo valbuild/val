@@ -1,4 +1,5 @@
 import { useCodeModeAutoBuild } from "./useCodeModeAutoBuild";
+import { retryWithBackoff } from "../../utils/retryWithBackoff";
 import {
   dependencyProgressOf,
   installDetailOf,
@@ -511,7 +512,7 @@ export function useProposalsBar({
   const computeLockfile = useCallback(async () => {
     if (here === null) return;
     try {
-      await client.computeLockfile(here.name);
+      await retryWithBackoff(() => client.computeLockfile(here.name));
     } catch (e) {
       toast.error(
         e instanceof Error ? e.message : "The lockfile could not be computed",
@@ -1077,7 +1078,10 @@ export function useProposalsBar({
     if (here === null) return;
     setPublishState({ kind: "checking" });
     try {
-      const { checks } = await client.mergeChecks(here.name);
+      // Val Build not answering for a moment is asked again, still checking.
+      const { checks } = await retryWithBackoff(() =>
+        client.mergeChecks(here.name),
+      );
       setPublishState({
         kind: "ready",
         checks,
