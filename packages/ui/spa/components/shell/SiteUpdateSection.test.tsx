@@ -70,6 +70,51 @@ test("on hold, Security fixes are still offered, with the note beside them", () 
   ).toBeTruthy();
 });
 
+/** Val Build itself is failing: every update is held, Security fixes included. */
+const OUTAGE: NonNullable<CheckedUpgrades["held"]> = {
+  title: "Updates are paused",
+  message:
+    "Something is wrong on Val's end, so no updates can be made right now, Security fixes included. Nothing is wrong with your site. We're working on it, and updates will be offered again once it's fixed. If they're still paused tomorrow, please get in touch with us.",
+  paths: ["cves", "latest", "majors"],
+};
+
+test("everything on hold: the note, no Security fixes, and the vulnerabilities said to be waiting on it, not unfixable", () => {
+  shown(
+    heldCheck({
+      held: OUTAGE,
+      cves: {
+        vulnerable: 2,
+        fixable: 0,
+        severity: "high",
+        packages: [{ name: "vite", version: "8.1.0", severity: "high" }],
+      },
+    }),
+  );
+  expect(screen.getByText(OUTAGE.title)).toBeTruthy();
+  expect(screen.getByText(OUTAGE.message)).toBeTruthy();
+  expect(screen.queryByText("Security fixes")).toBeNull();
+  expect(
+    screen.getByText(
+      "2 packages are vulnerable. Security fixes will be offered again when updates are back.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/no fix an upgrade can take/)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("on hold by a Val Build from before `paths`: Security fixes were not held", () => {
+  shown(
+    heldCheck({
+      cves: { vulnerable: 1, fixable: 0, severity: "low", packages: [] },
+    }),
+  );
+  expect(
+    screen.getByText(
+      "1 package is vulnerable, with no fix an upgrade can take yet.",
+    ),
+  ).toBeTruthy();
+});
+
 test("not on hold: as before", () => {
   shown(heldCheck({ held: undefined }));
   expect(

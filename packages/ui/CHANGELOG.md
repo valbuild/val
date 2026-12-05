@@ -1,5 +1,40 @@
 # @valbuild/ui
 
+## 0.159.8
+
+### Patch Changes
+
+- [#1176](https://github.com/valbuild/val/pull/1176) [`d449bbc`](https://github.com/valbuild/val/commit/d449bbc9525a98f2546e3328ef4c90e5cfbd07e0) Thanks [@freekh](https://github.com/freekh)! - A merged or closed proposal is read-only in the Studio, and says so.
+
+  - At a closed proposal's address the Studio says when it was closed, with **Reopen** and **New proposal**. A merged one says when it was merged and that its changes are on the site, with **Go to the site**.
+  - A tab that was open when someone else merged or closed the proposal notices on its next save or when you come back to it, and switches to the same message. An edit you typed is kept, and it is not sent again and again.
+  - Code mode, Build and quick previews are off in a finished proposal, and the assistant does not change or build its code: it tells you what happened instead.
+  - Needs a content service that answers a finished proposal's writes with `proposal-finished`. Against an older one the Studio behaves as before.
+
+## 0.159.7
+
+### Patch Changes
+
+- [#1169](https://github.com/valbuild/val/pull/1169) [`a732b41`](https://github.com/valbuild/val/commit/a732b41f729ec069ebca98525f9ce42feb311dc4) Thanks [@freekh](https://github.com/freekh)! - The preview's address bar now shows where the page really is.
+
+  - Follow a link on the page and the bar follows it, on Val's pages and on any other page of your site. When the link goes to a page Val edits, the editor goes there too (but not after a redirect).
+  - A link to another site shows that site's whole address, with a globe instead of the link icon.
+  - New **Back** and **Forward** buttons beside the bar step through the pages the preview has shown. From another site, Back returns to the page you left.
+  - Picking the page that is already shown, from the list or with Enter, loads it again.
+  - Reload reloads the page you are on, not the one the preview was first opened at.
+
+- [#1174](https://github.com/valbuild/val/pull/1174) [`cc468db`](https://github.com/valbuild/val/commit/cc468db5da10b57832e8e91970b10556cb52f12c) Thanks [@freekh](https://github.com/freekh)! - When Val Build pauses every update because something is wrong on its end, the Studio's update section now says that Security fixes are waiting on it too, rather than that the site's vulnerable packages have no fix yet.
+
+## 0.159.6
+
+### Patch Changes
+
+- [#1172](https://github.com/valbuild/val/pull/1172) [`5d29d5f`](https://github.com/valbuild/val/commit/5d29d5f012e45b0caecb2e9ed604e82bdfcb5ae9) Thanks [@freekh](https://github.com/freekh)! - The assistant's code tools that only read (`search_code`, `read_file`, `list_files`) now run on Val's content server when the Studio is in a proposal. They no longer go through the tab, so a turn keeps reading the project while the Studio reloads, and each read skips a round trip to the browser. The model gets the same answers as before: the server runs the Studio's own code (`@valbuild/shared/codeTools`). On the site, and with a content server that does not run them, the Studio runs them as before.
+
+- [#1171](https://github.com/valbuild/val/pull/1171) [`f69dbf2`](https://github.com/valbuild/val/commit/f69dbf24d9fd60711e90e529dc00903f68633100) Thanks [@freekh](https://github.com/freekh)! - The assistant's chat no longer shouts about tool calls that did not work. A failed call now has a muted warning triangle, with the tool's own message under it, and the turn's summary only counts the tools that ran (no more "· 1 failed"). The assistant reads a failure and goes on, so there is nothing in it for you to do. A turn that fails outright still says so, with Retry.
+
+  Asking for code mode no longer shows as a failed tool. Whatever you answer ("Turn on code mode", "Choose a proposal…" or "Not now"), the request completes. On the site, once the proposals have been shown, the card turns into a line instead of keeping a button that no longer does anything. It reads the same when the chat is opened again.
+
 ## 0.159.5
 
 ### Patch Changes

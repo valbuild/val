@@ -166,12 +166,36 @@ test("a code-mode card is drawn as it was left, from what the Studio answered", 
     ),
     ended("done"),
   ]);
+  // Answered as failed by Studios before the card's answers were all made
+  // done: "Not now" is the person's answer, not the tool failing, so the
+  // chat read back does not call it failed either.
   expect(chat[1].toolActivities?.[0]).toMatchObject({
-    status: "error",
+    status: "complete",
     codeModeRequest: {
       reason: "Change the styles",
       where: { kind: "proposal", displayName: "Sticky" },
       state: "declined",
+    },
+  });
+});
+
+test("a code-mode card answered on the site is drawn settled, and done", () => {
+  const chat = read([
+    asked("Make the hero dark"),
+    called("t1", "request_code_mode", { reason: "Change the hero" }),
+    answered("t1", "request_code_mode", {
+      success: true,
+      note: "The person was shown the proposals to open in code mode.",
+      codeModeCard: { state: "handed-over", where: { kind: "site" } },
+    }),
+    ended("done"),
+  ]);
+  expect(chat[1].toolActivities?.[0]).toMatchObject({
+    status: "complete",
+    codeModeRequest: {
+      reason: "Change the hero",
+      where: { kind: "site" },
+      state: "handed-over",
     },
   });
 });

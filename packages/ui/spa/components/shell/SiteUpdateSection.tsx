@@ -78,7 +78,10 @@ function UpdatesFound({ upgrade }: { upgrade: UpgradeSettings }) {
           <HeldNote held={result.held} />
           {result.cves.vulnerable > 0 && (
             <p className="text-xs text-fg-secondary">
-              {`${result.cves.vulnerable === 1 ? "1 package is" : `${result.cves.vulnerable} packages are`} vulnerable, with no fix an upgrade can take yet.`}
+              {result.held.paths?.includes("cves")
+                ? // There may well be a fix; it is the fix that is on hold.
+                  `${result.cves.vulnerable === 1 ? "1 package is" : `${result.cves.vulnerable} packages are`} vulnerable. Security fixes will be offered again when updates are back.`
+                : `${result.cves.vulnerable === 1 ? "1 package is" : `${result.cves.vulnerable} packages are`} vulnerable, with no fix an upgrade can take yet.`}
             </p>
           )}
         </div>
@@ -137,10 +140,12 @@ function UpdatesFound({ upgrade }: { upgrade: UpgradeSettings }) {
 }
 
 /**
- * Minor versions and Full update on hold, in their place: information, not an
- * error -- there is nothing the person has to do, and Security fixes still
- * work. The words are Val Build's, so the Studio and admin's Updates say the
- * same.
+ * What is on hold, in its place: information, not an error. Either Minor
+ * versions and Full update are held and Security fixes still work, or Val
+ * Build itself is failing and every update is held -- and then the words say
+ * it is on Val's end and to get in touch if it lasts, since there is nothing
+ * else the person can do. The words are Val Build's, so the Studio and
+ * admin's Updates say the same.
  */
 function HeldNote({ held }: { held: { title: string; message: string } }) {
   return (

@@ -1,6 +1,10 @@
 import { StudioPublishError } from "@valbuild/shared/publish";
 import { ProposalsApiError } from "../proposals/proposalsClient";
 import { codeModeOffMessage, codeModeRefusalOf } from "../proposals/codeMode";
+import {
+  describeFinished,
+  finishedDetailsOf,
+} from "../proposals/finishedProposal";
 import { parsePlanRefusal } from "../utils/planRefusal";
 import {
   PageNoAnswerError,
@@ -117,6 +121,14 @@ function httpFailure(
     );
   }
   if (status === 409) {
+    const finished = finishedDetailsOf(Reflect.get(Object(body), "details"));
+    if (finished !== null) {
+      return failure(
+        "proposal-finished",
+        `${describeFinished(finished)} Nothing was done. Do not try again here: tell the person, who can start a new proposal${finished.status === "closed" ? " or reopen this one" : ""}.`,
+        { kind },
+      );
+    }
     const off = codeModeRefusalOf(
       error,
       context.nameOf ?? (() => null),
