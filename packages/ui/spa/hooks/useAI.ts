@@ -3955,7 +3955,13 @@ export function useAI(
           });
         }
       } else if (message.type === "ai_error") {
-        Internal.log.error("Received AI error message", message);
+        if (message.code === "credits_exhausted") {
+          // Expected, and shown in the chat with what to do about it: nothing
+          // for the site's developer to act on in their console.
+          Internal.log.debug("Free AI is used up", message);
+        } else {
+          Internal.log.error("Received AI error message", message);
+        }
         if (!chatRef.current) return;
         if (activeIdRef.current !== message.id) {
           chatRef.current.startAssistantMessage(message.id);
@@ -4041,6 +4047,9 @@ export function useAI(
       } else if (message.type === "ai_step_timing") {
         // The turn trace reads the timings at the socket (`aiTurnTrace.ts`):
         // named so that the exhaustive check below still fails for a new type.
+      } else if (message.type === "ai_credits") {
+        // Kept at the socket (`useAIWebSocket`), read through `useAICredits`:
+        // the pill and the composer's notices, not the chat, show it.
       } else {
         const _exhaustiveCheck: never = message;
         Internal.log.error(
@@ -4246,6 +4255,12 @@ export function useAI(
         // service that does not know them drops the fields.
         reportToolCallProgress: true,
         reportThinking: true,
+        // The free AI pill moves with each step, and on free AI the phase
+        // picks Val's model for the turn (valbuild/home
+        // `docs/plans/free-ai-credits.md`). On a key of one's own the phase
+        // is only recorded.
+        reportCredits: true,
+        phase: inCodeMode ? "code" : "content",
         // What the server may run itself: it goes on while the tab reloads.
         serverTools: [...SERVER_TOOLS],
         // Makes a new chat the proposal's; ignored for one that exists.

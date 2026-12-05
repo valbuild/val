@@ -1,6 +1,11 @@
 import { Internal } from "@valbuild/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import {
+  AICreditsField,
+  msUntilFreeAiDayTurns,
+  type AICredits,
+} from "../components/aiCreditsModel";
 import { ValClient } from "@valbuild/shared/internal";
 import { studioAITurnTrace, withTraceRequest } from "./aiTurnTrace";
 import {
@@ -277,6 +282,9 @@ export const AIErrorCode = z.enum([
   "model_refusal",
   // Someone else's question is running in this chat (a proposal's, shared).
   "session_busy",
+  // Free AI from Val is used up, or cannot be used now: `credits` says why,
+  // with the two ways on.
+  "credits_exhausted",
 ]);
 export type AIErrorCode = z.infer<typeof AIErrorCode>;
 
@@ -310,8 +318,22 @@ export const AIErrorMessage = z.object({
    * rather than guess at it. Shown behind a disclosure, never in the message.
    */
   details: z.string().optional(),
+  /** With `credits_exhausted`: the balance, why, and the two ways on. */
+  credits: AICreditsField.optional(),
 });
 export type AIErrorMessage = z.infer<typeof AIErrorMessage>;
+
+/**
+ * The person's free AI from Val: the answer to `ai_get_credits`, and after
+ * each step that spent it when the prompt asked (`reportCredits`). `null`
+ * when they do not run on it (a key of their own, or none on offer).
+ */
+export const AICreditsMessage = z.object({
+  type: z.literal("ai_credits"),
+  id: z.string(),
+  credits: AICreditsField,
+});
+export type AICreditsMessage = z.infer<typeof AICreditsMessage>;
 
 export const AIResponseMessage = z.object({
   type: z.literal("ai_response"),
@@ -617,6 +639,7 @@ export const AIServerMessage = z.discriminatedUnion("type", [
   AIStepTimingMessage,
   AIToolCallProgressMessage,
   AIThinkingMessage,
+  AICreditsMessage,
   AIToolActivityEvent,
   AISessionNamedMessage,
 ]);
@@ -651,6 +674,18 @@ export const AIPromptMessage = z.object({
   reportToolCallProgress: z.boolean().optional(),
   /** Ask for `ai_thinking` messages: one line of the model's thinking. */
   reportThinking: z.boolean().optional(),
+  /**
+   * Ask for `ai_credits` after each step that spends free AI, so the pill
+   * moves while the turn runs. A content service that does not know the
+   * field drops it.
+   */
+  reportCredits: z.boolean().optional(),
+  /**
+   * Which part of the product the prompt comes from. On free AI it picks
+   * Val's model ("Auto"): Advanced for code, Standard for content, Fast for
+   * setting a site up. Absent, the content service infers it from code mode.
+   */
+  phase: z.enum(["setup", "code", "content"]).optional(),
   /**
    * The proposal the Studio is in, by name. A chat created with one belongs to
    * it, and everyone on the project can read and continue it (valbuild/home
@@ -772,6 +807,13 @@ export const AIUnwatchSessionMessage = z.object({
 });
 export type AIUnwatchSessionMessage = z.infer<typeof AIUnwatchSessionMessage>;
 
+/** Ask for the person's free AI; answered with `ai_credits`. */
+export const AIGetCreditsMessage = z.object({
+  type: z.literal("ai_get_credits"),
+  id: z.string(),
+});
+export type AIGetCreditsMessage = z.infer<typeof AIGetCreditsMessage>;
+
 export type AIClientMessage =
   | AIPromptMessage
   | AISteerMessage
@@ -779,7 +821,8 @@ export type AIClientMessage =
   | AICancelMessage
   | AIUnhideSessionMessage
   | AIWatchSessionMessage
-  | AIUnwatchSessionMessage;
+  | AIUnwatchSessionMessage
+  | AIGetCreditsMessage;
 
 export type AIMessageHandler = (message: AIServerMessage) => void;
 
@@ -864,6 +907,11 @@ export function useAIWebSocket(
   /** The model the editor picked, or the best default until they pick one. */
   selectedModel: AIModel | null;
   selectModel: (model: AIModel) => void;
+  /**
+   * The person's free AI from Val on this project, or null when they do not
+   * run on it: a key of their own, or a content service without credits.
+   */
+  credits: AICredits | null;
 } {
   const wsRef = useRef<WebSocket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -876,6 +924,7 @@ export function useAIWebSocket(
     writePreferredModel(model);
   }, []);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [credits, setCredits] = useState<AICredits | null>(null);
   const handlersRef = useRef<Set<AIMessageHandler>>(new Set());
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attemptsRef = useRef(0);
@@ -919,11 +968,56 @@ export function useAIWebSocket(
       if (res.status === 200) {
         applyModelsRef.current(res.json);
       }
+      // A key added or removed changes whether free AI is in play at all.
+      askForCreditsRef.current();
     } catch {
       // The socket's own retries report a connection that is gone; a refresh
       // that could not be made leaves the models as they were.
     }
   }, []);
+
+  /**
+   * Ask the content service for the person's free AI. A service that does
+   * not know the message answers with a generic error, which is ignored:
+   * `credits` stays null, as for someone with a key of their own.
+   */
+  const askForCredits = useCallback((ws: WebSocket | null = wsRef.current) => {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    const message: AIGetCreditsMessage = {
+      type: "ai_get_credits",
+      id: `credits-${Date.now()}`,
+    };
+    ws.send(JSON.stringify(message));
+  }, []);
+  const askForCreditsRef = useRef(askForCredits);
+  askForCreditsRef.current = askForCredits;
+
+  /*
+   * What free AI can do changes outside this tab: "Use your own key" and
+   * "Upgrade" both open admin in a new tab, and a pause for the day ends at
+   * 00:00 UTC. Without asking again, the composer would stay out of credits
+   * (and the picker hidden) after the person had done exactly what it asked.
+   * So: on coming back to the tab, ask for the models and the balance again,
+   * and when paused for the day, again just after midnight UTC.
+   */
+  const onFreeAi = credits !== null;
+  const pausedToday = credits?.reason === "paused_today";
+  useEffect(() => {
+    if (!onFreeAi) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshModels();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [onFreeAi, refreshModels]);
+  useEffect(() => {
+    if (!pausedToday) return;
+    const timer = setTimeout(
+      () => askForCreditsRef.current(),
+      msUntilFreeAiDayTurns(new Date()),
+    );
+    return () => clearTimeout(timer);
+  }, [pausedToday]);
 
   const connect = useCallback(async () => {
     if (!enabledRef.current) return;
@@ -960,6 +1054,7 @@ export function useAIWebSocket(
         attemptsRef.current = 0;
         setConnectionError(null);
         setIsConnected(true);
+        askForCredits(ws);
       };
 
       ws.onmessage = (event) => {
@@ -974,6 +1069,14 @@ export function useAIWebSocket(
               json,
             );
             return;
+          }
+          if (parsed.data.type === "ai_credits") {
+            setCredits(parsed.data.credits);
+          } else if (
+            parsed.data.type === "ai_error" &&
+            parsed.data.credits !== undefined
+          ) {
+            setCredits(parsed.data.credits);
           }
           // Before the handlers: one of them may answer a tool call at once.
           studioAITurnTrace.received(parsed.data);
@@ -1083,5 +1186,6 @@ export function useAIWebSocket(
     availableModels,
     selectedModel,
     selectModel,
+    credits,
   };
 }
