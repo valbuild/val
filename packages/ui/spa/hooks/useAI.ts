@@ -265,8 +265,7 @@ import {
 } from "../proposals/projectContext";
 import { createDirectoryInstructionsGiven } from "../proposals/directoryInstructions";
 import {
-  pickedElementFiles,
-  pickedElementSources,
+  pickedElementContext,
   type PickedSources,
 } from "../proposals/projectMap";
 import { assistantSystemPrompt } from "./assistantSystemPrompt";
@@ -810,33 +809,17 @@ export function useAI(
     (pointedAt: PickedElement | null): PickedSources => {
       const context = projectContextNow();
       if (pointedAt === null || context === null) return {};
-      const sources = pickedElementSources(
-        pointedAt,
-        context.project,
-        context.map,
-      );
       const inCodeMode = isInCodeMode(
         hostedRef.current,
         currentProposalRef.current?.name ?? null,
         codeModeState().proposal,
       );
-      if (!inCodeMode) return sources;
-      const withFiles = pickedElementFiles(
+      return pickedElementContext(
         pointedAt,
-        sources,
         context.project,
         context.map,
+        inCodeMode ? { given: directoryInstructionsGiven } : null,
       );
-      const instructions = directoryInstructionsGiven.take(
-        [
-          ...(withFiles.files ?? []).map((file) => file.path),
-          ...(withFiles.notIncluded ?? []),
-        ],
-        context.project,
-      );
-      return instructions.length > 0
-        ? { ...withFiles, instructions }
-        : withFiles;
     },
     [projectContextNow, directoryInstructionsGiven],
   );

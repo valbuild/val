@@ -2,12 +2,14 @@ import type { PickedElement } from "@valbuild/shared/internal";
 import {
   buildProjectMap,
   MAX_PROJECT_MAP_CHARS,
+  pickedElementContext,
   pickedElementFiles,
   pickedElementSources,
   projectMapPromptSection,
   projectMapText,
 } from "./projectMap";
 import { pickedElementPrompt } from "./proposalCode";
+import { createDirectoryInstructionsGiven } from "./directoryInstructions";
 
 /** A TanStack Start project, as small as one gets with every part in it. */
 const TANSTACK: Record<string, string> = {
@@ -406,6 +408,30 @@ describe("in code mode, the files a picked element is drawn by", () => {
       `==== src/components/sections/HeroSection.tsx\n${STYLED["src/components/sections/HeroSection.tsx"]}`,
     );
     expect(prompt.endsWith("==== end")).toBe(true);
+  });
+
+  test("pickedElementContext: in code mode, the files and their directories' instructions, once a turn; outside it, where it is", () => {
+    const project = {
+      ...STYLED,
+      "src/theme/AGENTS.md": "Components read tokens, never colours.",
+    };
+    const map = buildProjectMap(project);
+    expect(pickedElementContext(heroButton, project, map, null)).toEqual(
+      pickedElementSources(heroButton, project, map),
+    );
+    const given = createDirectoryInstructionsGiven();
+    const first = pickedElementContext(heroButton, project, map, { given });
+    expect(first.files?.map((file) => file.path)).toContain(
+      "src/theme/theme.css",
+    );
+    expect(first.instructions).toEqual([
+      {
+        path: "src/theme/AGENTS.md",
+        text: "Components read tokens, never colours.",
+      },
+    ]);
+    const again = pickedElementContext(heroButton, project, map, { given });
+    expect(again).not.toHaveProperty("instructions");
   });
 
   test("the message says a change to it stays on it, beside its files", () => {
