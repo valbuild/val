@@ -407,6 +407,8 @@ export type MockAiState = {
     systemPrompt: string | null;
     /** The tools the Studio lets the server run (`ai_prompt.serverTools`). */
     serverTools: string[];
+    /** The names of the tools the prompt offered the model. */
+    tools: string[];
   }[];
   toolCalls: MockAiToolCall[];
   sessions: { id: string; name: string | null }[];

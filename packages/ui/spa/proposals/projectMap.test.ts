@@ -408,6 +408,13 @@ describe("in code mode, the files a picked element is drawn by", () => {
     expect(prompt.endsWith("==== end")).toBe(true);
   });
 
+  test("the message says a change to it stays on it, beside its files", () => {
+    const prompt = pickedElementPrompt(heroButton, sourcesOf(heroButton));
+    expect(prompt).toContain(
+      "A change to what is picked stays on it and its own component: change a theme value or another shared token only if the person asks for the change everywhere.",
+    );
+  });
+
   test("whole files within the budget, closest first: one that does not fit is named, never cut", () => {
     const button = STYLED["src/components/atoms/Button.tsx"] ?? "";
     const link = STYLED["src/components/atoms/LinkButton.tsx"] ?? "";

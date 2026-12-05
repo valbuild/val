@@ -418,6 +418,8 @@ type RecordedPrompt = {
   systemPrompt: string | null;
   /** The tools the Studio lets the server run (`ai_prompt.serverTools`). */
   serverTools: string[];
+  /** The names of the tools the prompt offered the model (`agents[0].tools`). */
+  tools: string[];
 };
 
 type MockAiSession = {
@@ -2659,6 +2661,18 @@ const pendingToolResults = new Map<
 const answersToLose = new Set<string>();
 
 /** The image keys the Studio attached to a prompt, in the order it sent them. */
+/** The names of the tools a prompt offered: `{ name }` objects, anything else left out. */
+function toolNamesOf(tools: unknown): string[] {
+  if (!Array.isArray(tools)) return [];
+  return tools.flatMap((tool: unknown) => {
+    const name: unknown =
+      typeof tool === "object" && tool !== null
+        ? Reflect.get(tool, "name")
+        : undefined;
+    return typeof name === "string" ? [name] : [];
+  });
+}
+
 function imageKeysOf(message: unknown): string[] {
   if (!Array.isArray(message)) return [];
   const keys: string[] = [];
@@ -2858,7 +2872,7 @@ async function playAiTurn(
     reportUsage?: boolean;
     reportTimings?: boolean;
     hidden?: boolean;
-    agents?: { systemPrompt?: unknown }[];
+    agents?: { systemPrompt?: unknown; tools?: unknown }[];
     serverTools?: unknown;
     proposal?: unknown;
   },
@@ -2890,6 +2904,7 @@ async function playAiTurn(
           (name): name is string => typeof name === "string",
         )
       : [],
+    tools: toolNamesOf(prompt.agents?.[0]?.tools),
   });
   // One question at a time in a chat: see `RunningTurn`. Refused before a
   // script is taken, so the script is there for the prompt that does run.
@@ -6234,7 +6249,7 @@ aiWss.on("connection", (socket) => {
           message?: unknown;
           reportUsage?: boolean;
           hidden?: boolean;
-          agents?: { systemPrompt?: unknown }[];
+          agents?: { systemPrompt?: unknown; tools?: unknown }[];
         },
       ).catch((err) => {
         console.error("[mock-content-host] ai turn failed", err);
