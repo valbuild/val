@@ -35,6 +35,7 @@ import {
   OrderedPatches,
   SourcesSha,
   type PublishRefusal,
+  proposalFinishedOf,
 } from "./ValOps";
 import { z } from "zod";
 import {
@@ -2822,9 +2823,16 @@ export class ValOpsHttp extends ValOps {
           });
         }
         if (res.status === 409) {
+          const text = await res.text();
+          const finished = proposalFinishedOf(
+            Reflect.get(Object(parseJsonOrNull(text)), "details"),
+          );
+          if (finished !== null) {
+            return result.err({ errorType: "proposal-finished", finished });
+          }
           return result.err({
             errorType: "patch-head-conflict",
-            message: "Conflict: " + (await res.text()),
+            message: "Conflict: " + text,
           });
         }
         const body = await res.text();

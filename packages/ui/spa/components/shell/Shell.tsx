@@ -374,6 +374,7 @@ export type ShellProps = {
   /** The canvas's address bar. See `PageWorkspaceProps`. */
   canvasRoute?: PageWorkspaceProps["canvasRoute"];
   onCanvasRouteChange?: PageWorkspaceProps["onCanvasRouteChange"];
+  onCanvasRouteFollowed?: PageWorkspaceProps["onCanvasRouteFollowed"];
   canvasRoutes?: PageWorkspaceProps["canvasRoutes"];
   /** Where a link left the canvas looking. See `PageWorkspaceProps`. */
   initialCanvasTransform?: PageWorkspaceProps["initialTransform"];
@@ -892,6 +893,7 @@ const ShellFrame = memo(function ShellFrame({
   editingCanvasPath,
   canvasRoute,
   onCanvasRouteChange,
+  onCanvasRouteFollowed,
   canvasRoutes,
   initialCanvasTransform,
   onViewStateChange,
@@ -2406,6 +2408,7 @@ const ShellFrame = memo(function ShellFrame({
               onSelectModeChange={canCanvas ? onSelectModeChange : undefined}
               canvasRoute={canCanvas ? canvasRoute : undefined}
               onCanvasRouteChange={onCanvasRouteChange}
+              onCanvasRouteFollowed={onCanvasRouteFollowed}
               canvasRoutes={canvasRoutes}
               initialTransform={initialCanvasTransform}
               onTransformChange={setCanvasTransform}

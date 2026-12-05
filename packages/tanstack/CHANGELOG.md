@@ -1,5 +1,56 @@
 # @valbuild/tanstack
 
+## 0.159.8
+
+### Patch Changes
+
+- Updated dependencies [[`d449bbc`](https://github.com/valbuild/val/commit/d449bbc9525a98f2546e3328ef4c90e5cfbd07e0)]:
+  - @valbuild/ui@0.159.8
+  - @valbuild/server@0.159.8
+  - @valbuild/shared@0.159.8
+  - @valbuild/mcp@0.159.8
+  - @valbuild/react@0.159.8
+  - @valbuild/language-server@0.159.8
+
+## 0.159.7
+
+### Patch Changes
+
+- Updated dependencies [[`a732b41`](https://github.com/valbuild/val/commit/a732b41f729ec069ebca98525f9ce42feb311dc4), [`cc468db`](https://github.com/valbuild/val/commit/cc468db5da10b57832e8e91970b10556cb52f12c)]:
+  - @valbuild/ui@0.159.7
+  - @valbuild/react@0.159.7
+  - @valbuild/server@0.159.7
+  - @valbuild/language-server@0.159.7
+  - @valbuild/mcp@0.159.7
+
+## 0.159.6
+
+### Patch Changes
+
+- Updated dependencies [[`5d29d5f`](https://github.com/valbuild/val/commit/5d29d5f012e45b0caecb2e9ed604e82bdfcb5ae9), [`f69dbf2`](https://github.com/valbuild/val/commit/f69dbf24d9fd60711e90e529dc00903f68633100)]:
+  - @valbuild/ui@0.159.6
+  - @valbuild/react@0.159.6
+  - @valbuild/server@0.159.6
+  - @valbuild/language-server@0.159.6
+  - @valbuild/mcp@0.159.6
+
+## 0.159.5
+
+### Patch Changes
+
+- [#1163](https://github.com/valbuild/val/pull/1163) [`d380e49`](https://github.com/valbuild/val/commit/d380e4979021d994020114357b57933218b04408) Thanks [@freekh](https://github.com/freekh)! - **No letters lost when typing on the page.**
+
+  - Choosing a heading, a details block or a button from the toolbar's menus no longer moves the focus to the menu's button a moment later. Before, letters typed straight after the choice could go to that button and be lost, both on the page and in the column's rich text editor.
+  - When you click a text on the page that has to open in the column instead, what you typed while the Studio was deciding is now typed into that field, rather than dropped. A word typed straight after the click arrives whole, not just its end.
+
+- Updated dependencies [[`6a1266f`](https://github.com/valbuild/val/commit/6a1266f236237be78bdad483df3584c4723215d8), [`d380e49`](https://github.com/valbuild/val/commit/d380e4979021d994020114357b57933218b04408), [`b70a326`](https://github.com/valbuild/val/commit/b70a326537466b2aab39347b52bc8e77159ef5e6), [`c21f78a`](https://github.com/valbuild/val/commit/c21f78a445ec04a309bed09def35284e6925ad9e)]:
+  - @valbuild/ui@0.159.5
+  - @valbuild/shared@0.159.5
+  - @valbuild/react@0.159.5
+  - @valbuild/server@0.159.5
+  - @valbuild/language-server@0.159.5
+  - @valbuild/mcp@0.159.5
+
 ## 0.159.4
 
 ### Patch Changes

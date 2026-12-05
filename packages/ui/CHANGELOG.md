@@ -1,5 +1,55 @@
 # @valbuild/ui
 
+## 0.159.8
+
+### Patch Changes
+
+- [#1176](https://github.com/valbuild/val/pull/1176) [`d449bbc`](https://github.com/valbuild/val/commit/d449bbc9525a98f2546e3328ef4c90e5cfbd07e0) Thanks [@freekh](https://github.com/freekh)! - A merged or closed proposal is read-only in the Studio, and says so.
+
+  - At a closed proposal's address the Studio says when it was closed, with **Reopen** and **New proposal**. A merged one says when it was merged and that its changes are on the site, with **Go to the site**.
+  - A tab that was open when someone else merged or closed the proposal notices on its next save or when you come back to it, and switches to the same message. An edit you typed is kept, and it is not sent again and again.
+  - Code mode, Build and quick previews are off in a finished proposal, and the assistant does not change or build its code: it tells you what happened instead.
+  - Needs a content service that answers a finished proposal's writes with `proposal-finished`. Against an older one the Studio behaves as before.
+
+## 0.159.7
+
+### Patch Changes
+
+- [#1169](https://github.com/valbuild/val/pull/1169) [`a732b41`](https://github.com/valbuild/val/commit/a732b41f729ec069ebca98525f9ce42feb311dc4) Thanks [@freekh](https://github.com/freekh)! - The preview's address bar now shows where the page really is.
+
+  - Follow a link on the page and the bar follows it, on Val's pages and on any other page of your site. When the link goes to a page Val edits, the editor goes there too (but not after a redirect).
+  - A link to another site shows that site's whole address, with a globe instead of the link icon.
+  - New **Back** and **Forward** buttons beside the bar step through the pages the preview has shown. From another site, Back returns to the page you left.
+  - Picking the page that is already shown, from the list or with Enter, loads it again.
+  - Reload reloads the page you are on, not the one the preview was first opened at.
+
+- [#1174](https://github.com/valbuild/val/pull/1174) [`cc468db`](https://github.com/valbuild/val/commit/cc468db5da10b57832e8e91970b10556cb52f12c) Thanks [@freekh](https://github.com/freekh)! - When Val Build pauses every update because something is wrong on its end, the Studio's update section now says that Security fixes are waiting on it too, rather than that the site's vulnerable packages have no fix yet.
+
+## 0.159.6
+
+### Patch Changes
+
+- [#1172](https://github.com/valbuild/val/pull/1172) [`5d29d5f`](https://github.com/valbuild/val/commit/5d29d5f012e45b0caecb2e9ed604e82bdfcb5ae9) Thanks [@freekh](https://github.com/freekh)! - The assistant's code tools that only read (`search_code`, `read_file`, `list_files`) now run on Val's content server when the Studio is in a proposal. They no longer go through the tab, so a turn keeps reading the project while the Studio reloads, and each read skips a round trip to the browser. The model gets the same answers as before: the server runs the Studio's own code (`@valbuild/shared/codeTools`). On the site, and with a content server that does not run them, the Studio runs them as before.
+
+- [#1171](https://github.com/valbuild/val/pull/1171) [`f69dbf2`](https://github.com/valbuild/val/commit/f69dbf24d9fd60711e90e529dc00903f68633100) Thanks [@freekh](https://github.com/freekh)! - The assistant's chat no longer shouts about tool calls that did not work. A failed call now has a muted warning triangle, with the tool's own message under it, and the turn's summary only counts the tools that ran (no more "· 1 failed"). The assistant reads a failure and goes on, so there is nothing in it for you to do. A turn that fails outright still says so, with Retry.
+
+  Asking for code mode no longer shows as a failed tool. Whatever you answer ("Turn on code mode", "Choose a proposal…" or "Not now"), the request completes. On the site, once the proposals have been shown, the card turns into a line instead of keeping a button that no longer does anything. It reads the same when the chat is opened again.
+
+## 0.159.5
+
+### Patch Changes
+
+- [#1159](https://github.com/valbuild/val/pull/1159) [`6a1266f`](https://github.com/valbuild/val/commit/6a1266f236237be78bdad483df3584c4723215d8) Thanks [@freekh](https://github.com/freekh)! - The assistant can have its tools run by Val's server, so a turn goes on while the Studio reloads. The Studio now lets the server run `set_session_name` itself (`serverTools` on each prompt), draws the server's tool runs as rows in the chat as they happen (`ai_tool_activity`), and names the chat when the server does (`ai_session_named`), in this Studio and in every Studio watching the chat. With a content server that does not run tools itself, nothing changes: the Studio runs them, as before.
+
+- [#1163](https://github.com/valbuild/val/pull/1163) [`d380e49`](https://github.com/valbuild/val/commit/d380e4979021d994020114357b57933218b04408) Thanks [@freekh](https://github.com/freekh)! - **No letters lost when typing on the page.**
+
+  - Choosing a heading, a details block or a button from the toolbar's menus no longer moves the focus to the menu's button a moment later. Before, letters typed straight after the choice could go to that button and be lost, both on the page and in the column's rich text editor.
+  - When you click a text on the page that has to open in the column instead, what you typed while the Studio was deciding is now typed into that field, rather than dropped. A word typed straight after the click arrives whole, not just its end.
+
+- [#1162](https://github.com/valbuild/val/pull/1162) [`b70a326`](https://github.com/valbuild/val/commit/b70a326537466b2aab39347b52bc8e77159ef5e6) Thanks [@freekh](https://github.com/freekh)! - **An edit is no longer lost when you reload while it is saving.** Adding an image sends its bytes first, then the change that puts it in the field. If you reloaded or left the page between the two, the image was gone even though it had been uploaded. Now the save finishes even after the page has gone, and while an image is still uploading the browser asks before you leave.
+
+- [#1165](https://github.com/valbuild/val/pull/1165) [`c21f78a`](https://github.com/valbuild/val/commit/c21f78a445ec04a309bed09def35284e6925ad9e) Thanks [@freekh](https://github.com/freekh)! - The assistant's read-only code tools (`list_files`, `read_file`, `search_code`) are now one implementation in a new entry point, `@valbuild/shared/codeTools`, with the tool runner and its outcome codes. The Studio runs them as before; `runCodeReadTool` lets Val's content server run them too, so an assistant turn can go on reading code while the Studio tab reloads.
+
 ## 0.159.4
 
 ### Patch Changes

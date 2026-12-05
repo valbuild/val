@@ -411,6 +411,8 @@ export type MockAiState = {
     continues: string | null;
     /** The tools the Studio lets the server run (`ai_prompt.serverTools`). */
     serverTools: string[];
+    /** The names of the tools the prompt offered the model. */
+    tools: string[];
   }[];
   toolCalls: MockAiToolCall[];
   sessions: { id: string; name: string | null }[];
@@ -499,12 +501,21 @@ function mockOf(target: HttpTarget) {
     /**
      * A proposal that already exists on content, with nothing saved in it:
      * for a spec that starts at the address of one (`e2e/proposal/`).
+     * `finished`: merged or closed at `at`, as home has a finished one.
      */
-    async proposal(name: string): Promise<void> {
+    async proposal(
+      name: string,
+      finished?: { status: "merged" | "closed"; at: string },
+    ): Promise<void> {
       await control(target, "proposals", {
         method: "POST",
-        body: { name, branch: `val/p/${name}` },
+        body: { name, branch: `val/p/${name}`, ...finished },
       });
+    },
+
+    /** The site's address, as home answers it beside the proposals: none until a spec sets one. */
+    async siteUrl(url: string | null): Promise<void> {
+      await control(target, "site-url", { method: "POST", body: { url } });
     },
 
     /**

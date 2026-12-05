@@ -1,3 +1,4 @@
+import { finishedHere } from "./finishedProposal";
 import type { HostStore } from "../stores/HostStore";
 import type { CodeClients } from "./codeClients";
 import { codeModeHeldFor, readCodeMode } from "./codeMode";
@@ -30,6 +31,7 @@ export function studioCodeToolDeps(
   | "snapshot"
   | "codeMode"
   | "codeModeHere"
+  | "finished"
   | "nameOf"
   | "evaluateStaged"
   | "stagedCodeReach"
@@ -48,6 +50,8 @@ export function studioCodeToolDeps(
     // While this tab holds code mode as on, a write does not ask first: the
     // server refuses it if it is off by then
     codeModeHere: () => codeModeHeldFor(name),
+    // Merged or closed, as this tab knows: nothing is made in it
+    finished: () => finishedHere(name),
     nameOf: input.nameOf,
     // After a staging, this tab evaluates `val.modules` and swaps the schema
     // in, so a field just added can be edited before a build

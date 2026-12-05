@@ -62,6 +62,12 @@ function Interactive({ where }: { where: CodeModeRequest["where"] }) {
         onSubmitAnswers={() => {}}
         onCancel={() => {}}
         onEnableCodeMode={() => {
+          // On the site the press hands over (a menu, or a reload into the
+          // site's code mode); in a proposal it turns code mode on.
+          if (where.kind === "site") {
+            setState("handed-over");
+            return;
+          }
           setState("turning-on");
           setTimeout(() => setState("on"), 900);
         }}
@@ -117,6 +123,27 @@ export const TurningOn = still("turning-on");
 export const TurnedOn = still("on");
 /** Not now: folded to a line too. */
 export const Declined = still("declined");
+
+const handedOver = (where: CodeModeRequest["where"]): StoryObj => ({
+  render: () => (
+    <ToolActivities
+      activities={activities({ reason: REASON, where, state: "handed-over" })}
+      onSubmitAnswers={() => {}}
+      onCancel={() => {}}
+    />
+  ),
+});
+
+/**
+ * On the site, pressed: the proposals to open were shown. The request is
+ * done, so it folds to a line -- a button left would do nothing.
+ */
+export const OnTheSiteProposalsShown = handedOver({ kind: "site" });
+/** On the site with site code, pressed: its code mode is opening. */
+export const OnTheSiteCodeModeOpening = handedOver({
+  kind: "site",
+  siteCode: true,
+});
 
 const TRANSCRIPT: ChatMessage[] = [
   {
