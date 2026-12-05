@@ -1,5 +1,11 @@
 # @valbuild/shared
 
+## 0.159.10
+
+### Patch Changes
+
+- [#1182](https://github.com/valbuild/val/pull/1182) [`a3aa2c6`](https://github.com/valbuild/val/commit/a3aa2c6c7ec83314f90b8f713839283cf4e468fa) Thanks [@freekh](https://github.com/freekh)! - An update's typecheck no longer fails when the site's recorded `pnpm-lock.yaml` was not made from its current `package.json`. The site is only checked to tell the errors it already had from the ones the update adds, so when an install refuses that pair (`ERR_PNPM_OUTDATED_LOCKFILE`), the site is checked again against a lockfile computed from its `package.json`. Also exports `lockfileMatches`, which tells whether a lockfile was made from a set of `package.json` files.
+
 ## 0.159.8
 
 ### Patch Changes
