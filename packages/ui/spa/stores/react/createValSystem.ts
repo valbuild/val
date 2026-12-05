@@ -1,3 +1,4 @@
+import { reportFinishedAtThisAddress } from "../../proposals/finishedProposal";
 import type { ModuleFilePath, PatchId } from "@valbuild/core";
 import { Internal } from "@valbuild/core";
 import type { ValClient } from "@valbuild/shared/internal";
@@ -682,6 +683,30 @@ export function createValSystem(
               return {
                 status: unparseable ? "unparseable-response" : "network-error",
                 message,
+              };
+            }
+            if (res.status === 409 && res.json.type === "proposal-finished") {
+              // The proposal was merged or closed: kept, held, and said --
+              // never re-synced and retried as a conflict would be.
+              const { newPatchIds, parentRef } = res.json;
+              reportFinishedAtThisAddress(res.json.finished);
+              return {
+                status: "finished",
+                message: res.json.message,
+                finished: res.json.finished,
+                ...(newPatchIds !== undefined &&
+                newPatchIds.length > 0 &&
+                parentRef !== undefined
+                  ? {
+                      saved: {
+                        newPatchIds,
+                        parentRef,
+                        ...(res.json.headVersion !== undefined
+                          ? { headVersion: res.json.headVersion }
+                          : {}),
+                      },
+                    }
+                  : {}),
               };
             }
             if (res.status === 409) {

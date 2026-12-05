@@ -1776,6 +1776,26 @@ export const Api = {
       res: z.union([
         unauthorizedResponse,
         z.object({
+          status: z.literal(409),
+          /*
+           * The proposal this server is at was merged or closed: nothing
+           * more is saved in it. Not a conflict to re-sync and retry. The
+           * patches before this one in the batch are saved, as below.
+           */
+          json: z.object({
+            type: z.literal("proposal-finished"),
+            message: z.string(),
+            finished: z.object({
+              status: z.enum(["merged", "closed"]),
+              at: z.string().nullable(),
+              continuedIn: z.string().nullable(),
+            }),
+            newPatchIds: z.array(PatchId).optional(),
+            parentRef: ParentRef.optional(),
+            headVersion: z.number().optional(),
+          }),
+        }),
+        z.object({
           status: z.literal(409), // conflict: i.e. not a head of patches
           json: z.object({
             type: z.literal("patch-head-conflict"),
