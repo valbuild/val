@@ -194,7 +194,13 @@ export function Module({
           sourcePath={path}
         />
       )}
-      <ArrayAndRecordTools path={path} variant={"module"} />
+      <ArrayAndRecordTools
+        path={path}
+        variant={"module"}
+        // Read-only by its schema, a permission or its language: the page
+        // shows it, and its heading offers no way to change it either.
+        readonly={schema.readonly === true || localeAccess.level !== "write"}
+      />
     </div>
   );
 
