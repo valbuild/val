@@ -4,12 +4,18 @@ import { AIChat, type AIChatHandle } from "./AIChat";
 import { useAI } from "../hooks/useAI";
 import { useAIChatActions } from "./AIChatActionsContext";
 import {
+  useAIContext,
+  useAICredits,
   useAIConnectionError,
   useAIModelSelection,
   useAvailableAIModel,
+  useCurrentProposal,
   useValMode,
 } from "./ValProvider";
 import { useSessionParam } from "./ValRouter";
+import { useThreadInChat } from "../hooks/useThreadInChat";
+import { studioPhase } from "../hooks/conversationThread";
+import { useCodeModeState } from "../proposals/codeMode";
 import { useAssistantAvailability } from "../hooks/useAssistantAvailability";
 import { EnableAssistantPrompt } from "./EnableAssistantPrompt";
 import { AiSetup } from "./shell/AiSetup";
@@ -74,6 +80,7 @@ function ConnectedChat({ className }: { className?: string }) {
   const { chatEditorRef, flushPendingFieldRefs, setAskAssistantImpl } =
     useAIChatActions();
   const aiModels = useAIModelSelection();
+  const credits = useAICredits();
   const availableModel = useAvailableAIModel();
   const { sessionParam, setSessionParam } = useSessionParam();
   /** The page in the Studio's preview, when there is one. */
@@ -87,6 +94,7 @@ function ConnectedChat({ className }: { className?: string }) {
     captureSendContext,
     steerMessage,
     uploadAiImage,
+    turnRunning,
     isConnected,
     authError,
     newSession,
@@ -124,6 +132,24 @@ function ConnectedChat({ className }: { className?: string }) {
         // see above
       }
     },
+  });
+
+  /**
+   * A conversation carried on from the setup on val.build: its earlier parts
+   * above, and a session of its own per phase underneath. See
+   * `useThreadInChat`.
+   */
+  const { aiGetSessionTranscript, aiGetSessionMessages } = useAIContext();
+  const codeMode = useCodeModeState().proposal;
+  const currentProposal = useCurrentProposal();
+  const thread = useThreadInChat({
+    phase: studioPhase(mode, currentProposal, codeMode),
+    currentSessionId,
+    busy: turnRunning || isLoadingSession,
+    loadSession,
+    newSession,
+    readTranscript: aiGetSessionTranscript,
+    readMessages: aiGetSessionMessages,
   });
 
   /**
@@ -196,7 +222,7 @@ function ConnectedChat({ className }: { className?: string }) {
       onSelectModel={aiModels.select}
       modelLocked={sessionModel !== null}
       onUploadFile={uploadAiImage}
-      onNewSession={newSession}
+      onNewSession={thread.onNewSession}
       isConnected={isConnected}
       authError={authError}
       unavailable={
@@ -204,10 +230,12 @@ function ConnectedChat({ className }: { className?: string }) {
           ? { message: unavailable.message, onRetry: unavailable.retry }
           : undefined
       }
+      credits={credits}
       mode={mode}
       sessions={sessions}
       currentSessionId={currentSessionId}
-      onLoadSession={loadSession}
+      onLoadSession={thread.onLoadSession}
+      thread={thread.view}
       onFetchSessions={getSessions}
       onSetSessionName={setSessionName}
       isLoadingSession={isLoadingSession}
