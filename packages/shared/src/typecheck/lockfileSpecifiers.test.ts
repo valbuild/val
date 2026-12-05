@@ -132,6 +132,27 @@ describe("whether a lockfile was made from these package.json files", () => {
     ).toEqual({ matches: true });
   });
 
+  test("an optional dependency's range wins over the same name's in dependencies, as pnpm reads it", () => {
+    const optional = [
+      "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    optionalDependencies:",
+      "      zod:",
+      "        specifier: ^4",
+      "        version: 4.1.0",
+      "",
+    ].join("\n");
+    expect(
+      lockfileMatches(optional, {
+        "package.json": JSON.stringify({
+          dependencies: { zod: "^3" },
+          optionalDependencies: { zod: "^4" },
+        }),
+      }),
+    ).toEqual({ matches: true });
+  });
+
   test("a lockfile that cannot be read says nothing either way", () => {
     expect(
       lockfileMatches("site lock", { "package.json": packageJson({}) }),

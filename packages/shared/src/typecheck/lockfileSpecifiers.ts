@@ -21,6 +21,13 @@ const SECTIONS = [
   "optionalDependencies",
 ] as const;
 
+/** The sections in the order pnpm merges a manifest's: the last one wins. */
+const MANIFEST_ORDER = [
+  "devDependencies",
+  "dependencies",
+  "optionalDependencies",
+] as const;
+
 /** One direct dependency a lockfile and its package.json disagree about. */
 export type SpecifierMismatch = {
   /** The importer, as the lockfile names it: `.` is the root. */
@@ -56,15 +63,14 @@ function manifestSpecifiers(text: string): Read<Record<string, string>> {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
   if (!isRecord(parsed)) return { ok: false, error: "not an object" };
+  // As pnpm reads a manifest: `{ ...devDependencies, ...dependencies,
+  // ...optionalDependencies }`, so a later section's range wins.
   const out: Record<string, string> = {};
-  for (const section of SECTIONS) {
+  for (const section of MANIFEST_ORDER) {
     const deps = parsed[section];
     if (!isRecord(deps)) continue;
     for (const [name, range] of Object.entries(deps)) {
-      // pnpm lists an optional dependency once, in its own section.
-      if (typeof range === "string" && out[name] === undefined) {
-        out[name] = range;
-      }
+      if (typeof range === "string") out[name] = range;
     }
   }
   return { ok: true, value: out };

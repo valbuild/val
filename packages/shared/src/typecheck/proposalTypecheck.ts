@@ -196,7 +196,9 @@ export async function runProposalTypecheck<T>(
       return await checkOne("site", site, lockfile, baseWorkspace);
     } catch (error) {
       if (lockfile !== kept || !refusedAsOutdated(error)) throw error;
-      if (lockfileMatches(kept, site).matches === true) throw error;
+      // Only a pair known not to belong together is replaced: a lockfile or
+      // package.json that cannot be read says nothing either way.
+      if (lockfileMatches(kept, site).matches !== false) throw error;
       return checkOne(
         "site",
         site,

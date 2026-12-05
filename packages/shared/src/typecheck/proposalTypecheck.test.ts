@@ -245,6 +245,25 @@ describe("a proposal's typecheck", () => {
     );
   });
 
+  test("a refused install of a lockfile that cannot be read is not hidden", async () => {
+    let computed = 0;
+    const { deps: d } = deps({
+      siteDependencyFiles: async () => ({ "pnpm-lock.yaml": "site lock" }),
+      computeLockfile: async () => {
+        computed++;
+        return "computed";
+      },
+      check: async (input) => {
+        if (input.lockfile === "site lock") throw refused();
+        return result([error("src/b.ts", "new")]);
+      },
+    });
+    await expect(runProposalTypecheck(d)).rejects.toThrow(
+      "ERR_PNPM_OUTDATED_LOCKFILE",
+    );
+    expect(computed).toBe(0);
+  });
+
   test("a site check that fails for another reason is not tried again", async () => {
     const recordedLockfile = [
       "lockfileVersion: '9.0'",
