@@ -304,7 +304,7 @@ export function useProposalsBar({
     allValidationErrors ?? {},
   ) as SourcePath[];
   const { navigate } = useNavigation();
-  const { state, client, refresh } = useProposals({
+  const { state, client, refresh, remember } = useProposals({
     enabled: mode === "http",
     current: here?.name ?? null,
   });
@@ -1587,7 +1587,7 @@ export function useProposalsBar({
       setBusy("closing");
       setDialogError(null);
       try {
-        await client.close(name);
+        remember(await client.close(name));
         setClosingFromList(null);
         if (name === here?.name) {
           setDialog(null);
@@ -1603,7 +1603,7 @@ export function useProposalsBar({
         setBusy(null);
       }
     },
-    [client, go, here?.name, ready?.siteUrl, refresh],
+    [client, go, here?.name, ready?.siteUrl, refresh, remember],
   );
 
   const rename = useCallback(
@@ -1628,7 +1628,7 @@ export function useProposalsBar({
     async (name: string) => {
       setReopening(name);
       try {
-        await client.reopen(name);
+        remember(await client.reopen(name));
         await refresh();
       } catch (error) {
         failed("Could not reopen the proposal", error);
@@ -1636,7 +1636,7 @@ export function useProposalsBar({
         setReopening(null);
       }
     },
-    [client, failed, refresh],
+    [client, failed, refresh, remember],
   );
 
   const onSite = here === null && ready !== null;

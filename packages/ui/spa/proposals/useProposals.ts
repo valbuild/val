@@ -56,6 +56,12 @@ export function useProposals({
   client: ProposalsClient;
   /** Ask again, after something changed. */
   refresh: () => Promise<void>;
+  /**
+   * Keep what an act answered -- a close, a reopen -- before asking again:
+   * a refresh that fails keeps the list it had, which would show the act
+   * undone, with nothing to say so.
+   */
+  remember: (proposal: ProposalJson) => void;
 } {
   const client = useMemo(
     () => givenClient ?? createProposalsClient({ api: "/api/val" }),
@@ -120,6 +126,25 @@ export function useProposals({
     });
   }, [client, enabled, current]);
 
+  const remember = useCallback((proposal: ProposalJson) => {
+    // An answer to a request sent before this act is older than it.
+    generation.current++;
+    setState((before) =>
+      before.status !== "ready"
+        ? before
+        : {
+            ...before,
+            proposals: before.proposals.map((p) =>
+              p.name === proposal.name ? proposal : p,
+            ),
+            current:
+              before.current?.name === proposal.name
+                ? proposal
+                : before.current,
+          },
+    );
+  }, []);
+
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -152,7 +177,7 @@ export function useProposals({
     return () => window.clearTimeout(timer);
   }, [working, refresh, state]);
 
-  return { state, client, refresh };
+  return { state, client, refresh, remember };
 }
 
 /**
