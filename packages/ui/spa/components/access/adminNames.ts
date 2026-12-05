@@ -47,3 +47,31 @@ function listOfNames(names: readonly string[]): string {
   }
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
+
+/**
+ * The same people as {@link namesOfAdmins}, as profile ids: who a request
+ * for access is addressed to unless the person asking chooses otherwise. An
+ * admin listed by an email no profile has cannot be emailed through Val
+ * Build, so is left out.
+ */
+export function adminProfileIds(
+  settings: AccessSettingsSource | undefined,
+  profiles: Readonly<Record<string, Profile>>,
+): string[] {
+  const holders = holdersOf(settings, "val:settings:write");
+  if (holders === "everyone") {
+    return [];
+  }
+  const byEmail = new Map<string, string>();
+  for (const [profileId, profile] of Object.entries(profiles)) {
+    if (profile.email !== undefined) {
+      byEmail.set(profile.email.toLowerCase(), profileId);
+    }
+  }
+  const ids = holders
+    .map((key) =>
+      key in profiles ? key : (byEmail.get(key.toLowerCase()) ?? null),
+    )
+    .filter((id): id is string => id !== null);
+  return [...new Set(ids)];
+}

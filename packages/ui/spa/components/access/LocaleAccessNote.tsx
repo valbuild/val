@@ -1,5 +1,6 @@
 import { localeName } from "../../utils/localeName";
 import { useWhoCanGrant, whoCanGiveIt } from "./whoCanGrant";
+import { RequestAccessButton } from "./RequestAccess";
 import type { LocaleAccessAt } from "./useLocaleAccessAt";
 
 /**
@@ -15,16 +16,27 @@ export function LocaleAccessNote({ locale, level }: LocaleAccessAt) {
     return null;
   }
   const language = locale === null ? null : (localeName(locale) ?? locale);
+  const wants = level === "read" ? "write" : "read";
   return (
     <div
       role="note"
-      className="rounded-md border border-border-primary bg-bg-secondary px-3 py-2 text-sm text-fg-secondary"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-border-primary bg-bg-secondary px-3 py-2 text-sm text-fg-secondary"
     >
-      {level === "read"
-        ? language === null
-          ? "This content is not in one language, and you can change content only in the languages you have been given. You can read it."
-          : `You can read ${language} content, but not change it.`
-        : `You don't have access to ${language ?? "this language"}. ${whoCanGiveIt(admins)}`}
+      <span className="min-w-0 flex-1">
+        {level === "read"
+          ? language === null
+            ? "This content is not in one language, and you can change content only in the languages you have been given. You can read it."
+            : `You can read ${language} content, but not change it.`
+          : `You don't have access to ${language ?? "this language"}. ${whoCanGiveIt(admins)}`}
+      </span>
+      {language !== null && (
+        <RequestAccessButton
+          ask={{
+            what: `${wants} ${language}`,
+            how: `Languages are set per person: open their entry in Settings → Access and set ${language} to ${wants === "write" ? "Write" : "Read"}.`,
+          }}
+        />
+      )}
     </div>
   );
 }

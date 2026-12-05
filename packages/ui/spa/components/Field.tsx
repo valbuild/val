@@ -239,7 +239,9 @@ export function Field({
                   ) : (
                     <span className="flex min-w-0 items-center gap-1.5">
                       <Label>{label}</Label>
-                      {schema !== undefined && <AccessLock schema={schema} />}
+                      {schema !== undefined && (
+                        <AccessLock schema={schema} path={path} />
+                      )}
                     </span>
                   ))}
                 {label && typeof label !== "string" && label}

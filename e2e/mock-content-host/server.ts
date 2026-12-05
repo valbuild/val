@@ -171,6 +171,9 @@ const PROFILES = [
   },
 ] as const;
 
+/** What the Studio asked other members for (`POST /v1/studio/.../requests`). */
+const studioRequests: unknown[] = [];
+
 // #endregion
 
 // #region state
@@ -5967,6 +5970,29 @@ async function handle(
     url.pathname === "/v1/project-source"
   ) {
     await publishApi(req, res, url.pathname.slice("/v1".length));
+    return;
+  }
+  /*
+   * A request from one member to others (valbuild/home `studio/requests.ts`):
+   * answered as Val Build answers it, every person asked "sent", and kept
+   * so a test can see what was asked.
+   */
+  if (
+    req.method === "POST" &&
+    /^\/v1\/studio\/orgs\/[^/]+\/projects\/[^/]+\/requests$/.test(url.pathname)
+  ) {
+    const body = await readJsonBody<{ to?: unknown }>(req);
+    studioRequests.push(body);
+    const to = Array.isArray(body?.to) ? body.to : [];
+    json(res, 200, {
+      sent: PROFILES.filter((profile) => to.includes(profile.profileId)).map(
+        (profile) => ({
+          profileId: profile.profileId,
+          name: profile.fullName,
+        }),
+      ),
+      failed: [],
+    });
     return;
   }
   const prefix = `/v1/${PROJECT}`;

@@ -3,8 +3,8 @@
 > **Status: in progress.** Built: the `access` settings section with its
 > validation and `resolveAccess` (slice 1); `.hidden({ unless })` /
 > `.readonly({ unless })` on every schema and `collectPermissions` (slice 2);
-> and the Studio (slice 3, below). Not built yet: requesting access (it needs
-> the content service), and the validation warnings, which wait for
+> and the Studio (slice 3, below). Requesting access is built too,
+> with valbuild/home. Not built yet: the validation warnings, which wait for
 > `docs/plans/validation-warnings.md`.
 
 ## What slice 3 built, and where it differs from this plan
@@ -874,20 +874,39 @@ The same rule that takes Publish away from someone who cannot publish:
 
 ### Requesting access
 
-"Why you can't change this" has a **Request access** button, with an optional
-note. The request goes to everyone holding `val:settings:write` — the people
-who can grant it — as a Studio notification and an email. The admin opens it
-on the Access panel prefilled ("give Ola a role that grants `pricing:edit`",
-listing the roles that do) or declines it. Granting is an ordinary access edit,
-so it takes effect when published, and the requester is told then.
+**Built.** Every place that says someone may not do something offers
+**Request access**: the lock beside a field, the note above a page, the
+language note, the Settings panel, and the assistant's code-mode card
+(as **Request code mode**). It opens a short form:
 
-This is the one part that needs the content service (valbuild/home), not only
-Val. Email is there already (`content/src/email/resend.ts`, Resend, used for
-invites and analytics notices). Requests are not: the Studio's notification
-panel (`NotificationsPanel.tsx`) shows the editor's own activity, and a
-request is addressed to other people and has to outlast the requester's tab,
-so it needs storing there, and the panel a new "access" kind. Local (fs) mode
-has none: everyone already has everything.
+- **Ask**: a combobox of the project's people, several at once. The holders
+  of `val:settings:write` (the people who can give access) are chosen
+  already; anyone else in the project can be added.
+- **Note**, optional.
+
+The Studio writes the request -- who would like what, where they were, and
+which roles give it -- and sends it through its own server's admin proxy to
+Val Build's `POST /v1/studio/orgs/:org/projects/:project/requests`
+(valbuild/home `content/src/studio/requests.ts`). That endpoint is not about
+access: it takes a title, the Studio's message and one button, and emails
+each person asked, "Linus via Val Build", with a reply going to the person
+who asked. Anything else the Studio needs to ask of other people goes the same
+way.
+
+The button names a PATH, never a URL, and Val Build puts it on the project's
+production address (or, without one, links the project in admin.val.build),
+so an email sent from Val Build's own address cannot carry a link to anywhere
+a member typed. For access the path is `/val?panel=settings&val_access=<who>`:
+Settings, on the Access tab, with the person who asked open -- or filled in to
+add, when they are not listed. Granting is an ordinary access edit, so it
+takes effect when published.
+
+Not built yet: requests are not stored, so there is no list of them in the
+Studio's notifications and the person who asked is not told when it is
+granted; a reply to the email is the answer. One member can send 20 requests
+from one project a day, counted in the content server's memory. Local (fs)
+mode and the demo offer no request: there everyone has everything, and there
+is no Val Build to send it.
 
 ## Worked examples
 

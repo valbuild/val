@@ -1611,8 +1611,14 @@ const ShellFrame = memo(function ShellFrame({
   }, []);
   // A panel for a destination this project does not have cannot be opened, and
   // a link that asks for one lands on the editor rather than on an empty panel.
+  //
+  // Only once the navigation has loaded: until then `destinations` is a
+  // placeholder without Settings (`availableDestinations`), and judging by it
+  // closed every `?panel=settings` link -- an access request's included --
+  // before the project had said whether it has settings.
   useEffect(() => {
     if (
+      !isLoading &&
       openPanel !== null &&
       (openPanel === "pages" ||
         openPanel === "media" ||
@@ -1622,7 +1628,7 @@ const ShellFrame = memo(function ShellFrame({
     ) {
       setOpenPanel(null);
     }
-  }, [openPanel, destinations]);
+  }, [openPanel, destinations, isLoading]);
   // Same rule for the assistant, which is not a destination but is just as
   // absent: a `?panel=ai` link into a project without one would otherwise
   // restore an empty panel that nothing can fill.

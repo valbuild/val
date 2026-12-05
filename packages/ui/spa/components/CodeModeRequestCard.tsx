@@ -1,6 +1,7 @@
 import { Check, CodeXml, XCircle } from "lucide-react";
 import { cn } from "./designSystem/cn";
 import { Spinner } from "./designSystem/spinner";
+import { RequestAccessButton } from "./access/RequestAccess";
 
 /**
  * The assistant asking for code mode (`request_code_mode`), in the chat.
@@ -119,6 +120,14 @@ export function CodeModeRequestCard({
           >
             Not now
           </button>
+          <RequestAccessButton
+            label="Request code mode"
+            ask={{
+              what: "use code mode",
+              where: request.reason,
+              permissions: ["val:assistant:code-mode"],
+            }}
+          />
         </div>
       </div>
     );

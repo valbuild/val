@@ -1,4 +1,8 @@
 import { createContext, useContext } from "react";
+import type {
+  RequestOutcome,
+  StudioRequest,
+} from "../components/access/requests";
 import {
   schemaAsSeenBy,
   type ModuleFilePath,
@@ -129,4 +133,27 @@ export const AccessAdminsContext = createContext<readonly string[]>([]);
 
 export function useWhoCanGrant(): readonly string[] {
   return useContext(AccessAdminsContext);
+}
+
+/**
+ * What asking someone for something needs, worked out once by `ValProvider`:
+ * who can be asked, who is asking, and how to send it. `null` where nothing
+ * can be sent -- local development, the demo, a Studio not connected to Val
+ * Build -- and then no "Request" is offered at all.
+ */
+export type AccessRequests = {
+  /** This project's people, to choose from. Never the person asking. */
+  people: readonly { profileId: string; name: string; email: string | null }[];
+  /** Preselected: the people who can change access (`val:settings:write`). */
+  admins: readonly string[];
+  /** Who is asking: how the Access tab keys them, and their name. */
+  requester: { key: string; name: string };
+  /** Sends a request; see `components/access/requests.ts`. */
+  send: (request: StudioRequest) => Promise<RequestOutcome>;
+};
+
+export const AccessRequestsContext = createContext<AccessRequests | null>(null);
+
+export function useAccessRequests(): AccessRequests | null {
+  return useContext(AccessRequestsContext);
 }

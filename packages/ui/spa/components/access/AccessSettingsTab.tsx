@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   collectPermissions,
   readAccessSettings,
@@ -20,6 +20,7 @@ import {
   useValMode,
 } from "../ValProvider";
 import { draftOf, toAccessJson, type AccessDraft } from "./accessEdits";
+import { readAccessDeepLink } from "./requests";
 import {
   AccessSettingsFields,
   type AccessPerson,
@@ -94,8 +95,13 @@ export function AccessSettingsTab({
     [writeSection],
   );
 
+  // An access request's link: the member it is about (`requests.ts`).
+  const [focusMember] = useState(() =>
+    readAccessDeepLink(window.location.search),
+  );
   return (
     <AccessSettingsFields
+      focusMember={focusMember}
       value={value}
       unpublished={unpublished}
       readonly={readonly}

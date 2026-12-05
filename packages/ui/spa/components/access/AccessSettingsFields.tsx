@@ -52,6 +52,11 @@ export type AccessSettingsFieldsProps = {
   myKey: string | null;
   /** Writes the section. Called only for an edit the guards let through. */
   onWrite: (next: AccessDraft) => void;
+  /**
+   * The member an access request's link names: their entry opens, or, when
+   * they are not listed, they are ready to add.
+   */
+  focusMember?: string | null;
 };
 
 type Pending =
@@ -75,6 +80,7 @@ export function AccessSettingsFields({
   me,
   myKey,
   onWrite,
+  focusMember = null,
 }: AccessSettingsFieldsProps) {
   const [pending, setPending] = useState<Pending | null>(null);
   const write = (next: AccessDraft) => {
@@ -152,6 +158,7 @@ export function AccessSettingsFields({
           people={people}
           readonly={readonly}
           onWrite={write}
+          focusMember={focusMember}
         />
       </SettingsSection>
       <SettingsSectionDivider />
@@ -284,15 +291,25 @@ function MemberList({
   people,
   readonly,
   onWrite,
+  focusMember,
 }: {
   value: AccessDraft;
   locales: readonly string[];
   people: readonly AccessPerson[];
   readonly: boolean;
   onWrite: (next: AccessDraft) => void;
+  focusMember: string | null;
 }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const [adding, setAdding] = useState("");
+  const listed = focusMember !== null && focusMember in value.members;
+  const [open, setOpen] = useState<string | null>(listed ? focusMember : null);
+  // Not listed yet: by name where the Studio knows them, which `keyOfTyped`
+  // stores by profile id when added.
+  const [adding, setAdding] = useState(
+    focusMember === null || listed
+      ? ""
+      : (people.find((person) => person.profileId === focusMember)?.name ??
+          focusMember),
+  );
   const keys = Object.keys(value.members);
   const unlisted = people.filter(
     (person) =>
