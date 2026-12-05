@@ -96,6 +96,14 @@ describe("a call to a tool the turn did not offer", () => {
     expect(offered.refusal("site", "write_files")).not.toBeNull();
   });
 
+  test("a tool the server may run itself is never refused: a server that does not run it sends it here", () => {
+    const offered = createOfferedTools();
+    offered.offer("prompt-1", [{ name: "get_source" }]);
+    expect(offered.refusal("prompt-1", "set_session_name")).toBeNull();
+    expect(offered.refusal("prompt-1", "read_file")).toBeNull();
+    expect(offered.refusal("prompt-1", "create_patch")).not.toBeNull();
+  });
+
   test("a prompt this tab did not send (sent before a reload) is not second-guessed", () => {
     const offered = createOfferedTools();
     expect(offered.refusal("from-before-the-reload", "write_files")).toBeNull();

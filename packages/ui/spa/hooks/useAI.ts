@@ -10,7 +10,6 @@ import type { Json, PatchId, ValidationErrors } from "@valbuild/core";
 import { applyPatch, JSONOps, type JSONValue } from "@valbuild/core/patch";
 import { result } from "@valbuild/core/fp";
 import type { ParentRef } from "@valbuild/shared/internal";
-import { CODE_READ_TOOLS } from "@valbuild/shared/codeTools";
 
 /**
  * The JSON patch applier, shared by every speculative validation below.
@@ -97,7 +96,6 @@ import {
   needsWebSearchConfirmation,
   webSearchConfirmationOf,
   webSearchConfirmationQuestions,
-  withWebSearchWaits,
 } from "./webSearchGate";
 import {
   pageSubmitConfirmationOf,
@@ -111,14 +109,12 @@ import {
   webSearchRequestOutcome,
   webSearchRequestQuestions,
   webSearchSettingOps,
-  withWebSearchRequest,
   hasAssistantSection,
   type WebSearchRequestOutcome,
   type WebSearchAsk,
 } from "./webSearchSetting";
 import type { ChatDocument } from "../components/AIChatEditor";
 import {
-  type AITool,
   SessionImageToPatchError,
   useAIModelSelection,
   useAvailableAIModel,
@@ -142,7 +138,6 @@ import { useSketchpadsState } from "../components/sketchpad/SketchpadsState";
 import {
   isSketchpadToolName,
   runSketchpadTool,
-  SKETCHPAD_TOOLS,
 } from "../components/sketchpad/sketchpadTools";
 import { useGetDirectFileUploadSettings } from "../components/ValFieldProvider";
 import type {
@@ -210,11 +205,8 @@ import {
 } from "./expandSessionKeysInPatch";
 import { useProjectLocales } from "./useProjectLocales";
 import {
-  assistantCodeTools,
   stagedCode,
   isCodeTool,
-  QUICK_PREVIEW_TOOL,
-  REQUEST_CODE_MODE_TOOL,
   runCodeTool,
   runQuickPreviewTool,
 } from "../proposals/proposalCode";
@@ -223,7 +215,6 @@ import {
   NO_PREVIEW,
   READ_PAGE_LOG_TOOL,
   INTERACT_PAGE_TOOL,
-  READ_PAGE_TOOL,
   runReadPage,
   runReadPageLog,
   runScreenshotPage,
@@ -256,7 +247,6 @@ import {
 } from "../proposals/codeMode";
 import type { CodeModeRequest } from "../components/CodeModeRequestCard";
 import {
-  SHOW_GUIDE_TOOL,
   ShowGuideArgs,
   createGuideCall,
   guideResult,
@@ -283,7 +273,11 @@ import { assistantSystemPrompt } from "./assistantSystemPrompt";
 import { capToolResult, cappedToolResult } from "./capToolResult";
 import { patchPathHint, valueAtPath } from "./sourceAtPath";
 import { allSchemaAnswer } from "./allSchemaAnswer";
-import { ALL_TOOLS, SERVER_TOOLS } from "./assistantTools";
+import {
+  assistantTools,
+  createOfferedTools,
+  SERVER_TOOLS,
+} from "./assistantTools";
 
 type AskUserQuestions = z.infer<typeof AskUserQuestionArgs>["questions"];
 
@@ -1120,6 +1114,8 @@ export function useAI(
   // assistant message that opened the card. Needed to reject them on session
   // change, and to fail that specific turn if the result cannot be delivered.
   const pendingQuestionsRef = useRef<Map<string, string>>(new Map());
+  // The tools each prompt this tab sent offered: see `createOfferedTools`.
+  const offeredToolsRef = useRef(createOfferedTools());
   // The `request_code_mode` cards shown, by tool call: what each asked.
   const codeModeRequestsRef = useRef<Map<string, CodeModeRequest>>(new Map());
   /**
@@ -1632,6 +1628,39 @@ export function useAI(
         );
         webSearchRequestsRef.current.set(message.toolCallId, message.id);
         pendingQuestionsRef.current.set(message.toolCallId, message.id);
+      } else if (
+        message.type === "ai_tool_call" &&
+        offeredToolsRef.current.refusal(message.id, message.name) !== null
+      ) {
+        // A tool this turn did not offer: refused, naming the ones it did,
+        // before anything runs. See `createOfferedTools`.
+        const refused = offeredToolsRef.current.refusal(
+          message.id,
+          message.name,
+        );
+        if (refused === null) return;
+        Internal.log.debug(
+          "The assistant called a tool its turn did not offer",
+          message.name,
+        );
+        sendToolResult({
+          type: "ai_tool_result",
+          toolCallId: message.toolCallId,
+          result: refused.result,
+          isError: true,
+        });
+        if (!chatRef.current) return;
+        if (activeIdRef.current !== message.id) {
+          activeIdRef.current = message.id;
+          chatRef.current.startAssistantMessage(message.id);
+          setIsStreaming(true);
+        }
+        chatRef.current.addToolCall(
+          message.id,
+          message.toolCallId,
+          message.name,
+        );
+        chatRef.current.errorToolCall(message.id, message.toolCallId);
       } else if (
         message.type === "ai_tool_call" &&
         !allowedCallsRef.current.has(message.toolCallId) &&
@@ -3764,36 +3793,21 @@ export function useAI(
               projectInstructions: projectContext?.instructions ?? null,
               projectMap: projectContext?.mapText ?? null,
             }),
-            tools: withWebSearchRequest(
-              withWebSearchWaits(
-                [
-                  ...ALL_TOOLS,
-                  // Only where there is a tour to run it in: the shell.
-                  ...(shellTourRef.current !== null ? [SHOW_GUIDE_TOOL] : []),
-                  ...(sketchpadsOn ? SKETCHPAD_TOOLS : []),
-                  // In the Studio: the page in its preview. Without
-                  // `screenshot_page` for now: see `SCREENSHOT_PAGE_TOOL`.
-                  ...(pageRef.current !== null
-                    ? [READ_PAGE_TOOL, READ_PAGE_LOG_TOOL, INTERACT_PAGE_TOOL]
-                    : []),
-                  // Hosted only: see `hostedRef`.
-                  ...(hostedRef.current
-                    ? [...assistantCodeTools(), REQUEST_CODE_MODE_TOOL]
-                    : []),
-                  // A quick preview is shown in a proposal's preview.
-                  ...(hostedRef.current && currentProposalRef.current !== null
-                    ? [QUICK_PREVIEW_TOOL]
-                    : []),
-                  // The page check reads that preview, in code mode.
-                  ...(pageChecked ? [VERIFY_TOOL, MESSAGE_VERIFIER_TOOL] : []),
-                ],
-                valReads.getAssistantSettings().webSearch === true,
-              ),
-              valReads.getWebSearchSetting(),
-            ),
+            tools: assistantTools({
+              guides: shellTourRef.current !== null,
+              sketchpads: sketchpadsOn,
+              page: pageRef.current !== null,
+              hosted: hostedRef.current,
+              inProposal: currentProposalRef.current !== null,
+              pageCheck: pageChecked,
+              webSearch: valReads.getAssistantSettings().webSearch === true,
+              webSearchSetting: valReads.getWebSearchSetting(),
+            }),
           },
         ],
       };
+      // What a call in this turn is held against: see `createOfferedTools`.
+      offeredToolsRef.current.offer(message.id, message.agents[0]?.tools ?? []);
       const sent = sendWsMessage(message);
       if (sent) {
         inFlightPromptIdRef.current = message.id;

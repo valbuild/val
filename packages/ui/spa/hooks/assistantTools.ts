@@ -1,6 +1,26 @@
-import { CODE_READ_TOOLS } from "@valbuild/shared/codeTools";
+import {
+  CODE_READ_TOOLS,
+  failure,
+  toAnswer,
+  type ToolAnswer,
+} from "@valbuild/shared/codeTools";
 import type { AITool } from "./useAIWebSocket";
 import { CONVERT_SESSION_IMAGE_TOOL } from "../utils/convertSessionImage";
+import { SHOW_GUIDE_TOOL } from "../components/shell/assistantGuide";
+import { SKETCHPAD_TOOLS } from "../components/sketchpad/sketchpadTools";
+import {
+  INTERACT_PAGE_TOOL,
+  READ_PAGE_LOG_TOOL,
+  READ_PAGE_TOOL,
+} from "./pageTools";
+import {
+  assistantCodeTools,
+  QUICK_PREVIEW_TOOL,
+  REQUEST_CODE_MODE_TOOL,
+} from "../proposals/proposalCode";
+import { MESSAGE_VERIFIER_TOOL, VERIFY_TOOL } from "../proposals/pageCheck";
+import { withWebSearchWaits } from "./webSearchGate";
+import { type WebSearchAsk, withWebSearchRequest } from "./webSearchSetting";
 
 /*
  * The assistant's content tools, as the model is told them: a module of their
@@ -528,3 +548,93 @@ export const ALL_TOOLS: AITool[] = [
   COUNT_ENTRIES_TOOL,
   GET_RECORD_KEYS_TOOL,
 ];
+
+/** What decides the tools a turn offers: see {@link assistantTools}. */
+export type AssistantToolsInput = {
+  /** `show_guide`: only in the Studio's shell, where there is a tour to run it in. */
+  guides: boolean;
+  /** Sketchpads: the Studio can show one, and its server has them. */
+  sketchpads: boolean;
+  /** The page in the Studio's preview. Without `screenshot_page` for now: see `SCREENSHOT_PAGE_TOOL`. */
+  page: boolean;
+  /** A hosted Studio: the code tools, and asking for code mode. */
+  hosted: boolean;
+  /** In a proposal, where a quick preview is shown in its preview. */
+  inProposal: boolean;
+  /** A page check reads that preview after this turn, in code mode. */
+  pageCheck: boolean;
+  /** The project's web search is on: a gated tool waits as long as a question. */
+  webSearch: boolean;
+  /** The project's web search setting: undecided adds `request_web_search`. */
+  webSearchSetting: WebSearchAsk;
+};
+
+/**
+ * The tools a prompt offers the model: what `useAI` sends with it, and what a
+ * call in that turn is held against ({@link createOfferedTools}).
+ */
+export function assistantTools(input: AssistantToolsInput): AITool[] {
+  return withWebSearchRequest(
+    withWebSearchWaits(
+      [
+        ...ALL_TOOLS,
+        ...(input.guides ? [SHOW_GUIDE_TOOL] : []),
+        ...(input.sketchpads ? SKETCHPAD_TOOLS : []),
+        ...(input.page
+          ? [READ_PAGE_TOOL, READ_PAGE_LOG_TOOL, INTERACT_PAGE_TOOL]
+          : []),
+        ...(input.hosted
+          ? [...assistantCodeTools(), REQUEST_CODE_MODE_TOOL]
+          : []),
+        ...(input.hosted && input.inProposal ? [QUICK_PREVIEW_TOOL] : []),
+        ...(input.pageCheck ? [VERIFY_TOOL, MESSAGE_VERIFIER_TOOL] : []),
+      ],
+      input.webSearch,
+    ),
+    input.webSearchSetting,
+  );
+}
+
+/** How many prompts' tools are kept: far more than one chat has in flight. */
+const KEPT_PROMPTS = 50;
+
+/**
+ * The tools each prompt this tab sent offered, by prompt id, and the answer
+ * to a call in that turn to a tool it did not offer. A model can name a tool
+ * it was never given -- an eval saw `create_patch` in a turn that offered
+ * only the code tools -- and the Studio runs every tool it knows by name, so
+ * without this it would run something nobody offered.
+ *
+ * Never refused: a tool the server may run itself (`SERVER_TOOLS`), which a
+ * server that does not run it sends here as before; and any call in a prompt
+ * this tab has no record of -- one sent before a reload, or by another tab --
+ * where there is nothing to hold it against.
+ */
+export function createOfferedTools() {
+  const offered = new Map<string, readonly string[]>();
+  return {
+    offer(promptId: string, tools: readonly { name: string }[]): void {
+      offered.set(
+        promptId,
+        tools.map((tool) => tool.name),
+      );
+      while (offered.size > KEPT_PROMPTS) {
+        const oldest = offered.keys().next().value;
+        if (oldest === undefined) break;
+        offered.delete(oldest);
+      }
+    },
+    refusal(promptId: string, name: string): ToolAnswer | null {
+      const names = offered.get(promptId);
+      if (names === undefined) return null;
+      if (names.includes(name) || SERVER_TOOLS.includes(name)) return null;
+      return toAnswer(
+        failure(
+          "unknown-tool",
+          `${name} is not one of the tools offered in this turn, so nothing was run. Use the tools that are offered: ${names.join(", ")}.`,
+          { details: { offered: [...names] } },
+        ),
+      );
+    },
+  };
+}
