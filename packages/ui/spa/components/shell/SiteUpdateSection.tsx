@@ -44,7 +44,10 @@ function UpdatesFound({ upgrade }: { upgrade: UpgradeSettings }) {
   if (check.status === "idle" || check.status === "checking") {
     return (
       <div className="flex items-center gap-2 text-xs text-fg-secondary">
-        <Spinner size={14} /> Checking the site&apos;s dependencies…
+        <Spinner size={14} />
+        {check.status === "checking" && check.retry
+          ? `Val Build isn't answering. Trying again (${check.retry.attempt} of ${check.retry.of})…`
+          : "Checking the site's dependencies…"}
       </div>
     );
   }
