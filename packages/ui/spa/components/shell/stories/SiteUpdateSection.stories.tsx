@@ -171,6 +171,13 @@ export const Checking: Story = {
   args: { upgrade: settings({ status: "checking" }) },
 };
 
+/** Val Build has not answered: asked again, and not shown as a failure. */
+export const CheckRetrying: Story = {
+  args: {
+    upgrade: settings({ status: "checking", retry: { attempt: 2, of: 5 } }),
+  },
+};
+
 /** The check failed: what Val Build said, and Try again. */
 export const CheckFailed: Story = {
   args: {
