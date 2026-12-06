@@ -1,10 +1,10 @@
 /**
- * The assistant's code tools, where more than the Studio runs them: the
- * three that only read (`list_files`, `read_file`, `search_code`), which
- * content's server runs for the Studio while its tab reloads (valbuild/home
- * `docs/plans/assistant-turns-across-reloads.md`, step 2), and what every
- * code tool answers through: its outcome, its failure codes and the runner
- * that gives it a deadline and one retry. The Studio's `runCodeTool` (in
+ * The assistant's code tools, where more than the Studio runs them: the three
+ * that only read (`list_files`, `read_file`, `search_code`), which content's
+ * server runs for the Studio while its tab reloads (valbuild/home
+ * `docs/technical/assistant.md`, "Studio tools run on the server"), and what
+ * every code tool answers through: its outcome, its failure codes and the
+ * runner that gives it a deadline and one retry. The Studio's `runCodeTool` (in
  * `@valbuild/ui`) calls the same code, so the model gets one answer from
  * either.
  */

@@ -75,7 +75,7 @@ export type StudioBuildStep = ServerBuildStep;
 
 /**
  * A proposal's CODE: the project's files, changed in a proposal and built for
- * its address. valbuild/home `docs/hosted-publishing.md`, step 7.
+ * its address. valbuild/home `docs/technical/proposals.md`, "Staged files".
  *
  * The Studio's assistant changes them -- that is the one thing that puts files
  * in a proposal (decided 2026-10-14) -- through the tools here, and the

@@ -18,7 +18,7 @@ import type {
 
 /**
  * Update from the site, for a proposal with code (valbuild/home
- * `docs/hosted-publishing.md` step 8.2, slice 1b), as the tab runs it:
+ * `docs/technical/proposals.md`, "Update from the site"), as the tab runs it:
  *
  * 1. content's three trees (`mergeTrees`);
  * 2. each one's `val.modules.ts` bundled by the builder and evaluated in a

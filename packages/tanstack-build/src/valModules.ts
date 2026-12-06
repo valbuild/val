@@ -12,11 +12,11 @@ import { valModulesEntryFile } from "./projectPaths";
  * vendor chunks, at absolute URLs under `origin`.
  *
  * What the builder tab evaluates to learn a tree's schemas: Update from the
- * site with code (valbuild/home `docs/hosted-publishing.md` step 8.2, slice
- * 1b). The project's own `@valbuild/*` and dependencies are what run, as the
- * site runs them -- the browser half of its layer, from `/_pvendor/<rev>/`,
- * and the base layer from `/_vendor/`. Whoever imports it should do so off
- * the Studio's page: `@valbuild/tanstack` brings React and patches its JSX.
+ * site with code (valbuild/home `docs/technical/proposals.md`, "Update from the
+ * site"). The project's own `@valbuild/*` and dependencies are what run, as the
+ * site runs them -- the browser half of its layer, from `/_pvendor/<rev>/`, and
+ * the base layer from `/_vendor/`. Whoever imports it should do so off the
+ * Studio's page: `@valbuild/tanstack` brings React and patches its JSX.
  *
  * Nothing else of a build happens here: no route splitting, no server
  * functions, no CSS -- a `.val.ts` has none of it.

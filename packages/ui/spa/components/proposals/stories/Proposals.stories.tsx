@@ -13,9 +13,9 @@ import {
 } from "./proposalsShellHarness";
 
 /**
- * Proposals in the Studio: `docs/proposals.md` in valbuild/home, flows B and
- * C. A proposal is a copy of the site an editor changes and saves at its own
- * address, and merges when it is ready.
+ * Proposals in the Studio: `docs/features/proposals.md` in valbuild/home,
+ * "Lifecycle". A proposal is a copy of the site an editor changes and saves at
+ * its own address, and merges when it is ready.
  *
  * The Shell stories are interactive: the switcher navigates, New proposal
  * opens one, Save runs a save (the address updates, then the render check
@@ -251,8 +251,9 @@ export const SaveFailed = shell({
 });
 
 /*
- * CODE IN A PROPOSAL (valbuild/home `docs/hosted-publishing.md`, step 7). The
- * assistant staged files: the preview shows them once the proposal is built.
+ * CODE IN A PROPOSAL (valbuild/home `docs/technical/proposals.md`, "Staged
+ * files"). The assistant staged files: the preview shows them once the proposal
+ * is built.
  */
 export const BuildRequired = shell({
   location: inProposal({ unsaved: 0, code: { state: "required" } }),

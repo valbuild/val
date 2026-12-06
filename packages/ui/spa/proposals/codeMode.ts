@@ -174,8 +174,8 @@ export type CodeModeState = {
   menuRequests: number;
   /**
    * On the site: `</>` opens the site's own code mode (valbuild/home
-   * `docs/proposals.md`, "Code mode on the site") rather than a menu of
-   * proposals. The project's setting, as the proposals list last said it.
+   * `docs/technical/proposals.md`, "Code mode on the site") rather than a menu
+   * of proposals. The project's setting, as the proposals list last said it.
    */
   siteCode: boolean;
 };

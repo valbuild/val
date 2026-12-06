@@ -42,7 +42,8 @@ export {
  *
  * Val Build builds it (`buildProposalOnServer`): no bundler in this page, no
  * builder tab, and the same on an iPhone. Every project on Val's hosting is
- * built there (valbuild/home `docs/plans/server-builds.md`); one it does not
+ * built there (valbuild/home `docs/technical/builds.md`, "Server builds of
+ * proposals"); one it does not
  * build is said to be one, and nothing is built (`SERVER_BUILDS_OFF_MESSAGE`).
  */
 export function useProposalBuild(client?: ProposalsClient): {

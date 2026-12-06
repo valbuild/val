@@ -4,8 +4,8 @@ import { STAGED_SCHEMA_PREFIX } from "@valbuild/shared/internal";
 /**
  * A proposal this server runs at the address of: an editor-managed branch of
  * the project's content, served from its own copy of the content the
- * proposal has saved -- the **snapshot**. valbuild/home `docs/proposals.md`,
- * "Saving".
+ * proposal has saved -- the **snapshot**. valbuild/home
+ * `docs/technical/proposals.md`, "Saving".
  *
  * A third place Source can come from, beside the two Val already has:
  *
@@ -86,7 +86,8 @@ export { STAGED_SCHEMA_PREFIX };
  * Its Source is read from its staged text ({@link ValProposal.files}), its
  * version is the staging's, so no reader takes it for the build's, and a save
  * applies to that text (`docs/plans/one-content-model.md`, "Phase 9 without
- * phases 6 and 7"; valbuild/home `docs/proposals.md`, "Staged schemas").
+ * phases 6 and 7"; valbuild/home `docs/technical/proposals.md`, "Staged
+ * schemas").
  *
  * Whole-staging inputs, not one per module, and that is what makes this
  * sound: a module's schema can move with a file it imports, so "its own file
@@ -305,7 +306,7 @@ function buildInputsOf(
 
 /**
  * A content version: the site's content, served by a build that bundles an
- * older one. valbuild/home `docs/hosted-publishing.md`, step 2.
+ * older one. valbuild/home `docs/technical/publishing.md`, "Content versions".
  *
  * The platform hands over only what differs from the bundle -- the modules
  * whose Source changed and the Val files whose text did -- the way it hands a

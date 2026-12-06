@@ -55,7 +55,7 @@ export type StudioPublishResult =
   /**
    * Stopped after the artifacts were confirmed, as `until: "confirmed"` asks:
    * a publish JOB's tab does no more than that, and content runs verify and
-   * the seal (valbuild/home, docs/app-mode.md, "Publishing is a queued job").
+   * the seal (valbuild/home, docs/technical/publishing.md, "A publish job").
    */
   | { status: "uploaded"; publishId: string }
   | {

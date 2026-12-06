@@ -10,8 +10,9 @@ import {
 } from "./ProposalInviteMenu";
 
 /**
- * Who may add whom: valbuild/home `docs/proposals.md`, Flow H. Owners and
- * developers add and invite, and editors ask them from the same row.
+ * Who may add whom: valbuild/home `docs/plans/proposals.md`, "H. Working
+ * together in a proposal". Owners and developers add and invite, and editors
+ * ask them from the same row.
  */
 
 const KARI = { id: "p-kari", name: "Kari Andersen" };

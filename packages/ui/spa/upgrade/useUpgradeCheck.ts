@@ -6,11 +6,12 @@ import {
 } from "./upgradesClient";
 
 /**
- * Whether there is anything to upgrade (valbuild/home `docs/adept.md`,
- * decision 19), asked once when the Studio opens and kept: content keeps the
- * answer for hours too, because advisories are published without the project
- * changing, but a Studio left open does not need to ask more often than that.
- * Shared by the Upgrade button and Settings → Updates.
+ * Whether there is anything to upgrade (valbuild/home
+ * `docs/technical/upgrade-lifecycle.md`, "The check"), asked once when the
+ * Studio opens and kept: content keeps the answer for hours too, because
+ * advisories are published without the project changing, but a Studio left open
+ * does not need to ask more often than that. Shared by the Upgrade button and
+ * Settings → Updates.
  */
 export type UpgradeCheckState =
   | { status: "idle" }

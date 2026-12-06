@@ -12,7 +12,7 @@ import { Spinner } from "../designSystem/spinner";
 /**
  * Rename a proposal: what people call it. Its name -- the hash its address
  * and branch are made of -- never changes, so links sent around keep working.
- * `docs/proposals.md`, Flow B.
+ * `docs/features/proposals.md`, "Lifecycle".
  */
 export function RenameProposalDialog({
   open,

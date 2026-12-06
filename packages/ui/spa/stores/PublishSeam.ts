@@ -42,8 +42,8 @@ export type PressAs = { requestId: string; tab: string };
 
 /**
  * A press of Publish, for a MANAGED project: a publish JOB is requested, and
- * the answer comes back at once (valbuild/home, docs/app-mode.md, "Publishing
- * is a queued job"). Nothing is committed here -- the job takes every pending
+ * the answer comes back at once (valbuild/home, docs/technical/publishing.md,
+ * "A publish job"). Nothing is committed here -- the job takes every pending
  * change, the tab builds it if it is handed one, and content seals it.
  */
 export type RequestPublish = (press?: PressAs) => Promise<

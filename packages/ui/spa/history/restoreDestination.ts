@@ -8,11 +8,12 @@ import type { PatchId } from "@valbuild/core";
  * no proposals, it is the site.
  *
  * `proposal`: on the site of a project with proposals, a restore OPENS one
- * (valbuild/home `docs/hosted-publishing.md`, step 9). Its patches are written
- * on the site like any edit, then moved into a new proposal as it is created
- * -- content's `POST /proposals` with `patchIds`, which moves pending changes
- * or refuses all of them -- and the Studio goes there. So a restore is never
- * published to the site without being looked at in a proposal first.
+ * (valbuild/home `docs/technical/proposals.md`, "Restore and going back"). Its
+ * patches are written on the site like any edit, then moved into a new proposal
+ * as it is created -- content's `POST /proposals` with `patchIds`, which moves
+ * pending changes or refuses all of them -- and the Studio goes there. So a
+ * restore is never published to the site without being looked at in a proposal
+ * first.
  */
 export type RestoreDestination =
   | { kind: "here" }

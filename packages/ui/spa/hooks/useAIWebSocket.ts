@@ -500,7 +500,7 @@ export const AISteerStatusMessage = z.object({
 });
 export type AISteerStatusMessage = z.infer<typeof AISteerStatusMessage>;
 
-// --- A shared chat, watched (valbuild/home docs/proposals.md, Flow H) ---
+// --- A shared chat, watched (valbuild/home docs/technical/proposals.md, "Chats in a proposal") ---
 
 /** Someone else asked in a watched chat: their question, as they sent it. */
 export const AITurnStartedEvent = z.object({
@@ -654,7 +654,8 @@ export const AIPromptMessage = z.object({
   /**
    * The proposal the Studio is in, by name. A chat created with one belongs to
    * it, and everyone on the project can read and continue it (valbuild/home
-   * `docs/proposals.md`, Flow H). Honoured only when the session is created.
+   * `docs/technical/proposals.md`, "Chats in a proposal"). Honoured only when
+   * the session is created.
    */
   proposal: z.string().optional(),
   /**

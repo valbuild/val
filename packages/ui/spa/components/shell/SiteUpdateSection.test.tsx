@@ -9,9 +9,9 @@ import type { UpgradeSettings } from "../../upgrade/useUpgrade";
 /**
  * While Val Build's daily update check is red, Minor versions and Full update
  * are on hold for every project (valbuild/home
- * `docs/plans/daily-update-check.md`). Val Build sends the words, empties the
- * two, and the Studio shows the words in their place: information, not an
- * error, and never "up to date". Security fixes are still offered.
+ * `docs/technical/upgrade-lifecycle.md`, "Holds"). Val Build sends the words,
+ * empties the two, and the Studio shows the words in their place: information,
+ * not an error, and never "up to date". Security fixes are still offered.
  */
 const HELD = {
   title: "Minor versions and Full update are on hold",

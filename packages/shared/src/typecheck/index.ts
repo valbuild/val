@@ -2,12 +2,13 @@
  * The type errors a project would have after `pnpm install`, computed in
  * memory: the layout from the lockfile, the types its imports reach from
  * adept, and the project's own TypeScript over both (valbuild/home
- * `docs/adept.md`, step 4).
+ * `docs/technical/builds.md`, "Typechecks").
  *
  * Here rather than in the Studio because two callers run it: the Studio, for
  * a proposal that changes dependencies, and home's upgrade page, which pins
  * this package at an exact version so that a site's own Val never reaches
- * its upgrade (valbuild/home `docs/plans/upgrades-v2.md`, piece E). It runs
+ * its upgrade (valbuild/home `docs/technical/upgrade-lifecycle.md`, "Nothing
+ * is built in admin's page"). It runs
  * anywhere a module runs; each caller puts it in a worker of its own.
  */
 export {

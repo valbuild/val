@@ -13,7 +13,7 @@ import {
 /**
  * A Studio tab's publish jobs: the presses it made, and the job it builds.
  *
- * valbuild/home's docs/app-mode.md, "Publishing is a queued job", is the
+ * valbuild/home's docs/technical/publishing.md, "A publish job", is the
  * design. A press is a REQUEST: content answers at once, and hands the tab a
  * job when the press started one. The tab builds it -- prepare, build, upload
  * -- and content verifies and seals it. Everything after the upload is

@@ -89,7 +89,8 @@ export type PublishButtonInput = {
   /**
    * Changes a publish that failed on its content holds back, and so NOT in
    * `pendingServerSidePatchCount`: the next publish goes without them, until
-   * Try again or Discard (docs/hosted-publishing.md in valbuild/home, step 4).
+   * Try again or Discard (docs/technical/publishing.md in valbuild/home, "A
+   * publish job").
    * What the button says when they are all there is, and a note when there
    * is something else to publish.
    */

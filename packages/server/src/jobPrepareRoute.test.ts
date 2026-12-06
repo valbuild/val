@@ -6,7 +6,7 @@ import { fakeRequest } from "./fakeRequest";
 
 /**
  * `/publish-job-prepare`: the Val server's half of a publish job's prepare
- * (valbuild/home, docs/app-mode.md, "Publishing is a queued job").
+ * (valbuild/home, docs/technical/publishing.md, "A publish job").
  *
  * The tab asks it to render the job's changes into sources, and it hands
  * content the job's archive. Driven here over the route, against a content

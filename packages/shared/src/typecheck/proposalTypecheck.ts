@@ -4,12 +4,12 @@ import { newErrors, type TypeErrorEntry } from "./typecheckProject";
 
 /*
  * The typecheck of a proposal whose dependencies are its own (valbuild/home
- * `docs/adept.md`, decision 20): the proposal's code with its lockfile and,
- * only when that has errors, the site's code with the site's lockfile -- the
- * base -- each checked as it would be after `pnpm install`, in the browser.
- * Only the errors the base does not have count, and content is told them: a
- * proposal with dependencies of its own is not published until a typecheck
- * of what it stages has none.
+ * `docs/technical/builds.md`, "Typechecks"): the proposal's code with its
+ * lockfile and, only when that has errors, the site's code with the site's
+ * lockfile -- the base -- each checked as it would be after `pnpm install`, in
+ * the browser. Only the errors the base does not have count, and content is
+ * told them: a proposal with dependencies of its own is not published until a
+ * typecheck of what it stages has none.
  *
  * The proposal goes first because a proposal without errors adds none,
  * whatever the base has, and that is most of them: the base is checked only

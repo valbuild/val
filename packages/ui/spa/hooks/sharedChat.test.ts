@@ -13,8 +13,8 @@ import { AIServerMessage, type AIWatchedMessage } from "./useAIWebSocket";
 
 /**
  * A proposal's chat, read again every few seconds (valbuild/home
- * `docs/proposals.md`, Flow H): whose question is running, and when the
- * screen has to show the chat again.
+ * `docs/technical/proposals.md`, "Chats in a proposal"): whose question is
+ * running, and when the screen has to show the chat again.
  */
 
 const ME = "p-fredrik";

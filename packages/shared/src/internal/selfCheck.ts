@@ -13,7 +13,8 @@ import { partitionValidationErrors } from "./validation/partitionValidationError
 
 /**
  * A Val checking a site with ITS OWN rules: the platform's upgrade page
- * (valbuild/home `docs/plans/upgrades-v2.md`, piece E) calls this on the
+ * (valbuild/home `docs/technical/upgrade-lifecycle.md`, "Val's check") calls
+ * this on the
  * version an upgrade moves to, because only that version knows what it
  * requires of the site's content.
  *

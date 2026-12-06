@@ -8,11 +8,11 @@ import { runCodeTool, type CodeToolDeps } from "./proposalCode";
 
 /*
  * The read tools have one implementation (`@valbuild/shared/codeTools`): the
- * Studio runs it in the tab (`runCodeTool`), and content's server runs it
- * while the tab reloads (`runCodeReadTool`, valbuild/home
- * `docs/plans/assistant-turns-across-reloads.md`, step 2). The model must get
- * the same answer from either, so this asks both the same questions about the
- * same project and compares the answers whole.
+ * Studio runs it in the tab (`runCodeTool`), and content's server runs it while
+ * the tab reloads (`runCodeReadTool`, valbuild/home
+ * `docs/technical/assistant.md`, "Studio tools run on the server"). The model
+ * must get the same answer from either, so this asks both the same questions
+ * about the same project and compares the answers whole.
  *
  * The proposal's files and the site's source are in memory: what each side
  * reads them with (the tab's snapshot over its client; content's own reads)

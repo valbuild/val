@@ -458,10 +458,10 @@ export function useProposalsBar({
   );
 
   /*
-   * Its code (step 7 of valbuild/home `docs/hosted-publishing.md`): staged
-   * files its address does not serve a build of, a build running, or the last
-   * one failed. Read again whenever the build store says the code moved -- a
-   * build finished or the assistant staged a file -- rather than on a poll.
+   * Its code ("Staged files" in valbuild/home `docs/technical/proposals.md`):
+   * staged files its address does not serve a build of, a build running, or the
+   * last one failed. Read again whenever the build store says the code moved --
+   * a build finished or the assistant staged a file -- rather than on a poll.
    */
   const proposalBuild = useProposalBuild(client);
   const codeChanged = proposalBuild.state.changed;
@@ -1652,10 +1652,10 @@ export function useProposalsBar({
 
   /*
    * `</>` on the site, where the project lets it change the site's code
-   * (valbuild/home `docs/proposals.md`, "Code mode on the site"): every
-   * local edit is saved first, since content moves only what it has; then
-   * the site-code proposal is got or made with every change pending on the
-   * site in it, and opened in code mode, which saves them there.
+   * (valbuild/home `docs/technical/proposals.md`, "Code mode on the site"):
+   * every local edit is saved first, since content moves only what it has; then
+   * the site-code proposal is got or made with every change pending on the site
+   * in it, and opened in code mode, which saves them there.
    */
   const saveUnsaved = useSaveUnsaved();
   const siteCodeMode = onSite && ready.siteCodeMode;

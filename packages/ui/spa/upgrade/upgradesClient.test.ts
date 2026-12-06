@@ -1,8 +1,9 @@
 import { createUpgradesClient } from "./upgradesClient";
 
 /*
- * Content's answers to the Upgrade (valbuild/home `docs/adept.md`, step 7),
- * through this origin's publish proxy.
+ * Content's answers to the Upgrade (valbuild/home
+ * `docs/technical/upgrade-lifecycle.md`, "The check"), through this origin's
+ * publish proxy.
  */
 function fakeFetch(body: unknown, status = 200) {
   const sent: string[] = [];

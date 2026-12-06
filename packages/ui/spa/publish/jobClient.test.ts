@@ -153,7 +153,8 @@ describe("preparing a job", () => {
 
 /*
  * A merge that changes only content goes live on the live build (valbuild/home
- * `docs/hosted-publishing.md`, step 8): content answers its prepare with a job
+ * `docs/technical/proposals.md`, "How the merge job is built"): content answers
+ * its prepare with a job
  * nobody builds, and says so. The tab must keep the saying, or it reads a job
  * with no step as one it has lost.
  */

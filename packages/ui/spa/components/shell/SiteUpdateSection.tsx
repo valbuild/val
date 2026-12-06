@@ -17,7 +17,8 @@ import type { UpgradeSettings } from "../../upgrade/useUpgrade";
 /**
  * Settings → Updates: what there is to upgrade in the site's dependencies,
  * and **Open in Val Build**, where the upgrade is made (valbuild/home
- * `docs/plans/upgrades-v2.md`, piece E): chosen there, typechecked, built,
+ * `docs/technical/upgrade-lifecycle.md`, "Updates in admin"): chosen there,
+ * typechecked, built,
  * checked by the new Val and published, with nothing of this Studio's code in
  * the way.
  *

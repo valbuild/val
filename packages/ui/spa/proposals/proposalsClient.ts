@@ -21,8 +21,8 @@ import { proposalStaged } from "./proposalBuildStore";
 /**
  * Proposals, as a Studio tab speaks them: through this deployment's
  * `/proposals-api`, which checks the session and carries content's answer
- * back unread (`ValOpsHttp.proposalsApi`). valbuild/home `docs/proposals.md`,
- * Flow B.
+ * back unread (`ValOpsHttp.proposalsApi`). valbuild/home
+ * `docs/features/proposals.md`, "Lifecycle".
  *
  * Only what the Studio reads is parsed, and leniently where content may be
  * older than this Studio: an `address` or a `changes` it does not send yet is
@@ -35,11 +35,12 @@ const Job = z.object({
 });
 
 /**
- * What a proposal builds on (valbuild/home `docs/adept.md`, step 6): the
- * site's dependencies; its own, built (`own`), being built (`pending`) or
- * not (`failed`); or none yet, because they changed without a lockfile to
- * match (`lockfile`), which {@link ProposalsClient.computeLockfile} computes.
- * A state this Studio does not know reads as the site's.
+ * What a proposal builds on (valbuild/home `docs/technical/builds.md`, "The
+ * proposal's layer"): the site's dependencies; its own, built (`own`), being
+ * built (`pending`) or not (`failed`); or none yet, because they changed
+ * without a lockfile to match (`lockfile`), which {@link
+ * ProposalsClient.computeLockfile} computes. A state this Studio does not know
+ * reads as the site's.
  */
 const Dependencies = z
   .union([
@@ -55,9 +56,10 @@ const Dependencies = z
 export type ProposalDependencies = z.infer<typeof Dependencies>;
 
 /**
- * An upgrade proposal's upgrade (valbuild/home `docs/adept.md`, step 7):
- * `computing` while adept works it out, `staged` once its files are, or
- * `nothing` to upgrade, or `failed` and why.
+ * An upgrade proposal's upgrade (valbuild/home
+ * `docs/technical/upgrade-lifecycle.md`, "The jobs"): `computing` while adept
+ * works it out, `staged` once its files are, or `nothing` to upgrade, or
+ * `failed` and why.
  */
 const UpgradeJson = z.object({
   path: z.enum(["cves", "latest", "majors"]),
@@ -262,9 +264,9 @@ const ListAnswer = z.object({
   siteUrl: z.string().nullable().optional(),
   /**
    * Whether `</>` on the site changes the site's code, in the project's
-   * site-code proposal (valbuild/home `docs/proposals.md`, "Code mode on the
-   * site"). Absent from content older than it, which has no such proposal:
-   * `</>` then lists proposals, as it did.
+   * site-code proposal (valbuild/home `docs/technical/proposals.md`, "Code mode
+   * on the site"). Absent from content older than it, which has no such
+   * proposal: `</>` then lists proposals, as it did.
    */
   siteCodeMode: z.boolean().optional(),
 });
@@ -341,7 +343,8 @@ const MergeChecksAnswer = z.object({
 
 /**
  * Something the site and the proposal both changed since it started, as Val's
- * merge reports it (valbuild/home `docs/hosted-publishing.md`, step 8.2).
+ * merge reports it (valbuild/home `docs/technical/proposals.md`, "Update from
+ * the site").
  * `invalid`: content the merge combined that its schema does not allow.
  */
 const UpdateConflict = z.union([
@@ -679,22 +682,22 @@ export type ProposalsClient = {
     requestId: string;
     /**
      * Pending changes on the site to move into it as it is made: all of them,
-     * or the create is refused. A restore on the site opens a proposal this
-     * way (valbuild/home `docs/hosted-publishing.md`, step 9).
+     * or the create is refused. A restore on the site opens a proposal this way
+     * (valbuild/home `docs/technical/proposals.md`, "Restore and going back").
      */
     patchIds?: string[];
     /**
-     * An upgrade proposal (valbuild/home `docs/adept.md`, step 7): content
-     * has adept compute the upgrade and stages it. `skip`: for majors, the
-     * packages not to move.
+     * An upgrade proposal (valbuild/home `docs/technical/upgrade-lifecycle.md`,
+     * "The jobs"): content has adept compute the upgrade and stages it. `skip`:
+     * for majors, the packages not to move.
      */
     kind?: "upgrade";
     upgrade?: { path: "cves" | "latest" | "majors"; skip?: string[] };
   }): Promise<ProposalJson>;
   /**
-   * Code mode on the site (valbuild/home `docs/proposals.md`, "Code mode on
-   * the site"): the project's site-code proposal, made if there is none,
-   * with every change pending on the site moved into it. Refused (403
+   * Code mode on the site (valbuild/home `docs/technical/proposals.md`, "Code
+   * mode on the site"): the project's site-code proposal, made if there is
+   * none, with every change pending on the site moved into it. Refused (403
    * `site-code-mode-off`) where the project turned it off, and (409
    * `publishing`) while a publish is working on the site.
    */
@@ -740,7 +743,7 @@ export type ProposalsClient = {
    * What it holds of the project's files -- every path its saves and
    * stagings wrote, `null` for a delete -- and what is staged. Over the
    * site's source, the proposal's project. valbuild/home
-   * `docs/hosted-publishing.md`, step 7.
+   * `docs/technical/proposals.md`, "Staged files".
    */
   files(name: string): Promise<z.infer<typeof FilesAnswer>>;
   /**
@@ -778,7 +781,8 @@ export type ProposalsClient = {
   ): Promise<UpdateContentAnswer>;
   /**
    * Update from the site with code: content's three trees, for the builder
-   * tab to evaluate (valbuild/home `docs/hosted-publishing.md`, step 8.2).
+   * tab to evaluate (valbuild/home `docs/technical/proposals.md`, "Update from
+   * the site").
    */
   mergeTrees(name: string): Promise<z.infer<typeof MergeTreesAnswer>>;
   /**
@@ -790,15 +794,15 @@ export type ProposalsClient = {
   /**
    * "Go back to this point" with the code: the files of the build the site
    * served at `commit` (a commit of the site's history) staged in it, and that
-   * build served at its address. valbuild/home `docs/hosted-publishing.md`,
-   * step 9.
+   * build served at its address. valbuild/home `docs/technical/proposals.md`,
+   * "Restore and going back".
    */
   restoreCode(name: string, commit: string): Promise<ProposalJson>;
   /**
-   * What a build of it targets: the site's, or -- when it changed the
-   * project's dependencies -- its own framework and layer, which content had
-   * adept build (valbuild/home `docs/adept.md`, step 6). A 409 while they are
-   * being built or when they could not be, which says so.
+   * What a build of it targets: the site's, or -- when it changed the project's
+   * dependencies -- its own framework and layer, which content had adept build
+   * (valbuild/home `docs/technical/builds.md`, "The proposal's layer"). A 409
+   * while they are being built or when they could not be, which says so.
    */
   buildTarget(name: string): Promise<ProposalBuildTarget>;
   /**
@@ -1054,9 +1058,9 @@ export function jobState(
  * looking, so lists can say "You"; `people` names the rest.
  */
 /**
- * The proposal `</>` on the site opens (valbuild/home `docs/proposals.md`,
- * "Code mode on the site"): the Studio shows it as the site in code mode,
- * not as a proposal someone named.
+ * The proposal `</>` on the site opens (valbuild/home
+ * `docs/technical/proposals.md`, "Code mode on the site"): the Studio shows it
+ * as the site in code mode, not as a proposal someone named.
  */
 export function isSiteCode(json: Pick<ProposalJson, "kind">): boolean {
   return json.kind === "site-code";

@@ -91,7 +91,8 @@ export function mergeCommitsAndDeployments(
         creator: deploymentsByCommitSha[deployment.commitSha]?.creator || null,
         /*
          * When the publish STARTED: the earlier of the two. A hosted site's
-         * own publish (valbuild/home `docs/hosted-publishing.md`, step 10)
+         * own publish (valbuild/home `docs/technical/publishing.md`, "The
+         * deploy feed")
          * is listed from its press, while its commit is made at the seal --
          * after it started. A host's deployment of a Val commit starts after
          * the commit, which is then the earlier one.

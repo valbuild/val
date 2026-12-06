@@ -4,8 +4,9 @@ import type { ProposalParticipant } from "./types";
 
 /**
  * The people on a proposal or in a chat, as overlapping avatars with a `+N`
- * past `max`. valbuild/home `docs/proposals.md`, Flow H: the proposal bar,
- * the chat header and the chat list all show who is working on it.
+ * past `max`. valbuild/home `docs/plans/proposals.md`, "H. Working together in
+ * a proposal": the proposal bar, the chat header and the chat list all show who
+ * is working on it.
  *
  * Not `AvatarStack` (ComparePatchSets): that one takes author ids and a
  * profile lookup, and these people arrive with their names already.

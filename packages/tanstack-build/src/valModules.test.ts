@@ -4,7 +4,8 @@ import path from "path";
 /**
  * `bundleValModules`: a project's Val modules as one ES module whose npm
  * imports are the site's vendor chunks -- imported and read, as the builder
- * tab reads them (step 8.2 of valbuild/home `docs/hosted-publishing.md`).
+ * tab reads them ("Update from the site" in valbuild/home
+ * `docs/technical/proposals.md`).
  * Run in a child process, as the other rolldown tests here are: see the probe.
  */
 

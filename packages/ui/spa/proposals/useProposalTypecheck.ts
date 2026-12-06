@@ -19,10 +19,11 @@ import {
 
 /**
  * The typecheck of the proposal this Studio is in (valbuild/home
- * `docs/adept.md`, decision 20), shared by everything that starts or shows
- * one: the proposals bar, which starts it when a proposal with dependencies
- * of its own has none for what it stages, the Upgrade dialog, and Publish's
- * `types` check. One at a time: the worker checks one program after another.
+ * `docs/technical/builds.md`, "Typechecks"), shared by everything that starts
+ * or shows one: the proposals bar, which starts it when a proposal with
+ * dependencies of its own has none for what it stages, the Upgrade dialog, and
+ * Publish's `types` check. One at a time: the worker checks one program after
+ * another.
  */
 export type ProposalTypecheckState =
   | { status: "idle" }

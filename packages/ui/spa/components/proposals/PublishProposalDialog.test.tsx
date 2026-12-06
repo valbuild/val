@@ -9,8 +9,8 @@ import {
 
 /*
  * What blocks Publish, and what the person can do about it (valbuild/home
- * `docs/hosted-publishing.md`, step 8). The site's code changing under the
- * proposal is cleared from here; someone else's changes are not.
+ * `docs/technical/proposals.md`, "The merge checks"). The site's code changing
+ * under the proposal is cleared from here; someone else's changes are not.
  */
 const ready = (
   checks: Extract<PublishProposalState, { kind: "ready" }>["checks"],
@@ -121,8 +121,9 @@ describe("Publish, blocked", () => {
 });
 
 /*
- * A proposal with dependencies of its own (valbuild/home `docs/adept.md`,
- * step 6 and decision 20): its own checks say what to do, and nobody else is
+ * A proposal with dependencies of its own (valbuild/home
+ * `docs/technical/builds.md`, "Computing a lockfile" and "Typechecks"): its
+ * own checks say what to do, and nobody else is
  * asked for anything.
  */
 describe("Publish, blocked by the proposal's dependencies", () => {
