@@ -1,5 +1,32 @@
 # @valbuild/shared
 
+## 0.159.11
+
+### Patch Changes
+
+- [#1184](https://github.com/valbuild/val/pull/1184) [`0228c16`](https://github.com/valbuild/val/commit/0228c16a4b1b6224b950d829581c7a09e0686f14) Thanks [@freekh](https://github.com/freekh)! - The Studio no longer shows an error when Val Build is briefly down or slow. This covers the update check under Settings → Updates, the checks before publishing a proposal, the request for a new lockfile, and the site files a typecheck reads. Each request is tried again up to five times, waiting 1, 2, 4 and then 8 seconds between tries. While it waits, Settings → Updates says that Val Build isn't answering and that it is trying again. An error with **Try again** only appears after the fifth failed try.
+
+  A typecheck that fails for a reason a retry can't fix, such as a lockfile that is out of date, no longer offers **Try again**.
+
+  The publish client in `@valbuild/shared` no longer keeps a failed read of the site's source, so asking again reaches Val Build instead of returning the same error.
+
+## 0.159.10
+
+### Patch Changes
+
+- [#1182](https://github.com/valbuild/val/pull/1182) [`a3aa2c6`](https://github.com/valbuild/val/commit/a3aa2c6c7ec83314f90b8f713839283cf4e468fa) Thanks [@freekh](https://github.com/freekh)! - An update's typecheck no longer fails when the site's recorded `pnpm-lock.yaml` was not made from its current `package.json`. The site is only checked to tell the errors it already had from the ones the update adds, so when an install refuses that pair (`ERR_PNPM_OUTDATED_LOCKFILE`), the site is checked again against a lockfile computed from its `package.json`. Also exports `lockfileMatches`, which tells whether a lockfile was made from a set of `package.json` files.
+
+## 0.159.8
+
+### Patch Changes
+
+- [#1176](https://github.com/valbuild/val/pull/1176) [`d449bbc`](https://github.com/valbuild/val/commit/d449bbc9525a98f2546e3328ef4c90e5cfbd07e0) Thanks [@freekh](https://github.com/freekh)! - A merged or closed proposal is read-only in the Studio, and says so.
+
+  - At a closed proposal's address the Studio says when it was closed, with **Reopen** and **New proposal**. A merged one says when it was merged and that its changes are on the site, with **Go to the site**.
+  - A tab that was open when someone else merged or closed the proposal notices on its next save or when you come back to it, and switches to the same message. An edit you typed is kept, and it is not sent again and again.
+  - Code mode, Build and quick previews are off in a finished proposal, and the assistant does not change or build its code: it tells you what happened instead.
+  - Needs a content service that answers a finished proposal's writes with `proposal-finished`. Against an older one the Studio behaves as before.
+
 ## 0.159.5
 
 ### Patch Changes

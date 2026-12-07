@@ -460,6 +460,8 @@ type RecordedPrompt = {
   systemPrompt: string | null;
   /** The tools the Studio lets the server run (`ai_prompt.serverTools`). */
   serverTools: string[];
+  /** The names of the tools the prompt offered the model (`agents[0].tools`). */
+  tools: string[];
 };
 
 type MockAiSession = {
@@ -567,6 +569,8 @@ type State = {
    * proposal ones was written without.
    */
   proposalsEnabled: boolean;
+  /** The site's address, as home answers it beside the proposals (`production_url`). */
+  siteUrl: string | null;
   /**
    * Code mode on the site (valbuild/home `docs/proposals.md`, "Code mode on
    * the site"): which proposal `</>` on the site opens, and the address the
@@ -752,6 +756,7 @@ function emptyState(): State {
     patches: new Map(),
     proposals: new Map(),
     proposalsEnabled: false,
+    siteUrl: null,
     siteCode: null,
     patchFiles: new Map(),
     commits: [],
@@ -1491,12 +1496,7 @@ const savePatch: Handler = async (req, res) => {
     json(res, 400, { message: `No proposal is on branch '${branch}'` });
     return;
   }
-  if (onProposal !== null && onProposal.status !== "open") {
-    json(res, 409, {
-      message: `The proposal is ${onProposal.status}: nothing more is written into it.`,
-    });
-    return;
-  }
+  if (onProposal !== null && refusedAsFinished(res, onProposal)) return;
   const head = headPatchId(branch);
   if (parentPatchId !== head) {
     res.writeHead(409, { "Content-Type": "text/plain", ...corsHeaders(res) });
@@ -2703,6 +2703,18 @@ const pendingToolResults = new Map<
 const answersToLose = new Set<string>();
 
 /** The image keys the Studio attached to a prompt, in the order it sent them. */
+/** The names of the tools a prompt offered: `{ name }` objects, anything else left out. */
+function toolNamesOf(tools: unknown): string[] {
+  if (!Array.isArray(tools)) return [];
+  return tools.flatMap((tool: unknown) => {
+    const name: unknown =
+      typeof tool === "object" && tool !== null
+        ? Reflect.get(tool, "name")
+        : undefined;
+    return typeof name === "string" ? [name] : [];
+  });
+}
+
 function imageKeysOf(message: unknown): string[] {
   if (!Array.isArray(message)) return [];
   const keys: string[] = [];
@@ -2902,7 +2914,7 @@ async function playAiTurn(
     reportUsage?: boolean;
     reportTimings?: boolean;
     hidden?: boolean;
-    agents?: { systemPrompt?: unknown }[];
+    agents?: { systemPrompt?: unknown; tools?: unknown }[];
     serverTools?: unknown;
     proposal?: unknown;
   },
@@ -2934,6 +2946,7 @@ async function playAiTurn(
           (name): name is string => typeof name === "string",
         )
       : [],
+    tools: toolNamesOf(prompt.agents?.[0]?.tools),
   });
   // One question at a time in a chat: see `RunningTurn`. Refused before a
   // script is taken, so the script is there for the prompt that does run.
@@ -3838,6 +3851,8 @@ type MockProposal = {
   status: "open" | "merged" | "closed";
   createdAt: string;
   updatedAt: string;
+  /** When it was merged or closed, as home records it (`merged_at`, `closed_at`). */
+  finishedAt?: string | null;
   /** The create's id: the same create sent again answers this proposal. */
   requestId: string;
   /** The site's head when it was opened. */
@@ -4020,6 +4035,30 @@ function stagedJson(proposal: MockProposal) {
   };
 }
 
+/**
+ * A write to a merged or closed proposal, refused as home refuses it
+ * (`content/src/val/proposalFinished.ts`): 409 with `details.code:
+ * "proposal-finished"`, how and when. True when it was refused.
+ */
+function refusedAsFinished(
+  res: ServerResponse,
+  proposal: MockProposal,
+): boolean {
+  if (proposal.status === "open") return false;
+  const at = proposal.finishedAt ?? proposal.updatedAt;
+  json(res, 409, {
+    statusCode: 409,
+    message: `Conflict: this proposal is ${proposal.status}`,
+    details: {
+      code: "proposal-finished",
+      status: proposal.status,
+      at,
+      ...(proposal.status === "merged" ? { continuedIn: null } : {}),
+    },
+  });
+  return true;
+}
+
 function proposalJson(proposal: MockProposal, read = false) {
   return {
     name: proposal.name,
@@ -4031,6 +4070,14 @@ function proposalJson(proposal: MockProposal, read = false) {
     status: proposal.status,
     createdAt: proposal.createdAt,
     updatedAt: proposal.updatedAt,
+    closedAt:
+      proposal.status === "closed"
+        ? (proposal.finishedAt ?? proposal.updatedAt)
+        : null,
+    mergedAt:
+      proposal.status === "merged"
+        ? (proposal.finishedAt ?? proposal.updatedAt)
+        : null,
     address:
       proposal.address ?? state.proposalAddresses.get(proposal.name) ?? null,
     changes: patchesOn(proposal.branch).filter((patch) => !patch.applied)
@@ -4864,6 +4911,7 @@ async function proposalMerge(
   }
   proposal.status = "merged";
   proposal.updatedAt = nowIso();
+  proposal.finishedAt = proposal.updatedAt;
   const status: MockPublishRequestStatus = {
     kind: "live",
     commit: recorded.commitSha,
@@ -5004,7 +5052,7 @@ async function proposalsRoute(
     if (req.method === "GET") {
       json(res, 200, {
         proposals: [...state.proposals.values()].map((p) => proposalJson(p)),
-        siteUrl: null,
+        siteUrl: state.siteUrl,
         // valbuild/home `docs/proposals.md`, "Code mode on the site". Off
         // unless a spec turns it on (`site-code`): most drive `</>`'s menu
         // of editor proposals.
@@ -5230,6 +5278,7 @@ async function proposalsRoute(
       return;
     }
     case "POST /save":
+      if (refusedAsFinished(res, proposal)) return;
       await proposalSave(req, res, proposal);
       return;
     case "GET /files":
@@ -5239,10 +5288,7 @@ async function proposalsRoute(
       });
       return;
     case "POST /files":
-      if (proposal.status !== "open") {
-        json(res, 409, { message: `The proposal is ${proposal.status}.` });
-        return;
-      }
+      if (refusedAsFinished(res, proposal)) return;
       await proposalStage(req, res, proposal);
       return;
     case "GET /merge-checks": {
@@ -5257,6 +5303,7 @@ async function proposalsRoute(
       await proposalTakePush(req, res, proposal, owner);
       return;
     case "POST /build":
+      if (refusedAsFinished(res, proposal)) return;
       await proposalServeBuild(req, res, proposal);
       return;
     /*
@@ -5266,6 +5313,7 @@ async function proposalsRoute(
      * WHEN one is made and how the canvas takes it needs.
      */
     case "POST /quick-preview": {
+      if (refusedAsFinished(res, proposal)) return;
       const quick = state.quickPreview;
       if (quick === null) {
         serverBuildsOff(res);
@@ -5296,6 +5344,7 @@ async function proposalsRoute(
     case "POST /reopen":
       proposal.status = route === "POST /close" ? "closed" : "open";
       proposal.updatedAt = nowIso();
+      proposal.finishedAt = route === "POST /close" ? proposal.updatedAt : null;
       json(res, 200, { proposal: proposalJson(proposal) });
       return;
     default:
@@ -5491,6 +5540,13 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { siteCode: state.siteCode });
     return;
   }
+  if (action === "site-url" && req.method === "POST") {
+    // The site's address, as a project in home has one: null is none.
+    const body = await readJsonBody<{ url?: string | null }>(req);
+    state.siteUrl = typeof body?.url === "string" ? body.url : null;
+    json(res, 200, { ok: true, siteUrl: state.siteUrl });
+    return;
+  }
   if (action === "proposals-enabled" && req.method === "POST") {
     // Turn proposals on for this project, as a project setting does in home.
     const body = await readJsonBody<{ enabled?: boolean }>(req);
@@ -5509,6 +5565,9 @@ const controlPlane: Handler = async (req, res, url) => {
       commit?: string | null;
       modules?: Record<string, unknown>;
       files?: Record<string, string>;
+      /** Merged or closed at `at`, as home has a finished one. */
+      status?: "merged" | "closed";
+      at?: string;
     }>(req);
     if (
       typeof body?.name !== "string" ||
@@ -5527,9 +5586,10 @@ const controlPlane: Handler = async (req, res, url) => {
       displayName: body.name,
       description: null,
       ownerId: null,
-      status: "open",
+      status: body.status ?? "open",
       createdAt: now,
-      updatedAt: now,
+      updatedAt: body.at ?? now,
+      finishedAt: body.status !== undefined ? (body.at ?? now) : null,
       requestId: body.name,
       base: state.headCommitSha,
       saved: { commit, modules: body.modules ?? {}, files: body.files ?? {} },
@@ -6240,7 +6300,7 @@ aiWss.on("connection", (socket) => {
           message?: unknown;
           reportUsage?: boolean;
           hidden?: boolean;
-          agents?: { systemPrompt?: unknown }[];
+          agents?: { systemPrompt?: unknown; tools?: unknown }[];
         },
       ).catch((err) => {
         console.error("[mock-content-host] ai turn failed", err);

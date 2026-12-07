@@ -171,7 +171,11 @@ const ProposalJson = z.object({
     "closed",
   ]),
   updatedAt: z.string(),
+  /** When it was closed. Absent from older content. */
+  closedAt: z.string().nullable().optional(),
   closedBy: z.string().nullable().optional(),
+  /** When its merge landed. Absent from older content. */
+  mergedAt: z.string().nullable().optional(),
   address: z.string().nullable().optional(),
   changes: z.number().optional(),
   /** Merged, and what was written during the merge has gone where it goes. */

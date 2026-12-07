@@ -1,5 +1,50 @@
 # @valbuild/ui
 
+## 0.159.11
+
+### Patch Changes
+
+- [#1184](https://github.com/valbuild/val/pull/1184) [`0228c16`](https://github.com/valbuild/val/commit/0228c16a4b1b6224b950d829581c7a09e0686f14) Thanks [@freekh](https://github.com/freekh)! - The Studio no longer shows an error when Val Build is briefly down or slow. This covers the update check under Settings → Updates, the checks before publishing a proposal, the request for a new lockfile, and the site files a typecheck reads. Each request is tried again up to five times, waiting 1, 2, 4 and then 8 seconds between tries. While it waits, Settings → Updates says that Val Build isn't answering and that it is trying again. An error with **Try again** only appears after the fifth failed try.
+
+  A typecheck that fails for a reason a retry can't fix, such as a lockfile that is out of date, no longer offers **Try again**.
+
+  The publish client in `@valbuild/shared` no longer keeps a failed read of the site's source, so asking again reaches Val Build instead of returning the same error.
+
+## 0.159.9
+
+### Patch Changes
+
+- [#1178](https://github.com/valbuild/val/pull/1178) [`1a9e1c1`](https://github.com/valbuild/val/commit/1a9e1c11606f632a651e596d6b849d65a2fc3b91) Thanks [@freekh](https://github.com/freekh)! - **Close a proposal from All proposals.** Each open proposal in the list now has **Close…** next to **Open** (**Discard…** for an upgrade). It asks before closing, as closing from the proposal's own menu does, and the list stays open. You can reopen it from the Closed tab.
+
+- [#1181](https://github.com/valbuild/val/pull/1181) [`5bc131e`](https://github.com/valbuild/val/commit/5bc131eef3774adc26767aacbb3efcfe16f7941f) Thanks [@freekh](https://github.com/freekh)! - The assistant keeps a change to what you picked on that element. Pick the buttons at the top of a page and ask for them in red, and only those buttons change: the theme's brand colour, which recolours buttons, links and brand sections across the site, changes only when you ask for the change everywhere.
+
+  The Studio also refuses a call to a tool the assistant was not offered in that turn, instead of running it. The assistant is told which tools it can use, and nothing is changed.
+
+## 0.159.8
+
+### Patch Changes
+
+- [#1176](https://github.com/valbuild/val/pull/1176) [`d449bbc`](https://github.com/valbuild/val/commit/d449bbc9525a98f2546e3328ef4c90e5cfbd07e0) Thanks [@freekh](https://github.com/freekh)! - A merged or closed proposal is read-only in the Studio, and says so.
+
+  - At a closed proposal's address the Studio says when it was closed, with **Reopen** and **New proposal**. A merged one says when it was merged and that its changes are on the site, with **Go to the site**.
+  - A tab that was open when someone else merged or closed the proposal notices on its next save or when you come back to it, and switches to the same message. An edit you typed is kept, and it is not sent again and again.
+  - Code mode, Build and quick previews are off in a finished proposal, and the assistant does not change or build its code: it tells you what happened instead.
+  - Needs a content service that answers a finished proposal's writes with `proposal-finished`. Against an older one the Studio behaves as before.
+
+## 0.159.7
+
+### Patch Changes
+
+- [#1169](https://github.com/valbuild/val/pull/1169) [`a732b41`](https://github.com/valbuild/val/commit/a732b41f729ec069ebca98525f9ce42feb311dc4) Thanks [@freekh](https://github.com/freekh)! - The preview's address bar now shows where the page really is.
+
+  - Follow a link on the page and the bar follows it, on Val's pages and on any other page of your site. When the link goes to a page Val edits, the editor goes there too (but not after a redirect).
+  - A link to another site shows that site's whole address, with a globe instead of the link icon.
+  - New **Back** and **Forward** buttons beside the bar step through the pages the preview has shown. From another site, Back returns to the page you left.
+  - Picking the page that is already shown, from the list or with Enter, loads it again.
+  - Reload reloads the page you are on, not the one the preview was first opened at.
+
+- [#1174](https://github.com/valbuild/val/pull/1174) [`cc468db`](https://github.com/valbuild/val/commit/cc468db5da10b57832e8e91970b10556cb52f12c) Thanks [@freekh](https://github.com/freekh)! - When Val Build pauses every update because something is wrong on its end, the Studio's update section now says that Security fixes are waiting on it too, rather than that the site's vulnerable packages have no fix yet.
+
 ## 0.159.6
 
 ### Patch Changes

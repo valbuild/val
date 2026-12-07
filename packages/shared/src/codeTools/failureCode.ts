@@ -17,6 +17,11 @@ export type FailureCode =
   | "on-site"
   | "no-preview"
   | "read-only"
+  /**
+   * The proposal was merged or closed: nothing more is made in it. The
+   * person is told what happened and the way on; the model stops.
+   */
+  | "proposal-finished"
   // The proposal moved: read again, then redo.
   | "inputs-moved"
   | "proposal-moved"
@@ -61,6 +66,7 @@ const FAILURE_CODES: Record<FailureCode, true> = {
   "on-site": true,
   "no-preview": true,
   "read-only": true,
+  "proposal-finished": true,
   "inputs-moved": true,
   "proposal-moved": true,
   "someone-pushed": true,

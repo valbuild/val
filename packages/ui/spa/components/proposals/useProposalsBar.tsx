@@ -1,4 +1,5 @@
 import { useCodeModeAutoBuild } from "./useCodeModeAutoBuild";
+import { retryWithBackoff } from "../../utils/retryWithBackoff";
 import {
   dependencyProgressOf,
   installDetailOf,
@@ -99,6 +100,12 @@ import type { FloatingNoticeItem } from "../shell/FloatingNotices";
 import { randomProposalName } from "../../proposals/proposalNames";
 import { AllProposalsDialog } from "./ProposalsList";
 import { MergedProposalDialog } from "./MergedProposalDialog";
+import {
+  finishedHere,
+  finishedProposalOf,
+  reportFinished,
+  useFinishedProposal,
+} from "../../proposals/finishedProposal";
 import {
   asksForCodeMode,
   registerCodeModeTurnOn,
@@ -309,7 +316,7 @@ export function useProposalsBar({
     allValidationErrors ?? {},
   ) as SourcePath[];
   const { navigate } = useNavigation();
-  const { state, client, refresh } = useProposals({
+  const { state, client, refresh, remember } = useProposals({
     enabled: mode === "http",
     current: here?.name ?? null,
   });
@@ -332,6 +339,11 @@ export function useProposalsBar({
   const [newProblem, setNewProblem] = useState<NewProposalProblem | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [reopening, setReopening] = useState<string | null>(null);
+  /*
+   * Closing one from All proposals: confirmed in a dialog over the list,
+   * which stays open behind it, so closing one is not the end of the list.
+   */
+  const [closingFromList, setClosingFromList] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const people = useCallback(
@@ -382,6 +394,30 @@ export function useProposalsBar({
       : (ready?.current ??
         ready?.proposals.find((p) => p.name === here.name) ??
         null);
+
+  /*
+   * Merged or closed, as content last answered it: the store every write
+   * path asks (`finishedHere`) before it makes anything there, and that a
+   * typed refusal of a write updates at once (`reportFinishedRefusal`).
+   */
+  const finishedRefused = useFinishedProposal();
+  useEffect(() => {
+    if (currentJson === null) return;
+    reportFinished(currentJson.name, finishedProposalOf(currentJson));
+  }, [currentJson]);
+  // A write was refused as finished before this tab re-read the proposal:
+  // read it now, for who finished it and how the bar shows it.
+  const refusedHere =
+    here !== null &&
+    finishedRefused !== null &&
+    (finishedRefused.name === here.name || finishedRefused.name === null)
+      ? here.name
+      : null;
+  const openHere =
+    currentJson !== null && finishedProposalOf(currentJson) === null;
+  useEffect(() => {
+    if (refusedHere !== null && openHere) void refresh();
+  }, [refusedHere, openHere, refresh]);
 
   /*
    * Where this Studio is going, while the browser gets there: opening a
@@ -487,7 +523,7 @@ export function useProposalsBar({
   const computeLockfile = useCallback(async () => {
     if (here === null) return;
     try {
-      await client.computeLockfile(here.name);
+      await retryWithBackoff(() => client.computeLockfile(here.name));
     } catch (e) {
       toast.error(
         e instanceof Error ? e.message : "The lockfile could not be computed",
@@ -586,7 +622,15 @@ export function useProposalsBar({
    * the assistant through `codeMode.ts`.
    */
   const codeModeJson = here !== null ? (currentJson?.codeMode ?? null) : null;
-  const codeOn = codeModeJson?.on === true;
+  /*
+   * Merged or closed: nothing is made in it, so code mode is off here
+   * whatever it was left as -- no `</>`, no automatic Build, no quick
+   * preview, and the assistant's code tools are refused (`finishedHere`).
+   */
+  const finishedNow =
+    finishedProposalOf(currentJson) ??
+    (here !== null ? finishedHere(here.name) : null);
+  const codeOn = codeModeJson?.on === true && finishedNow === null;
   const codeModeStore = useCodeModeState();
   /*
    * Everyone in the proposal sees the `</>` turn: someone else's switch is
@@ -1045,7 +1089,10 @@ export function useProposalsBar({
     if (here === null) return;
     setPublishState({ kind: "checking" });
     try {
-      const { checks } = await client.mergeChecks(here.name);
+      // Val Build not answering for a moment is asked again, still checking.
+      const { checks } = await retryWithBackoff(() =>
+        client.mergeChecks(here.name),
+      );
       setPublishState({
         kind: "ready",
         checks,
@@ -1545,25 +1592,34 @@ export function useProposalsBar({
     [client, go, newProposal.requestId, refresh],
   );
 
-  const close = useCallback(async () => {
-    if (here === null) return;
-    setBusy("closing");
-    setDialogError(null);
-    try {
-      await client.close(here.name);
-      setDialog(null);
-      // Nothing more happens here: a closed proposal takes no changes.
-      if (ready?.siteUrl) {
-        go(ready.siteUrl, "Opening the site…");
-      } else {
+  /*
+   * Closing the proposal this is leaves it: nothing more happens here, since a
+   * closed proposal takes no changes. Closing another, from All proposals,
+   * stays where it is, with the list showing it under Closed.
+   */
+  const close = useCallback(
+    async (name: string) => {
+      setBusy("closing");
+      setDialogError(null);
+      try {
+        remember(await client.close(name));
+        setClosingFromList(null);
+        if (name === here?.name) {
+          setDialog(null);
+          if (ready?.siteUrl) {
+            go(ready.siteUrl, "Opening the site…");
+            return;
+          }
+        }
         await refresh();
+      } catch (error) {
+        setDialogError(error instanceof Error ? error.message : String(error));
+      } finally {
+        setBusy(null);
       }
-    } catch (error) {
-      setDialogError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(null);
-    }
-  }, [client, go, here, ready?.siteUrl, refresh]);
+    },
+    [client, go, here?.name, ready?.siteUrl, refresh, remember],
+  );
 
   const rename = useCallback(
     async (displayName: string) => {
@@ -1587,7 +1643,7 @@ export function useProposalsBar({
     async (name: string) => {
       setReopening(name);
       try {
-        await client.reopen(name);
+        remember(await client.reopen(name));
         await refresh();
       } catch (error) {
         failed("Could not reopen the proposal", error);
@@ -1595,7 +1651,7 @@ export function useProposalsBar({
         setReopening(null);
       }
     },
-    [client, failed, refresh],
+    [client, failed, refresh, remember],
   );
 
   const onSite = here === null && ready !== null;
@@ -1745,6 +1801,7 @@ export function useProposalsBar({
   const openDialog = (next: Dialog) => {
     setDialogError(null);
     setNewProblem(null);
+    setClosingFromList(null);
     if (next === "new") setNewProposal(nextNewProposal());
     setDialog(next);
   };
@@ -1922,7 +1979,27 @@ export function useProposalsBar({
    * close onto it -- unless another dialog it led to (New proposal, All
    * proposals) is open in its place.
    */
-  const merged = currentJson?.status === "merged" && dialog === null;
+  const finished =
+    finishedProposalOf(currentJson) ??
+    (here !== null &&
+    finishedRefused !== null &&
+    (finishedRefused.name === here.name || finishedRefused.name === null)
+      ? finishedRefused.finished
+      : null);
+  const merged = finished !== null && dialog === null;
+  const listClosingSummary =
+    closingFromList !== null && dialog === "all"
+      ? (all.find((p) => p.name === closingFromList) ?? null)
+      : null;
+  const listClosing =
+    listClosingSummary !== null && listClosingSummary.status === "open"
+      ? {
+          summary: listClosingSummary,
+          merging:
+            ready?.proposals.find((p) => p.name === closingFromList)?.status ===
+            "merging",
+        }
+      : null;
   const dialogs = (
     <>
       {currentSummary !== null && (
@@ -1981,6 +2058,10 @@ export function useProposalsBar({
       {currentJson !== null && (
         <MergedProposalDialog
           open={merged}
+          {...(finished !== null ? { finished } : {})}
+          {...(finished?.status === "closed"
+            ? { onReopen: () => void reopen(currentJson.name) }
+            : {})}
           displayName={currentJson.displayName}
           continuedIn={
             continuedIn !== null
@@ -2034,7 +2115,9 @@ export function useProposalsBar({
             changes={currentSummary.changes}
             upgrade={currentSummary.upgrade === true}
             merging={currentJson?.status === "merging"}
-            onConfirm={() => void close()}
+            onConfirm={() => {
+              if (here !== null) void close(here.name);
+            }}
             closing={busy === "closing"}
             error={dialog === "close" ? dialogError : null}
             portalContainer={portalContainer}
@@ -2072,11 +2155,31 @@ export function useProposalsBar({
           setDialog(null);
           void openProposal(name);
         }}
+        onClose={(name) => {
+          setDialogError(null);
+          setClosingFromList(name);
+        }}
         onReopen={(name) => void reopen(name)}
         onNewProposal={mayPropose ? () => openDialog("new") : undefined}
         reopening={reopening}
         portalContainer={portalContainer}
       />
+      {listClosing !== null && (
+        <CloseProposalDialog
+          open
+          onOpenChange={(isOpen) => {
+            if (!isOpen && busy !== "closing") setClosingFromList(null);
+          }}
+          displayName={listClosing.summary.displayName}
+          changes={listClosing.summary.changes}
+          upgrade={listClosing.summary.upgrade === true}
+          merging={listClosing.merging}
+          onConfirm={() => void close(listClosing.summary.name)}
+          closing={busy === "closing"}
+          error={dialogError}
+          portalContainer={portalContainer}
+        />
+      )}
     </>
   );
   /*

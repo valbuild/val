@@ -448,7 +448,7 @@ function DependenciesButton({
  * one -- and wears the proposal's colour rather than the site's green.
  *
  * At a published proposal's address it says so instead, and does nothing: a
- * merged proposal is finished.
+ * merged proposal is finished. A closed one says Closed.
  */
 export function ProposalPublishButton({
   location,
@@ -481,6 +481,23 @@ export function ProposalPublishButton({
       >
         <Check size={14} className="shrink-0" />
         <span className="truncate">Published</span>
+      </button>
+    );
+  }
+  if (location.proposal.status === "closed") {
+    // Closed: nothing is saved, built or published from it until it is
+    // reopened (`MergedProposalDialog` offers that).
+    return (
+      <button
+        type="button"
+        disabled
+        title={location.publishBlockedBy ?? "This proposal is closed"}
+        className={cn(
+          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-primary px-3 text-xs font-medium text-fg-secondary",
+          className,
+        )}
+      >
+        <span className="truncate">Closed</span>
       </button>
     );
   }
@@ -688,7 +705,10 @@ export function ProposalActionButton({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [isOpen]);
 
-  if (location.proposal.status === "merged") {
+  if (
+    location.proposal.status === "merged" ||
+    location.proposal.status === "closed"
+  ) {
     return <ProposalPublishButton location={location} onPublish={onPublish} />;
   }
   const saveAndBuild =

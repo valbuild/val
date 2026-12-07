@@ -126,6 +126,7 @@ jobs:
           version: 10
       - run: pnpm install --frozen-lockfile
       - run: pnpm run -r typecheck
+      - run: pnpm run typecheck:e2e
   test:
     name: Test
     runs-on: ubuntu-latest

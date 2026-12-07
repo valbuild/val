@@ -350,6 +350,7 @@ export const ListOpen: StoryObj = {
         proposals={proposals}
         now={NOW}
         onOpen={action("open")}
+        onClose={action("close")}
         onReopen={action("reopen")}
         onNewProposal={() => undefined}
       />
@@ -365,6 +366,7 @@ export const ListClosed: StoryObj = {
         now={NOW}
         defaultTab="closed"
         onOpen={action("open")}
+        onClose={action("close")}
         onReopen={action("reopen")}
         onNewProposal={() => undefined}
       />
@@ -379,6 +381,7 @@ export const ListEmpty: StoryObj = {
         proposals={[]}
         now={NOW}
         onOpen={action("open")}
+        onClose={action("close")}
         onReopen={action("reopen")}
         onNewProposal={() => undefined}
       />
@@ -393,6 +396,7 @@ export const ListLoading: StoryObj = {
         proposals={[]}
         loading
         onOpen={action("open")}
+        onClose={action("close")}
         onReopen={action("reopen")}
         onNewProposal={() => undefined}
       />

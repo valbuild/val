@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   bridgeAnswers,
   bridgeInfoOf,
@@ -41,6 +48,8 @@ import { ModuleFilePath, SourcePath } from "@valbuild/core";
 import { CanvasPinch } from "./CanvasWindow";
 import { CanvasPreviewStatus } from "./CanvasPreviewNotice";
 import { CANVAS_DEVICE_WIDTHS, CanvasDevice, CanvasPoint } from "./types";
+import type { CanvasAddress } from "./frameAddress";
+import { useFrameAddress } from "./useFrameAddress";
 import {
   INTERACT_ANSWER_MARGIN_MS,
   PageNoAnswerError,
@@ -325,6 +334,16 @@ export type CanvasFrameProps = {
   /** Where the page is, as it moves: its path and scroll (`location`). */
   onLocation?: (location: PageLocation) => void;
   /**
+   * Where the frame really is, as it moves: what the address bar shows. Not
+   * only Val's pages, which say so themselves (`location`), but any page on
+   * the site, and another site a link on the page went to. See
+   * `CanvasAddress`.
+   *
+   * A `url` that moves to where the frame already is does not load it again:
+   * that is the Studio catching up with a link followed on the page.
+   */
+  onAddress?: (address: CanvasAddress) => void;
+  /**
    * Where each new document is scrolled to once it says it is there: a
    * new build swapped in where the last one was.
    */
@@ -504,6 +523,7 @@ export function CanvasFrame({
   onComponentEdit,
   onOpenComponent,
   onLocation,
+  onAddress,
   scrollTo = null,
   onPageReader,
   onPageCamera,
@@ -579,14 +599,21 @@ export function CanvasFrame({
   /** Where the page last said it was (`location`). */
   const lastLocation = useRef<PageLocation | null>(null);
   /**
-   * Where a document swapped in is opened: where the last one was. Only for
-   * the page it was swapped on (`url`): a page the Studio asks for since --
-   * picked in Pages, typed in the address bar -- opens where it says.
+   * Where the Studio last loaded the frame, which is `url` -- unless `url`
+   * moved to where the frame had already gone by itself (a link followed on
+   * the page, reported by `onAddress`). Loading it again then would be a
+   * second, pointless load of the page on screen, which also throws away its
+   * scroll and anything typed into it. A reload is always a load of `url`.
+   *
+   * A document swapped in is opened where the last one was (`at`), not at
+   * `url`: the page it was swapped on, until the Studio asks for another --
+   * picked in Pages, typed in the address bar -- which opens where it says.
+   *
+   * `loads` counts the loads asked for, and is in the frame's key: after a
+   * link was followed, the frame's `src` is still the route it was loaded at,
+   * so going back to that route is a load the `src` alone would not show.
    */
-  const [swapAt, setSwapAt] = useState<{
-    at: PageLocation;
-    url: string;
-  } | null>(null);
+  const [loaded, setLoaded] = useState({ url, reloadKey, at: url, loads: 0 });
   /** Where a document swapped in is scrolled to, once it is there. */
   const swapScroll = useRef<{ x: number; y: number } | null>(null);
   /*
@@ -631,7 +658,7 @@ export function CanvasFrame({
       const at = lastLocation.current;
       swapScroll.current =
         at === null ? null : { x: at.scrollX, y: at.scrollY };
-      setSwapAt(at === null ? null : { at, url });
+      if (at !== null) setLoaded((before) => ({ ...before, at: at.path }));
       const now = frameNow.current;
       setLeaving((before) => {
         if (now === null) return before;
@@ -657,7 +684,7 @@ export function CanvasFrame({
       clearInterval(timer);
     };
   }, [held, wanted, url]);
-  const openAt = swapAt !== null && swapAt.url === url ? swapAt.at.path : url;
+  const openAt = loaded.at;
   const heldQuick = useRef(held.quick);
   heldQuick.current = held.quick;
 
@@ -722,8 +749,32 @@ export function CanvasFrame({
    * not one the action took the page to, and must not be read as if it were.
    */
   const interruptions = useRef(new Set<(error: Error) => void>());
-  const frameIdentity = `${frameSrc}\n${reloadKey}\n${held.documentKey}`;
-  const frameKey = `${frameSrc}-${reloadKey}-${held.documentKey}-${swaps}`;
+  const loads = loaded.loads;
+  const frameIdentity = `${frameSrc}\n${loads}\n${held.documentKey}`;
+  const frameKey = `${frameSrc}-${loads}-${held.documentKey}-${swaps}`;
+  const { observe, onFrameLoad, observedPath } = useFrameAddress({
+    frameRef,
+    frameKey,
+    askedPath: openAt,
+    onAddress,
+  });
+  /*
+   * `loaded` follows the props: see there. A layout effect, so the frame is
+   * loaded before anything is painted. The render before it still has the
+   * last `loaded`, and nothing in the frame's key is a prop for that reason:
+   * the key moves with `loads`, so that render keeps the frame as it is
+   * rather than load it at the route it is leaving, and the next loads it
+   * once, where it should be.
+   */
+  useLayoutEffect(() => {
+    setLoaded((before) => {
+      if (before.url === url && before.reloadKey === reloadKey) return before;
+      if (before.reloadKey === reloadKey && url === observedPath) {
+        return { ...before, url };
+      }
+      return { url, reloadKey, at: url, loads: before.loads + 1 };
+    });
+  }, [url, reloadKey, observedPath]);
   frameNow.current = {
     key: frameKey,
     src: frameSrc,
@@ -789,7 +840,7 @@ export function CanvasFrame({
     bridgeHolds.current = NO_HOLDS;
     setState({ status: "waiting" });
     onRefreshingChange?.(false);
-  }, [frameSrc, reloadKey, held.documentKey, onRefreshingChange]);
+  }, [frameSrc, loads, held.documentKey, onRefreshingChange]);
 
   useEffect(() => {
     if (state.status !== "waiting") return;
@@ -798,7 +849,7 @@ export function CanvasFrame({
       ANSWER_TIMEOUT_MS,
     );
     return () => clearTimeout(timer);
-  }, [state.status, frameSrc, reloadKey, held.documentKey]);
+  }, [state.status, frameSrc, loads, held.documentKey]);
 
   // What the page says.
   useEffect(() => {
@@ -890,6 +941,7 @@ export function CanvasFrame({
           scrollX: message.scrollX,
           scrollY: message.scrollY,
         });
+        observe(message.path);
       } else if (message.type === "quickPreviewStored") {
         const storing = storings.current.get(message.id);
         if (storing === undefined) return;
@@ -978,6 +1030,7 @@ export function CanvasFrame({
     onZoom,
     onRefreshingChange,
     onLocation,
+    observe,
     onDocument,
     onCodeChanged,
     onComponentEdit,
@@ -2029,6 +2082,7 @@ export function CanvasFrame({
         // cross-document call a stricter origin setup would refuse.
         key={frameKey}
         src={frameSrc}
+        onLoad={onFrameLoad}
         title={`Preview of ${url}`}
         style={{ width, height, border: "none", display: "block" }}
         referrerPolicy="same-origin"

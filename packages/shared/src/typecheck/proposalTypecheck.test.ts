@@ -164,6 +164,139 @@ describe("a proposal's typecheck", () => {
     ]);
   });
 
+  /** adept's answer when a frozen install refuses the lockfile it was sent. */
+  const refused = () =>
+    new Error(
+      "pnpm-lock.yaml is not up to date with the package.json files, and a frozen install refuses it: compute it again with POST /v1/lockfile and send that one.\n\nERR_PNPM_OUTDATED_LOCKFILE",
+    );
+
+  test("a site whose lockfile on record was not made from its package.json is checked again against one computed from it", async () => {
+    // A recorded lockfile from a merged update, beside a package.json that
+    // was written since without one: a frozen install refuses the pair.
+    const recordedLockfile = [
+      "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    dependencies:",
+      "      zod:",
+      "        specifier: '4'",
+      "        version: 4.1.0",
+      "packages: {}",
+      "snapshots: {}",
+      "",
+    ].join("\n");
+    const asked: string[] = [];
+    const steps: unknown[] = [];
+    const tried: string[] = [];
+    const { deps: d, reported } = deps({
+      siteDependencyFiles: async () => ({ "pnpm-lock.yaml": recordedLockfile }),
+      computeLockfile: async (packageJson) => {
+        asked.push(packageJson);
+        return "computed";
+      },
+      check: async (input) => {
+        tried.push(input.lockfile);
+        if (input.lockfile === recordedLockfile) throw refused();
+        return input.lockfile === "computed"
+          ? result([error("src/a.ts", "old")])
+          : result([error("src/a.ts", "old"), error("src/b.ts", "new")]);
+      },
+      onStep: (step) => steps.push(step),
+    });
+    await runProposalTypecheck(d);
+    expect(asked).toEqual(['{"dependencies":{"zod":"3"}}']);
+    expect(tried).toEqual(["proposal lock", recordedLockfile, "computed"]);
+    expect(steps).toContainEqual({
+      step: "lockfile",
+      reason: "does-not-match",
+    });
+    expect(reported).toEqual([
+      {
+        inputs: "inputs-1",
+        newErrors: [
+          { file: "src/b.ts", line: 1, column: 1, code: 2322, message: "new" },
+        ],
+      },
+    ]);
+  });
+
+  test("a refused install of a lockfile that does match the site's package.json is not hidden", async () => {
+    const recordedLockfile = [
+      "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    dependencies:",
+      "      zod:",
+      "        specifier: '3'",
+      "        version: 3.25.0",
+      "packages: {}",
+      "snapshots: {}",
+      "",
+    ].join("\n");
+    const { deps: d } = deps({
+      siteDependencyFiles: async () => ({ "pnpm-lock.yaml": recordedLockfile }),
+      check: async (input) => {
+        if (input.lockfile === recordedLockfile) throw refused();
+        return result([error("src/b.ts", "new")]);
+      },
+    });
+    await expect(runProposalTypecheck(d)).rejects.toThrow(
+      "ERR_PNPM_OUTDATED_LOCKFILE",
+    );
+  });
+
+  test("a refused install of a lockfile that cannot be read is not hidden", async () => {
+    let computed = 0;
+    const { deps: d } = deps({
+      siteDependencyFiles: async () => ({ "pnpm-lock.yaml": "site lock" }),
+      computeLockfile: async () => {
+        computed++;
+        return "computed";
+      },
+      check: async (input) => {
+        if (input.lockfile === "site lock") throw refused();
+        return result([error("src/b.ts", "new")]);
+      },
+    });
+    await expect(runProposalTypecheck(d)).rejects.toThrow(
+      "ERR_PNPM_OUTDATED_LOCKFILE",
+    );
+    expect(computed).toBe(0);
+  });
+
+  test("a site check that fails for another reason is not tried again", async () => {
+    const recordedLockfile = [
+      "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    dependencies:",
+      "      zod:",
+      "        specifier: '4'",
+      "        version: 4.1.0",
+      "packages: {}",
+      "snapshots: {}",
+      "",
+    ].join("\n");
+    let computed = 0;
+    const { deps: d } = deps({
+      siteDependencyFiles: async () => ({ "pnpm-lock.yaml": recordedLockfile }),
+      computeLockfile: async () => {
+        computed++;
+        return "computed";
+      },
+      check: async (input) => {
+        if (input.lockfile === recordedLockfile) {
+          throw new Error("the registry failed");
+        }
+        return result([error("src/b.ts", "new")]);
+      },
+    });
+    await expect(runProposalTypecheck(d)).rejects.toThrow(
+      "the registry failed",
+    );
+    expect(computed).toBe(0);
+  });
+
   test("no lockfile is computed for a site that is not checked", async () => {
     const { deps: d, checked } = deps({
       siteDependencyFiles: async () => ({}),

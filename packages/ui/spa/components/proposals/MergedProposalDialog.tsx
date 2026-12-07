@@ -1,4 +1,8 @@
-import { ArrowRight, Check, List, Plus } from "lucide-react";
+import { ArrowRight, Check, List, Plus, RotateCcw, X } from "lucide-react";
+import {
+  describeFinished,
+  type FinishedProposal,
+} from "../../proposals/finishedProposal";
 import { cn } from "../designSystem/cn";
 import {
   Dialog,
@@ -21,9 +25,16 @@ import {
  * Where to go is the proposal what was written here during the merge went to,
  * when there is one, else the site, where what was published is. A new
  * proposal and the list of them are always offered.
+ *
+ * A CLOSED proposal is finished too (valbuild/home gives a finished
+ * proposal's builds back to the platform), and gets the same dialog: what
+ * happened and when, and Reopen beside a new proposal. `finished` says
+ * which; without it, it is the merged one, as before.
  */
 export function MergedProposalDialog({
   open,
+  finished = { status: "merged", at: null, continuedIn: null },
+  onReopen,
   displayName,
   continuedIn,
   onOpenContinuation,
@@ -33,6 +44,10 @@ export function MergedProposalDialog({
   portalContainer,
 }: {
   open: boolean;
+  /** How it finished, and when. Absent: merged, when not known. */
+  finished?: FinishedProposal;
+  /** A closed one: open it again. Absent: no Reopen. */
+  onReopen?: () => void;
   displayName: string;
   /** The proposal its later changes went to, or null when there were none. */
   continuedIn: { displayName: string } | null;
@@ -46,8 +61,12 @@ export function MergedProposalDialog({
 }) {
   // The way on, as the primary: the continuation, else the site, else a new
   // proposal.
-  const primary =
-    continuedIn !== null
+  const closed = finished.status === "closed";
+  const primary = closed
+    ? onReopen !== undefined
+      ? "reopen"
+      : "new"
+    : continuedIn !== null
       ? "continue"
       : onGoToSite !== undefined
         ? "site"
@@ -65,15 +84,21 @@ export function MergedProposalDialog({
         className="max-w-md gap-0 border-border-float bg-bg-float p-0"
       >
         <div className="flex gap-3 px-5 pb-4 pt-5">
-          <Check size={18} className="mt-0.5 shrink-0 text-fg-proposal" />
+          {closed ? (
+            <X size={18} className="mt-0.5 shrink-0 text-fg-secondary" />
+          ) : (
+            <Check size={18} className="mt-0.5 shrink-0 text-fg-proposal" />
+          )}
           <div className="flex min-w-0 flex-col gap-1.5">
             <DialogTitle className="text-sm font-semibold">
-              “{displayName}” is published
+              {closed
+                ? `“${displayName}” is closed`
+                : `“${displayName}” is published`}
             </DialogTitle>
             <DialogDescription className="text-xs text-fg-secondary">
-              It is live on the site. This proposal is finished: nothing more
-              can be saved or published from it.
-              {continuedIn !== null &&
+              {describeFinished(finished)}
+              {!closed &&
+                continuedIn !== null &&
                 ` What was written here while it was published is in “${continuedIn.displayName}”: carry on there.`}
             </DialogDescription>
           </div>
@@ -92,12 +117,21 @@ export function MergedProposalDialog({
                 <Plus size={13} /> New proposal
               </button>
             )}
+            {closed && onGoToSite !== undefined && (
+              <button type="button" onClick={onGoToSite} className={SECONDARY}>
+                Go to the site
+              </button>
+            )}
             {primary === "continue" && onGoToSite !== undefined && (
               <button type="button" onClick={onGoToSite} className={SECONDARY}>
                 Go to the site
               </button>
             )}
-            {primary === "continue" && continuedIn !== null ? (
+            {primary === "reopen" && onReopen !== undefined ? (
+              <button type="button" onClick={onReopen} className={PRIMARY}>
+                <RotateCcw size={13} /> Reopen
+              </button>
+            ) : primary === "continue" && continuedIn !== null ? (
               <button
                 type="button"
                 onClick={onOpenContinuation}
