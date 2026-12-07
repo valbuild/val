@@ -20,7 +20,12 @@ import {
   useAccessRequests,
   type AccessRequests,
 } from "../../hooks/useAccess";
-import { accessRequestOf, listOf, type RequestOutcome } from "./requests";
+import {
+  accessRequestOf,
+  listOf,
+  type AccessWant,
+  type RequestOutcome,
+} from "./requests";
 
 /** What is being asked for, as the place that offers the button knows it. */
 export type AccessAsk = {
@@ -32,6 +37,11 @@ export type AccessAsk = {
   permissions?: readonly string[];
   /** Said instead of the roles, where roles are not the answer. */
   how?: string;
+  /**
+   * What would count as given, for the Studio to see when it is. Defaults to
+   * any one of `permissions`.
+   */
+  want?: AccessWant;
 };
 
 /**
@@ -124,6 +134,11 @@ export function RequestAccessForm({
         where: ask.where ?? null,
         grantedBy,
         ...(ask.how !== undefined ? { how: ask.how } : {}),
+        want:
+          ask.want ??
+          (ask.permissions !== undefined && ask.permissions.length > 0
+            ? { permissions: [...ask.permissions] }
+            : null),
         note,
       }),
     );

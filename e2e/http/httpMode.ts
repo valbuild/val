@@ -100,7 +100,7 @@ function sessionCookieFor(
     {
       sub: USERS[user].profileId,
       exp: getExpire(),
-      token: "mock-val-build-token",
+      token: `mock-val-build-token:${USERS[user].profileId}`,
       org,
       project,
     },

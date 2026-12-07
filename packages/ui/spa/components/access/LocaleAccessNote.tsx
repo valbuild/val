@@ -33,6 +33,7 @@ export function LocaleAccessNote({ locale, level }: LocaleAccessAt) {
         <RequestAccessButton
           ask={{
             what: `${wants} ${language}`,
+            ...(locale !== null ? { want: { locale, level: wants } } : {}),
             how: `Languages are set per person: open their entry in Settings → Access and set ${language} to ${wants === "write" ? "Write" : "Read"}.`,
           }}
         />

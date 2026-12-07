@@ -213,7 +213,7 @@ function sessionToken(
     {
       sub: who.profileId,
       exp: getExpire(),
-      token: "mock-val-build-token",
+      token: `mock-val-build-token:${who.profileId}`,
       org,
       project,
     },

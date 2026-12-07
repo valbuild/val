@@ -3,8 +3,9 @@
 > **Status: in progress.** Built: the `access` settings section with its
 > validation and `resolveAccess` (slice 1); `.hidden({ unless })` /
 > `.readonly({ unless })` on every schema and `collectPermissions` (slice 2);
-> and the Studio (slice 3, below). Requesting access is built too,
-> with valbuild/home. Not built yet: the validation warnings, which wait for
+> and the Studio (slice 3, below). Requesting access is built too, with
+> valbuild/home, which keeps the requests so the Studio can show and answer
+> them. Not built yet: the validation warnings, which wait for
 > `docs/plans/validation-warnings.md`.
 
 ## What slice 3 built, and where it differs from this plan
@@ -43,7 +44,8 @@ the places where building it decided something more.
 - **Set up access** writes a starting point rather than an empty section,
   which the lockout guard would refuse: the person setting it up is the admin,
   and Everyone keeps everything but changing settings.
-- **The code-mode card's third variant has Not now only** until requests exist.
+- **The code-mode card's third variant offers Request code mode**, which
+  sends the access request below.
 
 Who may do what in the Studio, declared as data in the settings module.
 
@@ -901,12 +903,43 @@ Settings, on the Access tab, with the person who asked open -- or filled in to
 add, when they are not listed. Granting is an ordinary access edit, so it
 takes effect when published.
 
-Not built yet: requests are not stored, so there is no list of them in the
-Studio's notifications and the person who asked is not told when it is
-granted; a reply to the email is the answer. One member can send 20 requests
-from one project a day, counted in the content server's memory. Local (fs)
-mode and the demo offer no request: there everyone has everything, and there
-is no Val Build to send it.
+Val Build keeps every request (`val_studio_requests`, with who was asked in
+`val_studio_request_recipients`), stored before any email goes out, so a
+request whose email failed still reaches the person in their Studio. A request
+is `open` until it is `granted`, `declined` or `withdrawn`, and the Studio
+reads and answers them through the same proxy:
+
+- `GET .../requests`: the newest 50 that this person made or was asked, each
+  marked `mine` and `askedMe`.
+- `POST .../requests/:id/answer` with `{ status }`. Someone asked may decline
+  it or mark it granted; the person who asked may withdraw it or mark it
+  granted. Answering one that is no longer open is a 409. A decline emails
+  the person who asked, with a reply going to whoever declined.
+
+The request also carries `kind` (`"access"` here) and `want`, what was asked
+for in a form the Studio can check later: `{ permissions }` or
+`{ locale, level }`. Val Build keeps `want` and never reads it.
+
+In the Studio (`components/access/RequestNotices.tsx`) they are floating
+notices, from one store per Studio (`requestsStore.ts`) that asks while
+something shows them, every minute and when the tab comes back:
+
+- **Asked of you, still open**: the title, who asked and their note, with
+  **Decline** and the request's own button. For access that is **Open
+  Access**, which goes straight to Settings → Access on the person who asked.
+- **Asked by you, answered in the last three days**: granted, or declined.
+
+Nobody presses "granted". Access counts when it is published, and only the
+asker's Studio sees it arrive: when published access gives an open access
+request its `want`, that Studio marks it granted, and it reads as granted
+everywhere from then on.
+
+One member can send 20 requests from one project a day, counted from the
+stored requests. Local (fs) mode and the demo offer no request: there everyone
+has everything, and there is no Val Build to send it.
+
+Not built yet: a list of requests in the Access tab (the notices are the only
+place they show), and an email when one is granted.
 
 ## Worked examples
 

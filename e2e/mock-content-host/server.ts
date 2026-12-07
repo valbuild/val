@@ -171,8 +171,47 @@ const PROFILES = [
   },
 ] as const;
 
-/** What the Studio asked other members for (`POST /v1/studio/.../requests`). */
-const studioRequests: unknown[] = [];
+/**
+ * What members asked each other for (`POST /v1/studio/.../requests`), kept
+ * as Val Build keeps them (valbuild/home `studio/routes.ts`): listed to the
+ * person who asked and the people asked, answered by them. Emptied on reset.
+ */
+type StudioRequestRow = {
+  id: string;
+  kind: string;
+  title: string;
+  message: string;
+  link: { label: string; path: string };
+  want: unknown;
+  status: "open" | "granted" | "declined" | "withdrawn";
+  createdAt: string;
+  resolvedAt: string | null;
+  requester: string;
+  recipients: string[];
+};
+let studioRequests: StudioRequestRow[] = [];
+
+/**
+ * Who is calling, from the bearer the admin proxy forwards: the session's
+ * Val Build token, which the tests mint as `mock-val-build-token:<profile>`
+ * (`e2e/http/httpMode.ts`). Null for anyone else.
+ */
+function callerOf(req: IncomingMessage): string | null {
+  const auth = req.headers["authorization"];
+  const match =
+    typeof auth === "string"
+      ? /^Bearer mock-val-build-token:(.+)$/.exec(auth)
+      : null;
+  const profileId = match?.[1];
+  return PROFILES.some((profile) => profile.profileId === profileId)
+    ? (profileId ?? null)
+    : null;
+}
+
+function personOf(profileId: string): { profileId: string; name: string } {
+  const profile = PROFILES.find((each) => each.profileId === profileId);
+  return { profileId, name: profile?.fullName ?? profileId };
+}
 
 // #endregion
 
@@ -5355,6 +5394,7 @@ const controlPlane: Handler = async (req, res, url) => {
     countedDeployments = [];
     sketchpads.clear();
     buildBases = new Map();
+    studioRequests = [];
     /*
      * A reset changes every chain -- every patch is gone -- so it moves each
      * branch's chain version, as every write and delete does. Val's server
@@ -5972,27 +6012,12 @@ async function handle(
     await publishApi(req, res, url.pathname.slice("/v1".length));
     return;
   }
-  /*
-   * A request from one member to others (valbuild/home `studio/requests.ts`):
-   * answered as Val Build answers it, every person asked "sent", and kept
-   * so a test can see what was asked.
-   */
   if (
-    req.method === "POST" &&
-    /^\/v1\/studio\/orgs\/[^/]+\/projects\/[^/]+\/requests$/.test(url.pathname)
+    /^\/v1\/studio\/orgs\/[^/]+\/projects\/[^/]+\/requests(\/|$)/.test(
+      url.pathname,
+    )
   ) {
-    const body = await readJsonBody<{ to?: unknown }>(req);
-    studioRequests.push(body);
-    const to = Array.isArray(body?.to) ? body.to : [];
-    json(res, 200, {
-      sent: PROFILES.filter((profile) => to.includes(profile.profileId)).map(
-        (profile) => ({
-          profileId: profile.profileId,
-          name: profile.fullName,
-        }),
-      ),
-      failed: [],
-    });
+    await studioRequestsApi(req, res, url);
     return;
   }
   const prefix = `/v1/${PROJECT}`;
@@ -6284,3 +6309,119 @@ if (process.env.MOCK_CONTENT_NO_LISTEN !== "1") {
 export { server, handle };
 
 // #endregion
+
+/**
+ * Requests from one member to others, as Val Build answers them (valbuild/home
+ * `studio/routes.ts`): POST to ask (every person asked "sent"), GET for the
+ * caller's own and those asked of them, and POST `:id/answer`.
+ */
+const studioRequestsApi: Handler = async (req, res, url) => {
+  const caller = callerOf(req);
+  if (caller === null) {
+    json(res, 401, { message: "Sign in to Val Build again." });
+    return;
+  }
+  const rest = url.pathname.replace(
+    /^\/v1\/studio\/orgs\/[^/]+\/projects\/[^/]+\/requests/,
+    "",
+  );
+  if (req.method === "POST" && rest === "") {
+    const body = await readJsonBody<{
+      to?: unknown;
+      kind?: unknown;
+      title?: unknown;
+      message?: unknown;
+      link?: { label?: unknown; path?: unknown };
+      want?: unknown;
+    }>(req);
+    const to = (Array.isArray(body?.to) ? body.to : []).filter(
+      (each): each is string =>
+        typeof each === "string" &&
+        each !== caller &&
+        PROFILES.some((profile) => profile.profileId === each),
+    );
+    const row: StudioRequestRow = {
+      id: `request-${studioRequests.length + 1}`,
+      kind: typeof body?.kind === "string" ? body.kind : "other",
+      title: typeof body?.title === "string" ? body.title : "",
+      message: typeof body?.message === "string" ? body.message : "",
+      link: {
+        label: typeof body?.link?.label === "string" ? body.link.label : "",
+        path: typeof body?.link?.path === "string" ? body.link.path : "/",
+      },
+      want: body?.want ?? null,
+      status: "open",
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+      requester: caller,
+      recipients: to,
+    };
+    studioRequests.push(row);
+    json(res, 200, { id: row.id, sent: to.map(personOf), failed: [] });
+    return;
+  }
+  if (req.method === "GET" && rest === "") {
+    json(res, 200, {
+      requests: studioRequests
+        .filter(
+          (row) => row.requester === caller || row.recipients.includes(caller),
+        )
+        .reverse()
+        .map((row) => ({
+          id: row.id,
+          kind: row.kind,
+          title: row.title,
+          message: row.message,
+          link: row.link,
+          want: row.want,
+          status: row.status,
+          createdAt: row.createdAt,
+          resolvedAt: row.resolvedAt,
+          requester: personOf(row.requester),
+          recipients: row.recipients.map(personOf),
+          mine: row.requester === caller,
+          askedMe: row.recipients.includes(caller),
+        })),
+    });
+    return;
+  }
+  const answer = /^\/([^/]+)\/answer$/.exec(rest);
+  if (req.method === "POST" && answer !== null) {
+    const row = studioRequests.find((each) => each.id === answer[1]);
+    if (row === undefined) {
+      json(res, 404, { code: "no-such-request", message: "No such request." });
+      return;
+    }
+    const body = await readJsonBody<{ status?: unknown }>(req);
+    const status = body?.status;
+    const requester = row.requester === caller;
+    const recipient = row.recipients.includes(caller);
+    const allowed =
+      status === "declined"
+        ? recipient
+        : status === "withdrawn"
+          ? requester
+          : status === "granted"
+            ? requester || recipient
+            : false;
+    if (!allowed) {
+      json(res, 403, { message: "You cannot answer this request." });
+      return;
+    }
+    if (row.status !== "open") {
+      json(res, 409, { message: "Someone answered it already." });
+      return;
+    }
+    if (
+      status === "declined" ||
+      status === "withdrawn" ||
+      status === "granted"
+    ) {
+      row.status = status;
+    }
+    row.resolvedAt = new Date().toISOString();
+    json(res, 200, { ok: true });
+    return;
+  }
+  json(res, 404, { message: `Not a route on this mock: ${url.pathname}` });
+};

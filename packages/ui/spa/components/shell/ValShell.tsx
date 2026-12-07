@@ -9,6 +9,7 @@ import {
 } from "@valbuild/core";
 import { useAccess } from "../../hooks/useAccess";
 import { SettingsNotShown } from "../access/SettingsNotShown";
+import { useRequestNotices } from "../access/RequestNotices";
 import type { JSONValue } from "@valbuild/core/patch";
 import {
   isCanvasSelectionColor,
@@ -1788,12 +1789,15 @@ const ValShellBody = memo(function ValShellBody({
   useEffect(() => {
     if (inProposal) leaveProposalOffHomeScreen();
   }, [inProposal]);
+  // Requests made of this person, and the answers to theirs.
+  const requestNotices = useRequestNotices();
   const floatingNotices = useMemo(
-    () =>
-      saveFailedNotice === null
-        ? proposalNotices
-        : [saveFailedNotice, ...proposalNotices],
-    [saveFailedNotice, proposalNotices],
+    () => [
+      ...(saveFailedNotice === null ? [] : [saveFailedNotice]),
+      ...proposalNotices,
+      ...requestNotices,
+    ],
+    [saveFailedNotice, proposalNotices, requestNotices],
   );
   /*
    * Code mode holds the preview open: what the code changes is seen there,

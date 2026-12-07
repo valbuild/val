@@ -11,10 +11,23 @@ import { VAL_HOME_ROUTE } from "../ValRouter";
 /** What is sent: a title, the Studio's message, and the one button. */
 export type StudioRequest = {
   to: string[];
+  /** "access" for these; Val Build keeps whatever the Studio names. */
+  kind: string;
   title: string;
   message: string;
   link: { label: string; path: string };
+  /** What was asked for, so the Studio can tell when it has been given. */
+  want: AccessWant | null;
 };
+
+/**
+ * What an access request asks for, in a form the Studio can check against
+ * the access it resolves: any one of some permissions, or a level in a
+ * language.
+ */
+export type AccessWant =
+  | { permissions: string[] }
+  | { locale: string; level: "read" | "write" };
 
 /** The URL parameter that opens Access on one member's entry. */
 export const ACCESS_DEEP_LINK_PARAM = "val_access";
@@ -54,6 +67,8 @@ export function accessRequestOf(input: {
   grantedBy: readonly string[];
   /** Said instead of which roles give it, where roles are not the answer. */
   how?: string;
+  /** What is asked for, to check later; see {@link AccessWant}. */
+  want?: AccessWant | null;
   note: string;
 }): StudioRequest {
   const note = input.note.trim();
@@ -67,6 +82,8 @@ export function accessRequestOf(input: {
       : `${listOf(input.grantedBy)} ${input.grantedBy.length === 1 ? "gives" : "give"} it. Add one to ${input.requester.name} in Settings → Access.`);
   return {
     to: input.to,
+    kind: "access",
+    want: input.want ?? null,
     title: `Access: ${capitalised(input.what)}`,
     message: [
       ...(note === "" ? [] : [note]),
@@ -186,4 +203,177 @@ export function askFor(
         : `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
     })
     .join(" or ");
+}
+
+/** A request as Val Build lists it (`GET .../requests`). */
+export type ListedRequest = {
+  id: string;
+  kind: string;
+  title: string;
+  message: string;
+  link: { label: string; path: string };
+  want: unknown;
+  status: "open" | "granted" | "declined" | "withdrawn";
+  createdAt: string;
+  resolvedAt: string | null;
+  requester: { profileId: string; name: string };
+  recipients: { profileId: string; name: string }[];
+  /** This person made it. */
+  mine: boolean;
+  /** This person was asked. */
+  askedMe: boolean;
+};
+
+const STATUSES = ["open", "granted", "declined", "withdrawn"] as const;
+
+/** The requests in an answer, read defensively: one malformed is left out. */
+export function parseListedRequests(json: unknown): ListedRequest[] {
+  const list = get(json, "requests");
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((each): ListedRequest[] => {
+    const id = get(each, "id");
+    const kind = get(each, "kind");
+    const title = get(each, "title");
+    const message = get(each, "message");
+    const status = STATUSES.find((value) => value === get(each, "status"));
+    const createdAt = get(each, "createdAt");
+    const resolvedAt = get(each, "resolvedAt");
+    const link = get(each, "link");
+    const label = get(link, "label");
+    const path = get(link, "path");
+    const requester = person(get(each, "requester"));
+    const recipients = get(each, "recipients");
+    if (
+      typeof id !== "string" ||
+      typeof kind !== "string" ||
+      typeof title !== "string" ||
+      typeof message !== "string" ||
+      status === undefined ||
+      typeof createdAt !== "string" ||
+      typeof label !== "string" ||
+      typeof path !== "string" ||
+      requester === null
+    ) {
+      return [];
+    }
+    return [
+      {
+        id,
+        kind,
+        title,
+        message,
+        link: { label, path },
+        want: get(each, "want") ?? null,
+        status,
+        createdAt,
+        resolvedAt: typeof resolvedAt === "string" ? resolvedAt : null,
+        requester,
+        recipients: Array.isArray(recipients)
+          ? recipients.flatMap((r) => {
+              const p = person(r);
+              return p === null ? [] : [p];
+            })
+          : [],
+        mine: get(each, "mine") === true,
+        askedMe: get(each, "askedMe") === true,
+      },
+    ];
+  });
+}
+
+function person(value: unknown): { profileId: string; name: string } | null {
+  const profileId = get(value, "profileId");
+  const name = get(value, "name");
+  return typeof profileId === "string"
+    ? { profileId, name: typeof name === "string" ? name : profileId }
+    : null;
+}
+
+/** The project's requests that are this person's business. */
+export async function listStudioRequests(
+  project: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ListedRequest[] | null> {
+  const base = requestsBase(project);
+  if (base === null) return null;
+  try {
+    const response = await fetchImpl(base, {
+      headers: { "x-val-studio": "1" },
+    });
+    if (!response.ok) return null;
+    return parseListedRequests(await response.json());
+  } catch {
+    return null;
+  }
+}
+
+/** Answer one: decline, withdraw, or say it is granted. */
+export async function answerStudioRequest(
+  project: string,
+  id: string,
+  status: "granted" | "declined" | "withdrawn",
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const base = requestsBase(project);
+  if (base === null) {
+    return { ok: false, message: "This Studio does not know its project." };
+  }
+  try {
+    const response = await fetchImpl(
+      `${base}/${encodeURIComponent(id)}/answer`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-val-studio": "1" },
+        body: JSON.stringify({ status }),
+      },
+    );
+    if (response.ok) return { ok: true };
+    const message = get(await response.json().catch(() => null), "message");
+    return {
+      ok: false,
+      message:
+        typeof message === "string"
+          ? message
+          : "Val Build could not answer the request.",
+    };
+  } catch {
+    return {
+      ok: false,
+      message: "Val Build could not be reached, so nothing was answered.",
+    };
+  }
+}
+
+function requestsBase(project: string): string | null {
+  const [org, name] = project.split("/");
+  if (!org || !name) return null;
+  return `/api/val/admin/proxy/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(name)}/requests`;
+}
+
+/**
+ * Whether this access already gives what an access request asked for: any
+ * one of its permissions, or at least its level in its language. Unknown
+ * shapes are never "given": a request the Studio cannot read is left open.
+ */
+export function wantIsGiven(
+  want: unknown,
+  has: {
+    permission: (permission: string) => boolean;
+    level: (locale: string) => "read" | "write" | null;
+  },
+): boolean {
+  const permissions = get(want, "permissions");
+  if (Array.isArray(permissions)) {
+    return permissions.some(
+      (permission) =>
+        typeof permission === "string" && has.permission(permission),
+    );
+  }
+  const locale = get(want, "locale");
+  const level = get(want, "level");
+  if (typeof locale === "string" && (level === "read" || level === "write")) {
+    const held = has.level(locale);
+    return held === "write" || (level === "read" && held === "read");
+  }
+  return false;
 }

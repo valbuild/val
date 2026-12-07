@@ -3,6 +3,7 @@ import type {
   RequestOutcome,
   StudioRequest,
 } from "../components/access/requests";
+import type { RequestsStore } from "../components/access/requestsStore";
 import {
   schemaAsSeenBy,
   type ModuleFilePath,
@@ -150,6 +151,8 @@ export type AccessRequests = {
   requester: { key: string; name: string };
   /** Sends a request; see `components/access/requests.ts`. */
   send: (request: StudioRequest) => Promise<RequestOutcome>;
+  /** The requests this person made and was asked, kept up to date. */
+  store: RequestsStore;
 };
 
 export const AccessRequestsContext = createContext<AccessRequests | null>(null);

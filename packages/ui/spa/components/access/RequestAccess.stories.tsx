@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react";
 import type { AccessRequests } from "../../hooks/useAccess";
 import { RequestAccessForm } from "./RequestAccess";
 import type { RequestOutcome } from "./requests";
+import { createRequestsStore } from "./requestsStore";
 
 /**
  * Asking for access: the people who can change access are chosen already,
@@ -33,6 +34,10 @@ const requests = (answer: RequestOutcome): AccessRequests => ({
     await new Promise((resolve) => setTimeout(resolve, 600));
     return answer;
   },
+  store: createRequestsStore({
+    list: async () => [],
+    answer: async () => ({ ok: true }),
+  }),
 });
 
 const ask = {

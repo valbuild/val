@@ -114,7 +114,12 @@ import {
   AccessRequestsContext,
   type AccessRequests,
 } from "../hooks/useAccess";
-import { sendStudioRequest } from "./access/requests";
+import {
+  answerStudioRequest,
+  listStudioRequests,
+  sendStudioRequest,
+} from "./access/requests";
+import { createRequestsStore } from "./access/requestsStore";
 import { adminProfileIds, namesOfAdmins } from "./access/adminNames";
 import { ValPortalProvider } from "./ValPortalProvider";
 import { ValFieldProvider } from "./ValFieldProvider";
@@ -1769,10 +1774,31 @@ export function ValProvider({
    * proxy mode, signed in, in a known project. Elsewhere nothing is offered.
    */
   const studioProject = runtimeConfig?.project ?? null;
+  /*
+   * One per project and person, and not rebuilt when the profiles or the
+   * published settings move: a new store starts empty, and the notices it
+   * feeds would blink out until it had asked again.
+   */
+  const requestsStore = useMemo(
+    () =>
+      mode !== "http" || statProfileId === null || studioProject === null
+        ? null
+        : createRequestsStore({
+            list: () => listStudioRequests(studioProject),
+            answer: (id, status) =>
+              answerStudioRequest(studioProject, id, status),
+          }),
+    [mode, statProfileId, studioProject],
+  );
   const accessRequests = useMemo((): AccessRequests | null => {
-    if (mode !== "http" || statProfileId === null || studioProject === null) {
+    if (
+      requestsStore === null ||
+      statProfileId === null ||
+      studioProject === null
+    ) {
       return null;
     }
+    const store = requestsStore;
     const me = profiles[statProfileId];
     return {
       people: Object.entries(profiles)
@@ -1789,9 +1815,21 @@ export function ValProvider({
         key: statProfileId,
         name: me?.fullName || me?.email || "Someone",
       },
-      send: (request) => sendStudioRequest(studioProject, request),
+      send: async (request) => {
+        const outcome = await sendStudioRequest(studioProject, request);
+        // So the one just sent is listed where requests are shown.
+        if (outcome.kind === "sent") void store.refresh();
+        return outcome;
+      },
+      store,
     };
-  }, [mode, statProfileId, studioProject, profiles, accessView.settings]);
+  }, [
+    requestsStore,
+    statProfileId,
+    studioProject,
+    profiles,
+    accessView.settings,
+  ]);
 
   return (
     <ValContext.Provider value={contextValue}>

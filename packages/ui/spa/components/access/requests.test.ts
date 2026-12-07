@@ -80,6 +80,8 @@ describe("askFor", () => {
 describe("sendStudioRequest", () => {
   const request: StudioRequest = {
     to: ["usr_ada"],
+    kind: "access",
+    want: null,
     title: "Access: x",
     message: "m",
     link: { label: "Open Access", path: "/val" },
