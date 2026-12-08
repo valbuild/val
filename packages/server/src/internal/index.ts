@@ -122,3 +122,15 @@ export type {
   ItemOfModule,
   Returns,
 } from "../externalRecords";
+// Reading an external record with a chain on top: what the draft readers
+// call. Light, like the contract: the shared merge and the binding, nothing
+// of the data layer.
+export {
+  draftExternal,
+  readExternalEntries,
+  readExternalKeys,
+  readExternalSearch,
+  STORE_ONLY,
+  type ExternalEntry,
+  type ExternalRead,
+} from "../externalReads";

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import type { ExternalRegistry } from "./externalRegistry";
+import type { ExternalBinding, ExternalRegistry } from "./externalRegistry";
+import { ExternalCounts, externalLabelOf } from "./externalReads";
 import {
   findExternalSetupErrors,
   unusedExternalBindings,
@@ -487,6 +488,41 @@ export abstract class ValOps {
   /** The project's external-record adapters, or `null` for none. */
   get external(): ExternalRegistry | null {
     return this.options?.external ?? null;
+  }
+
+  /** The derived counts kept for this instance's bindings. */
+  readonly externalCounts = new ExternalCounts();
+
+  /**
+   * Why a patch to an external record cannot be taken, or `null`.
+   *
+   * Refused where every patch comes in, so a change that can never be
+   * published is never pending: a `.readonly()` record's entries are the
+   * app's to write, and a write of the whole record would need every key the
+   * store has. Before this, both were accepted and failed at publish, with an
+   * error from the `.val.ts` rewrite that said nothing of why.
+   */
+  private async refuseExternalPatch(
+    path: ModuleFilePath,
+    patch: Patch,
+  ): Promise<string | null> {
+    const schema = (await this.getSchemas())[path];
+    if (schema === undefined) return null;
+    const serialized = schema["executeSerialize"]();
+    const label = externalLabelOf(serialized);
+    if (label === null) return null;
+    if (serialized.readonly === true) {
+      return `'${label}' is read-only: its entries are written by the app, not in Val.`;
+    }
+    if (patch.some((op) => op.path.length === 0)) {
+      return `'${label}' is an external record: change its entries one at a time, not the whole record.`;
+    }
+    return null;
+  }
+
+  /** The adapter that serves `path`, or `null` when none does. */
+  externalBinding(path: ModuleFilePath): ExternalBinding | null {
+    return this.external?.byModule.get(path) ?? null;
   }
 
   private externalSetupErrors(schemas: Schemas): ModulesError[] {
@@ -3227,6 +3263,13 @@ export abstract class ValOps {
           },
         });
       }
+    }
+    const refusedExternal = await this.refuseExternalPatch(path, patch);
+    if (refusedExternal !== null) {
+      return result.err({
+        errorType: "other",
+        error: { message: refusedExternal },
+      });
     }
     const saveRes = await this.saveSourceFilePatch(
       path,

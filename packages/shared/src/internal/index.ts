@@ -18,6 +18,7 @@ export * from "./content/buildRegistry";
 // The one engine that applies patches to content, and the `.jsonValues()`
 // rules it is built on: see "One engine" in the same plan.
 export * from "./content/applyChain";
+export * from "./content/externalOverlay";
 export * from "./content/jsonValuesOps";
 // Modules by address, in tiers: see "The store" in the same plan.
 export * from "./content/moduleStore";
