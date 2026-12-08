@@ -1,4 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import type { ExternalRegistry } from "./externalRegistry";
+import {
+  findExternalSetupErrors,
+  unusedExternalBindings,
+} from "./externalSetup";
 import { printSourceFile } from "./printSourceText";
 import {
   isMediaFilePath,
@@ -221,6 +226,12 @@ export type ValOpsOptions = {
    * without it.
    */
   typescript?: () => Promise<TypeScriptKit>;
+  /**
+   * The project's external-record adapters, or `null` for a project that
+   * passed none. Checked against the schemas at startup
+   * (`findExternalSetupErrors`).
+   */
+  external?: ExternalRegistry | null;
 };
 /**
  * What a save told this instance a `.jsonValues()` entry holds: its content --
@@ -472,6 +483,33 @@ export abstract class ValOps {
       }
   >;
 
+  // #region external
+  /** The project's external-record adapters, or `null` for none. */
+  get external(): ExternalRegistry | null {
+    return this.options?.external ?? null;
+  }
+
+  private externalSetupErrors(schemas: Schemas): ModulesError[] {
+    const serialized = new Map<ModuleFilePath, SerializedSchema>();
+    for (const path of Object.keys(schemas)) {
+      const moduleFilePath = path as ModuleFilePath;
+      const schema = schemas[moduleFilePath];
+      if (!schema) continue;
+      try {
+        serialized.set(moduleFilePath, schema["executeSerialize"]());
+      } catch {
+        // Reported by extractValModules.
+      }
+    }
+    const unused = unusedExternalBindings(serialized, this.external);
+    if (unused.length > 0) {
+      Internal.log.warn(
+        `the \`external\` option binds ${unused.map((label) => `'${label}'`).join(", ")}, but no module in val.modules.ts declares that label, so those adapters are never called. Register the module, or remove the binding.`,
+      );
+    }
+    return findExternalSetupErrors(serialized, this.external);
+  }
+
   // #region initTree
   private async initSources(): Promise<{
     baseSha: BaseSha;
@@ -501,6 +539,7 @@ export abstract class ValOps {
       const staged = await this.readStagedSources(extracted.sources);
       const moduleErrors = extracted.moduleErrors.concat(
         findNestedJsonValuesModuleErrors(extracted.schemas),
+        this.externalSetupErrors(extracted.schemas),
       );
       this.sources = extracted.sources;
       this.schemas = extracted.schemas;

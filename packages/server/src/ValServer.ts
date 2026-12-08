@@ -1,3 +1,4 @@
+import type { ExternalRegistry } from "./externalRegistry";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -134,6 +135,8 @@ export type ValServerOptions = {
   apiKey?: string;
   project?: string;
   config: ValConfig;
+  /** The project's external-record adapters; see `externalRegistryOf`. */
+  external?: ExternalRegistry;
   /**
    * The framework binding this server runs under, and its version: shown in
    * the Studio's version list (`/versions`) and nowhere else. Absent where no

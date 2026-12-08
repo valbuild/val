@@ -536,13 +536,34 @@ points read the external labels back off it.** `ValModules<Def>` is what makes
   annotated as plain `ExternalRecords`. Both are pinned as known holes in
   `externalOption.test.ts`.
 - **It only sees what the compiler saw.** A JavaScript project and `val validate`
-  get nothing from it, so it does not replace a startup check on the server.
+  get nothing from it. The server's startup check stands behind it:
+  `findExternalSetupErrors` (`externalSetup.ts`) makes every unbound
+  `.external(label)` module a module error naming the label, through
+  `ValOps.getModuleErrors`, so the two opt-out annotations above fail at
+  startup instead of reading as an empty record.
 - **The entry points must stay generic over `Modules`.** Typing the parameter as
   `ValModules` again compiles, and drops the requirement for every app.
 
 `externalOption.test.ts` in `packages/tanstack` and `packages/next` typechecks a
 small project against the real entry points and reads the diagnostics back; it
 is the only thing that would notice any of the three.
+
+**A registry carries its bindings on a `Symbol.for` key, not in a module-scoped
+map.** `defineExternal` is reached through `@valbuild/server/internal` (by way
+of a framework package, because that entry is light enough for every page's
+path) and read through `@valbuild/server`'s data layer. Those are two entries of
+one package, built separately, so a `WeakMap` in `externalRegistry.ts` could
+exist twice and the server would find no bindings at all. `EXTERNAL_REGISTRY`
+is shared across copies the way core's module symbols are.
+
+**An entry key is the STORE's, so every map of keys is a `Map`.** A store can
+have a row called `constructor`, `valueOf` or `__proto__`, and a plain object
+answers `key in obj` and `obj[key]` for those with `Object.prototype`'s
+members: a read of a missing `valueOf` returned a function, which then failed
+as JSON. `ExternalBinding.get` returns a `Map` and reads the adapter's answer
+with `Object.hasOwn`; `put` hands the adapter a null-prototype object. Keep it
+that way in everything that holds external keys -- `externalRegistry.test.ts`
+drives all four names.
 
 ## Patches
 

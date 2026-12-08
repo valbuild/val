@@ -1,3 +1,12 @@
+import {
+  createExternalBinding,
+  createExternalRegistry,
+  serializedSchemaOf,
+  EXTERNAL_REGISTRY,
+  type AdapterOfAnyModule,
+  type ExternalBinding,
+  type ExternalRegistry,
+} from "./externalRegistry";
 import type {
   ExternalItemOf,
   ExternalLabelOf,
@@ -16,9 +25,9 @@ import type {
 /**
  * The type surface of an external record's adapter.
  *
- * Nothing here runs: phase 0 is the contract, and the registry that executes it
- * arrives with the read endpoints. What the contract has to get right now is the
- * shape, because every adapter written against it is a compatibility promise.
+ * The contract an adapter author reads. The machinery that calls an adapter
+ * -- retry, transaction scope, checking what comes back -- is in
+ * `externalRegistry.ts`, so this file stays readable as one.
  *
  * Four kinds of method, and each is required or not for one reason:
  *
@@ -370,8 +379,17 @@ export type AdapterFor<M extends AnyExternalModule, Tx> = ReadMethods<
     : WriteMethods<ItemOfModule<M>, Tx>);
 
 declare const BoundTag: unique symbol;
-/** What `entry()` returns: a module and its adapter, checked against each other. */
-export type BoundExternalRecord<M> = { readonly [BoundTag]: M };
+/**
+ * What `entry()` returns: a module and its adapter, checked against each other.
+ *
+ * The `BoundTag` slot is type-only (it never has a value, hence optional), so
+ * `modules()` can read the module type back off it. The binding is what the
+ * server calls.
+ */
+export type BoundExternalRecord<M> = {
+  readonly [BoundTag]?: M;
+  readonly binding: ExternalBinding;
+};
 
 declare const BoundLabels: unique symbol;
 /**
@@ -392,7 +410,10 @@ declare const BoundLabels: unique symbol;
  */
 export type ExternalRecords<Label extends string = string> = {
   readonly __brand: "ExternalRecords";
-  readonly [BoundLabels]: { readonly [L in Label]: true };
+  /** Type-only, so it never has a value: the labels this registry binds. */
+  readonly [BoundLabels]?: { readonly [L in Label]: true };
+  /** What the server calls. See `externalRegistryOf`. */
+  readonly [EXTERNAL_REGISTRY]: ExternalRegistry;
 };
 
 /**
@@ -511,10 +532,34 @@ export type ExternalDefinition<Tx> = {
  * const { entry, modules } = defineExternal();
  */
 export function defineExternal<Tx = never>(
-  definition?: ExternalDefinition<Tx>,
+  definition: ExternalDefinition<Tx> = {},
 ): ExternalBuilder<Tx> {
-  void definition;
-  throw new Error(
-    "defineExternal is not implemented yet: phase 0 lands the contract, the registry that executes it arrives with the read endpoints.",
-  );
+  return {
+    entry: <M extends AnyExternalModule>(
+      module: M,
+      adapter: AdapterFor<M, Tx>,
+    ): BoundExternalRecord<M> => {
+      const found = serializedSchemaOf(module);
+      if (found === null) {
+        throw new Error(
+          "entry() was given something that is not a Val module. Pass the module's default export, e.g. entry(postsVal, { ... }).",
+        );
+      }
+      const forAnyModule: AdapterOfAnyModule<Tx> = adapter;
+      return {
+        binding: createExternalBinding<Tx>({
+          moduleFilePath: found.moduleFilePath,
+          schema: found.schema,
+          adapter: forAnyModule,
+          definition,
+        }),
+      };
+    },
+    modules: (entries) => ({
+      __brand: "ExternalRecords",
+      [EXTERNAL_REGISTRY]: createExternalRegistry(
+        Object.entries(entries).map(([label, bound]) => [label, bound.binding]),
+      ),
+    }),
+  };
 }
