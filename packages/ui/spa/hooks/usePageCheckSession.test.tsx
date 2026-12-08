@@ -1,7 +1,16 @@
 /** @jest-environment jsdom */
 import { act, renderHook } from "@testing-library/react";
 import type { PageSnapshot } from "@valbuild/shared/internal";
-import { usePageCheckSession } from "./usePageCheckSession";
+import {
+  PAGE_CHECK_BUILD_POLL_MS,
+  PAGE_CHECK_BUILD_WAIT_MS,
+  usePageCheckSession,
+} from "./usePageCheckSession";
+import { setStagedPreview } from "../proposals/quickPreviewControl";
+import {
+  markServerOff,
+  resetServerBuildsForTests,
+} from "../proposals/serverOff";
 import type {
   AIClientMessage,
   AIModel,
@@ -82,7 +91,19 @@ const page: Pick<AssistantPage, "readPage" | "readPageLog"> = {
   readPageLog: () => null,
 };
 
-function render(ws = socket(), withPage = true) {
+/**
+ * What content says of the proposal's build, as a test moves it: Val Build's
+ * build of the staged files pending, then served (`buildRequired` false) or
+ * failed.
+ */
+type ServerBuild = ProposalJson["serverBuild"];
+
+function render(
+  ws = socket(),
+  withPage = true,
+  staged = STAGED,
+  build: { serverBuild?: ServerBuild } = {},
+) {
   const hook = renderHook(() =>
     usePageCheckSession({
       sendWsMessage: ws.send,
@@ -92,7 +113,13 @@ function render(ws = socket(), withPage = true) {
       chatSessionId: () => "chat-1",
       model: MODEL,
       proposals: {
-        get: async () => proposal,
+        get: async () => ({
+          ...proposal,
+          staged,
+          ...(build.serverBuild !== undefined
+            ? { serverBuild: build.serverBuild }
+            : {}),
+        }),
         files: async () => ({
           files: { "src/Hero.tsx": "<h1>Spring</h1>" },
           staged: STAGED,
@@ -120,6 +147,7 @@ const flush = () => act(async () => {});
 
 describe("the page check's session", () => {
   beforeEach(() => {
+    setStagedPreview(null);
     resetPageCheck();
     resetBackgroundLint();
     resetProposalTypecheck();
@@ -146,6 +174,25 @@ describe("the page check's session", () => {
       name: NAME,
       inputs: INPUTS,
     });
+  });
+
+  test("it looks at the page once the build of the staged files is in front, not while it is being made", async () => {
+    const staged = { ...STAGED, buildRequired: true };
+    const { ws, hook } = render(socket(), true, staged);
+    hook.result.current.verify(null);
+    await flush();
+    // Being built: nothing is sent.
+    expect(ws.prompts()).toHaveLength(0);
+    // Built and served, and the canvas shows it.
+    staged.buildRequired = false;
+    await act(async () => {
+      await new Promise((resolve) =>
+        setTimeout(resolve, PAGE_CHECK_BUILD_POLL_MS + 50),
+      );
+    });
+    act(() => setStagedPreview({ inputs: INPUTS, status: "served" }));
+    await flush();
+    expect(ws.prompts()).toHaveLength(1);
   });
 
   test("its tools are answered here, a note from the assistant rides on the next answer, and its report reaches the assistant", async () => {
@@ -299,4 +346,201 @@ test("with no preview, verify says so and spends nothing", () => {
   const { hook } = render(socket(), false);
   expect(hook.result.current.verify(null)).toEqual({ status: "not-here" });
   expect(hook.result.current.left()).toBe(3);
+});
+
+/**
+ * Reported from code mode: the assistant made every button's border red,
+ * and the page check said it was not on the page -- "the preview appears to
+ * be a build from before the change" -- while it was. The assistant was sent
+ * back to fix what was already fixed, and the checks bar said the change
+ * had failed.
+ *
+ * The page check reads whatever page is in the preview. After a change,
+ * that is the last build until the change's quick preview comes to the
+ * front. It waited 20 seconds for that and then read the page anyway --
+ * shorter than Val Build takes to make a quick preview and the page to load
+ * it -- and it read the page anyway when the quick preview could not be made
+ * at all. Either way it judged a page the change could not be on.
+ *
+ * So the check looks at the page only once the page is known to have the
+ * change, and says so to the model; otherwise it says, without the model,
+ * that the page was not checked and why.
+ */
+/**
+ * Code mode builds the proposal by itself once a change settles
+ * (`docs/handoff/code-mode-auto-build-plan.md`), and the check reads the
+ * BUILT page, at the proposal's address: the server and the browser both of
+ * the change. A quick preview is the browser half over the last build's
+ * server, and the check no longer reads it or guesses what it cannot show.
+ */
+describe("a page check of a change that is being built", () => {
+  let staged = { ...STAGED, buildRequired: true };
+  beforeEach(() => {
+    setStagedPreview(null);
+    resetPageCheck();
+    resetBackgroundLint();
+    resetProposalTypecheck();
+    staged = { ...STAGED, buildRequired: true };
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  /** Val Build served the build of the staged files, and the canvas shows it. */
+  async function built(inputs = INPUTS) {
+    staged.buildRequired = false;
+    staged.inputs = inputs;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(PAGE_CHECK_BUILD_POLL_MS);
+    });
+    act(() => setStagedPreview({ inputs, status: "served" }));
+    await flush();
+  }
+
+  test("it waits while Val Build builds it, and reads the page once the build is in front", async () => {
+    jest.useFakeTimers();
+    const { ws, hook } = render(socket(), true, staged);
+    hook.result.current.verify(null);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+    });
+    expect(ws.prompts()).toHaveLength(0);
+    await built();
+    const [prompt] = ws.prompts();
+    expect(prompt?.message).toContain(
+      "The page in the preview is the proposal's build of exactly these files: the change is on it, on the server and in the browser.",
+    );
+  });
+
+  test("a quick preview in front is not the build: it is not read", async () => {
+    jest.useFakeTimers();
+    const { ws, hook } = render(socket(), true, staged);
+    hook.result.current.verify(null);
+    await flush();
+    act(() => setStagedPreview({ inputs: INPUTS, status: "shown" }));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5_000);
+    });
+    expect(ws.prompts()).toHaveLength(0);
+  });
+
+  /*
+   * K18: the assistant writes again while the first change is being built.
+   * Content serves no build of files that are no longer staged, so the
+   * check follows the staging, within the same wait.
+   */
+  test("a newer change staged while it waits is the one it reads", async () => {
+    jest.useFakeTimers();
+    const NEWER = "b".repeat(64);
+    const { ws, hook } = render(socket(), true, staged);
+    hook.result.current.verify(null);
+    await flush();
+    staged.inputs = NEWER;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(PAGE_CHECK_BUILD_POLL_MS);
+    });
+    await built(NEWER);
+    expect(ws.prompts()).toHaveLength(1);
+    expect(pageCheckOf(NAME)).toMatchObject({ inputs: NEWER });
+  });
+
+  test("a change that does not build fails the check, in the builder's words, without a model", async () => {
+    jest.useFakeTimers();
+    const { ws, hook } = render(socket(), true, staged, {
+      serverBuild: {
+        state: "failed",
+        inputs: INPUTS,
+        error: "src/Hero.tsx (3:12): Unterminated string constant.",
+      },
+    });
+    hook.result.current.verify(null);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(PAGE_CHECK_BUILD_POLL_MS);
+    });
+    // No model is asked to judge a page the change is not on...
+    expect(ws.prompts()).toHaveLength(0);
+    // ...the change is what is wrong, so it is a finding to fix.
+    expect(pageCheckOf(NAME)).toMatchObject({
+      status: "done",
+      inputs: INPUTS,
+      report: {
+        status: "fail",
+        summary:
+          "The change does not build, so it is on no page: src/Hero.tsx (3:12): Unterminated string constant.",
+        findings: [
+          { message: "src/Hero.tsx (3:12): Unterminated string constant." },
+        ],
+      },
+    });
+    expect(await takeToolNotices(NAME, async () => INPUTS)).toMatchObject({
+      page_check: { status: "fail" },
+    });
+    expect(hook.result.current.verify(null)).toEqual({ status: "started" });
+  });
+
+  test("a failed build of OTHER files is not this change's", async () => {
+    jest.useFakeTimers();
+    const { ws, hook } = render(socket(), true, staged, {
+      serverBuild: { state: "failed", inputs: "c".repeat(64), error: "x" },
+    });
+    hook.result.current.verify(null);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5_000);
+    });
+    // Still waiting for this change's build: nothing said, nothing sent.
+    expect(ws.prompts()).toHaveLength(0);
+    expect(pageCheckOf(NAME)).toEqual({ status: "idle" });
+    await built();
+    expect(ws.prompts()).toHaveLength(1);
+  });
+
+  test("a project Val Build does not build is not looked at", async () => {
+    markServerOff("build");
+    try {
+      const { ws, hook } = render(socket(), true, staged);
+      hook.result.current.verify(null);
+      await flush();
+      expect(ws.prompts()).toHaveLength(0);
+      expect(pageCheckOf(NAME)).toMatchObject({
+        status: "done",
+        notShown: "off",
+        report: {
+          status: "blocked",
+          summary:
+            "The page was not checked: this project is not built by Val Build, so the change is not on a page the check can read.",
+        },
+      });
+    } finally {
+      resetServerBuildsForTests();
+    }
+  });
+
+  test("a build that is not in front within the wait does not hold the check for good", async () => {
+    jest.useFakeTimers();
+    const { ws, hook } = render(socket(), true, staged);
+    hook.result.current.verify(null);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(PAGE_CHECK_BUILD_WAIT_MS);
+    });
+    expect(ws.prompts()).toHaveLength(0);
+    expect(pageCheckOf(NAME)).toMatchObject({
+      status: "done",
+      notShown: "timeout",
+      report: {
+        status: "blocked",
+        summary: `The page was not checked: the change was not built and in the preview within ${PAGE_CHECK_BUILD_WAIT_MS / 1000} seconds.`,
+      },
+    });
+    expect(hook.result.current.verify(null)).toEqual({ status: "started" });
+  });
+
+  test("a change the served build already has is checked on the page as it is", async () => {
+    const { ws, hook } = render(socket(), true, STAGED);
+    hook.result.current.verify(null);
+    await flush();
+    const [prompt] = ws.prompts();
+    expect(prompt?.message).toContain(
+      "The page in the preview is the site's build, which has these files.",
+    );
+  });
 });

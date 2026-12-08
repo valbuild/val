@@ -83,8 +83,22 @@ import type { CodeReload } from "../../../packages/ui/spa/stores/HostStore";
 import {
   reloadStaged,
   runStagedCode,
+  stagedCodeReach,
   stagedProject,
+  type StagedCodeDeps,
 } from "../../../packages/ui/spa/proposals/stagedCode";
+import {
+  createProjectSnapshot,
+  type ProjectSnapshot,
+} from "../../../packages/ui/spa/proposals/projectSnapshot";
+import { createCodeClients } from "../../../packages/ui/spa/proposals/codeClients";
+import { runLint } from "../../../packages/ui/spa/proposals/backgroundLint";
+import { setStagedPreview } from "../../../packages/ui/spa/proposals/quickPreviewControl";
+import type { ProposalJson } from "../../../packages/ui/spa/proposals/proposalsClient";
+import {
+  pageCheckBegins,
+  pageOf,
+} from "../../../packages/ui/spa/hooks/usePageCheckSession";
 import { readValModules } from "../../../packages/ui/spa/proposals/readValModules";
 import { statSnapshotOf } from "../../../packages/ui/spa/stores/react/statSnapshotOf";
 import {
@@ -139,18 +153,23 @@ import {
   createProposalsClient,
   type ProposalsClient,
 } from "../../../packages/ui/spa/proposals/proposalsClient";
+import { startProposalBuild } from "../../../packages/ui/spa/proposals/startProposalBuild";
 import {
-  buildProposal,
   runCodeTool,
   type CodeToolAnswer,
+  type CodeToolDeps,
   type ProposalBuildOutcome,
 } from "../../../packages/ui/spa/proposals/proposalCode";
 import {
+  buildProposalOnServer,
   createStudioJobClient,
   type StudioJobClient,
 } from "@valbuild/shared/publish";
 import { createProjectSourceReader } from "@valbuild/shared/internal";
-import { readCodeMode } from "../../../packages/ui/spa/proposals/codeMode";
+import {
+  codeModeHeldFor,
+  readCodeMode,
+} from "../../../packages/ui/spa/proposals/codeMode";
 import {
   commitProposal,
   type CommitOutcome,
@@ -354,6 +373,48 @@ export type WorldWorkBudget = {
   "head:entry-resolve"?: { atMost: number } | { exactly: number };
 };
 
+/** See {@link ProposalAt.assistant}. */
+export type Assistant = {
+  /**
+   * Run one code tool. `evaluateIn`: the tab's evaluation of the staged
+   * code after a write, as {@link ProposalAt.stage}'s; without it nothing
+   * is evaluated. `formatCode`: prettier, at the world's edge.
+   */
+  run(
+    tool: string,
+    args: unknown,
+    options?: {
+      evaluateIn?: { modules: AnyModule[] | ValModules };
+      formatCode?: CodeToolDeps["formatCode"];
+    },
+  ): Promise<CodeToolAnswer>;
+  /**
+   * The requests its tools made since this was last asked, as
+   * `"METHOD /path"`, in the order they were sent.
+   */
+  requests(): string[];
+  /** How many evaluations of the staged code its writes started. */
+  evaluations(): number;
+  /**
+   * The background lint the Studio starts after a write
+   * (`scheduleBackgroundChecks`), run now rather than after its delay:
+   * `runLint`, with the chat's clients, as `useAI` hands them over. What it
+   * finds is in the store the checks bar reads (`backgroundLintOf`).
+   */
+  lintInBackground(): Promise<void>;
+  /**
+   * The page check's start, as `usePageCheckSession` runs it after a turn
+   * that changed code: whether the change is on the page (`pageOf`, which
+   * reads the proposal: its build served, or failed), and then, without a
+   * model, `fail` or `blocked` where it is not, or started
+   * (`pageCheckBegins`). The canvas is the edge: it says it shows a build
+   * that has the staged files (`served`) once the proposal says it is
+   * built. Nothing after the start is run: the verdict of a started check
+   * is the model's.
+   */
+  pageCheck(): Promise<"reported" | "started">;
+};
+
 /**
  * The proposal a world is at the address of, and what the platform and the
  * Studio do with it.
@@ -388,14 +449,38 @@ export type ProposalAt = {
    */
   readFile(path: string): Promise<CodeToolAnswer>;
   /**
+   * The assistant's code tools in one Studio's chat, wired as `useAI` wires
+   * them: one `createCodeClients` for the chat's life -- its snapshot of the
+   * project anchored on that Studio's `seq` (`ManifestSource.seq`) and told
+   * when it moves -- code mode as the tab holds it (`codeModeHeldFor`, which
+   * the top bar's `reportCodeMode` feeds) before it is asked for, and each
+   * tool run by `runCodeTool`. Its requests go through the network as
+   * `assistant:<studio>`, which is what a scenario counts.
+   */
+  assistant(studio: Studio): Assistant;
+  /**
    * What the platform does once what is staged is BUILT: serve the address
    * from a new isolate of that build, with the overlay content's overlay
    * step wrote (`VAL_OVERLAY`) and the staging the build was made of
    * (`VAL_BUILD_INPUTS`), read here from the content host as the platform
    * holds them. A staging alone is served at once on the build the address
    * already runs (`stage` does that); a save is served by this.
+   *
+   * `registry: "missing"`: the build has no `val.modules` entry beside its
+   * client chunks, as `@valbuild/tanstack-build` leaves a project whose Val
+   * modules could not be bundled for the browser (`valModulesEntry`), or a
+   * builder that predates the entry: its server still names one, and a
+   * Studio importing it is answered 404.
+   *
+   * `modules`: what the build of the staged files evaluates to, where no
+   * Studio's evaluation said so (`stage`'s `evaluateIn` does): a Studio
+   * that cannot bundle staged code -- one that builds on Val Build -- never
+   * evaluates it, and the build is the first to.
    */
-  redeploy(): Promise<void>;
+  redeploy(options?: {
+    registry?: "missing";
+    modules?: AnyModule[];
+  }): Promise<void>;
   /** Publish in the proposal: the press the Studio makes (`pressMerge`). */
   merge(commitMessage?: string): ReturnType<StudioJobClient["pressMerge"]>;
   /**
@@ -426,12 +511,22 @@ export type ProposalAt = {
   buildOnTheirPush(sha: string): Promise<BuildOnPushOutcome>;
   /**
    * Build the proposal and serve the build at its address, as the Studio's
-   * Build does (`buildProposal`). The bundler is the world's edge: nothing
-   * is bundled, and the build is "uploaded" as it is handed the files, which
-   * it records in `built`. Then `redeploy` serves it.
+   * Build does (`startProposalBuild`): Val Build builds it. The content host
+   * is the world's edge: it bundles nothing, and records that the staged
+   * files are built, which `built` records too. Then `redeploy` serves it.
    */
   build(): Promise<ProposalBuildOutcome>;
-  /** The files each `build` handed the bundler, oldest first. */
+  /**
+   * Build the proposal on Val Build, as code mode's automatic Build and the
+   * Build button ask for it on a hosted project (`buildProposalOnServer`).
+   * Val Build is the content host's stand-in, which serves the build of the
+   * staged files -- or, with `fail`, records it failed with that message,
+   * as content records a build of code that does not build.
+   */
+  buildOnValBuild(options?: {
+    fail?: string;
+  }): ReturnType<typeof buildProposalOnServer<ProposalJson>>;
+  /** The staged files each `build` was of, oldest first. */
   built: Record<string, string | null>[];
   /** The product's client for content's proposals API, through the app. */
   client: ProposalsClient;
@@ -1652,40 +1747,64 @@ export async function createWorld(options: WorldOptions): Promise<World> {
       if (!answer.isError) await serveStaging();
       return answer;
     };
-    const stageWith: ProposalAt["stage"] = (files, message, evaluateIn) =>
-      runCodeTool(
+    /** The tab's evaluation of a staging, with the bundler at the edge. */
+    const evaluationIn = (
+      studio: Studio,
+      modules: AnyModule[] | ValModules,
+      snapshot: Pick<ProjectSnapshot, "read">,
+      /** The project files the bundle reads, where the bundler says. */
+      reads?: (files: Record<string, string>) => Record<string, string[]>,
+    ): StagedCodeDeps => ({
+      project: stagedProject(name, snapshot),
+      // The bundler, at the edge: what the files evaluate to.
+      bundle: async (files) => {
+        const code = `world-bundle:${bundles.size}`;
+        if (Array.isArray(modules)) {
+          // And what a build of the staged files serves
+          // (`redeploy`), as `changeCode` says it.
+          serverModules = modules;
+          bundles.set(code, registryOf(modules));
+        } else {
+          bundles.set(code, modules);
+        }
+        return {
+          code,
+          ...(reads !== undefined ? { dependencies: reads(files) } : {}),
+        };
+      },
+      // What the worker runs on the imported bundle.
+      evaluate: (code) =>
+        readValModules({ default: bundleAt(code) }, () => null),
+      importRegistry: async (code) => bundleAt(code),
+      reloadCode: reloadStaged(studio.system.host),
+    });
+    const stageWith: ProposalAt["stage"] = (files, message, evaluateIn) => {
+      // No chat here: a snapshot for this one call, which asks every time.
+      const snapshot = createProjectSnapshot({
+        client,
+        siteSource: async () => null,
+        seq: () => null,
+      });
+      return runCodeTool(
         "write_files",
         { files, ...(message !== undefined ? { message } : {}) },
         {
           ...(evaluateIn !== undefined
             ? {
                 evaluateStaged: () =>
-                  runStagedCode(name, {
-                    project: stagedProject(name, client, async () => null),
-                    // The bundler, at the edge: what the files evaluate to.
-                    bundle: async () => {
-                      const code = `world-bundle:${bundles.size}`;
-                      const evaluated = evaluateIn.modules;
-                      if (Array.isArray(evaluated)) {
-                        // And what a build of the staged files serves
-                        // (`redeploy`), as `changeCode` says it.
-                        serverModules = evaluated;
-                        bundles.set(code, registryOf(evaluated));
-                      } else {
-                        bundles.set(code, evaluated);
-                      }
-                      return { code };
-                    },
-                    // What the worker runs on the imported bundle.
-                    evaluate: (code) =>
-                      readValModules({ default: bundleAt(code) }, () => null),
-                    importRegistry: async (code) => bundleAt(code),
-                    reloadCode: reloadStaged(evaluateIn.studio.system.host),
-                  }),
+                  runStagedCode(
+                    name,
+                    evaluationIn(
+                      evaluateIn.studio,
+                      evaluateIn.modules,
+                      snapshot,
+                    ),
+                  ),
               }
             : {}),
           proposal: { name },
           client,
+          snapshot,
           siteSource: async () => null,
           build: {
             start: notWriteFiles,
@@ -1694,16 +1813,132 @@ export async function createWorld(options: WorldOptions): Promise<World> {
             cancel: () => false,
           },
           typecheck: notWriteFiles,
-          offerProposal: notWriteFiles,
           // As the Studio's assistant asks it (`useAI`): no names here.
           codeMode: () => readCodeMode(client, name, () => null),
         },
       );
+    };
+    const notThisTool = (): never => {
+      throw new Error("The world's assistant does not build or typecheck");
+    };
+    /**
+     * Every project file is one the bundle reads if it is a Val file or
+     * something `val.modules.ts` names: what a bundler would say of a
+     * project whose `.val.ts` files import only `val.config`.
+     */
+    const valFilesOf = (files: Record<string, string>) =>
+      Object.fromEntries(
+        Object.keys(files)
+          .filter((path) => /\.val\.(ts|js)$/.test(path))
+          .map((path) => [
+            path,
+            Object.keys(files).filter((file) =>
+              /^val\.config\.(ts|js)$/.test(file),
+            ),
+          ]),
+      );
+    const assistant: ProposalAt["assistant"] = (studio) => {
+      const from = `assistant:${studio.name}`;
+      const clients = createCodeClients({
+        api: "/api/val",
+        fetchImpl: asFetch(withSession(host, network.fetchFor(from))),
+        seq: () => studio.system.manifest.seq(),
+      });
+      studio.system.manifest.onSeq(() => clients.snapshot.seqMoved());
+      let counted = network.log.length;
+      let evaluations = 0;
+      return {
+        async run(tool, args, options) {
+          const evaluateIn = options?.evaluateIn;
+          const answer = await runCodeTool(tool, args, {
+            proposal: { name },
+            client: clients.proposals,
+            siteSource: clients.siteSource,
+            snapshot: clients.snapshot,
+            build: {
+              start: notThisTool,
+              running: () => null,
+              report: notThisTool,
+              cancel: () => false,
+            },
+            typecheck: notThisTool,
+            codeMode: () => readCodeMode(clients.proposals, name, () => null),
+            // `studioCodeToolDeps` is what the Studio makes these with, and
+            // cannot be loaded here: it brings the browser's builder.
+            // `codeToolRequests.test.ts` in `@valbuild/ui` counts through it.
+            codeModeHere: () => codeModeHeldFor(name),
+            nameOf: () => null,
+            ...(options?.formatCode !== undefined
+              ? { formatCode: options.formatCode }
+              : {}),
+            ...(evaluateIn !== undefined
+              ? {
+                  evaluateStaged: () => {
+                    const deps = evaluationIn(
+                      studio,
+                      evaluateIn.modules,
+                      clients.snapshot,
+                      valFilesOf,
+                    );
+                    return runStagedCode(name, {
+                      ...deps,
+                      // Once per evaluation that runs, joined ones not counted.
+                      project: () => {
+                        evaluations++;
+                        return deps.project();
+                      },
+                    });
+                  },
+                  stagedCodeReach: (paths) => stagedCodeReach(name, paths),
+                }
+              : {}),
+          });
+          const staged =
+            !answer.isError &&
+            (tool === "write_files" ||
+              tool === "edit_file" ||
+              tool === "format_files" ||
+              tool === "lint");
+          if (staged) await serveStaging();
+          return answer;
+        },
+        requests() {
+          const since = network.log.slice(counted);
+          counted = network.log.length;
+          return since
+            .filter((exchange) => exchange.from === from)
+            .map((exchange) => `${exchange.method} ${exchange.path}`);
+        },
+        evaluations: () => evaluations,
+        lintInBackground: () =>
+          runLint(name, {
+            client: clients.proposals,
+            siteSource: clients.siteSource,
+            snapshot: clients.snapshot,
+          }),
+        async pageCheck() {
+          const readProposal = () => clients.proposals.get(name);
+          const now = await readProposal();
+          const inputs = now.staged?.inputs ?? null;
+          // The canvas, once the build that has the staged files is served.
+          if (inputs !== null && now.staged?.buildRequired === false) {
+            setStagedPreview({ inputs, status: "served" });
+          }
+          try {
+            const { staged, page } = await pageOf(readProposal);
+            return pageCheckBegins(name, staged?.inputs ?? null, page).status;
+          } finally {
+            setStagedPreview(null);
+          }
+        },
+      };
+    };
     return {
       name,
       branch,
       client,
       stage: stageThrough,
+      assistant,
       readFile: (path) =>
         runCodeTool(
           "read_file",
@@ -1719,7 +1954,6 @@ export async function createWorld(options: WorldOptions): Promise<World> {
               cancel: () => false,
             },
             typecheck: notReadFile,
-            offerProposal: notReadFile,
           },
         ),
       codeMode: (on) => client.setCodeMode(name, on),
@@ -1750,17 +1984,36 @@ export async function createWorld(options: WorldOptions): Promise<World> {
       },
       buildOnTheirPush: (sha) => buildOnTheirPush(client, name, sha),
       built,
-      build: () =>
-        buildProposal({
-          name,
-          client,
-          canBuildHere: () => true,
-          deploy: async (files) => {
-            built.push(files);
-            return { status: "uploaded", publishId: randomUUID() };
+      async buildOnValBuild(options) {
+        const turnedOn = await fetch(
+          `${host.contentHost.url}/__test__/server-builds`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              enabled: true,
+              delayMs: 0,
+              ...(options?.fail !== undefined ? { fail: options.fail } : {}),
+            }),
           },
-        }),
-      async redeploy() {
+        );
+        if (!turnedOn.ok) throw new Error(`server-builds: ${turnedOn.status}`);
+        return buildProposalOnServer({ name, client });
+      },
+      build: async () => {
+        // Val Build builds every hosted project's proposals.
+        const on = await fetch(
+          `${host.contentHost.url}/__test__/server-builds`,
+          {
+            method: "POST",
+            body: JSON.stringify({ delayMs: 0 }),
+          },
+        );
+        if (!on.ok) throw new Error(`Could not turn on builds: ${on.status}`);
+        built.push((await client.files(name)).files);
+        return startProposalBuild({ name, proposals: client });
+      },
+      async redeploy(options) {
         // The platform built what is staged, and serves that build.
         const built = await fetch(
           `${host.contentHost.url}/__test__/proposals/${name}/built`,
@@ -1782,7 +2035,14 @@ export async function createWorld(options: WorldOptions): Promise<World> {
               }
             : {}),
         };
-        deployCode(serverModules);
+        deployCode(options?.modules ?? serverModules);
+        if (
+          options?.registry === "missing" &&
+          host.mode === "http" &&
+          host.http.publishBuild !== undefined
+        ) {
+          buildEntries.delete(valModulesEntryPath(host.http.publishBuild));
+        }
       },
       merge: (commitMessage) =>
         createStudioJobClient({ api: "/api/val", fetchImpl: send }).pressMerge(
@@ -2208,7 +2468,7 @@ export async function createWorld(options: WorldOptions): Promise<World> {
     async head() {
       const runtime = runtimeOfReaders(readersFor({ on: true }).fetchValStega);
       if (runtime === null) throw new Error("the readers have no runtime");
-      return (await runtime).ops.head.stats();
+      return (await runtime()).ops.head.stats();
     },
     workPosition: serverWork,
     expectWork(since, budget) {

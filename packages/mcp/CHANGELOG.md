@@ -1,5 +1,279 @@
 # @valbuild/mcp
 
+## 0.159.11
+
+### Patch Changes
+
+- Updated dependencies [[`0228c16`](https://github.com/valbuild/val/commit/0228c16a4b1b6224b950d829581c7a09e0686f14)]:
+  - @valbuild/shared@0.159.11
+  - @valbuild/server@0.159.11
+
+## 0.159.10
+
+### Patch Changes
+
+- Updated dependencies [[`a3aa2c6`](https://github.com/valbuild/val/commit/a3aa2c6c7ec83314f90b8f713839283cf4e468fa)]:
+  - @valbuild/shared@0.159.10
+  - @valbuild/server@0.159.10
+
+## 0.159.9
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.159.9
+
+## 0.159.8
+
+### Patch Changes
+
+- [#1176](https://github.com/valbuild/val/pull/1176) [`d449bbc`](https://github.com/valbuild/val/commit/d449bbc9525a98f2546e3328ef4c90e5cfbd07e0) Thanks [@freekh](https://github.com/freekh)! - A merged or closed proposal is read-only in the Studio, and says so.
+
+  - At a closed proposal's address the Studio says when it was closed, with **Reopen** and **New proposal**. A merged one says when it was merged and that its changes are on the site, with **Go to the site**.
+  - A tab that was open when someone else merged or closed the proposal notices on its next save or when you come back to it, and switches to the same message. An edit you typed is kept, and it is not sent again and again.
+  - Code mode, Build and quick previews are off in a finished proposal, and the assistant does not change or build its code: it tells you what happened instead.
+  - Needs a content service that answers a finished proposal's writes with `proposal-finished`. Against an older one the Studio behaves as before.
+
+- Updated dependencies [[`d449bbc`](https://github.com/valbuild/val/commit/d449bbc9525a98f2546e3328ef4c90e5cfbd07e0)]:
+  - @valbuild/server@0.159.8
+  - @valbuild/shared@0.159.8
+
+## 0.159.7
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.159.7
+
+## 0.159.6
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.159.6
+
+## 0.159.5
+
+### Patch Changes
+
+- Updated dependencies [[`d380e49`](https://github.com/valbuild/val/commit/d380e4979021d994020114357b57933218b04408), [`b70a326`](https://github.com/valbuild/val/commit/b70a326537466b2aab39347b52bc8e77159ef5e6), [`c21f78a`](https://github.com/valbuild/val/commit/c21f78a445ec04a309bed09def35284e6925ad9e)]:
+  - @valbuild/shared@0.159.5
+  - @valbuild/server@0.159.5
+
+## 0.159.4
+
+### Patch Changes
+
+- Updated dependencies [[`d88088a`](https://github.com/valbuild/val/commit/d88088a15edbc4e5b608fa23236c12938c339cb1)]:
+  - @valbuild/server@0.159.4
+  - @valbuild/shared@0.159.4
+
+## 0.159.3
+
+### Patch Changes
+
+- Updated dependencies [[`1e122fa`](https://github.com/valbuild/val/commit/1e122fa8fe7c8f45b572fefb69a94d78ba8a3f74)]:
+  - @valbuild/shared@0.159.3
+  - @valbuild/server@0.159.3
+
+## 0.159.2
+
+### Patch Changes
+
+- Updated dependencies [[`dba72b9`](https://github.com/valbuild/val/commit/dba72b9f406484667fb6ee882ffa28af7f3c38cc)]:
+  - @valbuild/shared@0.159.2
+  - @valbuild/server@0.159.2
+
+## 0.159.1
+
+### Patch Changes
+
+- Updated dependencies [[`25d3c60`](https://github.com/valbuild/val/commit/25d3c60fecfcbcd1a48aab1cfc47c8ccc585b151)]:
+  - @valbuild/server@0.159.1
+
+## 0.159.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/shared@0.158.4
+  - @valbuild/server@0.159.0
+
+## 0.158.4
+
+### Patch Changes
+
+- Updated dependencies [[`21aba0d`](https://github.com/valbuild/val/commit/21aba0d74e85644335c86131a9cc0cc0acc8baac)]:
+  - @valbuild/shared@0.158.4
+  - @valbuild/server@0.158.4
+
+## 0.158.3
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.158.3
+
+## 0.158.2
+
+### Patch Changes
+
+- Updated dependencies [[`81875b3`](https://github.com/valbuild/val/commit/81875b32a0dc1fce95734592bcf5848c4eff83db), [`f064c76`](https://github.com/valbuild/val/commit/f064c765d92db45ba4200aa0d412ec12b31d4b6d), [`ba03e5c`](https://github.com/valbuild/val/commit/ba03e5c90f0456b36f4995ad217e4b694cff4bf5)]:
+  - @valbuild/server@0.158.2
+  - @valbuild/shared@0.158.2
+
+## 0.158.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.158.1
+
+## 0.158.0
+
+### Minor Changes
+
+- [#1064](https://github.com/valbuild/val/pull/1064) [`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe) Thanks [@freekh](https://github.com/freekh)! - See what your hosted site's server is throwing. Val Build now keeps the errors
+  and warnings of sites it hosts — uncaught exceptions, `console.error` and
+  `console.warn`, requests stopped for using too much CPU or memory, and 5xx
+  responses — grouped, for 7 days, with which ones the build that is live now
+  brought. Three ways to read them:
+
+  - **In the Studio**, under Logs in the account panel (your avatar), for a
+    project on Hosted: every request and what it printed, live, with the
+    errors grouped a tab away. It opens where the preview is, or over the
+    Studio on a phone.
+  - **`val errors`** prints them for the project in `val.config`, newest first.
+    `--verbose` adds stacks, `--json` gives Val Build's answer as is, and
+    `--limit` caps how many. It uses your `val login`, or `VAL_API_KEY`.
+  - **The MCP tool `get_site_errors`**, so an agent asked why a page is broken
+    can read what the server said.
+
+  Secrets, tokens and query strings are taken out before anything is kept, and
+  `console.log` is not kept at all.
+
+- [#1064](https://github.com/valbuild/val/pull/1064) [`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe) Thanks [@freekh](https://github.com/freekh)! - See what your hosted site's server did in the last hour, request by request.
+  Val Build now keeps every request a hosted site served for an hour — its path,
+  status, how long it took, how it ended and every line it printed. The Studio
+  shows them under Logs in the account panel; two more things read them:
+
+  - **`val logs`** prints them oldest first, each with the lines it printed
+    under it. `-f` follows: new requests appear as they come (it can take up to a
+    minute for them to start). `--since 30m`, `--level error,warn` and
+    `--search "status:5xx path:/blog/*"` narrow it, `--json` gives Val Build's
+    answer as is, and `--verbose` adds stacks. It uses your `val login`, or
+    `VAL_API_KEY`, like `val errors`.
+  - **The MCP tool `get_logs`**, so an agent can see what happened on the
+    request that failed, not only that something did.
+
+  The search takes words and filters: `status:5xx`, `status:404`, `path:/blog/*`,
+  `method:post`, `level:error`, `build:live` and `is:stopped`. Secrets, tokens
+  and query strings are taken out before anything is kept.
+
+### Patch Changes
+
+- Updated dependencies [[`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe), [`df0f024`](https://github.com/valbuild/val/commit/df0f02488c1c2efffd73adf35768286121a57ebe), [`19dec90`](https://github.com/valbuild/val/commit/19dec90192f5344379967cafeaff0edcedcc1666)]:
+  - @valbuild/server@0.158.0
+  - @valbuild/shared@0.158.0
+  - @valbuild/core@0.158.0
+
+## 0.157.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.157.0
+
+## 0.156.1
+
+### Patch Changes
+
+- Updated dependencies [[`156b58e`](https://github.com/valbuild/val/commit/156b58e6a268c704db8aac6eb6769e6cca518f2c)]:
+  - @valbuild/server@0.156.1
+  - @valbuild/shared@0.156.1
+
+## 0.156.0
+
+### Patch Changes
+
+- Updated dependencies [[`332c386`](https://github.com/valbuild/val/commit/332c386621f3aab44412307352319e176824160d), [`27b87f6`](https://github.com/valbuild/val/commit/27b87f6fadb27ccb9d67c0a07ac560772d4e3ae4), [`3955b0e`](https://github.com/valbuild/val/commit/3955b0ec25a2c0759f8323efd88529e6867f17e2)]:
+  - @valbuild/server@0.156.0
+  - @valbuild/shared@0.156.0
+
+## 0.155.0
+
+### Patch Changes
+
+- Updated dependencies [[`f6c3195`](https://github.com/valbuild/val/commit/f6c31956b4883705ff87e6aa46778d5d48bd38d3), [`3a10d09`](https://github.com/valbuild/val/commit/3a10d09525a064844353e23138ba1d49bcf67e16)]:
+  - @valbuild/core@0.155.0
+  - @valbuild/shared@0.155.0
+  - @valbuild/server@0.155.0
+
+## 0.154.4
+
+### Patch Changes
+
+- [#1088](https://github.com/valbuild/val/pull/1088) [`0d7071a`](https://github.com/valbuild/val/commit/0d7071ac44af3d392a9a02c035aa9beb79e245a6) Thanks [@freekh](https://github.com/freekh)! - **A visitor leaving a slow page no longer breaks the next request on Cloudflare-style hosting.** On a host that runs the site in a workerd isolate (Val's hosting, Cloudflare Workers), a request could fail at once with "This promise was created by a request that has since ended, so it can never settle." Val's readers are made once per process, and several things they read were cached as a promise that the first request to ask made: the readers' runtime, the draft's chain of edits, a `.jsonValues()` entry's import, the API's and MCP's server. When that first request ended before its read finished -- the visitor closed the tab -- every other request waiting on the same read failed with it, or showed an editor the published page instead of the draft.
+
+  The same thing made the Studio's `/stat` say the content service could not be reached (a 503) when nothing had been asked of it at all.
+
+  What is cached between requests is now the value a read settled to, never a read still under way, and a read that failed is tried again by the next request rather than kept. A read of the content service that workerd refuses as another request's is made again, and if it is refused again `/stat` answers it as Val's own failure rather than as an unreachable service. Nothing changes in how you call `initValContent`, `initValRsc`, `initValServer` or `initValMcp`.
+
+- Updated dependencies [[`0d7071a`](https://github.com/valbuild/val/commit/0d7071ac44af3d392a9a02c035aa9beb79e245a6)]:
+  - @valbuild/shared@0.154.4
+  - @valbuild/server@0.154.4
+
+## 0.154.3
+
+### Patch Changes
+
+- Updated dependencies [[`8142322`](https://github.com/valbuild/val/commit/81423223265b22c045e1283051a0575da06dab51)]:
+  - @valbuild/shared@0.154.3
+  - @valbuild/server@0.154.3
+
+## 0.154.2
+
+### Patch Changes
+
+- [#1087](https://github.com/valbuild/val/pull/1087) [`9e085bc`](https://github.com/valbuild/val/commit/9e085bc2b2104ce2644b4a14948288c799a2ce82) Thanks [@freekh](https://github.com/freekh)! - **A published page no longer loads the Studio, TypeScript, sucrase or prettier.** A site's first request in a fresh server process (on Val's hosting, every request a cold isolate answers) used to evaluate all of Val's server: the Studio's embedded assets (about 22 MB), TypeScript (9 MB), sucrase and the MCP tools. A page only needs that when someone edits it. These now load when they are first used, by the Val API, a draft read, a save or an MCP call, and a visitor's page never loads them.
+
+  We measured this in a fresh Node process, with the TanStack example app built the way a deployed app is built and running as a deployed site does (`http` mode). The first request for a public page used to load 38.8 MB of modules, take about 1.06 s and leave 170 MB of heap in use. It now loads 5.3 MB, takes about 0.23 s and leaves 38 MB of heap. An isolate counts more than Node does, so treat these heap figures as a lower bound.
+
+  What changed for an app:
+
+  - `initValContent` (and `initValRsc` in `@valbuild/next`) no longer start Val's server when they are created. They start it on the first draft read.
+  - With TanStack Start, `initValServer` loads the server on its first request in `http` mode, which is what a deployed site runs in. In local development (`fs` mode) and memory mode it still starts with the app. Those modes need the newest build in a process to exist before the previous build answers a request.
+  - `initValMcp` from `@valbuild/tanstack/server` loads the MCP tools on the first MCP request. Its `valMcpMetadata` comes from the new `@valbuild/mcp/metadata` entry, which is small.
+  - `createPrettierFormatter` now also accepts a loader. **Update your `val.server.ts`** so prettier is loaded by the first save rather than by every page:
+
+    ```ts
+    // before
+    import prettier from "prettier";
+    formatter: createPrettierFormatter(prettier, { projectRoot: process.cwd() }),
+
+    // after
+    formatter: createPrettierFormatter(() => import("prettier"), {
+      projectRoot: process.cwd(),
+    }),
+    ```
+
+    Passing `prettier` itself still works.
+
+  - If your app serves MCP from a TanStack Start route, import the MCP SDK inside the handler (`await import("@modelcontextprotocol/server")`), not at the top of the file. TanStack Start's route tree imports every server route's module on every cold start.
+
+- Updated dependencies [[`9e085bc`](https://github.com/valbuild/val/commit/9e085bc2b2104ce2644b4a14948288c799a2ce82), [`d90b9e2`](https://github.com/valbuild/val/commit/d90b9e2f856d4023821698cd22b4fbbab046c2ff)]:
+  - @valbuild/server@0.154.2
+  - @valbuild/core@0.154.2
+  - @valbuild/shared@0.154.2
+
+## 0.154.1
+
+### Patch Changes
+
+- Updated dependencies [[`def1434`](https://github.com/valbuild/val/commit/def1434324a0b3e26202148cb11726e02bd5bffe), [`82c641c`](https://github.com/valbuild/val/commit/82c641ca00ddfe1ed5b07b9ccb5ee39b0c6f102e)]:
+  - @valbuild/server@0.154.1
+  - @valbuild/shared@0.154.1
+
 ## 0.154.0
 
 ### Patch Changes

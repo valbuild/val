@@ -90,7 +90,7 @@ type Report = {
   uploadedLayerRev: string | null;
   /** Whether the source artifact holds the project's own route file. */
   sourceHasRoute: boolean;
-  /** Whether the source artifact holds a stylesheet -- it must not. */
+  /** Whether the source artifact holds a stylesheet: it does, when the tab can compile it. */
   sourceHasStylesheet: boolean;
   /** Whether the stylesheet was compiled into the site's CSS all the same. */
   cssHasRule: boolean;
@@ -108,6 +108,8 @@ type Report = {
   warnedAboutBranch: boolean;
   /** Whether it said the platform sent no pins or exports -- which it did. */
   warnedAboutPlatformFacts: boolean;
+  /** What it said of the typecheck. */
+  typecheckSaid: string[];
 };
 
 /** A 1x1 PNG: small enough to inline, so the page carries it as a data URI. */
@@ -229,6 +231,7 @@ async function publishOnce(
     warnedAboutBranch: logged.some(
       (line) => line.startsWith("warn:") && line.includes("publishes"),
     ),
+    typecheckSaid: logged.filter((line) => /typecheck/i.test(line)),
   };
 }
 

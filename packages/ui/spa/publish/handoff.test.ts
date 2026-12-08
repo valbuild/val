@@ -98,7 +98,7 @@ describe("what the tab is to do", () => {
     const site = openHandoff({
       open,
       storage: full,
-      intent: { kind: "build-proposal", name: "0123456789abcdef0123" },
+      intent: { kind: "press", requestId: "r9", tab: "site-tab", after: null },
     });
     expect(site.stored).toBe(false);
     expect(site.opened).toBe(false);
@@ -106,7 +106,7 @@ describe("what the tab is to do", () => {
     site.close();
   });
 
-  test("a try again and a proposal's build are stored the same way", () => {
+  test("a try again and a press are stored the same way", () => {
     const storage = memoryStorage();
     storeHandoffIntent(
       "h1",
@@ -121,7 +121,7 @@ describe("what the tab is to do", () => {
     );
     storeHandoffIntent(
       "h2",
-      { kind: "build-proposal", name: "0123456789abcdef0123" },
+      { kind: "press", requestId: "r9", tab: "site-tab", after: null },
       storage,
     );
     expect(storedHandoffIntent("h1", storage)?.intent).toEqual({
@@ -132,8 +132,10 @@ describe("what the tab is to do", () => {
       after: null,
     });
     expect(storedHandoffIntent("h2", storage)?.intent).toEqual({
-      kind: "build-proposal",
-      name: "0123456789abcdef0123",
+      kind: "press",
+      requestId: "r9",
+      tab: "site-tab",
+      after: null,
     });
   });
 
@@ -231,7 +233,7 @@ describe("what the tab is to do", () => {
     const storage = memoryStorage();
     storeHandoffIntent(
       "mine",
-      { kind: "build-proposal", name: "0123456789abcdef0123" },
+      { kind: "press", requestId: "r9", tab: "site-tab", after: null },
       storage,
     );
     // What a crafted link could carry is not read at all.
@@ -253,24 +255,33 @@ describe("what the tab is to do", () => {
     const day = 24 * 60 * 60_000;
     storeHandoffIntent(
       "old",
-      { kind: "build-proposal", name: "0123456789abcdef0123" },
+      { kind: "press", requestId: "r9", tab: "site-tab", after: null },
       storage,
       0,
     );
     storeHandoffIntent(
       "new",
-      { kind: "build-proposal", name: "0123456789abcdef0123" },
+      { kind: "press", requestId: "r9", tab: "site-tab", after: null },
       storage,
       8 * day,
     );
     expect(storedHandoffIntent("old", storage)).toBeNull();
     expect(storedHandoffIntent("new", storage)).toEqual({
       at: 8 * day,
-      intent: { kind: "build-proposal", name: "0123456789abcdef0123" },
+      intent: { kind: "press", requestId: "r9", tab: "site-tab", after: null },
     });
     storage.setItem(
       "val-publish-handoff-intent:x",
       JSON.stringify({ at: 1, value: { kind: "press", tab: "t" } }),
+    );
+    expect(storedHandoffIntent("x", storage)).toBeNull();
+    // A proposal's build, stored by a Studio from before Val Build built them all: nothing to run.
+    storage.setItem(
+      "val-publish-handoff-intent:x",
+      JSON.stringify({
+        at: 8 * day,
+        value: { kind: "build-proposal", name: "0123456789abcdef0123" },
+      }),
     );
     expect(storedHandoffIntent("x", storage)).toBeNull();
     storage.setItem("val-publish-handoff-intent:x", "{not json");
@@ -289,12 +300,12 @@ describe("what the tab is to do", () => {
     };
     storeHandoffIntent(
       "a",
-      { kind: "build-proposal", name: "0123456789abcdef0123" },
+      { kind: "press", requestId: "r9", tab: "site-tab", after: null },
       storage,
     );
     storeHandoffIntent(
       "b",
-      { kind: "build-proposal", name: "0123456789abcdef0123" },
+      { kind: "press", requestId: "r9", tab: "site-tab", after: null },
       storage,
     );
     expect(written).toEqual([
@@ -602,77 +613,4 @@ test("a builder whose new tab is blocked stays open and navigates instead", () =
   leaveTo("/val", scope);
   expect(calls).toEqual(["open /val _blank"]);
   expect(scope.location.href).toBe("/val");
-});
-
-/*
- * A proposal's code built in a tab: the page that cannot build (Safari, an
- * iPhone) hands the proposal's Build to a builder tab, as it hands a publish.
- */
-describe("a proposal build handed to a tab", () => {
-  const NAME = "0123456789abcdef0123";
-
-  test("is stored for the tab by the hand-off id, naming the proposal", () => {
-    const storage = new Map<string, string>();
-    const store = {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => void storage.set(key, value),
-      removeItem: (key: string) => void storage.delete(key),
-      key: (index: number) => [...storage.keys()][index] ?? null,
-      get length() {
-        return storage.size;
-      },
-      clear: () => storage.clear(),
-    };
-    const site = openHandoff({
-      open,
-      intent: { kind: "build-proposal", name: NAME },
-      storage: store,
-    });
-    expect(storedHandoffIntent(site.id, store)?.intent).toEqual({
-      kind: "build-proposal",
-      name: NAME,
-    });
-    // Only a proposal's name: anything else stored under the kind is nothing to run.
-    storeHandoffIntent(
-      "other",
-      { kind: "build-proposal", name: "../../etc" },
-      store,
-    );
-    expect(storedHandoffIntent("other", store)).toBeNull();
-    site.close();
-  });
-
-  test("its ending reaches the site, and one that is not one is dropped", async () => {
-    const site = openHandoff({ open });
-    const heard: ToSite[] = [];
-    site.onMessage((message) => heard.push(message));
-    const tab = joinHandoff(site.id, () => undefined, { retryMs: 10 });
-    tab.report({
-      type: "proposal-built",
-      outcome: { status: "built", hash: "b1" },
-    });
-    tab.report({
-      type: "proposal-built",
-      outcome: { status: "failed", message: "The bundler stopped." },
-    });
-    const channel = new BroadcastChannel("val-publish-handoff");
-    channel.postMessage({
-      id: site.id,
-      message: { type: "proposal-built", outcome: { status: "shipped" } },
-    });
-    await until(
-      () => heard.filter((m) => m.type === "proposal-built").length === 2,
-    );
-    await wait(50);
-    expect(heard.filter((m) => m.type === "proposal-built")).toEqual([
-      { type: "proposal-built", outcome: { status: "built", hash: "b1" } },
-      {
-        type: "proposal-built",
-        outcome: { status: "failed", message: "The bundler stopped." },
-      },
-    ]);
-    channel.close();
-    tab.close();
-    site.close();
-  });
 });

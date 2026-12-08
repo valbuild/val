@@ -1,5 +1,6 @@
 import { Internal } from "@valbuild/core";
 import { changesCode as toolChangesCode } from "../proposals/changesCode";
+import { failureCodeOf, type FailureCode } from "@valbuild/shared/codeTools";
 import type { AIClientMessage, AIServerMessage } from "./useAIWebSocket";
 
 /**
@@ -27,8 +28,10 @@ import type { AIClientMessage, AIServerMessage } from "./useAIWebSocket";
  * The three add up to the turn, with tool calls that overlap counted once.
  *
  * What it cannot see, since it is not on the socket: what a tool does inside
- * (requests are counted in `codeToolRequests.test.tsx`), and how the model's
- * time splits between the provider and the content service.
+ * (requests are counted in `codeToolRequests.test.ts`). How the model's time
+ * splits between the provider and the content service is the service's to
+ * say: while a turn is traced the prompt asks for `ai_step_timing`
+ * (`reportTimings`), and a service that has them fills `replies`.
  *
  * Recorded only while debug is on (`localStorage["val:debug"] = "1"`),
  * decided when a prompt is sent: with it off nothing is recorded, nothing is
@@ -75,6 +78,14 @@ export type AITurnTrace = {
   /** Messages the person sent into the turn while it ran (`ai_steer`). */
   steers: number;
   outputTokens: number | null;
+  /**
+   * The model's share, as the content service measured it: one entry per
+   * model request (`ai_step_timing`). Empty when the service does not send
+   * them, which is every service from before they existed.
+   */
+  replies: AITurnReply[];
+  /** The same service's view of each round of tool calls. */
+  toolRounds: AITurnToolRound[];
   /** The turn in order, adjacent moments of one kind joined. */
   timeline: AITurnSegment[];
   /** Prompt sent to the last result of a tool call that changed code. */
@@ -103,8 +114,42 @@ export type AITurnToolStats = {
   ms: number;
   maxMs: number;
   errors: number;
+  /**
+   * The failed calls by what they said went wrong (`code` in the answer,
+   * `tools/toolOutcome.ts`). Absent while none said: a tool not on the
+   * runner fails with no code, and is counted in `errors` alone.
+   */
+  failures?: Partial<Record<FailureCode, number>>;
   /** At least one call waited on the person. */
   person: boolean;
+};
+
+export type AITurnReply = {
+  /** Counted from 1. */
+  step: number;
+  /** The whole model request. */
+  totalMs: number;
+  /** Until the provider's first stream event: it was reading the prompt. */
+  firstByteMs: number | null;
+  /** Until the first text, thinking or tool call. */
+  firstOutputMs: number | null;
+  /** Everything the model read, cached or not. */
+  inputTokens: number | null;
+  /** The part of `inputTokens` read from the provider's cache. */
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  outputTokens: number | null;
+  toolCalls: string[];
+};
+
+export type AITurnToolRound = {
+  /** The reply that asked for these tools. */
+  step: number;
+  /** Calls going out to the tab, to the last result back: both hops included. */
+  totalMs: number;
+  /** From the last result to the service being ready to ask the model again. */
+  afterMs: number | null;
+  toolCalls: string[];
 };
 
 export type AITurnSegment = {
@@ -114,6 +159,8 @@ export type AITurnSegment = {
   ms: number;
   /** For tools and person: the calls outstanding during it. */
   names?: string[];
+  /** For tools: the calls that ended in it failed, and why. */
+  failed?: { name: string; code: FailureCode }[];
 };
 
 export type AITurnPreview = {
@@ -308,6 +355,64 @@ export function createAITurnTrace(options: {
     onTurn?.(turn.trace);
   };
 
+  /**
+   * A tool call ended: its result went out from the tab (`ai_tool_result`),
+   * or the server said one it ran itself is done (`ai_tool_activity`).
+   */
+  const callEnded = (
+    toolCallId: string,
+    at: number,
+    isError: boolean,
+    result: unknown,
+  ): void => {
+    const call = calls.get(toolCallId);
+    if (call === undefined) return;
+    const turn = call.turn;
+    advance(turn, at);
+    calls.delete(toolCallId);
+    turn.open.delete(toolCallId);
+    const ms = at - call.at;
+    const stats = (turn.trace.tools[call.name] ??= {
+      calls: 0,
+      ms: 0,
+      maxMs: 0,
+      errors: 0,
+      person: false,
+    });
+    stats.calls += 1;
+    stats.ms += ms;
+    stats.maxMs = Math.max(stats.maxMs, ms);
+    if (isError) stats.errors += 1;
+    const code = failureCodeOf(result);
+    if (code !== null) {
+      const failures = (stats.failures ??= {});
+      failures[code] = (failures[code] ?? 0) + 1;
+      // The stretch of tools it ended in: the last one it was part of.
+      const segment = [...turn.trace.timeline]
+        .reverse()
+        .find(
+          (each) =>
+            each.kind !== "model" && (each.names ?? []).includes(call.name),
+        );
+      if (segment !== undefined) {
+        (segment.failed ??= []).push({ name: call.name, code });
+      }
+    }
+    if (call.person) stats.person = true;
+    if (call.write && !isError) {
+      turn.lastWriteAt = at;
+      turn.lastWriteCallAt = call.at;
+      turn.trace.lastWriteMs = at - turn.start;
+      // What was shown before this write does not show it.
+      placePreviews(turn);
+    }
+    if (turn.open.size === 0) {
+      // The last result of the batch: the model has the turn again.
+      turn.trace.modelRoundTrips += 1;
+      turn.silent = true;
+    }
+  };
+
   return {
     sent(message) {
       const at = now();
@@ -336,6 +441,8 @@ export function createAITurnTrace(options: {
             webSearches: 0,
             steers: 0,
             outputTokens: null,
+            replies: [],
+            toolRounds: [],
             timeline: [],
             lastWriteMs: null,
             previews: [],
@@ -372,37 +479,12 @@ export function createAITurnTrace(options: {
         return;
       }
       if (message.type === "ai_tool_result") {
-        const call = calls.get(message.toolCallId);
-        if (call === undefined) return;
-        const turn = call.turn;
-        advance(turn, at);
-        calls.delete(message.toolCallId);
-        turn.open.delete(message.toolCallId);
-        const ms = at - call.at;
-        const stats = (turn.trace.tools[call.name] ??= {
-          calls: 0,
-          ms: 0,
-          maxMs: 0,
-          errors: 0,
-          person: false,
-        });
-        stats.calls += 1;
-        stats.ms += ms;
-        stats.maxMs = Math.max(stats.maxMs, ms);
-        if (message.isError === true) stats.errors += 1;
-        if (call.person) stats.person = true;
-        if (call.write && message.isError !== true) {
-          turn.lastWriteAt = at;
-          turn.lastWriteCallAt = call.at;
-          turn.trace.lastWriteMs = at - turn.start;
-          // What was shown before this write does not show it.
-          placePreviews(turn);
-        }
-        if (turn.open.size === 0) {
-          // The last result of the batch: the model has the turn again.
-          turn.trace.modelRoundTrips += 1;
-          turn.silent = true;
-        }
+        callEnded(
+          message.toolCallId,
+          at,
+          message.isError === true,
+          message.result,
+        );
       }
     },
 
@@ -410,6 +492,33 @@ export function createAITurnTrace(options: {
       if (!("id" in message)) return;
       // The service saying what became of a steer is not the model answering.
       if (message.type === "ai_steer_status") return;
+      if (message.type === "ai_step_timing") {
+        // The service's report of a step that is over: not the model
+        // answering, so the turn's own clock is left alone.
+        const timed = running.get(message.id);
+        if (timed === undefined) return;
+        if (message.kind === "reply") {
+          timed.trace.replies.push({
+            step: message.step,
+            totalMs: message.totalMs,
+            firstByteMs: message.firstByteMs ?? null,
+            firstOutputMs: message.firstOutputMs ?? null,
+            inputTokens: message.inputTokens ?? null,
+            cacheReadTokens: message.cacheReadTokens ?? null,
+            cacheWriteTokens: message.cacheWriteTokens ?? null,
+            outputTokens: message.outputTokens ?? null,
+            toolCalls: message.toolCalls ?? [],
+          });
+        } else if (message.kind === "tools") {
+          timed.trace.toolRounds.push({
+            step: message.step,
+            totalMs: message.totalMs,
+            afterMs: message.afterMs ?? null,
+            toolCalls: message.toolCalls ?? [],
+          });
+        }
+        return;
+      }
       const turn = running.get(message.id);
       if (turn === undefined) return;
       const at = now();
@@ -436,6 +545,23 @@ export function createAITurnTrace(options: {
         calls.set(message.toolCallId, call);
         turn.open.set(message.toolCallId, call);
         trace.toolCalls += 1;
+      } else if (message.type === "ai_tool_activity") {
+        // One the server ran itself (`serverTools`): no call reaches the
+        // tab, so its start and end are the server's word for them.
+        if (message.status === "pending") {
+          const call: OpenCall = {
+            turn,
+            name: message.name,
+            at,
+            person: false,
+            write: false,
+          };
+          calls.set(message.toolCallId, call);
+          turn.open.set(message.toolCallId, call);
+          trace.toolCalls += 1;
+        } else {
+          callEnded(message.toolCallId, at, message.status === "error", null);
+        }
       } else if (message.type === "ai_web_search") {
         trace.webSearches += 1;
       } else if (message.type === "ai_usage") {
@@ -519,7 +645,9 @@ export function formatAITurnTrace(trace: AITurnTrace): string {
     .map(
       ([name, stats]) =>
         `    ${name}: ${stats.calls} call${stats.calls === 1 ? "" : "s"}, ${seconds(stats.ms)} (max ${seconds(stats.maxMs)})` +
-        (stats.errors > 0 ? `, ${stats.errors} failed` : "") +
+        (stats.errors > 0
+          ? `, ${stats.errors} failed${failuresText(stats.failures)}`
+          : "") +
         (stats.person
           ? ", waited on the person (all of a held call counts as theirs, what ran after they answered included)"
           : ""),
@@ -548,6 +676,7 @@ export function formatAITurnTrace(trace: AITurnTrace): string {
         : "") +
       (trace.steers > 0 ? `, ${trace.steers} steered in` : ""),
     ...tools,
+    ...serverLines(trace),
     trace.lastWriteMs === null
       ? "  no code written"
       : `  last write at ${seconds(trace.lastWriteMs)}, change visible at ${seconds(trace.changeVisibleMs)} (${seconds(trace.lastWriteToPreviewMs)} after it)` +
@@ -556,6 +685,45 @@ export function formatAITurnTrace(trace: AITurnTrace): string {
           : ""),
     ...previews,
   ].join("\n");
+}
+
+/** `" (page-reloaded 2, page-not-answering 1)"`, most first; empty without codes. */
+function failuresText(failures: AITurnToolStats["failures"]): string {
+  const counted = Object.entries(failures ?? {})
+    .filter((entry): entry is [string, number] => typeof entry[1] === "number")
+    .sort(([, a], [, b]) => b - a);
+  return counted.length === 0
+    ? ""
+    : ` (${counted.map(([code, n]) => `${code} ${n}`).join(", ")})`;
+}
+
+const sum = (values: (number | null)[]): number =>
+  values.reduce<number>((total, value) => total + (value ?? 0), 0);
+
+/** The content service's own timings, when it sent them. */
+function serverLines(trace: AITurnTrace): string[] {
+  const replies = trace.replies;
+  if (replies.length === 0) return [];
+  const input = sum(replies.map((reply) => reply.inputTokens));
+  const cached = sum(replies.map((reply) => reply.cacheReadTokens));
+  const modelMs = sum(replies.map((reply) => reply.totalMs));
+  return [
+    `  on the server: model ${seconds(modelMs)} over ${replies.length} repl${replies.length === 1 ? "y" : "ies"}` +
+      ` (${seconds(sum(replies.map((reply) => reply.firstByteMs)))} to first byte, ${seconds(sum(replies.map((reply) => reply.firstOutputMs)))} to first output)` +
+      `, ${input} input tokens (${cached} from cache)` +
+      // What the tab calls model time and the model did not spend: the
+      // socket, and the service between its requests.
+      `, ${seconds(Math.max(0, trace.modelMs - modelMs))} of the tab's model time is not the model`,
+    ...replies.map(
+      (reply) =>
+        `    reply ${reply.step}: ${seconds(reply.totalMs)}, first byte ${seconds(reply.firstByteMs)}, first output ${seconds(reply.firstOutputMs)}` +
+        (reply.inputTokens !== null
+          ? `, ${reply.inputTokens} in (${reply.cacheReadTokens ?? 0} cached)`
+          : "") +
+        (reply.outputTokens !== null ? `, ${reply.outputTokens} out` : "") +
+        (reply.toolCalls.length > 0 ? ` -> ${reply.toolCalls.join(", ")}` : ""),
+    ),
+  ];
 }
 
 /** What `__VAL_AI_TURNS__` is in the console. */
@@ -644,6 +812,17 @@ export const studioAITurnTrace = {
     studioTrace?.disconnected();
   },
 };
+
+/**
+ * A message as the socket should send it: while debug is on, a prompt also
+ * asks the content service for its side of the turn (`ai_step_timing`), the
+ * model's share. A service that does not know the field drops it.
+ */
+export function withTraceRequest(message: AIClientMessage): AIClientMessage {
+  return message.type === "ai_prompt" && Internal.isDebugEnabled()
+    ? { ...message, reportTimings: true }
+    : message;
+}
 
 /**
  * A quick preview ended: told from `useQuickPreview`, which is not on the

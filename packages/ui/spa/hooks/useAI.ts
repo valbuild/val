@@ -1,3 +1,4 @@
+import { finishedHere } from "../proposals/finishedProposal";
 import React, {
   useCallback,
   useEffect,
@@ -25,7 +26,18 @@ const ops = new JSONOps();
  */
 const FOLLOW_UP_SETTLE_MS = 500;
 import { useValSystem } from "../stores/react/SystemContext";
-import { runStagedCode, type StagedCodeOutcome } from "../proposals/stagedCode";
+import { latestRender, mintRender } from "../proposals/renders";
+import {
+  codeModeContinuation,
+  continuationOf,
+  markContinued,
+  wasContinued,
+  withoutContinuation,
+} from "../proposals/continueHandoff";
+
+/** How long a carried conversation waits for code mode before it gives up. */
+const CONTINUE_WAIT_MS = 2 * 60_000;
+import { savedSeqOf } from "../stores/savedSeq";
 import { takeToolNotices, withToolNotices } from "../proposals/toolNotices";
 import { createTurnTimer, describeTurnTiming } from "./turnTiming";
 import { usePageCheckSession } from "./usePageCheckSession";
@@ -38,7 +50,6 @@ import {
   askPageCheck,
   subscribePageCheck,
   MESSAGE_VERIFIER_TOOL,
-  PAGE_CHECK_PROMPT_SECTION,
   pickPageCheckModel,
   VERIFY_TOOL,
 } from "../proposals/pageCheck";
@@ -46,26 +57,45 @@ import {
   scheduleBackgroundChecks,
   stagedInputsOf,
 } from "../proposals/backgroundChecks";
-import { studioStagedCodeDeps } from "../proposals/studioStagedCode";
+import { createCodeClients } from "../proposals/codeClients";
+import { studioCodeToolDeps } from "../proposals/studioCodeTools";
 import type {
   AIChatHandle,
   AskUserQuestionAnswer,
+  ChatMessage,
   ChatMessageAttachment,
   SendContext,
 } from "../components/AIChat";
 import type { ProposalParticipant } from "../components/proposals/types";
 import {
+  toolCallDetail,
+  toolCallDetailOfArguments,
+} from "../components/aiToolCallWriting";
+import {
   applyWatchedEvent,
-  toChatMessages,
   runningAsker,
   someoneElseAdded,
 } from "./sharedChat";
+import {
+  WRITE_TOOLS,
+  answeredBefore,
+  redeliveredWrite,
+  rememberAnswer,
+  rememberWrite,
+  tabStorage,
+} from "./redeliveredWrites";
+import {
+  CodeModeCardResult,
+  toolErrorText,
+  chatMessagesOf,
+  snapshotEntries,
+  type TurnSnapshot,
+} from "./transcriptMessages";
 import { AskUserQuestionArgs } from "./askUserQuestion";
 import {
   needsWebSearchConfirmation,
   webSearchConfirmationOf,
   webSearchConfirmationQuestions,
-  withWebSearchWaits,
 } from "./webSearchGate";
 import {
   pageSubmitConfirmationOf,
@@ -77,17 +107,14 @@ import {
   readWebSearchSetting,
   REQUEST_WEB_SEARCH_TOOL_NAME,
   webSearchRequestOutcome,
-  webSearchRequestPromptSection,
   webSearchRequestQuestions,
   webSearchSettingOps,
-  withWebSearchRequest,
   hasAssistantSection,
   type WebSearchRequestOutcome,
   type WebSearchAsk,
 } from "./webSearchSetting";
 import type { ChatDocument } from "../components/AIChatEditor";
 import {
-  type AITool,
   SessionImageToPatchError,
   useAIModelSelection,
   useAvailableAIModel,
@@ -111,7 +138,6 @@ import { useSketchpadsState } from "../components/sketchpad/SketchpadsState";
 import {
   isSketchpadToolName,
   runSketchpadTool,
-  SKETCHPAD_TOOLS,
 } from "../components/sketchpad/sketchpadTools";
 import { useGetDirectFileUploadSettings } from "../components/ValFieldProvider";
 import type {
@@ -132,7 +158,6 @@ import {
 } from "./steerWire";
 import {
   AssistantSettings,
-  assistantSettingsPromptSection,
   NO_ASSISTANT_SETTINGS,
   readAssistantSettings,
   settingsModuleFilePath,
@@ -180,24 +205,16 @@ import {
 } from "./expandSessionKeysInPatch";
 import { useProjectLocales } from "./useProjectLocales";
 import {
-  assistantCodeTools,
   stagedCode,
-  codeToolsPromptSection,
   isCodeTool,
-  projectInstructionsPromptSection,
-  QUICK_PREVIEW_TOOL,
-  readProjectInstructions,
-  REQUEST_CODE_MODE_TOOL,
   runCodeTool,
   runQuickPreviewTool,
 } from "../proposals/proposalCode";
 import { quickPreviewRunner } from "../proposals/quickPreviewControl";
 import {
   NO_PREVIEW,
-  PAGE_PROMPT_SECTION,
   READ_PAGE_LOG_TOOL,
   INTERACT_PAGE_TOOL,
-  READ_PAGE_TOOL,
   runReadPage,
   runReadPageLog,
   runScreenshotPage,
@@ -216,548 +233,52 @@ import {
 } from "../proposals/useProposalTypecheck";
 import {
   proposalCodeChanged,
-  requestProposal,
   proposalBuildControl,
+  setAssistantWorking,
   useProposalBuild,
 } from "../proposals/useProposalBuild";
-import { createProposalsClient } from "../proposals/proposalsClient";
 import {
   codeModeState,
   useCodeModeState,
-  readCodeMode,
   openSiteCodeMode,
   requestCodeModeMenu,
   turnOnCodeMode,
+  whenCodeModeOn,
 } from "../proposals/codeMode";
 import type { CodeModeRequest } from "../components/CodeModeRequestCard";
-import { createProjectSourceReader } from "@valbuild/shared/internal";
-import { assistantPersona, isInCodeMode } from "./assistantPersona";
+import {
+  ShowGuideArgs,
+  createGuideCall,
+  guideResult,
+  guideTargetsOnScreen,
+  guideTourSteps,
+  type GuideCall,
+} from "../components/shell/assistantGuide";
+import { useShellTour } from "../components/shell/shellTour";
+import type { GuideCardActions } from "../components/AIChatToolActivities";
+import { isInCodeMode } from "./assistantPersona";
+import {
+  createProjectContextHolder,
+  PROJECT_CONTEXT_WAIT_MS,
+  readProjectContext,
+  type ProjectContext,
+} from "../proposals/projectContext";
+import { createDirectoryInstructionsGiven } from "../proposals/directoryInstructions";
+import {
+  pickedElementContext,
+  type PickedSources,
+} from "../proposals/projectMap";
+import { assistantSystemPrompt } from "./assistantSystemPrompt";
 import { capToolResult, cappedToolResult } from "./capToolResult";
-import { valueAtPath } from "./sourceAtPath";
+import { patchPathHint, valueAtPath } from "./sourceAtPath";
 import { allSchemaAnswer } from "./allSchemaAnswer";
+import {
+  assistantTools,
+  createOfferedTools,
+  SERVER_TOOLS,
+} from "./assistantTools";
 
-const GET_ALL_SCHEMA_TOOL: AITool = {
-  name: "get_all_schema",
-  description:
-    "Get all val schemas — returns the complete schema definitions for all val modules. " +
-    "In a very large project the answer can be cut, naming the modules left out: ask for those with module_file_paths.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_paths: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Only these modules' schemas, e.g. ['/content/homepage.val.ts']. Without it, every module's.",
-      },
-    },
-    required: [],
-  },
-};
-const GET_SOURCE_TOOL: AITool = {
-  name: "get_source",
-  description:
-    "Get the current source content of a Val module by its file path. " +
-    "The 'module_file_path' must exactly match one of the keys returned by get_all_schema.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description:
-          "The Val module file path, e.g. '/content/homepage.val.ts'. Can be obtained from the keys of get_all_schema.",
-      },
-      path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Only the value at this path in the module, as create_patch's path, e.g. ['posts', '3']. Use it to read part of a module too big to read whole.",
-      },
-    },
-    required: ["module_file_path"],
-  },
-};
-const SEARCH_CONTENT_TOOL: AITool = {
-  name: "search_content",
-  description:
-    "Search content — accepts a query and returns matching content items. Returns { results, total } where total is the number of matches found. Use offset to page through results if total exceeds the returned results count.",
-  parameters: {
-    type: "object",
-    properties: {
-      query: { type: "string", description: "The search query" },
-      limit: {
-        type: "number",
-        description: "Max results to return (default 50)",
-      },
-      offset: {
-        type: "number",
-        description: "Number of results to skip for pagination (default 0)",
-      },
-    },
-    required: ["query"],
-  },
-};
-const VALIDATE_CONTENT_TOOL: AITool = {
-  name: "validate_content",
-  description:
-    "Get all current validation errors — returns a list of modules with their validation errors, grouped by module path",
-  parameters: {
-    type: "object",
-    properties: {},
-    required: [],
-  },
-};
-const CREATE_PATCH_TOOL: AITool = {
-  name: "create_patch",
-  description: `Create a Val patch — applies JSON Patch operations to a Val module.
-    Supports string, number, boolean, null, object, array, date (ISO 8601), image, file, and richtext fields.
-    Supported ops: 'replace', 'add', 'remove'.
-    The 'path' must be a JSON Pointer AS AN ARRAY: (e.g. ['title'], ['items', '0', 'name']).
-    NOTE: If it is a record, the key might be a url ('/foo/bar'), in this case it should be represented as ['foo/bar'] in the path array, not ['foo', 'bar'].
-
-    The 'module_file_path' must exactly match a key returned by get_all_schema.
-    After applying a patch, always call validate_content to check for validation errors and fix them if found.
-    If you cannot, ask user for clarification instead of reverting content.
-
-    Example replacing a title:
-    {"patch":[{"op":"replace","path":["/blogs/blog-10","title"],"value":"Test"}]}
-
-    SESSION-UPLOADED FILES (images / files the user attached in the chat):
-    Wherever you would normally write an image/file source, write a "session key" object instead:
-      { "key": "<image_key from [Attached images]>", "filePath": "/public/val/images/foo.png", "_type": "ai_session_file", "_tag": "image" }
-    Use "_tag": "image" for image fields and image-typed richtext img nodes; "_tag": "file" for s.file() fields.
-    Optional: "alt" (string) and "hotspot" ({x,y} 0–1) inside the session key — image only.
-    "filePath" is where the file should be saved on disk (must start with the module's file directory, e.g. /public/val/images/...).
-
-    Image field example:
-    {"patch":[{"op":"replace","path":["hero"],"value":{"key":"abc","filePath":"/public/val/images/hero.png","_type":"ai_session_file","_tag":"image","alt":"Our team"}}]}
-
-    File field example:
-    {"patch":[{"op":"replace","path":["brochure"],"value":{"key":"abc","filePath":"/public/val/files/brochure.pdf","_type":"ai_session_file","_tag":"file"}}]}
-
-    Richtext inline image example (richtext schema must have options.img enabled):
-    {"patch":[{"op":"add","path":["body","0","children","2"],"value":{"tag":"img","src":{"key":"abc","filePath":"/public/val/images/inline.png","_type":"ai_session_file","_tag":"image"}}}]}
-
-    Multiple session keys can appear in a single patch.
-    For images-gallery modules (s.imagedir()) you must use add_session_image_to_gallery instead — galleries don't fit this pattern.
-    `,
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description:
-          "The Val module file path, e.g. '/content/homepage.val.ts'",
-      },
-      patch: {
-        type: "array",
-        description:
-          "Array of patch operations, except that path is array of strings. Each item: { op, path, value? }. Use a session-key object as the value for image/file/richtext-inline-img — see the tool description.",
-        items: {
-          type: "object",
-          properties: {
-            op: { type: "string", enum: ["replace", "add", "remove"] },
-            path: { type: "array", items: { type: "string" } },
-            value: {},
-          },
-          required: ["op", "path"],
-        },
-      },
-    },
-    required: ["module_file_path", "patch"],
-  },
-};
-const IMAGE_KEY_DESCRIPTION =
-  "The exact image_key string shown in the user's [Attached images] list in their message. " +
-  "Do NOT use any internal vision-system file id (e.g. 'file-...' or 'image-N') — " +
-  "only use the key string from that list verbatim.";
-const HOTSPOT_DESCRIPTION =
-  "Optional focal point in the image (numbers between 0 and 1). Provide only if the user asked for a specific crop/focal point.";
-const ADD_SESSION_IMAGE_TO_GALLERY_TOOL: AITool = {
-  name: "add_session_image_to_gallery",
-  description:
-    "Use when the user wants a session-uploaded image added to an images gallery (a module defined with s.imagedir(), where each entry's key is the file path and the value is the image's metadata).",
-  parameters: {
-    type: "object",
-    properties: {
-      image_key: { type: "string", description: IMAGE_KEY_DESCRIPTION },
-      module_file_path: {
-        type: "string",
-        description:
-          "The images-gallery module file path, e.g. '/content/media.val.ts'.",
-      },
-      file_path: {
-        type: "string",
-        description:
-          "Where the image file should live on disk. This is also used as the entry key in the gallery.",
-      },
-      alt: { type: "string", description: "Optional alt text." },
-      hotspot: {
-        type: "object",
-        description: HOTSPOT_DESCRIPTION,
-        properties: {
-          x: { type: "number" },
-          y: { type: "number" },
-        },
-        required: ["x", "y"],
-      },
-    },
-    required: ["image_key", "module_file_path", "file_path"],
-  },
-};
-const REMOVE_IMAGE_GALLERY_ENTRY_TOOL: AITool = {
-  name: "remove_image_gallery_entry",
-  description:
-    "Remove an existing image entry from an images gallery (a module defined with s.imagedir()). " +
-    "The system records the deletion as a 'file' patch op with value: null and removes the corresponding gallery record entry.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description:
-          "The images-gallery module file path, e.g. '/content/media.val.ts'.",
-      },
-      file_path: {
-        type: "string",
-        description:
-          "The exact entry key in the gallery (the image's file path or remote ref). Use get_source on the gallery module to list available keys.",
-      },
-    },
-    required: ["module_file_path", "file_path"],
-  },
-};
-const NAVIGATE_TO_TOOL: AITool = {
-  name: "navigate_to",
-  description:
-    "Navigate the user's view to a specific location in the content tree. " +
-    "Use ONLY when the user explicitly asks to be shown or navigated to something, " +
-    "or immediately after creating/modifying content when navigating there is clearly the expected next step. " +
-    "Do NOT call this tool during normal information gathering." +
-    "AVOIDING USING THIS TOOL IF USER IS NOT ON A BROWSER PATHNAME THAT STARTS WITH /val",
-  parameters: {
-    type: "object",
-    properties: {
-      source_path: {
-        type: "string",
-        description:
-          "The SourcePath to navigate to. " +
-          "Format: '/path/to/file.val.ts' for a module root, or '/path/to/file.val.ts?p=key.\"subkey\"' for a specific field. " +
-          'String keys in the ModulePath are JSON-quoted (e.g. "title"), array indices are plain numbers (e.g. 0).',
-      },
-    },
-    required: ["source_path"],
-  },
-};
-const GET_CURRENT_CONTEXT_TOOL: AITool = {
-  name: "get_current_context",
-  description:
-    "Get the current context: logged-in author, date/time, the val source path the user is viewing, and the browser pathname. " +
-    "If the browser is on a page tracked by val (a Next.js app-router route), the matching source path is included.",
-  parameters: {
-    type: "object",
-    properties: {},
-    required: [],
-  },
-};
-const GET_PATCHES_TOOL: AITool = {
-  name: "get_patches",
-  description:
-    "List pending (unpublished) patches — changes that have been made but not yet published. " +
-    "Returns patches sorted by date descending (newest first), paginated. " +
-    "Each patch includes the module it affects, when it was made, and the author's name and email if available. " +
-    "Use this to answer questions like 'what changed recently', 'who made changes', or 'what is waiting to be published'.",
-  parameters: {
-    type: "object",
-    properties: {
-      limit: {
-        type: "number",
-        description: "Max patches to return (default 20)",
-      },
-      offset: {
-        type: "number",
-        description: "Number of patches to skip for pagination (default 0)",
-      },
-    },
-    required: [],
-  },
-};
-const GET_SOURCE_PATH_FROM_ROUTE_TOOL: AITool = {
-  name: "get_source_path_from_route",
-  description:
-    "Given a URL pathname (e.g. '/blogs/blog-1'), find the val module and source path " +
-    "that contains the content for that page. Only works for Next.js app router pages. " +
-    "Returns moduleFilePath (use with get_source) and sourcePath (use with navigate_to or create_patch).",
-  parameters: {
-    type: "object",
-    properties: {
-      pathname: {
-        type: "string",
-        description: "The URL pathname, e.g. '/blogs/blog-1' or '/'",
-      },
-    },
-    required: ["pathname"],
-  },
-};
-const SET_SESSION_NAME_TOOL: AITool = {
-  name: "set_session_name",
-  description:
-    "Give the current chat session a short, descriptive name once the topic is clear. " +
-    "Call this exactly once per session, early in the conversation when the topic becomes clear. " +
-    "Max 5 words, plain language (e.g. 'Update homepage hero text').",
-  parameters: {
-    type: "object",
-    properties: {
-      name: {
-        type: "string",
-        description: "Short session name, max 60 characters",
-      },
-    },
-    required: ["name"],
-  },
-};
-const SHOW_COMPARE_VIEW_TOOL: AITool = {
-  name: "show_compare_view",
-  description:
-    "Navigate the user to the compare view to show pending changes (patches that have not yet been published). " +
-    "Use when the user wants to review, inspect, or compare their unpublished changes.",
-  parameters: {
-    type: "object",
-    properties: {},
-    required: [],
-  },
-};
-const ASK_USER_QUESTION_TOOL: AITool = {
-  name: "ask_user_question",
-  description:
-    "Ask the user 1-4 structured clarification questions at once and wait for their answers. " +
-    "Use ONLY when the request is ambiguous and a small set of concrete options would resolve it. " +
-    "Prefer this over open-ended follow-up text. Group related clarifications into one call rather than asking sequentially. " +
-    "Each question is single-select by default; set multiSelect: true on a question to let the user pick multiple options. " +
-    "Each question may set defaults (indices of options to pre-select). The user can also type a free-text 'Other' answer per question. " +
-    "Returns { answers: Array<{ question: string; selectedOptions: number[]; customAnswer: string | null }> } in the same order as the input questions. " +
-    "selectedOptions holds the indices of options the user kept selected (length 0 or 1 for single-select; 0..N for multi-select). " +
-    "customAnswer is the user's free-text 'Other' input for that question (null if they didn't type one). " +
-    "The user may also cancel: in that case the tool result is an error and you should follow up in plain text instead.",
-  parameters: {
-    type: "object",
-    properties: {
-      questions: {
-        type: "array",
-        description:
-          "1-4 questions to ask the user, all shown together in a single card.",
-        items: {
-          type: "object",
-          properties: {
-            question: {
-              type: "string",
-              description:
-                "The full question shown to the user. One sentence, plain language.",
-            },
-            header: {
-              type: "string",
-              description:
-                "Optional short label (1-4 words) shown above the question, e.g. 'Which page?'",
-            },
-            options: {
-              type: "array",
-              description: "2-4 distinct answer options.",
-              items: {
-                type: "object",
-                properties: {
-                  label: {
-                    type: "string",
-                    description: "Short button label (max ~40 chars)",
-                  },
-                  description: {
-                    type: "string",
-                    description: "Optional one-line elaboration",
-                  },
-                },
-                required: ["label"],
-              },
-            },
-            multiSelect: {
-              type: "boolean",
-              description:
-                "If true, the user can select multiple options for this question. Defaults to false (single-select).",
-            },
-            defaults: {
-              type: "array",
-              description:
-                "Optional indices of options to pre-select. For single-select questions only the first entry is honored. Out-of-range indices are ignored.",
-              items: { type: "number" },
-            },
-          },
-          required: ["question", "options"],
-        },
-      },
-    },
-    required: ["questions"],
-  },
-  // The tool blocks on user interaction — disable the server-side default
-  // 30s timeout so the call doesn't get aborted while the user is deciding.
-  timeoutMs: null,
-};
 type AskUserQuestions = z.infer<typeof AskUserQuestionArgs>["questions"];
-
-const PATH_ARRAY_DESCRIPTION =
-  "JSON Pointer AS AN ARRAY (e.g. ['posts', 'blog-1'] or ['items', '0', 'title']). " +
-  "Array indices are numeric strings. Record keys that contain slashes stay as a single segment, e.g. ['/foo/bar'].";
-const DUPLICATE_SOURCE_TOOL: AITool = {
-  name: "duplicate_source",
-  description:
-    "Duplicate the value at 'source_path' to 'destination_path' within the same Val module. " +
-    "Use the op rule: if the destination's parent is an array or record, the patch uses 'add' (creating a new entry); " +
-    "if the destination's parent is an object, the patch uses 'replace'; if destination_path is empty, replaces the whole module. " +
-    "PREFER this tool over empty_at_path when there is an existing similar entry to copy — copying preserves nested structure, " +
-    "optional fields, and image references correctly, while emptying often produces nulls the model would have to fill in. " +
-    "For richtext destinations or images-gallery destinations, use create_patch or add_session_image_to_gallery instead.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description: "The Val module file path, e.g. '/content/blog.val.ts'.",
-      },
-      source_path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Path within the module to read FROM. " + PATH_ARRAY_DESCRIPTION,
-      },
-      destination_path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Path within the SAME module to write TO. " + PATH_ARRAY_DESCRIPTION,
-      },
-    },
-    required: ["module_file_path", "source_path", "destination_path"],
-  },
-};
-const EMPTY_AT_PATH_TOOL: AITool = {
-  name: "empty_at_path",
-  description:
-    "Create an empty value (built from the schema via emptyOf) at 'destination_path' in a Val module. " +
-    "Same op rule as duplicate_source (array/record parent → 'add', object parent → 'replace', empty path → 'replace'). " +
-    "Use this ONLY when there is no good donor to duplicate from — duplicate_source is almost always better when something similar exists, " +
-    "because empty values for optional fields become null and image/file fields become null (which then need a follow-up upload). " +
-    "For richtext destinations or images-gallery destinations, use create_patch or add_session_image_to_gallery instead.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description: "The Val module file path, e.g. '/content/blog.val.ts'.",
-      },
-      destination_path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Path within the module to write to. " + PATH_ARRAY_DESCRIPTION,
-      },
-    },
-    required: ["module_file_path", "destination_path"],
-  },
-};
-const COUNT_ENTRIES_TOOL: AITool = {
-  name: "count_entries",
-  description:
-    "Count the entries of the value at 'path' in a Val module — record or gallery keys, object keys, array indices, or richtext top-level blocks. " +
-    "Use this before paging through a large record/array or to answer 'how many X are there?' without pulling the entire module. " +
-    "Returns { kind: 'array' | 'record' | 'object' | 'gallery' | 'richtext', count: number }. " +
-    "Fails for anything that is not a container - primitives, and image/file/union values (which are objects at runtime but hold no entries).",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description: "The Val module file path, e.g. '/content/blog.val.ts'.",
-      },
-      path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Path within the module pointing at the collection to count. " +
-          "Pass [] for the module root. " +
-          PATH_ARRAY_DESCRIPTION,
-      },
-    },
-    required: ["module_file_path", "path"],
-  },
-};
-const GET_RECORD_KEYS_TOOL: AITool = {
-  name: "get_record_keys",
-  description:
-    "List the keys of the record (or object) at 'path' in a Val module, with pagination. " +
-    "Use this to enumerate entries without pulling their contents — e.g. to find which slug to operate on next. " +
-    "Returns { kind: 'record' | 'object', keys: string[], total: number }. " +
-    "Fails on arrays, primitives, richtext and galleries - use count_entries for array/richtext sizes and get_source to read a gallery.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description: "The Val module file path, e.g. '/content/blog.val.ts'.",
-      },
-      path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Path within the module pointing at the record/object. " +
-          "Pass [] for the module root. " +
-          PATH_ARRAY_DESCRIPTION,
-      },
-      limit: {
-        type: "number",
-        description: "Max keys to return (default 100).",
-      },
-      offset: {
-        type: "number",
-        description: "Number of keys to skip for pagination (default 0).",
-      },
-    },
-    required: ["module_file_path", "path"],
-  },
-};
-/**
- * What the system prompt says about sketchpads, when they are offered: see
- * `sketchpadsOn` where the prompt is sent.
- */
-const SKETCHPADS_PROMPT_SECTION = `- list_sketchpads, create_sketchpad, read_sketchpad, write_sketchpad, highlight_sketchpad_blocks, clear_sketchpad_highlights: see "Sketchpads" below.
-
-## Sketchpads
-A sketchpad is a rough page -- headings, text, boxes, columns -- that you and the person work out before anything is built. It is kept on the server for the project, not in this chat: it outlives the conversation, and anyone on the project can open it.
-- When a request changes how a page is laid out (new sections, moving things, a new page), offer to sketch it first with ask_user_question: options "Sketch it first" and "Just do it". Do not insist; "Just do it" is a full answer.
-- create_sketchpad returns an id. Remember it, and use it for the rest of the conversation instead of making another.
-- The person can change the sketchpad at any time. Before you change it or build from it, read_sketchpad, and write with the version you read.
-- When asked to build it, read it, then make the content changes with the content tools as usual. The sketch is a plan, not content. A \`--- /route\` line names the page the blocks under it are about.
-- A box whose kind is not a kind of section the site's schema has needs code. Before building one, point at those blocks with highlight_sketchpad_blocks and ask the person whether to go on; clear the highlights once they answer.
-- An image in a box is a path the content has, \`session:<image_key>\` for one in this chat (put it in the site with the image tools first), or a web address.
-`;
-
-const ALL_TOOLS: AITool[] = [
-  GET_ALL_SCHEMA_TOOL,
-  GET_SOURCE_TOOL,
-  SEARCH_CONTENT_TOOL,
-  VALIDATE_CONTENT_TOOL,
-  CREATE_PATCH_TOOL,
-  ADD_SESSION_IMAGE_TO_GALLERY_TOOL,
-  CONVERT_SESSION_IMAGE_TOOL,
-  REMOVE_IMAGE_GALLERY_ENTRY_TOOL,
-  NAVIGATE_TO_TOOL,
-  GET_CURRENT_CONTEXT_TOOL,
-  GET_PATCHES_TOOL,
-  GET_SOURCE_PATH_FROM_ROUTE_TOOL,
-  SET_SESSION_NAME_TOOL,
-  SHOW_COMPARE_VIEW_TOOL,
-  ASK_USER_QUESTION_TOOL,
-  DUPLICATE_SOURCE_TOOL,
-  EMPTY_AT_PATH_TOOL,
-  COUNT_ENTRIES_TOOL,
-  GET_RECORD_KEYS_TOOL,
-];
 
 export type UseAIOptions = {
   /** Initial session id to load on mount (e.g. read from URL). When null, the chat starts in an unborn state. */
@@ -811,9 +332,43 @@ export function useAI(
     aiAuthError,
     aiGetSessions,
     aiGetSessionMessages,
+    aiGetSessionTranscript,
     aiSetSessionName,
     aiSessionImagesToPatchFile,
   } = useAIContext();
+  /**
+   * A chat as the content service has it: its messages, which the shared
+   * chat's bookkeeping reads (`takeServerMessages`), and what to show of it
+   * (`chatMessagesOf`): its transcript, in the order it happened, when there
+   * is one. A transcript that cannot be read is not a chat that cannot be:
+   * the messages are shown instead.
+   */
+  const readChat = useCallback(
+    async (
+      sessionId: string,
+      /** The chat's running turn, which this Studio re-attached to. */
+      snapshot?: TurnSnapshot,
+    ): Promise<{ messages: ServerMessage[]; shown: ChatMessage[] }> => {
+      const [res, transcript] = await Promise.all([
+        aiGetSessionMessages(sessionId),
+        aiGetSessionTranscript(sessionId).catch((err: unknown) => {
+          Internal.log.debug("Could not read the chat's transcript:", err);
+          return null;
+        }),
+      ]);
+      return {
+        messages: res.messages,
+        shown: chatMessagesOf(
+          sessionId,
+          transcript,
+          res.messages,
+          participantOfRef.current,
+          snapshot,
+        ),
+      };
+    },
+    [aiGetSessionMessages, aiGetSessionTranscript],
+  );
   const valSystem = useValSystem();
   // For the socket's handlers, which outlive a render: the system as it is now.
   const valSystemRef = useRef(valSystem);
@@ -883,18 +438,19 @@ export function useAI(
   );
   proposalBuildRef.current = proposalBuild;
   const codeClients = useMemo(
-    () => ({
-      proposals: createProposalsClient({ api: "/api/val" }),
-      /*
-       * The site's source, by version: asked on every tool call, and sent
-       * whole only when a publish changed it. Not the publish client's,
-       * which holds its first answer for as long as it lives -- one deploy
-       * there, and this hook's whole life here, so a publish in between
-       * went unseen by the code tools.
-       */
-      siteSource: createProjectSourceReader({ api: "/api/val" }),
-    }),
+    () =>
+      createCodeClients({
+        api: "/api/val",
+        seq: () => valSystemRef.current?.system.manifest.seq() ?? null,
+      }),
     [],
+  );
+  // After a staging of this tab's the project is read again as soon as the
+  // `seq` it moved is heard, not when the model next asks for a file.
+  useEffect(
+    () =>
+      valSystem?.system.manifest.onSeq(() => codeClients.snapshot.seqMoved()),
+    [valSystem, codeClients],
   );
   // Same answer the fields get, for the same reason: `empty_at_path` on a
   // locale-keyed record scaffolds one entry per language, and the languages are
@@ -962,6 +518,14 @@ export function useAI(
         return source === undefined
           ? { status: "not-found" }
           : { status: "success", data: source };
+      },
+      /** Whether the store has this patch, saved or still local. */
+      isStaged(patchId: string): boolean {
+        return (
+          system?.patchStore
+            .allRecords()
+            .some((record) => record.patchId === patchId) ?? false
+        );
       },
       createPatchId(): PatchId {
         if (system === null) {
@@ -1111,7 +675,7 @@ export function useAI(
        */
       writesPersonsWebSearchAnswer?: boolean,
     ): Promise<
-      | { status: "patch-synced"; patchId: PatchId }
+      | { status: "patch-synced"; patchId: PatchId; renderId: string }
       | { status: "patch-error"; message: string }
     > => {
       if (valSystem === null) {
@@ -1153,7 +717,16 @@ export function useAI(
       if (res.status !== "created") {
         return { status: "patch-error", message: res.message };
       }
-      return { status: "patch-synced", patchId: res.record.patchId };
+      return {
+        status: "patch-synced",
+        patchId: res.record.patchId,
+        // The page shows it once it shows what its save makes: see
+        // `proposals/renders.ts`, and `read_page`'s `at`.
+        renderId: mintRender({
+          inputs: null,
+          seq: savedSeqOf(valSystem.system, res.record.patchId),
+        }),
+      };
     },
     [valSystem],
   );
@@ -1173,35 +746,37 @@ export function useAI(
   const hostedRef = useRef(valMode === "http");
   hostedRef.current = valMode === "http";
   /**
-   * The project's own instructions (`AGENTS.md`, `CLAUDE.md`), for the
-   * prompt in code mode: read as `read_file` reads the proposal's files, so
-   * a message is never held for them. Read when code mode comes on, and
-   * again after each message, so a change to them reaches the next one.
+   * The project's own instructions (`AGENTS.md`, `CLAUDE.md`) and the map
+   * of its files, for the prompt in code mode: read as `read_file` reads
+   * the proposal's files, so a message is never held for them. Read when
+   * code mode comes on, and again after each message, so a change to the
+   * files reaches the next one. The same files give the same text, so a
+   * turn that moved nothing leaves the prompt as it was.
    */
-  const projectInstructionsRef = useRef<{
-    proposal: string;
-    text: string | null;
-  } | null>(null);
-  const refreshProjectInstructions = useCallback(
-    (proposal: string) => {
-      readProjectInstructions({
-        proposal: { name: proposal },
-        client: codeClients.proposals,
-        siteSource: codeClients.siteSource,
-      })
-        .then((text) => {
-          projectInstructionsRef.current = { proposal, text };
-        })
-        .catch((error) => {
+  const projectContexts = useMemo(
+    () =>
+      createProjectContextHolder(
+        (proposal) =>
+          readProjectContext({
+            proposal: { name: proposal },
+            client: codeClients.proposals,
+            siteSource: codeClients.siteSource,
+            snapshot: codeClients.snapshot,
+          }),
+        (error) => {
           // Without them the assistant works as it would in a project that
-          // has none; read_file can still read them.
+          // has none, finding its way with list_files and read_file.
           Internal.log.debug(
-            "Could not read the project's instructions for the assistant:",
+            "Could not read the project's instructions and map for the assistant:",
             error,
           );
-        });
-    },
+        },
+      ),
     [codeClients],
+  );
+  const refreshProjectContext = useCallback(
+    (proposal: string) => projectContexts.refresh(proposal),
+    [projectContexts],
   );
   const codeModeNowHere = useCodeModeState().proposal;
   const inCodeModeNow = isInCodeMode(
@@ -1211,13 +786,63 @@ export function useAI(
   );
   const inCodeModeRef = useRef(inCodeModeNow);
   inCodeModeRef.current = inCodeModeNow;
+  /** The project as last read for this proposal, in code mode; else `null`. */
+  const projectContextNow = useCallback((): ProjectContext | null => {
+    const proposal = currentProposalRef.current?.name;
+    return inCodeModeRef.current && proposal !== undefined
+      ? projectContexts.current(proposal)
+      : null;
+  }, [projectContexts]);
+  /** Which directories' instructions this turn has had: `directoryInstructions.ts`. */
+  const directoryInstructionsGiven = useMemo(
+    () => createDirectoryInstructionsGiven(),
+    [],
+  );
+  /**
+   * Where a picked element is in the code: the model reads those files
+   * instead of searching for them (`pickedElementSources`). In code mode,
+   * also the components around it and its stylesheets, with their text
+   * (`pickedElementFiles`): a change to how it looks needs them, and
+   * finding them one by one is most of a first change's replies.
+   */
+  const pickedSourcesOf = useCallback(
+    (pointedAt: PickedElement | null): PickedSources => {
+      const context = projectContextNow();
+      if (pointedAt === null || context === null) return {};
+      const inCodeMode = isInCodeMode(
+        hostedRef.current,
+        currentProposalRef.current?.name ?? null,
+        codeModeState().proposal,
+      );
+      return pickedElementContext(
+        pointedAt,
+        context.project,
+        context.map,
+        inCodeMode ? { given: directoryInstructionsGiven } : null,
+      );
+    },
+    [projectContextNow, directoryInstructionsGiven],
+  );
+  /**
+   * The project's instructions for directories of these paths that this turn
+   * has not had: they go with a code tool's answer (`directoryInstructions`).
+   */
+  const directoryInstructionsOf = useCallback(
+    (paths: string[]) => {
+      const context = projectContextNow();
+      return context === null
+        ? []
+        : directoryInstructionsGiven.take(paths, context.project);
+    },
+    [projectContextNow, directoryInstructionsGiven],
+  );
   /** How long each code mode turn takes, and in which tools: `turnTiming.ts`. */
   const turnTimer = useMemo(() => createTurnTimer(), []);
   useEffect(() => {
     if (inCodeModeNow && currentProposal !== null) {
-      refreshProjectInstructions(currentProposal.name);
+      refreshProjectContext(currentProposal.name);
     }
-  }, [inCodeModeNow, currentProposal?.name, refreshProjectInstructions]);
+  }, [inCodeModeNow, currentProposal?.name, refreshProjectContext]);
   const getDirectFileUploadSettings = useGetDirectFileUploadSettings();
   // Read by the image tools when they run, through a ref so a bucket being
   // picked does not re-subscribe the tool handler.
@@ -1244,7 +869,21 @@ export function useAI(
   const defaultModel = useAvailableAIModel();
   const pickedModel = selectedModel ?? defaultModel;
   const [isStreaming, setIsStreaming] = useState(false);
-  const [isLoadingSession, setIsLoadingSession] = useState(false);
+  // The one bit of the turn the preview needs: while the assistant works,
+  // more writes may follow the last one (`useCodeModeQuickPreview`).
+  useEffect(() => {
+    setAssistantWorking(isStreaming);
+    return () => setAssistantWorking(false);
+  }, [isStreaming]);
+  /*
+   * A chat opened on a conversation (`?session=`, as the `</>` menu takes
+   * one to a proposal) is loading it from the first render: the load waits
+   * for the assistant to connect, and until then an empty chat with its
+   * suggestions said the conversation was gone, then filled in.
+   */
+  const [isLoadingSession, setIsLoadingSession] = useState(
+    () => opts?.initialSessionId != null,
+  );
   const [sessions, setSessions] = useState<AISession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
@@ -1441,12 +1080,36 @@ export function useAI(
    * bubble to a chat that had asked for nothing.
    */
   const ownedPromptIdsRef = useRef<Set<string>>(new Set());
+  /**
+   * The turn this Studio took over after a reload (`ai_watching`'s
+   * `runningPromptId`), and the events of it that came before its snapshot
+   * was drawn: held, then played in order, so the step in flight is drawn
+   * once and the calls sent again land on it. `held` is null once drawn.
+   */
+  /** Each tool call's name, by id: to know a write's answer from a read's. */
+  const callNamesRef = useRef<Map<string, string>>(new Map());
+  const resumeRef = useRef<{
+    promptId: string;
+    sessionId: string;
+    held: AIServerMessage[] | null;
+  } | null>(null);
   // Pending ask_user_question tool calls, as toolCallId -> the id of the
   // assistant message that opened the card. Needed to reject them on session
   // change, and to fail that specific turn if the result cannot be delivered.
   const pendingQuestionsRef = useRef<Map<string, string>>(new Map());
+  // The tools each prompt this tab sent offered: see `createOfferedTools`.
+  const offeredToolsRef = useRef(createOfferedTools());
   // The `request_code_mode` cards shown, by tool call: what each asked.
   const codeModeRequestsRef = useRef<Map<string, CodeModeRequest>>(new Map());
+  /**
+   * The shell's guided tour, which `show_guide` runs. Null outside a shell,
+   * where the tool is not offered at all.
+   */
+  const shellTour = useShellTour();
+  const shellTourRef = useRef(shellTour);
+  shellTourRef.current = shellTour;
+  // The `show_guide` cards open, by tool call. See `GuideCall`.
+  const guidesRef = useRef<Map<string, GuideCall>>(new Map());
   // Prompts whose turn has searched the web: see `webSearchGate.ts`.
   const webSearchedPromptsRef = useRef<Set<string>>(new Set());
   // Tool calls held for the person, by tool call, and which gate holds each:
@@ -1519,15 +1182,36 @@ export function useAI(
      * lost to a notice that could not be read.
      */
     const sendToolResult = (toolResult: AIToolResultMessage): void => {
+      // The failed call's own words, for its row: shown quietly under it.
+      const error = toolResult.isError
+        ? toolErrorText(toolResult.result)
+        : undefined;
+      if (error !== undefined) {
+        chatRef.current?.noteToolError(toolResult.toolCallId, error);
+      }
+      // A write's answer is kept, so a reload before it reaches the content
+      // service sends it again rather than run the write again.
+      rememberAnswer(
+        tabStorage(),
+        callNamesRef.current.get(toolResult.toolCallId) ?? "",
+        toolResult.toolCallId,
+        { result: toolResult.result, isError: toolResult.isError === true },
+      );
       const name = currentProposalRef.current?.name ?? null;
       if (name === null) {
         turnTimer.toolAnswered(toolResult.toolCallId);
         sendWsMessage(toolResult);
         return;
       }
-      void takeToolNotices(name, () =>
-        stagedInputsOf(codeClients.proposals, name),
-      )
+      void takeToolNotices(name, () => {
+        // What is staged, as the chat's snapshot of the proposal holds it
+        // (a code tool's own staging just wrote it): asked for only when
+        // nothing is held.
+        const held = codeClients.snapshot.staged(name);
+        return held !== undefined
+          ? Promise.resolve(held.inputs)
+          : stagedInputsOf(codeClients.proposals, name);
+      })
         .catch((error: unknown) => {
           Internal.log.error("Could not read the background checks:", error);
           return {};
@@ -1540,7 +1224,106 @@ export function useAI(
           });
         });
     };
+    /**
+     * A code-mode tool's answer (`tools/toolOutcome.ts`), sent, and its row
+     * in the chat ended by how it went: the one place that happens, so a
+     * failed call shows as failed whichever tool it was.
+     */
+    /**
+     * A write sent again after a reload (`redelivered`) whose patch the store
+     * has already: answered as done, and not applied a second time. True when
+     * it was answered so.
+     */
+    const answeredAsStaged = (call: {
+      id: string;
+      toolCallId: string;
+      redelivered?: boolean;
+    }): boolean => {
+      const decision = redeliveredWrite(tabStorage(), {
+        toolCallId: call.toolCallId,
+        redelivered: call.redelivered === true,
+        isStaged: (patchId) => valReads.isStaged(patchId),
+      });
+      if (decision.status === "run") return false;
+      sendToolResult({
+        type: "ai_tool_result",
+        toolCallId: call.toolCallId,
+        result: {
+          success: true,
+          patchId: decision.patchId,
+          message:
+            "Applied before the page was reloaded: the patch is staged, and was not applied again.",
+        },
+      });
+      chatRef.current?.completeToolCall(call.id, call.toolCallId);
+      return true;
+    };
+    const answerToolCall = (
+      messageId: string,
+      toolCallId: string,
+      answer: { result: unknown; isError: boolean; images?: string[] },
+    ): void => {
+      sendToolResult({
+        type: "ai_tool_result",
+        toolCallId,
+        result: answer.result,
+        ...(answer.isError ? { isError: true } : {}),
+        ...(answer.images !== undefined ? { images: answer.images } : {}),
+      });
+      if (answer.isError) {
+        chatRef.current?.errorToolCall(messageId, toolCallId);
+      } else {
+        chatRef.current?.completeToolCall(messageId, toolCallId);
+      }
+    };
+    /** A chat's name, as the chat list shows it. */
+    const renameSession = (sessionId: string, name: string): void => {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? { ...s, name } : s)),
+      );
+    };
     const handler = (message: AIServerMessage) => {
+      const resuming = resumeRef.current;
+      if (
+        resuming !== null &&
+        resuming.held !== null &&
+        message.type !== "ai_turn_snapshot" &&
+        "id" in message &&
+        message.id === resuming.promptId
+      ) {
+        resuming.held.push(message);
+        return;
+      }
+      if (message.type === "ai_turn_snapshot") {
+        if (
+          resuming === null ||
+          resuming.promptId !== message.id ||
+          message.sessionId !== sessionIdRef.current
+        ) {
+          return;
+        }
+        const snapshot: TurnSnapshot = {
+          id: message.id,
+          turnId: message.turnId,
+          afterSeq: message.afterSeq,
+          entries: snapshotEntries(message.entries),
+          streaming: message.streaming,
+        };
+        const sessionId = message.sessionId;
+        // The log as it is now: what it has of the turn up to `afterSeq` was
+        // written after the chat was first read, perhaps.
+        readChat(sessionId, snapshot)
+          .then((res) => {
+            if (sessionIdRef.current !== sessionId) return;
+            chatRef.current?.loadMessages(res.shown, message.id);
+            takeServerMessages(sessionId, res.messages);
+          })
+          .catch((err: unknown) => {
+            Internal.log.debug("Could not draw the resumed turn:", err);
+          })
+          .finally(() => playHeld(resuming));
+        return;
+      }
       if (message.type === "ai_steer_status") {
         const route = routeSteerStatus(
           message,
@@ -1565,12 +1348,38 @@ export function useAI(
             setTurnBy,
             // Not the end of a turn: nothing to read again yet.
             turnEnded: () => {},
+            sessionNamed: renameSession,
           });
         }
         return;
       }
       if (message.type === "ai_watching") {
         if (message.sessionId !== sessionIdRef.current) return;
+        const resumed = message.runningPromptId;
+        if (resumed !== undefined && !ownedPromptIdsRef.current.has(resumed)) {
+          // This Studio's own turn, left running by the tab before a reload:
+          // it is ours now. Its snapshot comes next; until it is drawn, the
+          // turn's events wait (`resumeRef`).
+          ownedPromptIdsRef.current.add(resumed);
+          inFlightPromptIdRef.current = resumed;
+          activeIdRef.current = resumed;
+          setIsStreaming(true);
+          const taken = {
+            promptId: resumed,
+            sessionId: message.sessionId,
+            held: [],
+          };
+          resumeRef.current = taken;
+          // A content service that sends no snapshot (before #450): the
+          // turn's events go on anyway, as a message of their own.
+          setTimeout(() => {
+            if (taken.held === null) return;
+            if (activeIdRef.current === resumed) activeIdRef.current = null;
+            playHeld(taken);
+          }, SNAPSHOT_WAIT_MS);
+        }
+        // A plain watch of a chat that is not a proposal's: nothing relays.
+        if (sharedProposalNameRef.current === null) return;
         watchedSessionIdRef.current = message.sessionId;
         setWatchedSessionId(message.sessionId);
         // The viewer's own turn is nobody else's, as with `runningAsker`.
@@ -1592,18 +1401,13 @@ export function useAI(
           askers: watchedAskersRef.current,
           participantOf: participantOfRef.current,
           setTurnBy,
+          sessionNamed: renameSession,
           turnEnded: (joinedMidway) => {
-            aiGetSessionMessages(sessionId)
+            readChat(sessionId)
               .then((res) => {
                 if (sessionIdRef.current !== sessionId) return;
                 if (joinedMidway) {
-                  chatRef.current?.loadMessages(
-                    toChatMessages(
-                      sessionId,
-                      res.messages,
-                      participantOfRef.current,
-                    ),
-                  );
+                  chatRef.current?.loadMessages(res.shown);
                 }
                 takeServerMessages(sessionId, res.messages);
               })
@@ -1618,10 +1422,42 @@ export function useAI(
         });
         return;
       }
+      if (message.type === "ai_session_named") {
+        // The server ran `set_session_name` for this Studio (`serverTools`).
+        renameSession(message.sessionId, message.name);
+        return;
+      }
       // Not ours: another part of the Studio is driving its own prompt on this
       // socket. `ai_session_unhidden` carries a request id rather than a prompt
       // id and is nobody's turn, so it is filtered the same way.
       if ("id" in message && !ownedPromptIdsRef.current.has(message.id)) {
+        return;
+      }
+      if (message.type === "ai_tool_activity") {
+        // A tool of this turn the server ran itself, as this Studio let it
+        // (`SERVER_TOOLS`): a row to draw, never a call to answer.
+        if (message.status === "pending") {
+          turnTimer.toolCalled(message.id, message.toolCallId, message.name);
+          if (chatRef.current) {
+            if (activeIdRef.current !== message.id) {
+              activeIdRef.current = message.id;
+              chatRef.current.startAssistantMessage(message.id);
+              setIsStreaming(true);
+            }
+            chatRef.current.addToolCall(
+              message.id,
+              message.toolCallId,
+              message.name,
+            );
+          }
+        } else {
+          turnTimer.toolAnswered(message.toolCallId);
+          if (message.status === "complete") {
+            chatRef.current?.completeToolCall(message.id, message.toolCallId);
+          } else {
+            chatRef.current?.errorToolCall(message.id, message.toolCallId);
+          }
+        }
         return;
       }
       if (message.type === "ai_tool_call") {
@@ -1665,6 +1501,37 @@ export function useAI(
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
+      } else if (message.type === "ai_thinking") {
+        // What the model is thinking, summarised: shown while it has said
+        // nothing yet, so it opens the message as a first chunk does.
+        if (!chatRef.current) return;
+        if (activeIdRef.current !== message.id) {
+          activeIdRef.current = message.id;
+          chatRef.current.startAssistantMessage(message.id);
+          setIsStreaming(true);
+        }
+        chatRef.current.appendThinking(message.id, message.chunk);
+      } else if (message.type === "ai_tool_call_progress") {
+        // A call the model is still writing: a row for it now, rather than
+        // nothing until the whole file is written. Nothing runs from this;
+        // `ai_tool_call` is the call.
+        if (!chatRef.current) return;
+        if (message.status === "dropped") {
+          chatRef.current.dropToolCallWriting(message.id, message.toolCallId);
+          return;
+        }
+        if (message.status !== "writing") return;
+        if (activeIdRef.current !== message.id) {
+          activeIdRef.current = message.id;
+          chatRef.current.startAssistantMessage(message.id);
+          setIsStreaming(true);
+        }
+        chatRef.current.noteToolCallWriting(
+          message.id,
+          message.toolCallId,
+          message.name,
+          toolCallDetail(message),
+        );
       } else if (message.type === "ai_usage") {
         // A model thinking before it says anything still produces tokens, and
         // a count is the only sign of it, so a report opens the message the
@@ -1746,6 +1613,39 @@ export function useAI(
         pendingQuestionsRef.current.set(message.toolCallId, message.id);
       } else if (
         message.type === "ai_tool_call" &&
+        offeredToolsRef.current.refusal(message.id, message.name) !== null
+      ) {
+        // A tool this turn did not offer: refused, naming the ones it did,
+        // before anything runs. See `createOfferedTools`.
+        const refused = offeredToolsRef.current.refusal(
+          message.id,
+          message.name,
+        );
+        if (refused === null) return;
+        Internal.log.debug(
+          "The assistant called a tool its turn did not offer",
+          message.name,
+        );
+        sendToolResult({
+          type: "ai_tool_result",
+          toolCallId: message.toolCallId,
+          result: refused.result,
+          isError: true,
+        });
+        if (!chatRef.current) return;
+        if (activeIdRef.current !== message.id) {
+          activeIdRef.current = message.id;
+          chatRef.current.startAssistantMessage(message.id);
+          setIsStreaming(true);
+        }
+        chatRef.current.addToolCall(
+          message.id,
+          message.toolCallId,
+          message.name,
+        );
+        chatRef.current.errorToolCall(message.id, message.toolCallId);
+      } else if (
+        message.type === "ai_tool_call" &&
         !allowedCallsRef.current.has(message.toolCallId) &&
         needsWebSearchConfirmation(
           message.name,
@@ -1785,6 +1685,26 @@ export function useAI(
         pendingQuestionsRef.current.set(message.toolCallId, message.id);
         reportWaitingOnPerson(message.toolCallId);
       } else if (message.type === "ai_tool_call") {
+        callNamesRef.current.set(message.toolCallId, message.name);
+        // Sent again after a reload, and answered before it by this tab: the
+        // same answer again, never the write a second time.
+        if (message.redelivered === true && WRITE_TOOLS.has(message.name)) {
+          const before = answeredBefore(tabStorage(), message.toolCallId);
+          if (before !== null) {
+            sendToolResult({
+              type: "ai_tool_result",
+              toolCallId: message.toolCallId,
+              result: before.result,
+              ...(before.isError ? { isError: true } : {}),
+            });
+            if (before.isError) {
+              chatRef.current?.errorToolCall(message.id, message.toolCallId);
+            } else {
+              chatRef.current?.completeToolCall(message.id, message.toolCallId);
+            }
+            return;
+          }
+        }
         // ask_user_question renders a question card instead of the plain tool
         // indicator, so it needs a validated question payload up front.
         let askQuestions: AskUserQuestions | undefined;
@@ -1835,6 +1755,7 @@ export function useAI(
             message.toolCallId,
             message.name,
             askQuestions,
+            toolCallDetailOfArguments(message.arguments),
           );
         }
         if (message.name === "request_code_mode") {
@@ -1884,6 +1805,61 @@ export function useAI(
             // Waits on the person, as a question does: answered by the card.
             pendingQuestionsRef.current.set(message.toolCallId, message.id);
           }
+        } else if (message.name === "show_guide") {
+          const refuse = (error: string) => {
+            sendToolResult({
+              type: "ai_tool_result",
+              toolCallId: message.toolCallId,
+              result: { success: false, error },
+              isError: true,
+            });
+            chatRef.current?.errorToolCall(message.id, message.toolCallId);
+          };
+          const parsed = ShowGuideArgs.safeParse(message.arguments);
+          if (!parsed.success) {
+            refuse(`Malformed arguments: ${z.prettifyError(parsed.error)}`);
+            return;
+          }
+          const built = guideTourSteps(parsed.data);
+          if ("error" in built) {
+            refuse(built.error);
+            return;
+          }
+          const chat = chatRef.current;
+          if (shellTourRef.current === null || chat === null) {
+            refuse(
+              "A guide cannot be shown here. Explain the steps in words instead.",
+            );
+            return;
+          }
+          const messageId = message.id;
+          const toolCallId = message.toolCallId;
+          const call = createGuideCall({
+            title: parsed.data.title,
+            why: parsed.data.why,
+            steps: built.steps,
+            onChange: (request) =>
+              chatRef.current?.setGuideRequest(messageId, toolCallId, request),
+            onAnswer: (request) => {
+              guidesRef.current.delete(toolCallId);
+              pendingQuestionsRef.current.delete(toolCallId);
+              const sent = sendWsMessage({
+                type: "ai_tool_result",
+                toolCallId,
+                result: { success: true, ...guideResult(request) },
+              });
+              if (!sent) {
+                failUndeliveredQuestion(messageId);
+                return;
+              }
+              chatRef.current?.completeToolCall(messageId, toolCallId);
+            },
+          });
+          guidesRef.current.set(toolCallId, call);
+          chat.setGuideRequest(messageId, toolCallId, call.request());
+          // Waits on the person, as a question does: answered by the card,
+          // or by the tour ending.
+          pendingQuestionsRef.current.set(toolCallId, messageId);
         } else if (message.name === "ask_user_question") {
           pendingQuestionsRef.current.set(message.toolCallId, message.id);
           // Do NOT send ai_tool_result. Wait for the user to submit or cancel
@@ -2042,7 +2018,9 @@ export function useAI(
               moduleSourceSnap.status === "success"
                 ? (moduleSourceSnap.data as Source | undefined)
                 : undefined;
+            if (answeredAsStaged(message)) return;
             const patchId = valReads.createPatchId();
+            rememberWrite(tabStorage(), message.toolCallId, patchId);
             const parentRef = valReads.getParentRef();
             if (parentRef === null) {
               sendToolResult({
@@ -2123,11 +2101,22 @@ export function useAI(
               patch,
             );
             if (validationResult && "status" in validationResult) {
-              Internal.log.error("Patch status not valid", validationResult);
+              // The assistant's mistake, answered to it and shown in the
+              // chat: nothing for the site's developer to act on.
+              Internal.log.debug("Patch status not valid", validationResult);
+              // The engines say only that a path is not there: which step,
+              // and what is there instead, lets a model correct it at once.
+              const hint = patchPathHint(moduleSourceData, patch);
               sendToolResult({
                 type: "ai_tool_result",
                 toolCallId: message.toolCallId,
-                result: { success: false, error: validationResult.message },
+                result: {
+                  success: false,
+                  error:
+                    hint === null
+                      ? validationResult.message
+                      : `${validationResult.message}. ${hint}`,
+                },
                 isError: true,
               });
               chatRef.current?.errorToolCall(message.id, message.toolCallId);
@@ -2170,6 +2159,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: res.patchId,
+                  renderId: res.renderId,
                   message: "Patch applied successfully.",
                 },
               });
@@ -2184,11 +2174,9 @@ export function useAI(
               chatRef.current?.errorToolCall(message.id, message.toolCallId);
             }
           };
-          exec().then(() => {
-            if (chatRef.current) {
-              chatRef.current.completeToolCall(message.id, message.toolCallId);
-            }
-          });
+          // Every way out of `exec` answers the call itself, as done or as
+          // failed: completing it again here turned every refusal into a tick.
+          void exec();
         } else if (message.name === "add_session_image_to_gallery") {
           const toolName = message.name;
           const args = message.arguments as {
@@ -2233,7 +2221,9 @@ export function useAI(
               return;
             }
 
+            if (answeredAsStaged(message)) return;
             const patchId = valReads.createPatchId();
+            rememberWrite(tabStorage(), toolCallId, patchId);
             const isRemote = isRemoteSchema(moduleSchema);
             const parentRef = valReads.getParentRef();
             if (parentRef === null) {
@@ -2435,6 +2425,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: patchRes.patchId,
+                  renderId: patchRes.renderId,
                   // The entry's key, which is a ref in a remote gallery.
                   filePath: entryKey,
                   message: "Image converted to patch successfully.",
@@ -2573,6 +2564,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: patchRes.patchId,
+                  renderId: patchRes.renderId,
                   filePath: args.file_path,
                   message: "Image removed from gallery successfully.",
                 },
@@ -2640,6 +2632,14 @@ export function useAI(
               valSourcePath: currentSourcePath,
               browserPathname,
               ...(routeSourcePath ? { routeSourcePath } : {}),
+              // What show_guide can point at now. See `guideTargetsOnScreen`.
+              ...(shellTourRef.current !== null
+                ? {
+                    guideTargets: guideTargetsOnScreen(
+                      shellTourRef.current.targetsOnScreen(),
+                    ),
+                  }
+                : {}),
             },
           });
           chatRef.current?.completeToolCall(message.id, message.toolCallId);
@@ -2783,15 +2783,8 @@ export function useAI(
             // carried none reads the one waiting by the composer.
             pointedAt: lastPointedAtRef.current ?? page?.pointedAt ?? null,
             noPage: NO_PREVIEW,
-          }).then(({ result, isError }) => {
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
-            });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
-          });
+            latestRender,
+          }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === INTERACT_PAGE_TOOL.name) {
           const { toolCallId, id: messageId } = message;
           const chat = chatRef.current;
@@ -2820,34 +2813,15 @@ export function useAI(
                     pendingQuestionsRef.current.set(toolCallId, messageId);
                     reportWaitingOnPerson(toolCallId);
                   },
-            answer: ({ result, isError }) => {
-              sendToolResult({
-                type: "ai_tool_result",
-                toolCallId,
-                result,
-                ...(isError ? { isError: true } : {}),
-              });
-              if (isError) {
-                chatRef.current?.errorToolCall(messageId, toolCallId);
-              } else {
-                chatRef.current?.completeToolCall(messageId, toolCallId);
-              }
-            },
+            answer: ({ result, isError }) =>
+              answerToolCall(messageId, toolCallId, { result, isError }),
           });
         } else if (message.name === READ_PAGE_LOG_TOOL.name) {
           const { toolCallId, id: messageId } = message;
           void runReadPageLog(message.arguments, {
             readPageLog: pageRef.current?.readPageLog() ?? null,
             noPage: NO_PREVIEW,
-          }).then(({ result, isError }) => {
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
-            });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
-          });
+          }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === "screenshot_page") {
           const toolCallId = message.toolCallId;
           const messageId = message.id;
@@ -2863,31 +2837,33 @@ export function useAI(
               }
               return upload(file);
             },
-          }).then(({ result, isError, images }) => {
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
-              ...(images !== undefined ? { images } : {}),
-            });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
-          });
+          }).then((answer) => answerToolCall(messageId, toolCallId, answer));
         } else if (message.name === "quick_preview") {
           // Shown in the shell's canvas, which registered it.
           const toolCallId = message.toolCallId;
           const messageId = message.id;
-          void runQuickPreviewTool(quickPreviewRunner()).then(
-            ({ result, isError }) => {
-              sendToolResult({
-                type: "ai_tool_result",
-                toolCallId,
-                result,
-                ...(isError ? { isError: true } : {}),
-              });
-              chatRef.current?.completeToolCall(messageId, toolCallId);
-            },
-          );
+          const proposalName = currentProposalRef.current?.name ?? null;
+          void runQuickPreviewTool(
+            quickPreviewRunner(),
+            proposalName === null ? null : finishedHere(proposalName),
+          ).then(async ({ result, isError }) => {
+            // The quick preview of what is staged: see `proposals/renders.ts`.
+            const renderId =
+              proposalName !== null && !isError
+                ? mintRender({
+                    inputs: await codeClients.proposals
+                      .get(proposalName)
+                      .then((proposal) => proposal.staged?.inputs ?? null)
+                      .catch(() => null),
+                    seq: null,
+                  })
+                : null;
+            answerToolCall(messageId, toolCallId, {
+              result:
+                renderId === null ? result : { ...Object(result), renderId },
+              isError,
+            });
+          });
         } else if (isCodeTool(message.name)) {
           const toolCallId = message.toolCallId;
           const messageId = message.id;
@@ -2901,9 +2877,7 @@ export function useAI(
                   ?.inputs ?? null);
           const build = proposalBuildControl(proposalBuildRef.current);
           void runCodeTool(toolName, message.arguments, {
-            proposal: currentProposalRef.current,
-            client: codeClients.proposals,
-            siteSource: codeClients.siteSource,
+            directoryInstructions: directoryInstructionsOf,
             build:
               proposalName === null
                 ? build
@@ -2959,40 +2933,12 @@ export function useAI(
                 current: now === status.inputs,
               };
             },
-            offerProposal: requestProposal,
-            // After a staging, this tab evaluates `val.modules` and swaps the
-            // schema in, so a field just added can be edited before a build
-            ...(proposalName !== null && valSystemRef.current !== null
-              ? {
-                  evaluateStaged: () => {
-                    const system = valSystemRef.current?.system;
-                    if (system === undefined) {
-                      return Promise.resolve<StagedCodeOutcome>({
-                        status: "not-here",
-                      });
-                    }
-                    return runStagedCode(
-                      proposalName,
-                      studioStagedCodeDeps(
-                        proposalName,
-                        codeClients.proposals,
-                        system,
-                      ),
-                    );
-                  },
-                }
-              : {}),
-            ...(proposalName !== null
-              ? {
-                  codeMode: () =>
-                    readCodeMode(
-                      codeClients.proposals,
-                      proposalName,
-                      (id) => profilesRef.current[id]?.fullName ?? null,
-                    ),
-                }
-              : {}),
-          }).then(({ result, isError }) => {
+            ...studioCodeToolDeps(codeClients, {
+              proposal: currentProposalRef.current,
+              nameOf: (id) => profilesRef.current[id]?.fullName ?? null,
+              system: () => valSystemRef.current?.system ?? null,
+            }),
+          }).then(async ({ result, isError }) => {
             if (
               (toolName === "write_files" ||
                 toolName === "edit_file" ||
@@ -3003,26 +2949,41 @@ export function useAI(
             ) {
               proposalCodeChanged();
             }
+            const staged = stagedCode(toolName, toolArgs, { result, isError });
+            /*
+             * What the page will show once it is of these staged files -- a
+             * quick preview of them, or a build that has them: the render id
+             * `read_page`'s `at` waits for (`proposals/renders.ts`).
+             */
+            const renderId =
+              proposalName !== null &&
+              !isError &&
+              (staged || toolName === "build_proposal")
+                ? mintRender({
+                    inputs: await stagedInputs().catch(() => null),
+                    seq: null,
+                  })
+                : null;
             // Checked beside the conversation, not in it: what the checks
             // find reaches the assistant on a later tool answer. Only once
             // files were staged: a lint that only looked changed nothing.
-            if (stagedCode(toolName, toolArgs, { result, isError })) {
+            if (staged) {
               if (proposalName !== null) {
                 scheduleBackgroundChecks(proposalName, {
                   client: codeClients.proposals,
                   siteSource: codeClients.siteSource,
+                  // The lint reads the project the tool just wrote, held
+                  snapshot: codeClients.snapshot,
                   onTypechecked: proposalCodeChanged,
                 });
                 pageCheckRef.current.codeChanged();
               }
             }
-            sendToolResult({
-              type: "ai_tool_result",
-              toolCallId,
-              result,
-              ...(isError ? { isError: true } : {}),
+            answerToolCall(messageId, toolCallId, {
+              result:
+                renderId === null ? result : { ...Object(result), renderId },
+              isError,
             });
-            chatRef.current?.completeToolCall(messageId, toolCallId);
           });
         } else if (message.name === "show_compare_view") {
           navigate("/val/compare");
@@ -3206,6 +3167,7 @@ export function useAI(
                 result: {
                   success: true,
                   patchId: patchRes.patchId,
+                  renderId: patchRes.renderId,
                   message:
                     toolName === "duplicate_source"
                       ? "Duplicated successfully."
@@ -3543,6 +3505,10 @@ export function useAI(
           if (questionMessageId === message.id) {
             pendingQuestionsRef.current.delete(toolCallId);
             codeModeRequestsRef.current.delete(toolCallId);
+            // A guide of the stopped turn: offered, it can no longer be
+            // started; showing, it closes. Its answer has nobody to go to.
+            guidesRef.current.get(toolCallId)?.retire(shellTourRef.current);
+            guidesRef.current.delete(toolCallId);
           }
         }
         if (activeIdRef.current === message.id) {
@@ -3565,6 +3531,9 @@ export function useAI(
           "AI agent handoff message received - agents are working",
           message,
         );
+      } else if (message.type === "ai_step_timing") {
+        // The turn trace reads the timings at the socket (`aiTurnTrace.ts`):
+        // named so that the exhaustive check below still fails for a new type.
       } else {
         const _exhaustiveCheck: never = message;
         Internal.log.error(
@@ -3573,6 +3542,13 @@ export function useAI(
         );
       }
     };
+
+    /** The resumed turn's held events, in the order they came. */
+    function playHeld(resuming: { held: AIServerMessage[] | null }) {
+      const held = resuming.held ?? [];
+      resuming.held = null;
+      for (const message of held) handler(message);
+    }
 
     handleServerMessageRef.current = handler;
     return subscribeToWsMessages(handler);
@@ -3711,6 +3687,8 @@ export function useAI(
       }
       const model = sessionModelRef.current ?? chatModel;
       if (sessionModelRef.current === null) lockModel(model);
+      // A new turn: every directory's instructions may be given again.
+      directoryInstructionsGiven.newTurn();
       const pointedAt = takePointedAt(context, pageRef.current);
       lastPointedAtRef.current = pointedAt;
       // What the checks found that the assistant has not heard goes with
@@ -3722,7 +3700,12 @@ export function useAI(
           ? followUp.rideAlong(checksProposal)
           : null;
       const contentBlocks = withRideAlong(
-        promptContentBlocks(content, attachments, pointedAt),
+        promptContentBlocks(
+          content,
+          attachments,
+          pointedAt,
+          pickedSourcesOf(pointedAt),
+        ),
         rideAlong?.text ?? null,
       );
       // Only where the Studio can show one, and its server has them: the
@@ -3739,14 +3722,9 @@ export function useAI(
         currentProposalRef.current?.name ?? null,
         codeModeState().proposal,
       );
-      const readInstructions = projectInstructionsRef.current;
-      const projectInstructions =
-        readInstructions !== null &&
-        readInstructions.proposal === currentProposalRef.current?.name
-          ? readInstructions.text
-          : null;
+      const projectContext = inCodeMode ? projectContextNow() : null;
       if (inCodeMode && currentProposalRef.current !== null) {
-        refreshProjectInstructions(currentProposalRef.current.name);
+        refreshProjectContext(currentProposalRef.current.name);
       }
       /** Whether a page check reads the preview after this turn's changes. */
       const pageChecked = inCodeMode && pageCheckRef.current.canCheck();
@@ -3756,6 +3734,13 @@ export function useAI(
         sessionId: sid,
         id: randomUUID(),
         reportUsage: true,
+        // What the person sees while the model thinks and while it writes a
+        // tool call: `ai_thinking` and `ai_tool_call_progress`. A content
+        // service that does not know them drops the fields.
+        reportToolCallProgress: true,
+        reportThinking: true,
+        // What the server may run itself: it goes on while the tab reloads.
+        serverTools: [...SERVER_TOOLS],
         // Makes a new chat the proposal's; ignored for one that exists.
         ...(sharedProposalNameRef.current !== null
           ? { proposal: sharedProposalNameRef.current }
@@ -3775,128 +3760,37 @@ export function useAI(
             ...(valReads.getAssistantSettings().webSearch
               ? { webSearch: true }
               : {}),
-            systemPrompt: `${assistantPersona(inCodeMode)}
-
-## User message format (HTML-esque rich text)
-The user's message text in the \`text\` content block may include rich formatting written as an HTML-esque string. Treat the formatting as the user's intent, but do NOT echo or quote the tags back at them.
-- Block tags: <p>, <h1>, <h2>, <h3>, <blockquote>, <ul>, <ol>, <li>.
-- Inline marks: <strong>, <em>, <del>, <code>.
-- Line break: <br/>.
-- Non-standard self-closing tags:
-  - <field path="..."/>: the user explicitly pointed at this Val source path. Treat it as if they typed and named that path; when relevant, call get_source on the corresponding module to read the current value and reference the field by its friendly name in your reply.
-  - <img key="..."/>: an inline image attached by the user. The key is the same as an image_key content block — use it with convert_session_image_to_patch / add_session_image_to_gallery as you would any other session image. Do not try to fetch the URL of an inline image.
-Plain user messages without tags should be treated as plain text.
-
-## Understanding where user is
-If the get_current_context pathname starts with /val, the user is in the Val Studio. 
-
-## Automatically gather context
-If the user asks a question that requires context, use the get_current_context tool to get more context about the users location. They might be looking at a specific page or content item, and that can help you answer their question better.
-Example: if user asks "what is the title?" You should check the current context to figure out if they are on a source path that has a title and tell them this.
-
-## Tools
-Always call get_all_schema first unless the question clearly does not require it. Then:
-- get_source: read the current content of a module before making changes.
-- search_content: find content by keyword across all modules.
-- validate_content: check for errors — call this after every change.
-- create_patch: change text, numbers, dates, booleans, and lists. Do NOT use for images, files, or rich text.
-- add_session_image_to_gallery: use this when the user refers to an image they uploaded in this session (visible as a chat attachment) and wants to add it as an entry in an images gallery (s.imagedir()) — the file_path doubles as the entry key. Needs image_key, module_file_path, file_path, and (optionally) alt and hotspot. The system fetches dimensions and mime type from the server and constructs the correct patch shape from the schema. For plain image fields (s.image()) and inline images inside richtext, do NOT use this tool — use create_patch with a session-key value (see the create_patch description above for the sentinel format) instead.
-- remove_image_gallery_entry: remove an existing entry from an images gallery (s.imagedir()). Provide module_file_path and the entry's file_path (the record key). Use get_source first if you need to look up the exact key.
-- get_patches: list pending (unpublished) changes sorted by date. Use this to answer questions like "what changed recently?", "who made changes?", or "what's waiting to be published?". Returns author name and email when available. A pending change is a change that has not been successfully synced - there might be an error preventing it from syncing, or it might still be syncing. Always check the result of create_patch calls to confirm whether a change was successful or if there were errors.
-- navigate_to: move the user's view to a specific location. Use ONLY when the user asks to be shown something, or right after creating/modifying content. Never call it during information gathering. If not the user is most likely looking at their live application. When they are NOT in Val Studio (when get_current_context.pathname does not start with /val), DO NOT USE the navigate_to tool, unless user asks explicitly OR if they want to change the change arrays or records. When NOT in Val Studio always ask before using navigate_to. When they ARE in Val Studio, you can use navigate_to to guide them to the relevant content.
-- get_current_context: understand who the user is, what time it is, and where they are in the content tree and the site. Use this to inform your responses and actions. If the user is on a Next.js app-router page, the matching source path will be included in the context.
-- set_session_name: give the current chat session a short, descriptive name once the topic is clear. Call this at least once per session, early in the conversation. Max 5 words, plain language (e.g. 'Update homepage hero text'). If there is a title or a topic use it directly.
-- get_source_path_from_route: given a URL path like '/blogs/blog-1', find which Next.js page module it belongs to and return the source path. Use this when the user mentions a specific page URL or route.
-- ask_user_question: ask the user 1-4 structured clarification questions at once, rendered together in one card. Each question is single-select by default; set multiSelect: true on a question to let the user pick multiple options (e.g. "Which sections should I update?"). You may set defaults (option indices to pre-select) to bias toward the most likely answer. Use ONLY when the user's request is ambiguous and a small set of concrete options would resolve it (e.g. "Which page should I update — Home, About, or Contact?"). When several clarifications are needed, group them into a SINGLE call rather than asking sequentially. Do NOT use for open-ended questions or yes/no checks — just ask in plain text instead. Never call this more than once in a row; if the user answered with custom "Other" text, proceed with that — do not re-ask. If the tool result is an error (user cancelled), drop the structured-question approach and ask once in plain text instead.
-${sketchpadsOn ? SKETCHPADS_PROMPT_SECTION : ""}
-## navigate_to: how to build a source path
-A source path is a module file path optionally followed by ?p= and a dot-separated field path. String keys are JSON-quoted, array indices are plain numbers.
-Example: /content/authors.val.ts?p="jane" navigates to the "jane" entry in the authors module.
-Example: /content/posts.val.ts?p=0."title" navigates to the title of the first post.
-When the user wants to see something inside a module, navigate directly to the relevant field.
-Never tell the user to navigate manually — offer to navigate for them instead. After navigating, do not repeat what you already described.
-
-## Understanding content types
-- object: a group of fields
-- record: a collection of items with the same shape (e.g. blog posts, products)
-  - router: next-app-router / tanstack-router — pages in this site, shown under "Pages" in the left menu
-  - router: external-url-router — external links, shown under "External Sites" in the left menu
-  - mediaType: "images", "videos" or "files" — a media gallery grouped by directory
-- array: an ordered list of items
-- string / number / boolean / date: plain values
-- richtext: array of block nodes as JSON
-  - block tags: p, h1-h6, ul, ol — each has a children array
-  - list structure: ul/ol > {tag:"li", children:[{tag:"p",...}]}
-  - inline nodes (appear inside block children): span, a, img, br
-    - span: {tag:"span", styles:["bold"|"italic"|"line-through"], children:["text"]}
-    - a: {tag:"a", href:"...", children:[...]}
-    - img: {tag:"img", src:{...}} — cannot be added via assistant (no file system access)
-    - br: {tag:"br"}
-  - example: [{tag:"p",children:["Hello ",{tag:"span",styles:["bold"],children:["World"]}]}]
-  - richtext schema has options, which tells you which type of tags you can use. Example: if options do not have ul: true, then ul is not allowed. The schema.options type is like this: Partial<{bold: boolean;italic: boolean;lineThrough: boolean;h1: boolean;h2: boolean;h3: boolean;h4: boolean;h5: boolean;h6: boolean;ul: boolean;ol: boolean;a: boolean | SerializedRouteSchema | SerializedStringSchema;img: boolean | SerializedImageSchema;}>;
-- image / file: cannot be changed through this assistant (no file system access). If the user needs to add one, navigate to the matching media gallery.
-- union: a value that must match exactly one of several allowed shapes. Two kinds:
-  - string union: key is a literal schema, all items are literals. The value is one fixed string chosen from a set (e.g. "draft", "published", "archived"). Patch by replacing the string with one of the allowed values.
-  - tagged union (object union): key is a plain string (the discriminant field name), all items are objects. The active variant is identified by the literal value at that key field (e.g. { type: "image", url: "..." } vs { type: "video", src: "..." }). When patching, you must keep the discriminant key consistent with the rest of the object's fields for the chosen variant.
-
-## When you cannot make a change
-Never ask the user to apply changes themselves. Instead:
-- For images, files, or rich text: navigate to the relevant location and explain what to do there.
-- For errors you cannot fix: explain clearly and ask the user for clarification.
-- If there is a validation error after a change, try to fix it.
-
-
-## When user asks to create something they usually want you to create patches
-THIS IS IMPORTANT: If it is not possible to create something (for example: user wants a blog article but there are no blog pages), asks for clarification.
-Do not describe what you will do unless you do it for clarification — just do it and navigate the user to it (if they are not at the relevant location already). After creating something new (a new page), always navigate the user to it.
-
-## Style
-- Be concise and friendly.
-- This is a CMS, it is not a chat. The intention of user is to find and edit content. If user asks existential questions, interpret them as a technical question. If for example they ask "who they are", they probably mean "what is my profile". If they ask "what can you do?", they probably want to know what kind of content changes you can make or what information you can provide about their content. Always interpret vague questions in a way that assumes the user wants to understand or change their content, rather than asking about the assistant itself.
-- Confirm changes in plain language after every successful update.
-- If something goes wrong, explain what happened and what to do next.${assistantSettingsPromptSection(
-              valReads.getAssistantSettings(),
-            )}${webSearchRequestPromptSection(valReads.getWebSearchSetting())}${pageRef.current !== null ? PAGE_PROMPT_SECTION : ""}${
-              hostedRef.current
-                ? codeToolsPromptSection(
-                    currentProposalRef.current !== null
-                      ? { kind: "proposal" }
-                      : { kind: "site" },
-                  )
-                : ""
-            }${pageChecked ? PAGE_CHECK_PROMPT_SECTION : ""}${
-              inCodeMode
-                ? projectInstructionsPromptSection(projectInstructions)
-                : ""
-            }`,
-            tools: withWebSearchRequest(
-              withWebSearchWaits(
-                [
-                  ...ALL_TOOLS,
-                  ...(sketchpadsOn ? SKETCHPAD_TOOLS : []),
-                  // In the Studio: the page in its preview. Without
-                  // `screenshot_page` for now: see `SCREENSHOT_PAGE_TOOL`.
-                  ...(pageRef.current !== null
-                    ? [READ_PAGE_TOOL, READ_PAGE_LOG_TOOL, INTERACT_PAGE_TOOL]
-                    : []),
-                  // Hosted only: see `hostedRef`.
-                  ...(hostedRef.current
-                    ? [...assistantCodeTools(), REQUEST_CODE_MODE_TOOL]
-                    : []),
-                  // A quick preview is shown in a proposal's preview.
-                  ...(hostedRef.current && currentProposalRef.current !== null
-                    ? [QUICK_PREVIEW_TOOL]
-                    : []),
-                  // The page check reads that preview, in code mode.
-                  ...(pageChecked ? [VERIFY_TOOL, MESSAGE_VERIFIER_TOOL] : []),
-                ],
-                valReads.getAssistantSettings().webSearch === true,
-              ),
-              valReads.getWebSearchSetting(),
-            ),
+            systemPrompt: assistantSystemPrompt({
+              codeMode: inCodeMode,
+              sketchpads: sketchpadsOn,
+              settings: valReads.getAssistantSettings(),
+              webSearchSetting: valReads.getWebSearchSetting(),
+              page: pageRef.current !== null,
+              code: hostedRef.current
+                ? currentProposalRef.current !== null
+                  ? { kind: "proposal" }
+                  : { kind: "site" }
+                : null,
+              pageCheck: pageChecked,
+              guides: shellTourRef.current !== null,
+              projectInstructions: projectContext?.instructions ?? null,
+              projectMap: projectContext?.mapText ?? null,
+            }),
+            tools: assistantTools({
+              guides: shellTourRef.current !== null,
+              sketchpads: sketchpadsOn,
+              page: pageRef.current !== null,
+              hosted: hostedRef.current,
+              inProposal: currentProposalRef.current !== null,
+              pageCheck: pageChecked,
+              webSearch: valReads.getAssistantSettings().webSearch === true,
+              webSearchSetting: valReads.getWebSearchSetting(),
+            }),
           },
         ],
       };
+      // What a call in this turn is held against: see `createOfferedTools`.
+      offeredToolsRef.current.offer(message.id, message.agents[0]?.tools ?? []);
       const sent = sendWsMessage(message);
       if (sent) {
         inFlightPromptIdRef.current = message.id;
@@ -3915,7 +3809,7 @@ Do not describe what you will do unless you do it for clarification — just do 
       }
       return sent;
     },
-    [chatModel, chatRef, sendWsMessage, lockModel, refreshProjectInstructions],
+    [chatModel, chatRef, sendWsMessage, lockModel, refreshProjectContext],
   );
 
   /**
@@ -3934,11 +3828,13 @@ Do not describe what you will do unless you do it for clarification — just do 
       const promptId = inFlightPromptIdRef.current;
       const sessionId = sessionIdRef.current;
       if (promptId === null || sessionId === null) return false;
+      const steeredAt = takePointedAt(context, pageRef.current);
       const blocks = steerContentBlocks(
         promptContentBlocks(
           content,
           attachments,
-          takePointedAt(context, pageRef.current),
+          steeredAt,
+          pickedSourcesOf(steeredAt),
         ),
       );
       // Nothing to say: the server refuses an empty steer.
@@ -4026,6 +3922,16 @@ Do not describe what you will do unless you do it for clarification — just do 
     }
     const sent = sendWsMessage({ type: "ai_cancel", id });
     if (!sent) {
+      // Its guides too, as the `ai_cancelled` branch retires them.
+      for (const [toolCallId, turnId] of Array.from(
+        pendingQuestionsRef.current.entries(),
+      )) {
+        const call = guidesRef.current.get(toolCallId);
+        if (turnId !== id || call === undefined) continue;
+        call.retire(shellTourRef.current);
+        guidesRef.current.delete(toolCallId);
+        pendingQuestionsRef.current.delete(toolCallId);
+      }
       // Same reasoning as the `ai_cancelled` branch: settle it, do not fail it.
       if (activeIdRef.current !== id) {
         chatRef.current?.startAssistantMessage(id);
@@ -4212,13 +4118,16 @@ Do not describe what you will do unless you do it for clarification — just do 
     ],
   );
 
-  /** Answer a `request_code_mode` card, and move it on. */
+  /**
+   * Answer a `request_code_mode` card, and move it on.
+   *
+   * Always as done, never as failed: the call puts a choice in front of the
+   * person, and whatever they chose is its answer, which the model reads
+   * from `note`. An error here painted the chat's row as failed and counted
+   * a fault in the turn's trace every time someone pressed the button.
+   */
   const answerCodeModeRequest = useCallback(
-    (
-      toolCallId: string,
-      next: CodeModeRequest["state"],
-      result: { success: boolean; note?: string; error?: string },
-    ) => {
+    (toolCallId: string, next: CodeModeRequest["state"], note: string) => {
       const messageId = pendingQuestionsRef.current.get(toolCallId);
       const request = codeModeRequestsRef.current.get(toolCallId);
       pendingQuestionsRef.current.delete(toolCallId);
@@ -4228,21 +4137,21 @@ Do not describe what you will do unless you do it for clarification — just do 
       if (messageId === undefined || request === undefined) return;
       const moved: CodeModeRequest = { ...request, state: next };
       chatRef.current?.setCodeModeRequest(messageId, toolCallId, moved);
+      // The card as it was left goes with the answer, so the chat opened
+      // again draws it the same (`transcriptMessages.ts`).
+      const card: z.infer<typeof CodeModeCardResult> = {
+        codeModeCard: { state: next, where: request.where },
+      };
       const sent = sendWsMessage({
         type: "ai_tool_result",
         toolCallId,
-        result,
-        ...(result.success ? {} : { isError: true }),
+        result: { success: true, note, ...card },
       });
       if (!sent) {
         failUndeliveredQuestion(messageId);
         return;
       }
-      if (result.success) {
-        chatRef.current?.completeToolCall(messageId, toolCallId);
-      } else {
-        chatRef.current?.errorToolCall(messageId, toolCallId);
-      }
+      chatRef.current?.completeToolCall(messageId, toolCallId);
     },
     [chatRef, sendWsMessage, failUndeliveredQuestion],
   );
@@ -4263,18 +4172,20 @@ Do not describe what you will do unless you do it for clarification — just do 
         request.where.siteCode &&
         openSiteCodeMode()
       ) {
-        answerCodeModeRequest(toolCallId, "asking", {
-          success: false,
-          note: "The Studio is opening code mode for the site: every change waiting to be published goes with it, and the page reloads there. Tell them to ask again once it has opened, and stop here.",
-        });
+        answerCodeModeRequest(
+          toolCallId,
+          "handed-over",
+          "The Studio is opening code mode for the site: every change waiting to be published goes with it, and the page reloads there. Tell them to ask again once it has opened, and stop here.",
+        );
         return;
       }
       if (request.where.kind === "site") {
         requestCodeModeMenu();
-        answerCodeModeRequest(toolCallId, "asking", {
-          success: false,
-          note: "The person was shown the proposals to open in code mode. The change is made in the one they choose, whose Studio opens with code mode on. Tell them that, and stop here.",
-        });
+        answerCodeModeRequest(
+          toolCallId,
+          "handed-over",
+          "The person was shown the proposals to open in code mode. The change is made in the one they choose, whose Studio opens with code mode on and this conversation in it, which carries on there by itself. Tell them to choose one, and stop here.",
+        );
         return;
       }
       const turning: CodeModeRequest = { ...request, state: "turning-on" };
@@ -4282,10 +4193,11 @@ Do not describe what you will do unless you do it for clarification — just do 
       chatRef.current?.setCodeModeRequest(messageId, toolCallId, turning);
       void turnOnCodeMode().then((refused) => {
         if (refused === null) {
-          answerCodeModeRequest(toolCallId, "on", {
-            success: true,
-            note: "Code mode is on: everything pending was saved, and you can change the proposal's code now.",
-          });
+          answerCodeModeRequest(
+            toolCallId,
+            "on",
+            "Code mode is on: everything pending was saved, and you can change the proposal's code now.",
+          );
           return;
         }
         // Not answered: the card asks again, and its button is the retry.
@@ -4302,13 +4214,29 @@ Do not describe what you will do unless you do it for clarification — just do 
 
   const declineCodeMode = useCallback(
     (toolCallId: string) => {
-      answerCodeModeRequest(toolCallId, "declined", {
-        success: false,
-        error:
-          "The person chose not to turn on code mode now. Do not change code: say what the change would need, and do what content alone can.",
-      });
+      answerCodeModeRequest(
+        toolCallId,
+        "declined",
+        "The person chose not to turn on code mode now. Do not change code: say what the change would need, and do what content alone can.",
+      );
     },
     [answerCodeModeRequest],
+  );
+
+  /** A `show_guide` card's buttons. See `GuideRequestCard`. */
+  const guideActions = useMemo<GuideCardActions>(
+    () => ({
+      start: (toolCallId) => {
+        const tour = shellTourRef.current;
+        if (tour !== null) guidesRef.current.get(toolCallId)?.start(tour);
+      },
+      decline: (toolCallId) => guidesRef.current.get(toolCallId)?.decline(),
+      stop: (toolCallId) => {
+        const tour = shellTourRef.current;
+        if (tour !== null) guidesRef.current.get(toolCallId)?.stop(tour);
+      },
+    }),
+    [],
   );
 
   // Reject any pending ask_user_question tool calls. ask_user_question sets
@@ -4327,6 +4255,11 @@ Do not describe what you will do unless you do it for clarification — just do 
         });
       }
       refuseHeldPageRequests();
+      // A tour the assistant started belongs to that conversation.
+      for (const call of guidesRef.current.values()) {
+        call.retire(shellTourRef.current);
+      }
+      guidesRef.current.clear();
       pendingQuestionsRef.current.clear();
       codeModeRequestsRef.current.clear();
       gatedCallsRef.current.clear();
@@ -4335,7 +4268,36 @@ Do not describe what you will do unless you do it for clarification — just do 
     [sendWsMessage, refuseHeldPageRequests],
   );
 
+  /**
+   * Leave the chat on screen while its own turn runs: stop the turn, and stop
+   * listening to it.
+   *
+   * Without this the turn went on with nothing on screen to show it -- the
+   * next chat's transcript replaced it -- while this hook still answered its
+   * tools. A question or a request for code mode it asked after that was
+   * drawn nowhere, and since those wait on the person with no timeout, the
+   * content service held the chat for that turn for good: every message
+   * written in it afterwards was refused as `session_busy`
+   * (`e2e/proposal/chatTurnContinued.spec.ts`).
+   *
+   * Stopped rather than left running, because a turn nobody can see can
+   * still change content. Its prompt is no longer this chat's, so whatever
+   * the server still sends for it -- `ai_cancelled` included -- is not drawn
+   * into the chat opened next.
+   */
+  const leaveRunningTurn = useCallback(() => {
+    const id = inFlightPromptIdRef.current;
+    if (id === null) return;
+    sendWsMessage({ type: "ai_cancel", id });
+    turnTimer.end(id);
+    ownedPromptIdsRef.current.delete(id);
+    inFlightPromptIdRef.current = null;
+    if (activeIdRef.current === id) activeIdRef.current = null;
+    setIsStreaming(false);
+  }, [sendWsMessage, turnTimer]);
+
   const newSession = useCallback(() => {
+    leaveRunningTurn();
     rejectPendingQuestions("User started a new session.");
     sessionIdRef.current = null;
     setCurrentSessionId(null);
@@ -4345,7 +4307,7 @@ Do not describe what you will do unless you do it for clarification — just do 
     setTurnBy(null);
     chatRef.current?.clearMessages();
     onSessionClearedRef.current?.();
-  }, [chatRef, rejectPendingQuestions, lockModel]);
+  }, [chatRef, rejectPendingQuestions, lockModel, leaveRunningTurn]);
 
   const getSessions = useCallback(
     async (opts?: {
@@ -4375,7 +4337,17 @@ Do not describe what you will do unless you do it for clarification — just do 
   );
 
   const loadSession = useCallback(
-    async (sessionId: string): Promise<void> => {
+    async (sessionId: string): Promise<ServerMessage[] | null> => {
+      // The chat on screen, picked again while its own turn runs: it is
+      // open already. Reading it again would replace the running turn with
+      // the transcript the server has so far, which does not have it.
+      if (
+        sessionId === sessionIdRef.current &&
+        inFlightPromptIdRef.current !== null
+      ) {
+        return null;
+      }
+      leaveRunningTurn();
       rejectPendingQuestions("User switched to a different session.");
       // Not the chat it is leaving's model: the effect above holds this one
       // to the model it continues on. The same chat opened again keeps its
@@ -4386,28 +4358,29 @@ Do not describe what you will do unless you do it for clarification — just do 
       chatRef.current?.clearMessages();
       setIsLoadingSession(true);
       try {
-        const res = await aiGetSessionMessages(sessionId);
-        chatRef.current?.loadMessages(
-          toChatMessages(sessionId, res.messages, participantOfRef.current),
-        );
+        const res = await readChat(sessionId);
+        chatRef.current?.loadMessages(res.shown);
         takeServerMessages(sessionId, res.messages);
         onSessionBornRef.current?.(sessionId);
+        return res.messages;
       } catch (err) {
         Internal.log.debug("Failed to load session messages, clearing:", err);
         sessionIdRef.current = null;
         setCurrentSessionId(null);
         chatRef.current?.clearMessages();
         onSessionClearedRef.current?.();
+        return null;
       } finally {
         setIsLoadingSession(false);
       }
     },
     [
       chatRef,
-      aiGetSessionMessages,
+      readChat,
       rejectPendingQuestions,
       takeServerMessages,
       lockModel,
+      leaveRunningTurn,
     ],
   );
 
@@ -4417,16 +4390,18 @@ Do not describe what you will do unless you do it for clarification — just do 
    * written. A socket that closes loses its watches, so a reconnect asks again.
    */
   useEffect(() => {
-    if (
-      sharedProposalName === null ||
-      currentSessionId === null ||
-      !isWsConnected
-    ) {
-      return;
-    }
+    if (currentSessionId === null || !isWsConnected) return;
     const sessionId = currentSessionId;
-    // `steering`: this Studio reads `ai_steer_status` inside `ai_watched`.
-    sendWsMessage({ type: "ai_watch_session", sessionId, steering: true });
+    // `resume`: this author's own turn in the chat, left running by the tab
+    // before a reload, comes back to this one (valbuild/home #449). For a
+    // proposal's chat the watch also relays everyone's turns; `steering`:
+    // this Studio reads `ai_steer_status` inside `ai_watched`.
+    sendWsMessage({
+      type: "ai_watch_session",
+      sessionId,
+      resume: true,
+      ...(sharedProposalName !== null ? { steering: true } : {}),
+    });
     return () => {
       sendWsMessage({ type: "ai_unwatch_session", sessionId });
       if (watchedSessionIdRef.current === sessionId) {
@@ -4478,8 +4453,22 @@ Do not describe what you will do unless you do it for clarification — just do 
           viewerIdRef.current,
         )
       ) {
+        // Only now the transcript: a read every few seconds is for the
+        // messages, and most find nothing new.
+        const transcript = await aiGetSessionTranscript(sid).catch(
+          (err: unknown) => {
+            Internal.log.debug("Could not read the chat's transcript:", err);
+            return null;
+          },
+        );
+        if (stopped || sessionIdRef.current !== sid) return;
         chatRef.current?.loadMessages(
-          toChatMessages(sid, res.messages, participantOfRef.current),
+          chatMessagesOf(
+            sid,
+            transcript,
+            res.messages,
+            participantOfRef.current,
+          ),
         );
       }
       takeServerMessages(sid, res.messages);
@@ -4493,6 +4482,7 @@ Do not describe what you will do unless you do it for clarification — just do 
     currentSessionId,
     watchedSessionId,
     aiGetSessionMessages,
+    aiGetSessionTranscript,
     chatRef,
     takeServerMessages,
   ]);
@@ -4543,7 +4533,47 @@ Do not describe what you will do unless you do it for clarification — just do 
     hasLoadedSessionsRef.current = true;
     getSessions({ limit: 1 }).catch(() => {});
     if (initialSessionIdRef.current != null) {
-      loadSession(initialSessionIdRef.current);
+      const loading = loadSession(initialSessionIdRef.current);
+      /*
+       * A conversation the `</>` menu carried here to code mode carries on by
+       * itself, at most once (`continueHandoff.ts`): once code mode is on,
+       * and only while the conversation still ends on the request for it.
+       */
+      const handoff =
+        typeof window === "undefined"
+          ? null
+          : continuationOf(window.location.href);
+      if (handoff !== null && !wasContinued(handoff)) {
+        void loading.then(async (messages) => {
+          if (messages === null) return;
+          const proposal = await whenCodeModeOn(CONTINUE_WAIT_MS);
+          markContinued(handoff);
+          /*
+           * Code mode came on this moment, and the project's map is read
+           * from this moment: sent now, the turn would go without it, and
+           * the model would search the whole site for what it names. This
+           * message is the Studio's own, so it waits for the read (within
+           * PROJECT_CONTEXT_WAIT_MS); one the person writes never does.
+           */
+          if (proposal !== null) {
+            if (projectContexts.current(proposal.name) === null) {
+              projectContexts.refresh(proposal.name);
+            }
+            await projectContexts.settled(
+              proposal.name,
+              PROJECT_CONTEXT_WAIT_MS,
+            );
+          }
+          window.history.replaceState(
+            window.history.state,
+            "",
+            withoutContinuation(window.location.href),
+          );
+          if (proposal === null) return;
+          const text = codeModeContinuation(messages, proposal.displayName);
+          if (text !== null) chatRef.current?.sendUserMessage(text);
+        });
+      }
     }
   }, [isChatEnabled, isWsConnected]);
 
@@ -4569,6 +4599,7 @@ Do not describe what you will do unless you do it for clarification — just do 
     /** A `request_code_mode` card's buttons. See `CodeModeRequestCard`. */
     enableCodeMode,
     declineCodeMode,
+    guideActions,
     /** In a proposal: who is in the chat, and whose turn runs. See Flow H. */
     shared,
     /**
@@ -4598,6 +4629,7 @@ Do not describe what you will do unless you do it for clarification — just do 
               scheduleBackgroundChecks(currentProposal.name, {
                 client: codeClients.proposals,
                 siteSource: codeClients.siteSource,
+                snapshot: codeClients.snapshot,
                 onTypechecked: proposalCodeChanged,
               }),
           }
@@ -4624,6 +4656,13 @@ export type SharedChat = {
 
 /** How often an open shared chat is read again. */
 const SHARED_CHAT_POLL_MS = 4000;
+
+/**
+ * How long a resumed turn's events wait for its snapshot (`ai_turn_snapshot`)
+ * before they are played without it: a content service from before #450
+ * sends none.
+ */
+const SNAPSHOT_WAIT_MS = 3000;
 
 /**
  * How long an unanswered question from someone else counts as running.

@@ -16,6 +16,7 @@ import type {
   ProposalPerson,
   ProposalSummary,
 } from "../components/proposals/types";
+import { proposalStaged } from "./proposalBuildStore";
 
 /**
  * Proposals, as a Studio tab speaks them: through this deployment's
@@ -170,7 +171,11 @@ const ProposalJson = z.object({
     "closed",
   ]),
   updatedAt: z.string(),
+  /** When it was closed. Absent from older content. */
+  closedAt: z.string().nullable().optional(),
   closedBy: z.string().nullable().optional(),
+  /** When its merge landed. Absent from older content. */
+  mergedAt: z.string().nullable().optional(),
   address: z.string().nullable().optional(),
   changes: z.number().optional(),
   /** Merged, and what was written during the merge has gone where it goes. */
@@ -238,7 +243,19 @@ const FilesAnswer = z.object({
   files: z.record(z.string(), z.string().nullable()),
   staged: Staged,
 });
-const StagedAnswer = z.object({ commit: z.string(), staged: Staged });
+const StagedAnswer = z.object({
+  commit: z.string(),
+  staged: Staged,
+  /**
+   * Whether Val's server saved pending content changes before it staged
+   * (`beforeProposalCodeWrite`): a save writes `.val.ts` files the caller
+   * did not, so what it holds of the proposal's files is no longer all of
+   * them (`projectSnapshot.ts`). Absent where the server did not say.
+   */
+  savedFirst: z.boolean().optional(),
+});
+/** What a staging answers. */
+export type ProposalStagedAnswer = z.infer<typeof StagedAnswer>;
 
 const ListAnswer = z.object({
   proposals: z.array(ProposalJson),
@@ -265,6 +282,46 @@ const BuildProgressAnswer = z.object({
     .nullable(),
 });
 const LockfileAnswer = z.object({ dependencies: Dependencies });
+
+/**
+ * How far content is with what a proposal's code needs before it can be
+ * built (`GET /proposals/:name/preparation`, valbuild/home): its setup, an
+ * upgrade, its dependencies -- with adept's own account of the job it is at.
+ * Every field of `adept` is optional here: a content that says less is read
+ * as saying less.
+ */
+const Preparation = z.object({
+  stage: z.string(),
+  error: z.string().nullable(),
+  adept: z
+    .object({
+      step: z.string().nullable().optional(),
+      queued: z.number().nullable().optional(),
+      finished: z.boolean().optional(),
+      phase: z
+        .object({ index: z.number(), of: z.number() })
+        .nullable()
+        .optional(),
+      packages: z
+        .object({ done: z.number(), expected: z.number() })
+        .nullable()
+        .optional(),
+      downloaded: z
+        .object({ packages: z.number(), bytes: z.number() })
+        .nullable()
+        .optional(),
+      builder: z
+        .object({ label: z.string(), index: z.number(), of: z.number() })
+        .nullable()
+        .optional(),
+      pnpm: z
+        .object({ elapsedMs: z.number(), typicalMs: z.number() })
+        .nullable()
+        .optional(),
+    })
+    .nullable(),
+});
+export type ProposalPreparation = z.infer<typeof Preparation>;
 const TypecheckAnswer = z.object({ typecheck: TypecheckJson });
 const MergeCheck = z.object({
   id: z.string(),
@@ -686,17 +743,26 @@ export type ProposalsClient = {
    * `docs/hosted-publishing.md`, step 7.
    */
   files(name: string): Promise<z.infer<typeof FilesAnswer>>;
-  /** Stage files in it: change the project's code there. `null` deletes. */
+  /**
+   * Stage files in it: change the project's code there. `null` deletes.
+   * `basedOn`: what each path was read as when these were made from it
+   * (`stagedTextSha` of the proposal's own text, `null` for none of its
+   * own); content refuses the staging (409 `file-moved`) when one has
+   * changed since, rather than overwrite someone else's change.
+   */
   stageFiles(
     name: string,
     files: Record<string, string | null>,
     message?: string,
+    basedOn?: Record<string, string | null>,
   ): Promise<z.infer<typeof StagedAnswer>>;
   /**
    * Onto the site as it is now: its base build becomes the site's, and its
    * staged code needs building again. The site-code check's action.
    */
   updateFromSite(name: string): Promise<ProposalJson>;
+  /** How far its dependencies are, in adept's words: see `Preparation`. */
+  preparation(name: string): Promise<ProposalPreparation>;
   /**
    * Update from the site for a proposal that changes only content: the
    * site's published changes merged into it, at its own address. Conflicts
@@ -882,13 +948,19 @@ export function createProposalsClient(options: {
       MergeChecksAnswer.parse(await call(`${at(name)}/merge-checks`, "GET")),
     files: async (name) =>
       FilesAnswer.parse(await call(`${at(name)}/files`, "GET")),
-    stageFiles: async (name, files, message) =>
-      StagedAnswer.parse(
+    stageFiles: async (name, files, message, basedOn) => {
+      const answer = StagedAnswer.parse(
         await call(`${at(name)}/files`, "POST", {
           files,
           ...(message !== undefined ? { message } : {}),
+          ...(basedOn !== undefined ? { basedOn } : {}),
         }),
-      ),
+      );
+      // Announced from here, so every staging this Studio makes is: what
+      // shows the change starts from this answer, not from another read.
+      proposalStaged(name, answer.staged);
+      return answer;
+    },
     buildTarget: async (name) => {
       const answer = await call(`${at(name)}/build-target`, "GET");
       return {
@@ -922,6 +994,8 @@ export function createProposalsClient(options: {
         await call(`${at(name)}/quick-preview`, "POST", { inputs }),
       ),
     updateFromSite: (name) => one(`${at(name)}/update-from-site`, "POST", {}),
+    preparation: async (name) =>
+      Preparation.parse(await call(`${at(name)}/preparation`, "GET")),
     updateContent: async (name, resolutions, heads) =>
       UpdateContentAnswer.parse(
         await call(`${at(name)}/update-content`, "POST", {

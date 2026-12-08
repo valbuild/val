@@ -8,6 +8,7 @@ import {
   ChatMessage,
 } from "./AIChat";
 import { endTurn, reportOutputTokens, startTurn } from "./aiTurnStats";
+import { transcriptToChatMessages } from "../hooks/transcriptMessages";
 
 const meta: Meta<typeof AIChat> = {
   title: "Components/AIChat",
@@ -1042,6 +1043,264 @@ function ToolStreamDemo() {
 
 export const ToolsStreaming: Story = {
   render: () => <ToolStreamDemo />,
+};
+
+// ---------------------------------------------------------------------------
+// One turn, in the order it happened: text, tools, text, tools, text
+// ---------------------------------------------------------------------------
+
+const INTERLEAVED_ACTIVITIES: ChatMessage["toolActivities"] = [
+  {
+    toolCallId: "il-1",
+    name: "search_code",
+    status: "complete",
+  },
+  {
+    toolCallId: "il-2",
+    name: "read_file",
+    status: "complete",
+    detail: "src/components/Header.tsx",
+  },
+  {
+    toolCallId: "il-3",
+    name: "request_code_mode",
+    status: "complete",
+    codeModeRequest: {
+      reason: "To make the header stick to the top of the page",
+      where: { kind: "proposal", displayName: "Sticky header" },
+      state: "on",
+    },
+  },
+  {
+    toolCallId: "il-4",
+    name: "edit_file",
+    status: "complete",
+    detail: "src/components/Header.tsx",
+  },
+  {
+    toolCallId: "il-5",
+    name: "format_files",
+    status: "complete",
+  },
+  {
+    toolCallId: "il-6",
+    name: "read_page",
+    status: "complete",
+  },
+];
+
+const INTERLEAVED_TEXT = [
+  "Let me find where the header is drawn.",
+  "It is in `Header.tsx`. Making it sticky is a change to its styles, so " +
+    "I need code mode for this proposal.",
+  "Done: the header now sticks to the top of the page as you scroll. " +
+    "Have a look in the preview.",
+];
+
+/**
+ * A turn as Claude Code shows one: the text and thinking as they came, then
+ * the tools it ran, then more text, each where it happened. A run of tools is
+ * one group, which collapses in place.
+ */
+export const InterleavedTurn: Story = {
+  args: {
+    initialMessages: [
+      {
+        id: "il-user",
+        role: "user",
+        content: "Make the header sticky",
+        status: "complete",
+      },
+      {
+        id: "il-assistant",
+        role: "assistant",
+        content: INTERLEAVED_TEXT.join(""),
+        status: "complete",
+        toolActivities: INTERLEAVED_ACTIVITIES,
+        parts: [
+          { kind: "thinking", text: "Where is the header defined?" },
+          { kind: "text", text: INTERLEAVED_TEXT[0] },
+          { kind: "tools", toolCallIds: ["il-1"] },
+          { kind: "text", text: INTERLEAVED_TEXT[1] },
+          { kind: "tools", toolCallIds: ["il-2", "il-3", "il-4", "il-5"] },
+          {
+            kind: "thinking",
+            text: "The edit is formatted. Does the page still render?",
+          },
+          { kind: "tools", toolCallIds: ["il-6"] },
+          { kind: "text", text: INTERLEAVED_TEXT[2] },
+        ],
+        turnStats: endTurn(startTurn(0), 14_200, { outputTokens: 1_840 }),
+      },
+    ],
+  },
+};
+
+/** The same turn as it arrives, driven the way `useAI` drives the chat. */
+function InterleavedStreamDemo() {
+  const chatRef = useRef<AIChatHandle>(null);
+  useEffect(() => {
+    const chat = chatRef.current;
+    if (!chat) return;
+    const id = "il-stream";
+    const steps: (() => void)[] = [
+      () => chat.startAssistantMessage(id),
+      () => chat.appendThinking(id, "Where is the header defined?"),
+      () => chat.appendAssistantChunk(id, INTERLEAVED_TEXT[0]),
+      () => chat.addToolCall(id, "il-1", "search_code"),
+      () => chat.completeToolCall(id, "il-1"),
+      () => chat.appendAssistantChunk(id, INTERLEAVED_TEXT[1]),
+      () =>
+        chat.addToolCall(
+          id,
+          "il-2",
+          "read_file",
+          undefined,
+          "src/components/Header.tsx",
+        ),
+      () => chat.completeToolCall(id, "il-2"),
+      () =>
+        chat.addToolCall(
+          id,
+          "il-4",
+          "edit_file",
+          undefined,
+          "src/components/Header.tsx",
+        ),
+      () => chat.completeToolCall(id, "il-4"),
+      () => chat.appendThinking(id, "Does the page still render?"),
+      () => chat.addToolCall(id, "il-6", "read_page"),
+      () => chat.completeToolCall(id, "il-6"),
+      () => chat.appendAssistantChunk(id, INTERLEAVED_TEXT[2]),
+      () => chat.completeAssistantMessage(id, { outputTokens: 1_840 }),
+    ];
+    const timers = steps.map((step, i) => setTimeout(step, i * 900));
+    return () => timers.forEach(clearTimeout);
+  }, []);
+  return (
+    <AIChat
+      ref={chatRef}
+      isConnected={true}
+      authError={false}
+      mode="http"
+      initialMessages={[
+        {
+          id: "il-stream-user",
+          role: "user",
+          content: "Make the header sticky",
+          status: "complete",
+        },
+      ]}
+    />
+  );
+}
+
+export const InterleavedTurnStreaming: Story = {
+  render: () => <InterleavedStreamDemo />,
+};
+
+/**
+ * The same chat opened again (a reload, or History): built from the content
+ * service's transcript by `transcriptToChatMessages`, as `useAI` does. It
+ * reads as it did while it happened.
+ */
+export const InterleavedTurnRestored: Story = {
+  args: {
+    initialMessages: transcriptToChatMessages(
+      "story",
+      [
+        {
+          kind: "user",
+          seq: 1,
+          turnId: "t",
+          from: "person",
+          messageId: "m1",
+          content: "Make the header sticky",
+          authorId: null,
+        },
+        {
+          kind: "thinking",
+          seq: 2,
+          turnId: "t",
+          iteration: 1,
+          text: "Where is the header defined?",
+        },
+        {
+          kind: "text",
+          seq: 2,
+          turnId: "t",
+          iteration: 1,
+          text: INTERLEAVED_TEXT[0],
+          partial: false,
+        },
+        {
+          kind: "tool_call",
+          seq: 3,
+          turnId: "t",
+          iteration: 1,
+          toolCallId: "il-1",
+          name: "search_code",
+          arguments: { query: "Header" },
+        },
+        {
+          kind: "tool_result",
+          seq: 4,
+          turnId: "t",
+          iteration: 1,
+          toolCallId: "il-1",
+          name: "search_code",
+          isError: false,
+          output: "[]",
+          truncated: false,
+        },
+        {
+          kind: "text",
+          seq: 5,
+          turnId: "t",
+          iteration: 2,
+          text: INTERLEAVED_TEXT[1],
+          partial: false,
+        },
+        {
+          kind: "tool_call",
+          seq: 6,
+          turnId: "t",
+          iteration: 2,
+          toolCallId: "il-2",
+          name: "read_file",
+          arguments: { path: "src/components/Header.tsx" },
+        },
+        {
+          kind: "tool_result",
+          seq: 7,
+          turnId: "t",
+          iteration: 2,
+          toolCallId: "il-2",
+          name: "read_file",
+          isError: false,
+          output: '""',
+          truncated: false,
+        },
+        {
+          kind: "text",
+          seq: 8,
+          turnId: "t",
+          iteration: 3,
+          text: INTERLEAVED_TEXT[2],
+          partial: false,
+        },
+        {
+          kind: "turn_ended",
+          seq: 9,
+          turnId: "t",
+          reason: "done",
+          outputTokens: 1_840,
+          elapsedMs: 14_200,
+        },
+      ],
+      (id) => ({ id, name: id }),
+    ),
+  },
 };
 
 /**

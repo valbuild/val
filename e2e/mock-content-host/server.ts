@@ -43,6 +43,7 @@
  *   GET    /v1/{project}/ai/sessions
  *   PATCH  /v1/{project}/ai/sessions/{sessionId}
  *   GET    /v1/{project}/ai/sessions/{sessionId}/messages
+ *   GET    /v1/{project}/ai/sessions/{sessionId}/transcript
  *   POST   /v1/{project}/patches/{patchId}/files/from-session-file
  *   GET    /v1/{project}/ai/images                    (fs mode mirrors the bytes)
  *   GET    /v1/{project}/commits                      (history: a branch's commits)
@@ -69,6 +70,13 @@
  * do the rest. That is the point — the tools are the product surface, the model
  * is not, and a real model would make the assertions non-deterministic without
  * covering a single line more. See `#region ai`.
+ *
+ * The model is scripted, but the service's rules for a turn are not: one turn
+ * at a time in a chat (a second prompt is refused with `session_busy`), and a
+ * turn ends only when it is answered, stopped with `ai_cancel`, or its socket
+ * closes. A Studio that loses track of its own turn is stuck against the
+ * service, so it has to be stuck here too (`RunningTurn`,
+ * `e2e/proposal/chatTurnContinued.spec.ts`).
  *
  * ## What it deliberately does not do
  *
@@ -98,6 +106,13 @@ import {
 } from "node:http";
 import path from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
+import {
+  CODE_READ_TOOLS,
+  createDirectoryInstructionsGiven,
+  runCodeReadTool,
+  type DirectoryInstructionsGiven,
+} from "../../packages/shared/src/codeTools";
+import { proposalProject } from "../../packages/shared/src/publish/proposalProject";
 
 // #region config
 
@@ -349,12 +364,21 @@ type AiScriptStep =
       arguments?: unknown;
       /** How long to wait for the result. `null` waits indefinitely. */
       timeoutMs?: number | null;
+      /**
+       * The Studio's first answer to this call never arrives: the tab ran it
+       * and was closed (a reload) before its answer reached the service. The
+       * call is then still waiting, and sent again to a Studio that
+       * re-attaches, as `redelivered`.
+       */
+      loseAnswer?: boolean;
     }
   /**
    * An `ai_usage` report — sent only if the prompt asked for them
    * (`reportUsage`), as the real service does.
    */
-  | { type: "usage"; outputTokens: number; estimated?: boolean };
+  | { type: "usage"; outputTokens: number; estimated?: boolean }
+  /** The model thinking between two steps: nothing is sent for `ms`. */
+  | { type: "pause"; ms: number };
 
 type AiScript = {
   steps: AiScriptStep[];
@@ -370,6 +394,10 @@ type RecordedToolCall = {
   arguments: unknown;
   result: unknown;
   isError: boolean;
+  /** Played for a hidden prompt (the page check), not for the chat. */
+  hidden: boolean;
+  /** Run here, as the Studio let it (`serverTools`), not by the Studio. */
+  onServer: boolean;
 };
 
 /** A prompt the Studio sent, flattened to the parts a test asserts on. */
@@ -377,6 +405,21 @@ type RecordedPrompt = {
   sessionId: string | null;
   text: string;
   imageKeys: string[];
+  /**
+   * A prompt the Studio sends for itself rather than for the chat: the page
+   * check (`usePageCheckSession`) and the commit summary.
+   */
+  hidden: boolean;
+  /**
+   * The system prompt the Studio sent with it (`agents[0].systemPrompt`):
+   * what the model was told before its first tool call, the project's map
+   * and instructions in code mode included.
+   */
+  systemPrompt: string | null;
+  /** The tools the Studio lets the server run (`ai_prompt.serverTools`). */
+  serverTools: string[];
+  /** The names of the tools the prompt offered the model (`agents[0].tools`). */
+  tools: string[];
 };
 
 type MockAiSession = {
@@ -392,8 +435,85 @@ type MockAiSession = {
    * closed, so what is on screen after reopening it comes from HERE rather than
    * from anything the browser still held.
    */
-  messages: { role: "user" | "assistant"; content: string }[];
+  messages: {
+    role: "user" | "assistant";
+    content: string;
+    /**
+     * On a user message: the tools its turn called, as content keeps them
+     * (`AIToolCallSummaries`): what a conversation carried to code mode
+     * reads to know it still ends on the request (`continueHandoff.ts`).
+     */
+    toolCalls?: { toolCallId: string; name: string; isError: boolean }[];
+  }[];
+  /**
+   * The chat as `/ai/sessions/{id}/transcript` reports it: what was asked and
+   * what the assistant said and did, in the order it happened (valbuild/home
+   * `ai/transcript.ts`, read from the chat's log). Written as home writes its
+   * log: a step's text and calls with the round of tools after it, so text
+   * streamed since the last round is not in it yet.
+   */
+  transcript: MockTranscriptEntry[];
+  /** The next `seq` of {@link transcript}. */
+  transcriptSeq: number;
 };
+
+/**
+ * An entry of {@link MockAiSession.transcript}, as home sends it
+ * (`AITranscriptEntry` in `@valbuild/shared`).
+ */
+type MockTranscriptEntry =
+  | {
+      kind: "user";
+      seq: number;
+      turnId: string;
+      from: "person";
+      messageId: string;
+      content: string;
+      authorId: null;
+    }
+  | {
+      kind: "text";
+      seq: number;
+      turnId: string;
+      iteration: number;
+      text: string;
+      partial: boolean;
+    }
+  | {
+      kind: "tool_call";
+      seq: number;
+      turnId: string;
+      iteration: number;
+      toolCallId: string;
+      name: string;
+      arguments: unknown;
+    }
+  | {
+      kind: "tool_result";
+      seq: number;
+      turnId: string;
+      iteration: number;
+      toolCallId: string;
+      name: string;
+      isError: boolean;
+      output: string;
+      truncated: false;
+    }
+  | {
+      kind: "turn_ended";
+      seq: number;
+      turnId: string;
+      reason: "done" | "cancelled" | "disconnected";
+      outputTokens: number | null;
+      elapsedMs: number;
+    };
+
+/** An entry without its `seq`, which the chat's log hands out. */
+type MockTranscriptDraft = MockTranscriptEntry extends infer E
+  ? E extends MockTranscriptEntry
+    ? Omit<E, "seq">
+    : never
+  : never;
 
 type State = {
   /** Insertion-ordered: this is the patch chain. */
@@ -407,6 +527,14 @@ type State = {
    * proposal ones was written without.
    */
   proposalsEnabled: boolean;
+  /** The site's address, as home answers it beside the proposals (`production_url`). */
+  siteUrl: string | null;
+  /**
+   * Code mode on the site (valbuild/home `docs/proposals.md`, "Code mode on
+   * the site"): which proposal `</>` on the site opens, and the address the
+   * platform serves it at. `null` is a project that has it off.
+   */
+  siteCode: { proposal: string; address: string } | null;
   /**
    * Uploaded bytes, keyed by patch id and then by file path.
    *
@@ -463,8 +591,26 @@ type State = {
   aiImages: Map<string, MockAiImage>;
   /** Chat sessions, as `/ai/sessions` reports them. */
   aiSessions: Map<string, MockAiSession>;
-  /** Queued turns: one is consumed by each `ai_prompt`. */
+  /**
+   * The address a proposal is served at, where a test gave it one
+   * (`mock.proposalAddress`): the proposal app's, so the Studio can go
+   * there. Otherwise `null`, as home answers while one is being made.
+   */
+  proposalAddresses: Map<string, string>;
+  /** Queued turns of the chat: one is consumed by each visible `ai_prompt`. */
   aiScripts: AiScript[];
+  /**
+   * Whether this server runs the Studio tools a prompt lets it
+   * (`serverTools`, `MOCK_SERVER_TOOLS`). Off: it acts as a content server
+   * from before them, and sends every call to the Studio.
+   */
+  aiServerTools: boolean;
+  /**
+   * Queued turns of the prompts the Studio sends for itself (`hidden: true`:
+   * the page check, a commit summary), kept apart so they never take a turn
+   * a test queued for the chat. G1 in `docs/handoff/code-mode-test-rig-plan.md`.
+   */
+  aiHiddenScripts: AiScript[];
   /** Every prompt the Studio has sent. */
   aiPrompts: RecordedPrompt[];
   /** Every tool call played, with the Studio's answer. */
@@ -490,6 +636,12 @@ type State = {
    */
   publishJobsEnabled: boolean;
   /**
+   * The next seal fails with this message instead, as content fails a job
+   * whose step kept failing on the platform's side: "verify failed 3 times:
+   * The canary could not be published (503)." Cleared once used.
+   */
+  failNextSeal: string | null;
+  /**
    * Make the patch endpoints answer 500, as a content service that THROWS
    * does: `save` is `POST /patches`, `read` is `GET /applicable/patches`.
    *
@@ -512,13 +664,58 @@ type State = {
    * Set by a test (`PUT /__test__/project-source`), as a publish would.
    */
   projectSource: Record<string, string> | null;
+  /**
+   * How long `GET /v1/project-source` takes to answer: a real project's
+   * files are hundreds of KB read from storage, never instant.
+   */
+  projectSourceDelayMs: number;
+  /**
+   * How long `POST /v1/{project}/patches` takes before it stores a patch: a
+   * slow save, so a test can reload the Studio while one is on its way.
+   */
+  patchSaveDelayMs: number;
+  /**
+   * Val Build's quick preview (`POST /proposals/:name/quick-preview`): `null`
+   * while Val Build does not build this project, which is the default and
+   * what every spec that builds in the tab expects. Turned on by a test
+   * (`POST /__test__/quick-preview`), which also says how long one takes;
+   * `made` is every one answered, with the staged inputs it was of.
+   */
+  /**
+   * `fail`: what Val Build says when the staged code does not bundle --
+   * every quick preview is refused with it.
+   */
+  quickPreview: { delayMs: number; fail: string | null } | null;
+  quickPreviewsMade: { proposal: string; inputs: string }[];
+  /**
+   * Val Build's own build of a proposal (`POST /proposals/:name/build` with
+   * `{ inputs }` and no `publishId`): `null` while Val Build does not build
+   * this project, the default, so the Studio builds in the tab. Turned on by
+   * a test (`POST /__test__/server-builds`), which says how long one takes;
+   * `made` is every build it finished, with the staged inputs it was of.
+   * Nothing is bundled: the address goes on serving the app it serves, and
+   * the proposal says it is built, which is all the Studio's Build waits for.
+   */
+  /**
+   * `fail`: what Val Build says when the staged code does not build --
+   * every build fails with it, as content records a failed build on the
+   * proposal (`serverBuild`).
+   */
+  serverBuild: { delayMs: number; fail: string | null } | null;
+  serverBuildsMade: { proposal: string; inputs: string }[];
 };
 
 function emptyState(): State {
   return {
+    quickPreview: null,
+    quickPreviewsMade: [],
+    serverBuild: null,
+    serverBuildsMade: [],
     patches: new Map(),
     proposals: new Map(),
     proposalsEnabled: false,
+    siteUrl: null,
+    siteCode: null,
     patchFiles: new Map(),
     commits: [],
     deployments: [],
@@ -531,16 +728,22 @@ function emptyState(): State {
     aiImages: new Map(),
     aiSessions: new Map(),
     aiScripts: [],
+    aiServerTools: true,
+    aiHiddenScripts: [],
+    proposalAddresses: new Map(),
     aiPrompts: [],
     aiToolCalls: [],
     aiOffline: false,
     aiSessionSha256: true,
     publishJobsEnabled: false,
+    failNextSeal: null,
     failPatches: { save: false, read: false },
     publishTokens: new Set(),
     publishRequests: new Map(),
     publishJobs: new Map(),
     projectSource: null,
+    projectSourceDelayMs: 0,
+    patchSaveDelayMs: 0,
   };
 }
 
@@ -1214,6 +1417,9 @@ const savePatch: Handler = async (req, res) => {
     json(res, 400, { message: "Invalid save-patch body" });
     return;
   }
+  if (state.patchSaveDelayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, state.patchSaveDelayMs));
+  }
   if (state.failPatches.save) {
     answerInternalError(res);
     return;
@@ -1248,12 +1454,7 @@ const savePatch: Handler = async (req, res) => {
     json(res, 400, { message: `No proposal is on branch '${branch}'` });
     return;
   }
-  if (onProposal !== null && onProposal.status !== "open") {
-    json(res, 409, {
-      message: `The proposal is ${onProposal.status}: nothing more is written into it.`,
-    });
-    return;
-  }
+  if (onProposal !== null && refusedAsFinished(res, onProposal)) return;
   const head = headPatchId(branch);
   if (parentPatchId !== head) {
     res.writeHead(409, { "Content-Type": "text/plain", ...corsHeaders(res) });
@@ -2202,6 +2403,84 @@ const aiSessions: Handler = (req, res) => {
   });
 };
 
+/** What a tool the server runs works on, for one turn. */
+type MockServerToolContext = {
+  session: MockAiSession;
+  /** The proposal the Studio is in (`ai_prompt.proposal`), if it is one here. */
+  proposal: MockProposal | null;
+  /** Each directory's instructions once a turn, as the Studio gives them. */
+  given: DirectoryInstructionsGiven;
+};
+
+/**
+ * A code tool that only reads, as valbuild/home runs it (`#460`): with the
+ * Studio's own code, over the proposal's files laid on the live build's
+ * source, as `GET /proposals/:name/files` and `GET /project-source` answer
+ * them here.
+ */
+async function mockReadTool(
+  name: string,
+  args: unknown,
+  proposal: MockProposal,
+  given: DirectoryInstructionsGiven,
+): Promise<{ result: unknown; isError: boolean }> {
+  const files = () =>
+    Promise.resolve({
+      files: proposal.saved.files,
+      staged: stagedJson(proposal),
+    });
+  const answer = await runCodeReadTool(name, args, {
+    proposal: { name: proposal.name },
+    files,
+    siteSource: () => Promise.resolve(state.projectSource),
+    directoryInstructions: (paths) =>
+      given.take(
+        paths,
+        proposalProject(state.projectSource ?? {}, proposal.saved.files),
+      ),
+  });
+  return { result: answer.result, isError: answer.isError };
+}
+
+/**
+ * The Studio tools this server runs itself when a prompt lets it
+ * (`serverTools`), as valbuild/home's `studioToolsOnServer.ts` does: each
+ * answers the model as the Studio's own would, and says what it changed.
+ * The code tools that read only in a proposal: on the site the Studio runs
+ * them (`runsHere`).
+ */
+const MOCK_SERVER_TOOLS: Record<
+  string,
+  (
+    args: unknown,
+    context: MockServerToolContext,
+  ) => Promise<{ result: unknown; isError: boolean; changed?: unknown }>
+> = {
+  ...Object.fromEntries(
+    CODE_READ_TOOLS.map((name) => [
+      name,
+      async (args: unknown, context: MockServerToolContext) =>
+        context.proposal === null
+          ? { result: { error: `${name} needs a proposal` }, isError: true }
+          : mockReadTool(name, args, context.proposal, context.given),
+    ]),
+  ),
+  set_session_name: async (args, { session }) => {
+    const raw: unknown =
+      typeof args === "object" && args !== null
+        ? Reflect.get(args, "name")
+        : undefined;
+    const name = String(raw ?? "").slice(0, 60);
+    session.name = name;
+    session.updatedAt = nowIso();
+    return {
+      result: { success: true },
+      isError: false,
+      changed: { type: "ai_session_named", sessionId: session.id, name },
+    };
+  },
+};
+
 /** `PATCH /v1/{project}/ai/sessions/{id}` — what `set_session_name` ends up as. */
 const aiRenameSession: Handler = async (req, res, url) => {
   const sessionId = url.pathname.split("/").at(-1) ?? "";
@@ -2217,6 +2496,8 @@ const aiRenameSession: Handler = async (req, res, url) => {
       createdAt: nowIso(),
       updatedAt: nowIso(),
       messages: [],
+      transcript: [],
+      transcriptSeq: 1,
     });
   }
   json(res, 200, {});
@@ -2229,6 +2510,21 @@ const aiRenameSession: Handler = async (req, res, url) => {
  * session id is restored — from the URL on load, and every time the assistant
  * panel is reopened, since closing it unmounts the chat.
  */
+/**
+ * `GET /v1/{project}/ai/sessions/{id}/transcript`
+ *
+ * The chat in the order it happened, as home reads it from the chat's log:
+ * what the Studio draws a chat from when it is opened again. Every chat here
+ * began with its log, so it is always `complete`.
+ */
+const aiSessionTranscript: Handler = (req, res, url) => {
+  const sessionId = url.pathname.split("/").at(-2) ?? "";
+  json(res, 200, {
+    complete: true,
+    entries: state.aiSessions.get(sessionId)?.transcript ?? [],
+  });
+};
+
 const aiSessionMessages: Handler = (req, res, url) => {
   const sessionId = url.pathname.split("/").at(-2) ?? "";
   json(res, 200, {
@@ -2361,7 +2657,22 @@ const pendingToolResults = new Map<
   (res: { result: unknown; isError: boolean }) => void
 >();
 
+/** Calls whose next answer is lost (`loseAnswer`): see `AiScriptStep`. */
+const answersToLose = new Set<string>();
+
 /** The image keys the Studio attached to a prompt, in the order it sent them. */
+/** The names of the tools a prompt offered: `{ name }` objects, anything else left out. */
+function toolNamesOf(tools: unknown): string[] {
+  if (!Array.isArray(tools)) return [];
+  return tools.flatMap((tool: unknown) => {
+    const name: unknown =
+      typeof tool === "object" && tool !== null
+        ? Reflect.get(tool, "name")
+        : undefined;
+    return typeof name === "string" ? [name] : [];
+  });
+}
+
 function imageKeysOf(message: unknown): string[] {
   if (!Array.isArray(message)) return [];
   const keys: string[] = [];
@@ -2402,16 +2713,154 @@ function promptTextOf(message: unknown): string {
  * user attached and the mock resolves it, exactly as a model would after reading
  * the `[Attached images]` list.
  */
-function substituteImageKeys(args: unknown, imageKeys: string[]): unknown {
+function substituteImageKeys(
+  args: unknown,
+  imageKeys: string[],
+  renderId: string | null = null,
+): unknown {
   if (args === undefined) return args;
-  const filled = JSON.stringify(args).replace(
-    /\{\{imageKey:(\d+)\}\}/g,
-    (whole, index: string) => imageKeys[Number(index)] ?? whole,
-  );
+  const filled = JSON.stringify(args)
+    .replace(
+      /\{\{imageKey:(\d+)\}\}/g,
+      (whole, index: string) => imageKeys[Number(index)] ?? whole,
+    )
+    // The render id the turn's last tool answered with, as a model passes
+    // it on to `read_page`'s `at` (`proposals/renders.ts` in the Studio).
+    .replace(/\{\{renderId\}\}/g, (whole) => renderId ?? whole);
   return JSON.parse(filled);
 }
 
 const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
+
+/**
+ * Why a turn stopped before its script ran out, as its controller's reason:
+ * the person pressed Stop (`ai_cancel`), the socket that asked closed, a
+ * prompt sent again under the same id took the chat over, or the test reset
+ * the mock.
+ */
+type TurnStop = "cancelled" | "disconnected" | "superseded" | "reset";
+
+/**
+ * A turn being played, in the chat it holds.
+ *
+ * The real service runs one question at a time in a chat (valbuild/home
+ * `content/src/ai/sessionAccess.ts`, `claimTurn`): a second prompt into a
+ * chat whose turn is still running is refused with `session_busy`, and the
+ * claim is given back only when that turn ends -- answered, stopped with
+ * `ai_cancel`, or stopped because the socket that asked closed
+ * (`cancelAIRequestsForConnection`). Without those rules here a Studio that
+ * lost track of its own turn looked fine against the mock -- a second prompt
+ * simply ran beside the first -- while against the service the chat could
+ * not be written in again.
+ */
+type RunningTurn = {
+  promptId: string;
+  /**
+   * The socket its events and tool calls go to. Null while it is detached:
+   * the socket that asked closed (a reload), and the turn goes on, waiting
+   * for its author's next Studio to watch the chat with `resume`
+   * (valbuild/home `docs/plans/assistant-turns-across-reloads.md`).
+   */
+  socket: WebSocket | null;
+  /** Ends a detached turn as `disconnected` if no Studio comes back in time. */
+  detachedTimer: NodeJS.Timeout | null;
+  /**
+   * The tool calls it waits on, to send again to a Studio that re-attaches:
+   * `sent` once a Studio was sent one, so one sent again is `redelivered`.
+   */
+  calls: Map<string, { name: string; arguments: unknown; sent: boolean }>;
+  /** What a re-attaching Studio is sent of it: see `ai_turn_snapshot`. */
+  snapshot:
+    | (() => {
+        turnId: string;
+        afterSeq: number | null;
+        entries: MockTranscriptDraft[];
+        streaming: { text: string; thinking: string };
+      })
+    | null;
+  controller: AbortController;
+  /**
+   * The tool call the turn is blocked on, and whether it waits on the person
+   * (a call with no timeout: a question, or a request for code mode), which
+   * nothing but the Studio answering it will end.
+   */
+  waitingOn: { name: string; onPerson: boolean } | null;
+};
+
+/** By chat: the turn running in it. One at a time, as `claimTurn` says. */
+const runningTurns = new Map<string, RunningTurn>();
+
+/**
+ * How long a detached turn waits for its author to come back, as home's
+ * `detachedTurns.graceMs`: ten minutes.
+ */
+const DETACHED_GRACE_MS = 10 * 60 * 1000;
+
+/**
+ * The socket that asked closed: its turns are detached, not stopped, as home
+ * detaches them (#449). One nobody comes back to ends as `disconnected`.
+ */
+function detachTurnsOf(socket: WebSocket): void {
+  for (const turn of runningTurns.values()) {
+    if (turn.socket !== socket) continue;
+    turn.socket = null;
+    turn.detachedTimer = setTimeout(() => {
+      turn.controller.abort("disconnected" satisfies TurnStop);
+    }, DETACHED_GRACE_MS);
+    turn.detachedTimer.unref();
+  }
+}
+
+/**
+ * `ai_watch_session` with `resume`: the author's own turn in the chat, left
+ * by a Studio that went away, goes on with this socket. Answered as home
+ * answers it: `ai_watching` naming the prompt, the turn's snapshot, then the
+ * calls it still waits on, sent again.
+ *
+ * Only a resumed watch is answered. The mock does not relay other people's
+ * turns (`ai_watched`), so a plain watch gets nothing back, and the Studio
+ * reads a shared chat again every few seconds, as it does from a content
+ * service that does not relay.
+ */
+function watchSession(
+  socket: WebSocket,
+  message: { sessionId?: unknown; resume?: unknown },
+): void {
+  if (typeof message.sessionId !== "string" || message.resume !== true) return;
+  const sessionId = message.sessionId;
+  const turn = runningTurns.get(sessionId);
+  if (turn === undefined || turn.socket !== null) return;
+  turn.socket = socket;
+  if (turn.detachedTimer !== null) clearTimeout(turn.detachedTimer);
+  turn.detachedTimer = null;
+  const send = (sent: unknown) => socket.send(JSON.stringify(sent));
+  send({
+    type: "ai_watching",
+    sessionId,
+    runningAuthorId: null,
+    runningPromptId: turn.promptId,
+  });
+  const snapshot = turn.snapshot?.();
+  if (snapshot) {
+    send({
+      type: "ai_turn_snapshot",
+      id: turn.promptId,
+      sessionId,
+      ...snapshot,
+    });
+  }
+  for (const [toolCallId, call] of turn.calls) {
+    send({
+      type: "ai_tool_call",
+      id: turn.promptId,
+      toolCallId,
+      name: call.name,
+      arguments: call.arguments,
+      ...(call.sent ? { redelivered: true } : {}),
+    });
+    call.sent = true;
+  }
+}
 
 /** Play one scripted turn over the assistant socket. */
 async function playAiTurn(
@@ -2421,6 +2870,11 @@ async function playAiTurn(
     sessionId?: string;
     message?: unknown;
     reportUsage?: boolean;
+    reportTimings?: boolean;
+    hidden?: boolean;
+    agents?: { systemPrompt?: unknown; tools?: unknown }[];
+    serverTools?: unknown;
+    proposal?: unknown;
   },
 ): Promise<void> {
   /**
@@ -2440,6 +2894,82 @@ async function playAiTurn(
     sessionId: prompt.sessionId ?? null,
     text: promptTextOf(prompt.message),
     imageKeys,
+    hidden: prompt.hidden === true,
+    systemPrompt:
+      typeof prompt.agents?.[0]?.systemPrompt === "string"
+        ? prompt.agents[0].systemPrompt
+        : null,
+    serverTools: Array.isArray(prompt.serverTools)
+      ? prompt.serverTools.filter(
+          (name): name is string => typeof name === "string",
+        )
+      : [],
+    tools: toolNamesOf(prompt.agents?.[0]?.tools),
+  });
+  // One question at a time in a chat: see `RunningTurn`. Refused before a
+  // script is taken, so the script is there for the prompt that does run.
+  const holder = runningTurns.get(sessionId);
+  if (holder !== undefined && holder.promptId !== messageId) {
+    socket.send(
+      JSON.stringify({
+        type: "ai_error",
+        id: messageId,
+        code: "session_busy",
+        message:
+          "Someone else is asking in this chat. Send yours when the answer is done.",
+      }),
+    );
+    return;
+  }
+  // The same prompt sent again takes the chat over from the first.
+  holder?.controller.abort("superseded" satisfies TurnStop);
+  const turn: RunningTurn = {
+    promptId: messageId,
+    socket,
+    detachedTimer: null,
+    calls: new Map(),
+    snapshot: null,
+    controller: new AbortController(),
+    waitingOn: null,
+  };
+  // To the socket the turn has now: none while it is detached, and the one
+  // that re-attached after that.
+  const send = (message: unknown): void => {
+    const to = turn.socket;
+    if (to !== null && to.readyState === to.OPEN) {
+      to.send(JSON.stringify(message));
+    }
+  };
+  runningTurns.set(sessionId, turn);
+  try {
+    await playClaimedTurn(prompt, turn, messageId, sessionId, imageKeys, send);
+  } finally {
+    if (turn.detachedTimer !== null) clearTimeout(turn.detachedTimer);
+    if (runningTurns.get(sessionId) === turn) runningTurns.delete(sessionId);
+  }
+}
+
+/** The turn itself, once it holds its chat. */
+async function playClaimedTurn(
+  prompt: {
+    message?: unknown;
+    reportUsage?: boolean;
+    reportTimings?: boolean;
+    hidden?: boolean;
+    serverTools?: unknown;
+    proposal?: unknown;
+  },
+  turn: RunningTurn,
+  messageId: string,
+  sessionId: string,
+  imageKeys: string[],
+  send: (message: unknown) => void,
+): Promise<void> {
+  const { signal } = turn.controller;
+  /** Settles when the turn is stopped: raced against every wait below. */
+  const stopped = new Promise<"stopped">((resolve) => {
+    if (signal.aborted) resolve("stopped");
+    signal.addEventListener("abort", () => resolve("stopped"), { once: true });
   });
   let session = state.aiSessions.get(sessionId);
   if (session) {
@@ -2451,25 +2981,103 @@ async function playAiTurn(
       createdAt: nowIso(),
       updatedAt: nowIso(),
       messages: [],
+      transcript: [],
+      transcriptSeq: 1,
     };
     state.aiSessions.set(sessionId, session);
   }
-  session.messages.push({
-    role: "user",
-    content: promptTextOf(prompt.message),
-  });
-  const send = (message: unknown): void => {
-    if (socket.readyState === socket.OPEN) {
-      socket.send(JSON.stringify(message));
+  const startedAt = Date.now();
+  const turnId = randomUUID();
+  /**
+   * The turn's part of the chat's log, held until the next save as home's
+   * `TurnLog` holds it: a step's text and calls are written with the round
+   * of tools after it (`saveCheckpoint`), and the rest when the turn ends.
+   */
+  const held: MockTranscriptDraft[] = [];
+  const chatSession = session;
+  const save = () => {
+    for (const entry of held.splice(0)) {
+      chatSession.transcript.push({
+        ...entry,
+        seq: chatSession.transcriptSeq++,
+      });
     }
   };
-  const script = state.aiScripts.shift() ?? {
-    steps: [],
-    response: "No script was queued for this turn.",
+  let iteration = 1;
+  /** The step's text so far: an entry of its own once the step is over. */
+  let stepText = "";
+  turn.snapshot = () => ({
+    turnId,
+    afterSeq: chatSession.transcript.reduce<number | null>(
+      (last, entry) => (entry.turnId === turnId ? entry.seq : last),
+      null,
+    ),
+    entries: [...held],
+    streaming: { text: stepText, thinking: "" },
+  });
+  const endStep = () => {
+    if (stepText !== "") {
+      held.push({
+        kind: "text",
+        turnId,
+        iteration,
+        text: stepText,
+        partial: false,
+      });
+    }
+    stepText = "";
   };
+  const asked: MockAiSession["messages"][number] = {
+    role: "user",
+    content: promptTextOf(prompt.message),
+    toolCalls: [],
+  };
+  session.messages.push(asked);
+  held.push({
+    kind: "user",
+    turnId,
+    from: "person",
+    messageId: randomUUID(),
+    content: asked.content,
+    authorId: null,
+  });
+  // The question is saved before the model is asked.
+  save();
+  const script = (prompt.hidden === true
+    ? state.aiHiddenScripts
+    : state.aiScripts
+  ).shift() ?? {
+    steps: [],
+    response:
+      prompt.hidden === true
+        ? "No script was queued for this hidden prompt."
+        : "No script was queued for this turn.",
+  };
+  let timedSteps = 0;
+  /** What the turn has written so far: kept if it is stopped. */
+  let written = "";
+  /** The last `renderId` a tool of this turn answered with. */
+  let lastRenderId: string | null = null;
+  // The proposal the Studio is in, for the code tools that read; each
+  // directory's instructions once in this turn.
+  const inProposal =
+    typeof prompt.proposal === "string"
+      ? (state.proposals.get(prompt.proposal) ?? null)
+      : null;
+  const given = createDirectoryInstructionsGiven();
   for (const step of script.steps) {
+    if (signal.aborted) break;
     if (step.type === "text") {
+      written += step.text;
+      stepText += step.text;
       send({ type: "ai_streaming", id: messageId, chunk: step.text });
+      continue;
+    }
+    if (step.type === "pause") {
+      await Promise.race([
+        new Promise((resolve) => setTimeout(resolve, step.ms)),
+        stopped,
+      ]);
       continue;
     }
     if (step.type === "usage") {
@@ -2484,7 +3092,67 @@ async function playAiTurn(
       continue;
     }
     const toolCallId = randomUUID();
-    const args = substituteImageKeys(step.arguments ?? {}, imageKeys);
+    const args = substituteImageKeys(
+      step.arguments ?? {},
+      imageKeys,
+      lastRenderId,
+    );
+    /*
+     * A tool the Studio lets the server run (`serverTools`), and that the
+     * server knows how to: run here, as valbuild/home#455 does. The Studio
+     * is told with `ai_tool_activity`, and what the tool changed, and is
+     * never sent the call.
+     */
+    const serverTools = Array.isArray(prompt.serverTools)
+      ? prompt.serverTools
+      : [];
+    const onServer = Object.hasOwn(MOCK_SERVER_TOOLS, step.name)
+      ? MOCK_SERVER_TOOLS[step.name]
+      : undefined;
+    const runsHere =
+      !CODE_READ_TOOLS.includes(step.name) || inProposal !== null;
+    if (
+      state.aiServerTools &&
+      onServer !== undefined &&
+      runsHere &&
+      serverTools.includes(step.name)
+    ) {
+      send({
+        type: "ai_tool_activity",
+        id: messageId,
+        toolCallId,
+        name: step.name,
+        status: "pending",
+        arguments: args,
+      });
+      const ran = await onServer(args, {
+        session,
+        proposal: inProposal,
+        given,
+      });
+      if (ran.changed !== undefined) send(ran.changed);
+      send({
+        type: "ai_tool_activity",
+        id: messageId,
+        toolCallId,
+        name: step.name,
+        status: ran.isError ? "error" : "complete",
+      });
+      state.aiToolCalls.push({
+        name: step.name,
+        arguments: args,
+        result: ran.result,
+        isError: ran.isError,
+        hidden: prompt.hidden === true,
+        onServer: true,
+      });
+      asked.toolCalls?.push({
+        toolCallId,
+        name: step.name,
+        isError: ran.isError,
+      });
+      continue;
+    }
     const answered = new Promise<{ result: unknown; isError: boolean }>(
       (resolve) => {
         pendingToolResults.set(toolCallId, resolve);
@@ -2504,6 +3172,22 @@ async function playAiTurn(
         }
       },
     );
+    const calledAt = Date.now();
+    endStep();
+    held.push({
+      kind: "tool_call",
+      turnId,
+      iteration,
+      toolCallId,
+      name: step.name,
+      arguments: args,
+    });
+    turn.calls.set(toolCallId, {
+      name: step.name,
+      arguments: args,
+      sent: turn.socket !== null,
+    });
+    if (step.loseAnswer === true) answersToLose.add(toolCallId);
     send({
       type: "ai_tool_call",
       id: messageId,
@@ -2511,13 +3195,80 @@ async function playAiTurn(
       name: step.name,
       arguments: args,
     });
-    const answer = await answered;
+    turn.waitingOn = { name: step.name, onPerson: step.timeoutMs === null };
+    const answer = await Promise.race([answered, stopped]);
+    turn.waitingOn = null;
+    turn.calls.delete(toolCallId);
+    if (answer === "stopped") {
+      pendingToolResults.delete(toolCallId);
+      break;
+    }
+    /*
+     * The service's own timings (valbuild/home, `ai_step_timing`), only when
+     * the prompt asked: a reply that made this call, then the round of tools.
+     * The reply's numbers are made up, since no model ran; the round's is the
+     * real wait for the Studio's answer.
+     */
+    if (prompt.reportTimings) {
+      timedSteps += 1;
+      send({
+        type: "ai_step_timing",
+        id: messageId,
+        kind: "reply",
+        step: timedSteps,
+        totalMs: 0,
+        firstByteMs: 0,
+        firstOutputMs: 0,
+        inputTokens: 1000,
+        cacheReadTokens: 900,
+        outputTokens: 10,
+        toolCalls: [step.name],
+      });
+      send({
+        type: "ai_step_timing",
+        id: messageId,
+        kind: "tools",
+        step: timedSteps,
+        totalMs: Date.now() - calledAt,
+        afterMs: 0,
+        toolCalls: [step.name],
+      });
+    }
     state.aiToolCalls.push({
       name: step.name,
       arguments: args,
       result: answer.result,
       isError: answer.isError,
+      hidden: prompt.hidden === true,
+      onServer: false,
     });
+    asked.toolCalls?.push({
+      toolCallId,
+      name: step.name,
+      isError: answer.isError,
+    });
+    held.push({
+      kind: "tool_result",
+      turnId,
+      iteration,
+      toolCallId,
+      name: step.name,
+      isError: answer.isError,
+      output: JSON.stringify(answer.result),
+      truncated: false,
+    });
+    // The round of tools is over: saved, and the next text is a new step.
+    save();
+    iteration += 1;
+    // At the top, or under `result` where the Studio added notices to the
+    // answer (`withToolNotices`).
+    const renderId: unknown =
+      Reflect.get(Object(answer.result), "renderId") ??
+      Reflect.get(
+        Object(Reflect.get(Object(answer.result), "result")),
+        "renderId",
+      );
+    if (typeof renderId === "string") lastRenderId = renderId;
   }
   /**
    * Stream the reply, then close the turn — in that order, as the real service
@@ -2529,8 +3280,56 @@ async function playAiTurn(
    * `ai_response` renders as an empty assistant message, which is not what an
    * editor would ever see.
    */
+  if (signal.aborted) {
+    // Saved as far as it got, as the service saves a stopped turn.
+    if (written !== "") {
+      session.messages.push({ role: "assistant", content: written });
+    }
+    if (stepText !== "") {
+      held.push({
+        kind: "text",
+        turnId,
+        iteration,
+        text: stepText,
+        partial: true,
+      });
+    }
+    held.push({
+      kind: "turn_ended",
+      turnId,
+      reason:
+        (signal.reason as TurnStop) === "cancelled"
+          ? "cancelled"
+          : "disconnected",
+      outputTokens: script.outputTokens ?? null,
+      elapsedMs: Date.now() - startedAt,
+    });
+    save();
+    // Only Stop is answered: a closed socket has nobody to tell, and a turn
+    // taken over is the next prompt's to answer.
+    if ((signal.reason as TurnStop) === "cancelled") {
+      send({
+        type: "ai_cancelled",
+        id: messageId,
+        sessionId,
+        partialResponse: written,
+      });
+    }
+    return;
+  }
   const response = script.response ?? "Done.";
   session.messages.push({ role: "assistant", content: response });
+  // The reply is the last step's text: what streamed in it, then the rest.
+  stepText += response;
+  endStep();
+  held.push({
+    kind: "turn_ended",
+    turnId,
+    reason: "done",
+    outputTokens: script.outputTokens ?? null,
+    elapsedMs: Date.now() - startedAt,
+  });
+  save();
   send({ type: "ai_streaming", id: messageId, chunk: response });
   send({
     type: "ai_response",
@@ -2593,7 +3392,15 @@ function publishTokenOf(req: IncomingMessage): string | null {
  * and a 304 with no body to a matching `If-None-Match` (`*`, a list, `W/`
  * ignored), so the Studio's code tools can ask on every call.
  */
-function projectSource(req: IncomingMessage, res: ServerResponse): void {
+async function projectSource(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  if (state.projectSourceDelayMs > 0) {
+    await new Promise((resolve) =>
+      setTimeout(resolve, state.projectSourceDelayMs),
+    );
+  }
   const body = {
     files: state.projectSource,
     publicFiles: null,
@@ -2724,6 +3531,11 @@ function failJob(job: MockPublishJob, message: string): void {
 /** The seal: the prepared sources recorded as a commit, and every press Live. */
 function sealJob(job: MockPublishJob): { error: string } | null {
   if (job.prepared === null) return { error: "The job was never prepared." };
+  if (state.failNextSeal !== null) {
+    const error = state.failNextSeal;
+    state.failNextSeal = null;
+    return { error };
+  }
   const recorded = recordCommit({
     ...job.prepared,
     message: `Publish job ${job.id}`,
@@ -2768,7 +3580,7 @@ async function publishApi(
   }
   const route = `${req.method} ${rest}`;
   if (route === "GET /project-source") {
-    projectSource(req, res);
+    await projectSource(req, res);
     return;
   }
   if (
@@ -2997,6 +3809,8 @@ type MockProposal = {
   status: "open" | "merged" | "closed";
   createdAt: string;
   updatedAt: string;
+  /** When it was merged or closed, as home records it (`merged_at`, `closed_at`). */
+  finishedAt?: string | null;
   /** The create's id: the same create sent again answers this proposal. */
   requestId: string;
   /** The site's head when it was opened. */
@@ -3019,11 +3833,21 @@ type MockProposal = {
   /** Paths staged as code, in the order first staged. */
   staged: string[];
   /**
+   * Val Build's build of the staged files, when it failed: what content
+   * says of it until a build of other files is asked for.
+   */
+  serverBuild: { state: "failed"; inputs: string; error: string } | null;
+  /**
    * Code mode (the code-mode contract, valbuild/home): the proposal's, for
    * everyone in it. Content only stores the flag: the save before turning it
    * on, and before each code write, is Val's server's.
    */
   codeMode: { on: boolean; changedBy: string | null; changedAt: string | null };
+  /**
+   * Where the platform serves it, once a test has said (`site-code`): what
+   * a Studio goes to when it opens the proposal.
+   */
+  address?: string;
   /** What `GET /proposals/:name` lists in `events`: code mode and commits. */
   events: MockProposalEvent[];
   /**
@@ -3123,13 +3947,14 @@ type MockProposalEvent =
 /** A new proposal's code mode and git, before anything happened to either. */
 function freshProposalState(): Pick<
   MockProposal,
-  "codeMode" | "events" | "git" | "built"
+  "codeMode" | "events" | "git" | "built" | "serverBuild"
 > {
   return {
     codeMode: { on: false, changedBy: null, changedAt: null },
     events: [],
     git: { committed: null, theirs: null, takenIn: null },
     built: null,
+    serverBuild: null,
   };
 }
 
@@ -3168,6 +3993,30 @@ function stagedJson(proposal: MockProposal) {
   };
 }
 
+/**
+ * A write to a merged or closed proposal, refused as home refuses it
+ * (`content/src/val/proposalFinished.ts`): 409 with `details.code:
+ * "proposal-finished"`, how and when. True when it was refused.
+ */
+function refusedAsFinished(
+  res: ServerResponse,
+  proposal: MockProposal,
+): boolean {
+  if (proposal.status === "open") return false;
+  const at = proposal.finishedAt ?? proposal.updatedAt;
+  json(res, 409, {
+    statusCode: 409,
+    message: `Conflict: this proposal is ${proposal.status}`,
+    details: {
+      code: "proposal-finished",
+      status: proposal.status,
+      at,
+      ...(proposal.status === "merged" ? { continuedIn: null } : {}),
+    },
+  });
+  return true;
+}
+
 function proposalJson(proposal: MockProposal, read = false) {
   return {
     name: proposal.name,
@@ -3179,12 +4028,24 @@ function proposalJson(proposal: MockProposal, read = false) {
     status: proposal.status,
     createdAt: proposal.createdAt,
     updatedAt: proposal.updatedAt,
-    address: null,
+    closedAt:
+      proposal.status === "closed"
+        ? (proposal.finishedAt ?? proposal.updatedAt)
+        : null,
+    mergedAt:
+      proposal.status === "merged"
+        ? (proposal.finishedAt ?? proposal.updatedAt)
+        : null,
+    address:
+      proposal.address ?? state.proposalAddresses.get(proposal.name) ?? null,
     changes: patchesOn(proposal.branch).filter((patch) => !patch.applied)
       .length,
     kind: "editor",
     codeMode: proposal.codeMode,
     built: proposal.built,
+    ...(proposal.serverBuild !== null
+      ? { serverBuild: proposal.serverBuild }
+      : {}),
     pushedGitSha: proposal.git.committed?.sha ?? null,
     ...(read
       ? { staged: stagedJson(proposal), git: proposalGitJson(proposal) }
@@ -3577,10 +4438,10 @@ async function proposalTakePush(
  * nothing: it records that a build of these inputs is served, which is what
  * a taken-in push waits for.
  *
- * Any other body is Val Build's own build, which the mock does not make: it
- * answers as content does for a project Val Build does not build
- * (`server-builds-off`), and the Studio builds in the tab, as these tests
- * expect.
+ * Any other body is Val Build's own build, which the mock makes only once a
+ * test turned it on (`POST /__test__/server-builds`). Until then it answers
+ * as content does for a project Val Build does not build
+ * (`server-builds-off`), and the Studio says so: it builds nothing itself.
  */
 /** What content answers for a project Val Build does not build. */
 function serverBuildsOff(res: ServerResponse): void {
@@ -3599,6 +4460,14 @@ async function proposalServeBuild(
   const body = await readJsonBody<{ publishId?: unknown; inputs?: unknown }>(
     req,
   );
+  if (
+    body?.publishId === undefined &&
+    typeof body?.inputs === "string" &&
+    state.serverBuild !== null
+  ) {
+    await proposalServerBuild(res, proposal, body.inputs, state.serverBuild);
+    return;
+  }
   if (typeof body?.publishId !== "string" || typeof body.inputs !== "string") {
     serverBuildsOff(res);
     return;
@@ -3615,6 +4484,47 @@ async function proposalServeBuild(
   proposal.built = { hash: sha(body.publishId).slice(0, 12), inputs };
   if (proposal.git.takenIn !== null) proposal.git.takenIn.building = false;
   proposal.updatedAt = nowIso();
+  json(res, 200, { proposal: proposalJson(proposal, true) });
+}
+
+/**
+ * Val Build's own build of what a proposal stages, when a test turned it on
+ * (`state.serverBuild`): answered once it is "built", after `delayMs`, as
+ * content answers a build Val Build already finished -- `built` names these
+ * inputs, which is what `buildProposalOnServer` waits for. A build of files
+ * that are no longer what is staged is refused, as content refuses it.
+ */
+async function proposalServerBuild(
+  res: ServerResponse,
+  proposal: MockProposal,
+  inputs: string,
+  build: { delayMs: number; fail: string | null },
+): Promise<void> {
+  if (stagedJson(proposal).inputs !== inputs) {
+    json(res, 409, {
+      statusCode: 409,
+      message: "The staged files changed since this was asked for.",
+      details: { code: "inputs-moved" },
+    });
+    return;
+  }
+  if (build.delayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, build.delayMs));
+  }
+  if (build.fail !== null) {
+    proposal.serverBuild = { state: "failed", inputs, error: build.fail };
+    proposal.updatedAt = nowIso();
+    json(res, 200, { proposal: proposalJson(proposal, true) });
+    return;
+  }
+  proposal.serverBuild = null;
+  proposal.built = {
+    hash: sha(`server-build:${proposal.name}:${inputs}`).slice(0, 12),
+    inputs,
+  };
+  if (proposal.git.takenIn !== null) proposal.git.takenIn.building = false;
+  proposal.updatedAt = nowIso();
+  state.serverBuildsMade.push({ proposal: proposal.name, inputs });
   json(res, 200, { proposal: proposalJson(proposal, true) });
 }
 
@@ -3719,6 +4629,7 @@ async function proposalStage(
     files?: Record<string, string | null>;
     message?: string;
     modules?: Record<string, unknown>;
+    basedOn?: Record<string, string | null>;
   }>(req);
   const files = body?.files;
   if (!files || typeof files !== "object" || Object.keys(files).length === 0) {
@@ -3735,6 +4646,30 @@ async function proposalStage(
       });
       return;
     }
+  }
+  /*
+   * As `stageInProposal` checks it (valbuild/home): a path someone changed
+   * since the writer read it -- its own text is not what `basedOn` names,
+   * by home's `blobSha` -- refuses the staging, rather than overwrite it.
+   */
+  const moved = Object.entries(body?.basedOn ?? {})
+    .filter(([filePath, sha]) => {
+      const text = proposal.saved.files[filePath.replace(/^\/+/, "")];
+      const now =
+        typeof text === "string"
+          ? createHash("sha256").update(JSON.stringify(text)).digest("hex")
+          : null;
+      return now !== sha;
+    })
+    .map(([filePath]) => filePath)
+    .sort();
+  if (moved.length > 0) {
+    json(res, 409, {
+      statusCode: 409,
+      message: `${moved.join(", ")} changed in the proposal since it was read, so nothing was staged: read ${moved.length === 1 ? "it" : "them"} again, and make the change on what is there now.`,
+      details: { code: "file-moved", paths: moved },
+    });
+    return;
   }
   const committer = req.headers["x-val-profile-id"];
   const commitSha = proposalCommit(
@@ -3769,6 +4704,14 @@ async function proposalStage(
     if (JSON.stringify(now) === JSON.stringify(source)) continue;
     proposal.saved.modules[moduleFilePath] = source;
   }
+  /*
+   * A staging moves the branch's chain version, as `home` counts it
+   * (`patches.countStaging`), and its Studios hear: what every Studio open
+   * on the proposal re-reads its staged files on (`ManifestSource.seq`), and
+   * what ends the assistant's held copy of them (`projectSnapshot.ts`).
+   */
+  bumpChainVersion(proposal.branch);
+  broadcastChain(proposal.branch);
   json(res, 200, { commit: commitSha, staged: stagedJson(proposal) });
 }
 
@@ -3926,6 +4869,7 @@ async function proposalMerge(
   }
   proposal.status = "merged";
   proposal.updatedAt = nowIso();
+  proposal.finishedAt = proposal.updatedAt;
   const status: MockPublishRequestStatus = {
     kind: "live",
     commit: recorded.commitSha,
@@ -3935,6 +4879,122 @@ async function proposalMerge(
 }
 
 /** `/v1/{project}/proposals[/...]`: the routes `ValOpsHttp` reaches. */
+/**
+ * Sketchpads, as valbuild/home keeps them at `/v1/{project}/sketchpads`: in
+ * memory here, with the version check the service does in one statement.
+ * Shapes are `Sketchpad` / `SketchpadSummary` in `@valbuild/shared`, and the
+ * client is `packages/server/src/sketchpads/httpSketchpadStore.ts`.
+ */
+type MockSketchpad = {
+  id: string;
+  page: string | null;
+  title: string | null;
+  text: string;
+  version: number;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string | null;
+  updatedBy: string | null;
+};
+const sketchpads = new Map<string, MockSketchpad>();
+
+async function sketchpadsRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  rest: string,
+): Promise<void> {
+  const profile = req.headers["x-val-profile-id"];
+  const by = typeof profile === "string" ? profile : null;
+  const now = new Date().toISOString();
+  if (rest === "/sketchpads") {
+    if (req.method === "GET") {
+      const archived = url.searchParams.get("archived") ?? "exclude";
+      const page = url.searchParams.get("page");
+      const list = [...sketchpads.values()]
+        .filter((s) => page === null || s.page === page)
+        .filter((s) =>
+          archived === "include"
+            ? true
+            : archived === "only"
+              ? s.archived
+              : !s.archived,
+        )
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .map(({ text, ...summary }) => {
+          void text;
+          return summary;
+        });
+      json(res, 200, { sketchpads: list });
+      return;
+    }
+    if (req.method === "POST") {
+      const body = await readJsonBody<{
+        text?: string;
+        title?: string | null;
+        page?: string | null;
+      }>(req);
+      if (typeof body?.text !== "string") {
+        json(res, 400, { message: "A sketchpad needs a text" });
+        return;
+      }
+      const sketchpad: MockSketchpad = {
+        id: randomUUID(),
+        page: body.page ?? null,
+        title: body.title ?? null,
+        text: body.text,
+        version: 1,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: by,
+        updatedBy: by,
+      };
+      sketchpads.set(sketchpad.id, sketchpad);
+      json(res, 200, { sketchpad });
+      return;
+    }
+  }
+  const id = decodeURIComponent(rest.slice("/sketchpads/".length));
+  const current = sketchpads.get(id);
+  if (!current) {
+    json(res, 404, { message: `No sketchpad ${id}` });
+    return;
+  }
+  if (req.method === "GET") {
+    json(res, 200, { sketchpad: current });
+    return;
+  }
+  if (req.method === "PATCH") {
+    const change = await readJsonBody<{
+      baseVersion?: number;
+      text?: string;
+      title?: string | null;
+      page?: string | null;
+      archived?: boolean;
+    }>(req);
+    if (change?.baseVersion !== current.version) {
+      json(res, 409, { sketchpad: current });
+      return;
+    }
+    const sketchpad: MockSketchpad = {
+      ...current,
+      ...(change.text !== undefined ? { text: change.text } : {}),
+      ...(change.title !== undefined ? { title: change.title } : {}),
+      ...(change.page !== undefined ? { page: change.page } : {}),
+      ...(change.archived !== undefined ? { archived: change.archived } : {}),
+      version: current.version + 1,
+      updatedAt: now,
+      updatedBy: by,
+    };
+    sketchpads.set(id, sketchpad);
+    json(res, 200, { sketchpad });
+    return;
+  }
+  json(res, 405, { message: `${req.method} is not a sketchpad route` });
+}
+
 async function proposalsRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -3950,11 +5010,11 @@ async function proposalsRoute(
     if (req.method === "GET") {
       json(res, 200, {
         proposals: [...state.proposals.values()].map((p) => proposalJson(p)),
-        siteUrl: null,
+        siteUrl: state.siteUrl,
         // valbuild/home `docs/proposals.md`, "Code mode on the site". Off
-        // here: this mock opens editor proposals only, and the specs drive
-        // `</>`'s menu of them.
-        siteCodeMode: false,
+        // unless a spec turns it on (`site-code`): most drive `</>`'s menu
+        // of editor proposals.
+        siteCodeMode: state.siteCode !== null,
       });
       return;
     }
@@ -3972,11 +5032,41 @@ async function proposalsRoute(
         return;
       }
       if (body.kind === "site-code") {
-        // As home answers a project that turned it off.
-        json(res, 403, {
-          message: "Code mode on the site is turned off for this project.",
-          details: { code: "site-code-mode-off" },
-        });
+        const siteCode = state.siteCode;
+        const proposal =
+          siteCode === null
+            ? undefined
+            : state.proposals.get(siteCode.proposal);
+        if (siteCode === null || proposal === undefined) {
+          // As home answers a project that turned it off.
+          json(res, 403, {
+            message: "Code mode on the site is turned off for this project.",
+            details: { code: "site-code-mode-off" },
+          });
+          return;
+        }
+        if (owner === null) {
+          json(res, 403, {
+            message:
+              "Proposals are changed by people: this credential names nobody",
+          });
+          return;
+        }
+        // The site-code proposal, got rather than made (the spec seeded
+        // it), in code mode, at its address: as home answers once the
+        // site's pending changes are in it.
+        if (!proposal.codeMode.on) {
+          const at = nowIso();
+          proposal.codeMode = { on: true, changedBy: owner, changedAt: at };
+          proposal.events.push({
+            kind: "code-mode",
+            actorId: owner,
+            at,
+            data: { on: true },
+          });
+        }
+        proposal.address = siteCode.address;
+        json(res, 200, { proposal: proposalJson(proposal), movedPatchIds: [] });
         return;
       }
       if (body.kind !== undefined && body.kind !== "editor") {
@@ -4146,6 +5236,7 @@ async function proposalsRoute(
       return;
     }
     case "POST /save":
+      if (refusedAsFinished(res, proposal)) return;
       await proposalSave(req, res, proposal);
       return;
     case "GET /files":
@@ -4155,10 +5246,7 @@ async function proposalsRoute(
       });
       return;
     case "POST /files":
-      if (proposal.status !== "open") {
-        json(res, 409, { message: `The proposal is ${proposal.status}.` });
-        return;
-      }
+      if (refusedAsFinished(res, proposal)) return;
       await proposalStage(req, res, proposal);
       return;
     case "GET /merge-checks": {
@@ -4173,16 +5261,48 @@ async function proposalsRoute(
       await proposalTakePush(req, res, proposal, owner);
       return;
     case "POST /build":
+      if (refusedAsFinished(res, proposal)) return;
       await proposalServeBuild(req, res, proposal);
       return;
-    // Val Build's quick preview, which the mock does not make either.
-    case "POST /quick-preview":
-      serverBuildsOff(res);
+    /*
+     * Val Build's quick preview, which the mock does not make unless a test
+     * turned it on. Nothing is bundled: it answers no files, which is a quick
+     * preview whose browser half is the served build's, and all a test of
+     * WHEN one is made and how the canvas takes it needs.
+     */
+    case "POST /quick-preview": {
+      if (refusedAsFinished(res, proposal)) return;
+      const quick = state.quickPreview;
+      if (quick === null) {
+        serverBuildsOff(res);
+        return;
+      }
+      const body = await readJsonBody<{ inputs?: unknown }>(req);
+      const inputs = stagedJson(proposal).inputs;
+      if (inputs === null || body?.inputs !== inputs) {
+        json(res, 409, {
+          statusCode: 409,
+          message: "The staged files changed since this was asked for.",
+          details: { code: "inputs-moved" },
+        });
+        return;
+      }
+      if (quick.delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, quick.delayMs));
+      }
+      if (quick.fail !== null) {
+        json(res, 422, { statusCode: 422, message: quick.fail });
+        return;
+      }
+      state.quickPreviewsMade.push({ proposal: proposal.name, inputs });
+      json(res, 200, { inputs, files: {} });
       return;
+    }
     case "POST /close":
     case "POST /reopen":
       proposal.status = route === "POST /close" ? "closed" : "open";
       proposal.updatedAt = nowIso();
+      proposal.finishedAt = route === "POST /close" ? proposal.updatedAt : null;
       json(res, 200, { proposal: proposalJson(proposal) });
       return;
     default:
@@ -4271,8 +5391,15 @@ function siteContentVersion() {
 const controlPlane: Handler = async (req, res, url) => {
   const action = url.pathname.slice("/__test__/".length);
   if (action === "reset" && req.method === "POST") {
+    // The previous spec's turns: nothing of theirs may answer into this one.
+    for (const turn of runningTurns.values()) {
+      turn.controller.abort("reset" satisfies TurnStop);
+    }
+    runningTurns.clear();
     state = emptyState();
+    answersToLose.clear();
     countedDeployments = [];
+    sketchpads.clear();
     buildBases = new Map();
     /*
      * A reset changes every chain -- every patch is gone -- so it moves each
@@ -4298,6 +5425,85 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { ok: true, enabled: state.publishJobsEnabled });
     return;
   }
+  if (action === "fail-next-seal" && req.method === "POST") {
+    const body = await readJsonBody<{ message?: string }>(req);
+    state.failNextSeal = body?.message ?? null;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "ai-server-tools" && req.method === "POST") {
+    const body = await readJsonBody<{ enabled?: boolean }>(req);
+    state.aiServerTools = body?.enabled !== false;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "quick-preview" && req.method === "POST") {
+    // Val Build makes quick previews for this project, each taking `delayMs`.
+    const body = await readJsonBody<{
+      enabled?: boolean;
+      delayMs?: number;
+      fail?: string;
+    }>(req);
+    state.quickPreview =
+      body?.enabled === false
+        ? null
+        : {
+            delayMs: body?.delayMs ?? 0,
+            fail: typeof body?.fail === "string" ? body.fail : null,
+          };
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "server-builds" && req.method === "POST") {
+    // Val Build builds this project's proposals, each taking `delayMs`.
+    const body = await readJsonBody<{
+      enabled?: boolean;
+      delayMs?: number;
+      fail?: string;
+    }>(req);
+    state.serverBuild =
+      body?.enabled === false
+        ? null
+        : {
+            delayMs: body?.delayMs ?? 0,
+            fail: typeof body?.fail === "string" ? body.fail : null,
+          };
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "server-builds" && req.method === "GET") {
+    json(res, 200, { made: state.serverBuildsMade });
+    return;
+  }
+  if (action === "quick-previews" && req.method === "GET") {
+    json(res, 200, { made: state.quickPreviewsMade });
+    return;
+  }
+  if (action === "site-code" && req.method === "POST") {
+    // Code mode on the site: `</>` there opens `proposal`, served at
+    // `address`. A `proposal` of null turns it off again.
+    const body = await readJsonBody<{
+      proposal?: string | null;
+      address?: string;
+    }>(req);
+    if (
+      typeof body?.proposal === "string" &&
+      typeof body.address === "string"
+    ) {
+      state.siteCode = { proposal: body.proposal, address: body.address };
+    } else {
+      state.siteCode = null;
+    }
+    json(res, 200, { siteCode: state.siteCode });
+    return;
+  }
+  if (action === "site-url" && req.method === "POST") {
+    // The site's address, as a project in home has one: null is none.
+    const body = await readJsonBody<{ url?: string | null }>(req);
+    state.siteUrl = typeof body?.url === "string" ? body.url : null;
+    json(res, 200, { ok: true, siteUrl: state.siteUrl });
+    return;
+  }
   if (action === "proposals-enabled" && req.method === "POST") {
     // Turn proposals on for this project, as a project setting does in home.
     const body = await readJsonBody<{ enabled?: boolean }>(req);
@@ -4316,6 +5522,9 @@ const controlPlane: Handler = async (req, res, url) => {
       commit?: string | null;
       modules?: Record<string, unknown>;
       files?: Record<string, string>;
+      /** Merged or closed at `at`, as home has a finished one. */
+      status?: "merged" | "closed";
+      at?: string;
     }>(req);
     if (
       typeof body?.name !== "string" ||
@@ -4334,9 +5543,10 @@ const controlPlane: Handler = async (req, res, url) => {
       displayName: body.name,
       description: null,
       ownerId: null,
-      status: "open",
+      status: body.status ?? "open",
       createdAt: now,
-      updatedAt: now,
+      updatedAt: body.at ?? now,
+      finishedAt: body.status !== undefined ? (body.at ?? now) : null,
       requestId: body.name,
       base: state.headCommitSha,
       saved: { commit, modules: body.modules ?? {}, files: body.files ?? {} },
@@ -4463,12 +5673,20 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { ok: true, built: proposal.built });
     return;
   }
+  if (action === "patch-save-delay" && req.method === "PUT") {
+    const body = await readJsonBody<{ delayMs?: number }>(req);
+    state.patchSaveDelayMs = body?.delayMs ?? 0;
+    json(res, 200, { ok: true });
+    return;
+  }
   if (action === "project-source" && req.method === "PUT") {
     // What a publish leaves the platform holding: the live build's files.
     const body = await readJsonBody<{
       files?: Record<string, string> | null;
+      delayMs?: number;
     }>(req);
     state.projectSource = body?.files ?? null;
+    state.projectSourceDelayMs = body?.delayMs ?? 0;
     json(res, 200, { ok: true });
     return;
   }
@@ -4576,6 +5794,30 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { queued: state.aiScripts.length });
     return;
   }
+  if (action === "proposal-address" && req.method === "POST") {
+    const body = await readJsonBody<{ name?: string; address?: string }>(req);
+    if (
+      !body ||
+      typeof body.name !== "string" ||
+      typeof body.address !== "string"
+    ) {
+      json(res, 400, { message: "name and address are required" });
+      return;
+    }
+    state.proposalAddresses.set(body.name, body.address);
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "ai-hidden-script" && req.method === "POST") {
+    const body = await readJsonBody<AiScript>(req);
+    if (!body || !Array.isArray(body.steps)) {
+      json(res, 400, { message: "An ai script needs a steps array" });
+      return;
+    }
+    state.aiHiddenScripts.push(body);
+    json(res, 200, { queued: state.aiHiddenScripts.length });
+    return;
+  }
   if (action === "ai-session-sha256" && req.method === "POST") {
     const body = await readJsonBody<{ enabled?: boolean }>(req);
     state.aiSessionSha256 = body?.enabled !== false;
@@ -4602,6 +5844,12 @@ const controlPlane: Handler = async (req, res, url) => {
         bytes: image.data.byteLength,
       })),
       queuedScripts: state.aiScripts.length,
+      runningTurns: [...runningTurns].map(([sessionId, turn]) => ({
+        sessionId,
+        promptId: turn.promptId,
+        waitingOn: turn.waitingOn,
+      })),
+      queuedHiddenScripts: state.aiHiddenScripts.length,
     });
     return;
   }
@@ -4819,6 +6067,13 @@ async function handle(
     aiSessionMessages(req, res, url);
     return;
   }
+  if (
+    /^\/ai\/sessions\/[^/]+\/transcript$/.test(rest) &&
+    req.method === "GET"
+  ) {
+    aiSessionTranscript(req, res, url);
+    return;
+  }
   if (req.method === "PUT" && rest.startsWith("/remote/files/")) {
     await putRemoteFile(req, res, url);
     return;
@@ -4833,6 +6088,10 @@ async function handle(
     } else {
       await commitFile(req, res, url);
     }
+    return;
+  }
+  if (rest === "/sketchpads" || rest.startsWith("/sketchpads/")) {
+    await sketchpadsRoute(req, res, url, rest);
     return;
   }
   if (rest === "/proposals" || rest.startsWith("/proposals/")) {
@@ -4952,6 +6211,8 @@ wss.on("connection", (socket) => {
  */
 const aiWss = new WebSocketServer({ noServer: true });
 aiWss.on("connection", (socket) => {
+  // A closed tab's turns are detached, as home detaches them since #449.
+  socket.on("close", () => detachTurnsOf(socket));
   socket.on("message", (raw) => {
     let parsed: unknown;
     try {
@@ -4961,10 +6222,24 @@ aiWss.on("connection", (socket) => {
     }
     const message = parsed as {
       type?: string;
+      id?: string;
       toolCallId?: string;
       result?: unknown;
       isError?: boolean;
     };
+    // Stop: only the socket that asked may stop its turn, as in the service.
+    if (message.type === "ai_cancel" && typeof message.id === "string") {
+      for (const turn of runningTurns.values()) {
+        if (turn.promptId === message.id && turn.socket === socket) {
+          turn.controller.abort("cancelled" satisfies TurnStop);
+        }
+      }
+      return;
+    }
+    if (message.type === "ai_watch_session") {
+      watchSession(socket, parsed as { sessionId?: unknown; resume?: unknown });
+      return;
+    }
     if (message.type === "ai_prompt") {
       void playAiTurn(
         socket,
@@ -4973,6 +6248,8 @@ aiWss.on("connection", (socket) => {
           sessionId?: string;
           message?: unknown;
           reportUsage?: boolean;
+          hidden?: boolean;
+          agents?: { systemPrompt?: unknown; tools?: unknown }[];
         },
       ).catch((err) => {
         console.error("[mock-content-host] ai turn failed", err);
@@ -4980,6 +6257,7 @@ aiWss.on("connection", (socket) => {
       return;
     }
     if (message.type === "ai_tool_result" && message.toolCallId) {
+      if (answersToLose.delete(message.toolCallId)) return;
       const waiting = pendingToolResults.get(message.toolCallId);
       if (waiting) {
         pendingToolResults.delete(message.toolCallId);

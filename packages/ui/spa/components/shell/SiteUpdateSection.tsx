@@ -44,7 +44,10 @@ function UpdatesFound({ upgrade }: { upgrade: UpgradeSettings }) {
   if (check.status === "idle" || check.status === "checking") {
     return (
       <div className="flex items-center gap-2 text-xs text-fg-secondary">
-        <Spinner size={14} /> Checking the site&apos;s dependencies…
+        <Spinner size={14} />
+        {check.status === "checking" && check.retry
+          ? `Val Build isn't answering. Trying again (${check.retry.attempt} of ${check.retry.of})…`
+          : "Checking the site's dependencies…"}
       </div>
     );
   }
@@ -71,6 +74,22 @@ function UpdatesFound({ upgrade }: { upgrade: UpgradeSettings }) {
   const result = check.check;
   const kinds = kindsOf(result);
   if (!result.available || kinds.length === 0) {
+    if (result.held !== undefined) {
+      // Not "up to date": there may be newer versions, held back.
+      return (
+        <div className="flex flex-col gap-2">
+          <HeldNote held={result.held} />
+          {result.cves.vulnerable > 0 && (
+            <p className="text-xs text-fg-secondary">
+              {result.held.paths?.includes("cves")
+                ? // There may well be a fix; it is the fix that is on hold.
+                  `${result.cves.vulnerable === 1 ? "1 package is" : `${result.cves.vulnerable} packages are`} vulnerable. Security fixes will be offered again when updates are back.`
+                : `${result.cves.vulnerable === 1 ? "1 package is" : `${result.cves.vulnerable} packages are`} vulnerable, with no fix an upgrade can take yet.`}
+            </p>
+          )}
+        </div>
+      );
+    }
     return (
       <p className="text-xs text-fg-secondary">
         {result.cves.vulnerable > 0
@@ -113,11 +132,29 @@ function UpdatesFound({ upgrade }: { upgrade: UpgradeSettings }) {
           );
         })}
       </ul>
+      {result.held !== undefined && <HeldNote held={result.held} />}
       {onOpen !== null && (
         <Button size="sm" onClick={onOpen}>
           Open in Val Build <ExternalLink size={13} />
         </Button>
       )}
+    </div>
+  );
+}
+
+/**
+ * What is on hold, in its place: information, not an error. Either Minor
+ * versions and Full update are held and Security fixes still work, or Val
+ * Build itself is failing and every update is held -- and then the words say
+ * it is on Val's end and to get in touch if it lasts, since there is nothing
+ * else the person can do. The words are Val Build's, so the Studio and
+ * admin's Updates say the same.
+ */
+function HeldNote({ held }: { held: { title: string; message: string } }) {
+  return (
+    <div role="status" className="flex flex-col gap-0.5 text-xs">
+      <p className="font-medium text-fg-primary">{held.title}</p>
+      <p className="leading-relaxed text-fg-secondary">{held.message}</p>
     </div>
   );
 }

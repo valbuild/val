@@ -16,6 +16,10 @@ import { AiSetup } from "./shell/AiSetup";
 import { ShareChatLink } from "./proposals/ShareChatLink";
 import { useAssistantPage } from "./shell/canvas/AssistantPage";
 import { ChecksBar, FIX_IT_MESSAGE } from "./ChecksBar";
+import {
+  DependencyProgressBar,
+  FIX_DEPENDENCIES_MESSAGE,
+} from "./proposals/DependencyProgressBar";
 
 /**
  * The assistant, wired.
@@ -96,6 +100,7 @@ function ConnectedChat({ className }: { className?: string }) {
     cancelToolQuestion,
     enableCodeMode,
     declineCodeMode,
+    guideActions,
     cancel,
     shared,
     sessionModel,
@@ -167,13 +172,20 @@ function ConnectedChat({ className }: { className?: string }) {
       onCaptureSendContext={captureSendContext}
       aboveComposer={
         checks !== null ? (
-          <ChecksBar
-            proposalName={checks.proposalName}
-            onFixIt={() => chatRef.current?.sendUserMessage(FIX_IT_MESSAGE)}
-            retryPageCheck={checks.retryPageCheck}
-            pageCheckCanRun={checks.pageCheckCanRun}
-            retryChecks={checks.retryChecks}
-          />
+          <>
+            <DependencyProgressBar
+              onFixIt={() =>
+                chatRef.current?.sendUserMessage(FIX_DEPENDENCIES_MESSAGE)
+              }
+            />
+            <ChecksBar
+              proposalName={checks.proposalName}
+              onFixIt={() => chatRef.current?.sendUserMessage(FIX_IT_MESSAGE)}
+              retryPageCheck={checks.retryPageCheck}
+              pageCheckCanRun={checks.pageCheckCanRun}
+              retryChecks={checks.retryChecks}
+            />
+          </>
         ) : undefined
       }
       pointedAt={page?.pointedAt ?? null}
@@ -203,6 +215,7 @@ function ConnectedChat({ className }: { className?: string }) {
       onCancelToolQuestion={cancelToolQuestion}
       onEnableCodeMode={enableCodeMode}
       onDeclineCodeMode={declineCodeMode}
+      guideActions={guideActions}
       // In a proposal its chats are everyone's on the project (valbuild/home
       // `docs/proposals.md`, Flow H): names on messages, whose question runs,
       // and who is in each chat.

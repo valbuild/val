@@ -1,23 +1,13 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import {
-  buildQuickPreview,
-  createStudioPublishClient,
-} from "@valbuild/shared/publish";
 import type { QuickPreviewStorer } from "../shell/canvas/CanvasFrame";
 import type { ProposalsClient } from "../../proposals/proposalsClient";
-import {
-  holdingBuilder,
-  loadBuilder,
-  routeTreeGenerator,
-} from "../../publish/loadBuilder";
-import { canBuildHere } from "../../publish/handoff";
-import { quickPreviewInTab } from "../../proposals/buildInTab";
 import { quickPreviewOnServer } from "../../proposals/quickPreviewOnServer";
+import { setStagedPreview } from "../../proposals/quickPreviewControl";
 import {
   markServerOff,
-  serverFirst,
+  SERVER_BUILDS_OFF_MESSAGE,
   serverKnownOff,
-} from "../../proposals/serverFirst";
+} from "../../proposals/serverOff";
 import { randomUUID } from "../../utils/randomUUID";
 import { reportQuickPreviewToTurnTrace } from "../../hooks/aiTurnTrace";
 import type {
@@ -32,9 +22,10 @@ import type {
  * says. Kept for code mode's preview, which is to take it next; the design
  * tab that used it is gone.
  *
- * Bundled by Val Build where it builds the project (`quickPreviewOnServer`),
- * so the page needs no cross-origin isolation and no builder tab; here, or in
- * a builder tab, where it does not yet.
+ * Bundled by Val Build (`quickPreviewOnServer`), so the page needs no
+ * cross-origin isolation and no builder tab. Nothing is bundled here: a
+ * project Val Build does not build gets no quick preview, and one asked for
+ * says so (`SERVER_BUILDS_OFF_MESSAGE`).
  */
 
 export type QuickPreviewState =
@@ -55,11 +46,6 @@ export function useQuickPreview(
   const [state, setState] = useState<QuickPreviewState>({ status: "idle" });
   const [shownId, setShownId] = useState<string | null>(null);
   const [last, setLast] = useState<QuickPreviewResult | null>(null);
-  /** Bundled in a builder tab: `blocked` while the browser has not let it open. */
-  const [inTab, setInTab] = useState<{
-    blocked: boolean;
-    step: string | null;
-  } | null>(null);
   const storer = useRef<QuickPreviewStorer | null>(null);
   const setStorer = useCallback((store: QuickPreviewStorer | null) => {
     storer.current = store;
@@ -75,45 +61,97 @@ export function useQuickPreview(
     work: Promise<QuickPreviewResult>;
     auto: boolean;
   } | null>(null);
-  /** A change came while one ran: another automatic one after it. */
-  const autoAgain = useRef(false);
+  /**
+   * A change came while one ran: another automatic one after it, of the
+   * newest inputs asked for (`null`: whatever is staged then).
+   */
+  const autoAgain = useRef<{ inputs: string | null } | null>(null);
   /** The staged inputs the last quick preview shown was of. */
   const shownInputs = useRef<string | null>(null);
+  /** Whether the quick preview shown is of the staged files `inputs` name. */
+  const isShown = useCallback(
+    (inputs: string) => shownInputs.current === inputs,
+    [],
+  );
+  /** The canvas went back to a served build: no quick preview is shown. */
+  const forgetShown = useCallback(() => {
+    shownInputs.current = null;
+  }, []);
 
   /**
-   * `auto`: one started by itself after a change, and only
-   * where Val Build makes it -- never a bundle here or a builder tab nobody
-   * asked for. It says nothing when there is nothing to do (Val Build off,
+   * `auto`: one started by itself after a change. It says nothing when there
+   * is nothing to do (Val Build off,
    * what is staged shown already) and nothing when it fails: the person did
    * not ask, and a change half-way through an edit is often one that does
    * not build. A change while one runs is shown after it, never dropped.
+   * `inputs`: what is staged, when the caller knows -- the staging answered
+   * it -- so nothing is read, and nothing is built, to learn that the
+   * preview already shows it.
    *
    * One asked for -- the button, the assistant's `quick_preview` -- never
    * joins an automatic one, whose files may be older than the ask: it waits
    * for it, then makes its own.
    */
   const run = useCallback(
-    (options?: { auto?: boolean }): Promise<QuickPreviewResult> => {
+    (options?: {
+      auto?: boolean;
+      inputs?: string;
+    }): Promise<QuickPreviewResult> => {
       const auto = options?.auto === true;
+      const known = auto ? options?.inputs : undefined;
       const now = running.current;
       if (now !== null) {
         if (auto) {
-          autoAgain.current = true;
+          autoAgain.current = { inputs: known ?? null };
           return now.work;
         }
         if (!now.auto) return now.work;
         return now.work.then(() => run());
       }
+      /*
+       * Skipped before anything was asked for, and still said to the turn
+       * trace: it is how the turn's write became visible, or already was
+       * (`aiTurnTrace.ts`). In no time, with no steps.
+       */
+      const skippedBeforeItStarted = () =>
+        reportQuickPreviewToTurnTrace({
+          status: "skipped",
+          auto,
+          ms: 0,
+          steps: [],
+        });
       if (auto && serverKnownOff("quick-preview")) {
+        if (known !== undefined) {
+          setStagedPreview({ inputs: known, status: "off" });
+        }
+        skippedBeforeItStarted();
         return Promise.resolve({
           status: "skipped",
           reason: "off",
           timings: [],
         });
       }
+      // Shown already: nothing to build to find that out.
+      if (known !== undefined && known === shownInputs.current) {
+        setStagedPreview({ inputs: known, status: "shown" });
+        skippedBeforeItStarted();
+        return Promise.resolve({
+          status: "skipped",
+          reason: "shown",
+          timings: [],
+        });
+      }
       const startedAt = Date.now();
       const timings: QuickPreviewTiming[] = [];
-      let stepNow = { label: "Reading the proposal", at: startedAt };
+      let stepNow = {
+        label:
+          known !== undefined
+            ? "Building on Val Build"
+            : "Reading the proposal",
+        at: startedAt,
+      };
+      /** The staged inputs this one is of, once known. */
+      let ofInputs: string | null = known ?? null;
       const step = (label: string) => {
         const at = Date.now();
         timings.push({ step: stepNow.label, ms: at - stepNow.at });
@@ -126,8 +164,6 @@ export function useQuickPreview(
       };
       setState({ status: "running", step: stepNow.label, startedAt });
       const work = (async (): Promise<QuickPreviewResult> => {
-        const publish = createStudioPublishClient({ api: "/api/val" });
-        const generateRouteTree = routeTreeGenerator();
         let first = true;
         const onStep = (label: string) => {
           // The first step is the one already running.
@@ -137,48 +173,35 @@ export function useQuickPreview(
           }
           if (label !== stepNow.label) step(label);
         };
-        const built = auto
-          ? await quickPreviewOnServer(name, proposals, onStep)
-          : await serverFirst(
-              () => quickPreviewOnServer(name, proposals, onStep),
-              // Safari, an iPhone: bundled in a builder tab, as a build is there.
-              () =>
-                canBuildHere()
-                  ? holdingBuilder(() =>
-                      buildQuickPreview({
-                        name,
-                        proposals,
-                        siteSource: () => publish.projectSource(),
-                        siteTarget: () => publish.buildTarget(),
-                        loadBuilder,
-                        ...(generateRouteTree !== null
-                          ? { generateRouteTree }
-                          : {}),
-                        onStep,
-                      }),
-                    )
-                  : quickPreviewInTab(name, {
-                      onTab: (inTab) => {
-                        setInTab(inTab);
-                        if (inTab?.step) onStep(inTab.step);
-                        else if (inTab?.blocked)
-                          onStep("Waiting for the builder tab");
-                      },
-                    }),
-              "quick-preview",
-            );
+        const built = await quickPreviewOnServer(
+          name,
+          proposals,
+          onStep,
+          known,
+        );
         if (built.status === "off") {
           markServerOff("quick-preview");
-          return { status: "skipped", reason: "off", timings: end() };
+          // Asked for: said, with what to do. Automatic: quiet, as before.
+          return auto
+            ? { status: "skipped", reason: "off", timings: end() }
+            : {
+                status: "failed",
+                message: SERVER_BUILDS_OFF_MESSAGE,
+                timings: end(),
+              };
         }
         if (built.status === "failed") {
-          return { status: "failed", message: built.message, timings: end() };
+          return {
+            status: "failed",
+            message: built.message,
+            timings: end(),
+            ...("cause" in built && built.cause !== undefined
+              ? { cause: built.cause }
+              : {}),
+          };
         }
-        // A builder tab's quick preview says nothing of what it was made of
-        const builtInputs =
-          "inputs" in built && typeof built.inputs === "string"
-            ? built.inputs
-            : null;
+        const builtInputs = built.inputs;
+        if (builtInputs !== null) ofInputs = builtInputs;
         if (
           auto &&
           builtInputs !== null &&
@@ -230,6 +253,25 @@ export function useQuickPreview(
         )
         .then((result) => {
           running.current = null;
+          // Said for whoever staged the files and waits to know they are
+          // seen (`waitForStagedPreview`): only once the page has said it is
+          // there, or it is known it will not be.
+          if (ofInputs !== null) {
+            if (result.status === "shown") {
+              setStagedPreview({ inputs: ofInputs, status: "shown" });
+            } else if (result.status === "failed") {
+              setStagedPreview({
+                inputs: ofInputs,
+                status: "failed",
+                message: result.message,
+              });
+            } else {
+              setStagedPreview({
+                inputs: ofInputs,
+                status: result.reason === "off" ? "off" : "shown",
+              });
+            }
+          }
           // When the change a turn wrote is on screen: see `aiTurnTrace.ts`.
           reportQuickPreviewToTurnTrace({
             status: result.status,
@@ -245,9 +287,13 @@ export function useQuickPreview(
               ? { status: "failed", message: result.message }
               : { status: "idle" },
           );
-          if (autoAgain.current) {
-            autoAgain.current = false;
-            void run({ auto: true });
+          const again = autoAgain.current;
+          if (again !== null) {
+            autoAgain.current = null;
+            void run({
+              auto: true,
+              ...(again.inputs !== null ? { inputs: again.inputs } : {}),
+            });
           }
           return result;
         });
@@ -271,8 +317,19 @@ export function useQuickPreview(
       setStorer,
       onFront,
       dismiss,
-      blocked: inTab?.blocked === true,
+      isShown,
+      forgetShown,
     }),
-    [state, last, shownId, run, setStorer, onFront, dismiss, inTab],
+    [
+      state,
+      last,
+      shownId,
+      run,
+      setStorer,
+      onFront,
+      dismiss,
+      isShown,
+      forgetShown,
+    ],
   );
 }

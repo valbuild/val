@@ -153,6 +153,83 @@ export const AIToolCallSummaries = z
   .catch(undefined);
 
 /**
+ * One entry of a chat's transcript as the content service reads it from the
+ * chat's log (valbuild/home `content/src/ai/transcript.ts`): what was asked,
+ * and the assistant's thinking, text and tool calls, in the order they
+ * happened. What the Studio draws a chat from when it is opened again.
+ */
+/** A question's content: text, or text and image links. */
+const AITranscriptContent = z.union([
+  z.string(),
+  z.array(
+    z.union([
+      z.object({ type: z.literal("text"), text: z.string() }),
+      z.object({ type: z.literal("image_url"), url: z.string() }),
+    ]),
+  ),
+]);
+
+export const AITranscriptEntry = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("user"),
+    seq: z.number(),
+    turnId: z.string(),
+    /** `steer`: written into a running turn rather than starting one. */
+    from: z.enum(["person", "steer"]),
+    messageId: z.string().nullable(),
+    content: AITranscriptContent,
+    authorId: z.string().nullable(),
+  }),
+  z.object({
+    kind: z.literal("thinking"),
+    seq: z.number(),
+    turnId: z.string(),
+    iteration: z.number(),
+    text: z.string(),
+  }),
+  z.object({
+    kind: z.literal("text"),
+    seq: z.number(),
+    turnId: z.string(),
+    iteration: z.number(),
+    text: z.string(),
+    /** Streamed before the turn was stopped. */
+    partial: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal("tool_call"),
+    seq: z.number(),
+    turnId: z.string(),
+    iteration: z.number(),
+    toolCallId: z.string(),
+    name: z.string(),
+    /** Long strings in it are shortened by the content service. */
+    arguments: z.unknown(),
+  }),
+  z.object({
+    kind: z.literal("tool_result"),
+    seq: z.number(),
+    turnId: z.string(),
+    iteration: z.number(),
+    toolCallId: z.string(),
+    name: z.string(),
+    isError: z.boolean(),
+    /** What the model was given, shortened when `truncated`. */
+    output: z.string(),
+    truncated: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal("turn_ended"),
+    seq: z.number(),
+    turnId: z.string(),
+    reason: z.string(),
+    outputTokens: z.number().nullable(),
+    elapsedMs: z.number().nullable(),
+  }),
+]);
+export type AITranscriptEntry = z.infer<typeof AITranscriptEntry>;
+
+/**
  * What Val Build answered, mapped onto the statuses this server speaks: a
  * `code` in the JSON is what the web components act on, so it is passed
  * through untouched.
@@ -1598,10 +1675,23 @@ export const Api = {
     DELETE: {
       req: {
         query: {
-          id: z.array(PatchId).min(1, "At least one patch id is required"),
+          /*
+           * The ids, as a Studio from before `ids` in the body sends them. Kept
+           * for a tab left open across a deploy; the Studio sends `ids` now,
+           * because a query string long enough for a big discard is refused
+           * before the handler sees it.
+           */
+          id: z.array(PatchId).optional(),
         },
         body: z
           .object({
+            /*
+             * The patches to delete, all of them in one request. In the body
+             * rather than the query so that "discard all" on a long chain is
+             * one delete and not a sequence of them, any of which could fail
+             * after the ones before it had already deleted.
+             */
+            ids: z.array(PatchId).optional(),
             /*
              * Answer with `{ deleted, headVersion }` rather than the bare id
              * array. Asked for rather than always sent, because the array is
@@ -1617,11 +1707,22 @@ export const Api = {
       },
       res: z.union([
         unauthorizedResponse,
+        /* No ids at all, or ids in both the query and the body. */
+        z.object({ status: z.literal(400), json: GenericError }),
         z.object({
           status: z.literal(500),
           json: z.object({
             message: z.string(),
             errors: z.array(GenericPatchError),
+            /*
+             * The patches that WERE deleted, though others were not: they are
+             * gone, and a client that kept them would show, save and publish
+             * changes that no longer exist. Optional because a server from
+             * before it did not say, and then nothing is known to be deleted.
+             */
+            deleted: z.array(PatchId).optional(),
+            /** As on the 200: the chain version those deletes moved to. */
+            headVersion: z.number().optional(),
           }),
         }),
         /*
@@ -1674,6 +1775,26 @@ export const Api = {
       },
       res: z.union([
         unauthorizedResponse,
+        z.object({
+          status: z.literal(409),
+          /*
+           * The proposal this server is at was merged or closed: nothing
+           * more is saved in it. Not a conflict to re-sync and retry. The
+           * patches before this one in the batch are saved, as below.
+           */
+          json: z.object({
+            type: z.literal("proposal-finished"),
+            message: z.string(),
+            finished: z.object({
+              status: z.enum(["merged", "closed"]),
+              at: z.string().nullable(),
+              continuedIn: z.string().nullable(),
+            }),
+            newPatchIds: z.array(PatchId).optional(),
+            parentRef: ParentRef.optional(),
+            headVersion: z.number().optional(),
+          }),
+        }),
         z.object({
           status: z.literal(409), // conflict: i.e. not a head of patches
           json: z.object({
@@ -2944,6 +3065,37 @@ export const Api = {
       ]),
     },
   },
+  /**
+   * A chat in the order it happened (see {@link AITranscriptEntry}).
+   * `complete: false`, or a 404 from a content service that has no
+   * transcript yet: read `/ai/messages` instead.
+   */
+  "/ai/transcript": {
+    GET: {
+      req: {
+        path: z.string(),
+        cookies: { [VAL_SESSION_COOKIE]: z.string().optional() },
+      },
+      res: z.union([
+        unauthorizedResponse,
+        z.object({
+          status: z.literal(200),
+          json: z.object({
+            complete: z.boolean(),
+            entries: z.array(AITranscriptEntry),
+          }),
+        }),
+        z.object({
+          status: z.literal(404),
+          json: GenericError,
+        }),
+        z.object({
+          status: z.literal(500),
+          json: GenericError,
+        }),
+      ]),
+    },
+  },
   "/ai/session-image-to-patch-file": {
     POST: {
       req: {
@@ -3249,8 +3401,20 @@ export type ClientOf<Api extends ApiGuard> = <
           >;
         }
       : undefined;
-  }>,
+  }> &
+    ClientRequestOptions,
 ) => Promise<z.infer<Endpoint["res"]> | ClientFetchErrors>;
+
+/** How a request is sent, beside what it sends. Any route takes them. */
+export type ClientRequestOptions = {
+  /**
+   * Finish the request even if the page that sent it goes away
+   * (`fetch`'s `keepalive`): a save that a reload must not cancel. The
+   * browser refuses one whose body, with the other keepalive requests in
+   * flight, is over 64 KB, so the caller sends it only for a small body.
+   */
+  keepalive?: boolean;
+};
 
 export type ClientFetchErrors =
   | {

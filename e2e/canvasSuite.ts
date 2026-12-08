@@ -1,7 +1,10 @@
 import { expect, test } from "@playwright/test";
 import {
+  chooseSelectMode,
   clearPatchChain,
   closeNavPanel,
+  contentSelect,
+  contentSelectOn,
   expandRow,
   openSiteMap,
   openStudio,
@@ -285,7 +288,12 @@ export function defineCanvasSuite(): void {
        * Clicked inside the frame, so this also proves the capture-phase handler
        * is intercepting: the element clicked here sits inside a link, and without
        * the intercept the frame would navigate instead of reporting.
+       *
+       * In plain Select, which opens every field in the column: what Select
+       * starts in types in a text where the page shows it instead
+       * (`inlineEditingSuite.ts`).
        */
+      await chooseSelectMode(studio, "select");
       const frame = page
         .frames()
         .find((candidate) => candidate.url().includes("val_canvas=1"));
@@ -574,6 +582,201 @@ export function defineCanvasSuite(): void {
     });
 
     /**
+     * The address bar says where the page IS, not where the Studio last sent
+     * it: a link followed on the page moves it, whether or not Val renders the
+     * page it lands on, and a link to another site shows that site's address
+     * in full. Back and Forward are the preview's own, and picking the route
+     * that is already shown loads it again.
+     *
+     * The links are put on the page by the test and clicked there, so this
+     * holds for any link a site has, not only the ones in the fixture.
+     */
+    test.describe("the address bar follows the page", () => {
+      async function openBlog1(page: import("@playwright/test").Page) {
+        await openStudio(page);
+        const studio = await openSiteMap(page);
+        await expandRow(studio, "blogs");
+        await expandRow(studio, "blog1");
+        await closeNavPanel(studio, "Pages");
+        await studio.getByRole("button", { name: /Open the canvas/ }).click();
+        const route = studio.getByLabel("Canvas route");
+        await expect(route).toHaveValue("/blogs/blog1", { timeout: 30000 });
+        /*
+         * And live: in preview mode, with Val's content on it. Turning preview
+         * mode on loads the page again -- and is retried until the page says
+         * it is on -- so a link clicked before that is undone by it, and a
+         * page seen for the first time somewhere other than where it was sent
+         * reads as a redirect, which the editor rightly does not follow.
+         *
+         * Live is the Studio's word for it: its preview notice is gone. Val's
+         * tags on the page are not enough on their own, because a site with
+         * content analytics on (the TanStack example) tags its content for
+         * every visitor, preview mode or not.
+         */
+        const notice = studio.locator("[data-val-site-preview] [role=status]");
+        await expect
+          .poll(
+            async () => {
+              const frame = page
+                .frames()
+                .find((candidate) => candidate.url().includes("val_canvas=1"));
+              const tagged =
+                (await frame
+                  ?.evaluate(
+                    () =>
+                      document.readyState === "complete" &&
+                      document.querySelector("[data-val-path]") !== null,
+                  )
+                  .catch(() => false)) ?? false;
+              return tagged && (await notice.count()) === 0;
+            },
+            { message: "the canvas never went live", timeout: 60000 },
+          )
+          .toBe(true);
+        return { studio, route };
+      }
+
+      /** The canvas's frame, once it is on `path`. */
+      async function frameAt(
+        page: import("@playwright/test").Page,
+        path: string,
+      ) {
+        await expect
+          .poll(() => canvasFrameUrls(page).join(" "), { timeout: 60000 })
+          .toContain(path);
+        const frame = page
+          .frames()
+          .find(
+            (candidate) =>
+              candidate.url().includes(path) &&
+              !candidate.url().includes("/val"),
+          );
+        if (frame === undefined) throw new Error(`no frame at ${path}`);
+        await frame.waitForLoadState("domcontentloaded");
+        return frame;
+      }
+
+      /** A plain link on the page, clicked as a person would. */
+      async function followLink(
+        frame: import("@playwright/test").Frame,
+        href: string,
+      ) {
+        await frame.evaluate((to) => {
+          const link = document.createElement("a");
+          link.href = to;
+          link.textContent = "a link put here by the test";
+          document.body.prepend(link);
+          link.click();
+        }, href);
+      }
+
+      test("to another of Val's pages, and the editor goes along", async ({
+        page,
+      }) => {
+        const { route } = await openBlog1(page);
+        await followLink(await frameAt(page, "/blogs/blog1"), "/blogs/blog2");
+
+        await expect(route).toHaveValue("/blogs/blog2", { timeout: 30000 });
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get("p"), {
+            message: "the editor did not follow the link followed on the page",
+            timeout: 15000,
+          })
+          .toBe('"/blogs/blog2"');
+      });
+
+      test("to a page Val knows nothing about, and Back returns", async ({
+        page,
+      }) => {
+        /*
+         * Asked for once before the Studio is open: `next dev` compiles its
+         * not-found page on the first request for one, and its reloader then
+         * reloads every page it is serving -- the Studio's tab with them.
+         */
+        await page.request.get("/not-a-val-page-at-all");
+        const { studio, route } = await openBlog1(page);
+        await followLink(
+          await frameAt(page, "/blogs/blog1"),
+          "/not-a-val-page-at-all",
+        );
+        await expect(route).toHaveValue("/not-a-val-page-at-all", {
+          timeout: 30000,
+        });
+
+        await studio
+          .locator("[data-val-site-preview]")
+          .getByRole("button", { name: "Back", exact: true })
+          .click();
+        await expect(route).toHaveValue("/blogs/blog1");
+        await frameAt(page, "/blogs/blog1");
+        await expect(
+          studio
+            .locator("[data-val-site-preview]")
+            .getByRole("button", { name: "Forward", exact: true }),
+        ).toBeEnabled();
+      });
+
+      test("to another site, in full, and Back returns", async ({ page }) => {
+        await page.context().route("https://example.com/**", (request) =>
+          request.fulfill({
+            contentType: "text/html",
+            body: "<h1>Somewhere else</h1>",
+          }),
+        );
+        const { studio, route } = await openBlog1(page);
+        await followLink(
+          await frameAt(page, "/blogs/blog1"),
+          "https://example.com/about?from=val",
+        );
+        await expect(route).toHaveValue("https://example.com/about?from=val", {
+          timeout: 30000,
+        });
+
+        await studio
+          .locator("[data-val-site-preview]")
+          .getByRole("button", { name: "Back", exact: true })
+          .click();
+        await expect(route).toHaveValue("/blogs/blog1");
+        await frameAt(page, "/blogs/blog1");
+      });
+
+      test("picking the route already shown loads it again", async ({
+        page,
+      }) => {
+        const { studio, route } = await openBlog1(page);
+        const before = await frameAt(page, "/blogs/blog1");
+        await before.evaluate(() => {
+          Object.assign(window, { __valE2eLoadedOnce: true });
+        });
+
+        await route.click();
+        await studio.getByRole("option", { name: "/blogs/blog1" }).click();
+
+        await expect
+          .poll(
+            async () => {
+              const frame = page
+                .frames()
+                .find(
+                  (candidate) =>
+                    candidate.url().includes("/blogs/blog1") &&
+                    !candidate.url().includes("/val"),
+                );
+              if (frame === undefined) return "no frame";
+              return frame
+                .evaluate(() => "__valE2eLoadedOnce" in window)
+                .catch(() => "loading");
+            },
+            {
+              message: "the page was not loaded again",
+              timeout: 30000,
+            },
+          )
+          .toBe(false);
+      });
+    });
+
+    /**
      * The other half of the Preview split button.
      *
      * Through `/api/val/enable` rather than straight to the page, so the tab lands
@@ -739,12 +942,12 @@ export function defineCanvasSuite(): void {
 
       // Off in the normal view: the page is there to be read and clicked through
       // like a page.
-      const pick = studio.getByRole("button", { name: "Select on the page" });
+      const pick = contentSelect(studio);
       await expect(pick, "picking had no control of its own").toBeVisible();
       await pick.click();
 
       await expect(
-        studio.getByRole("button", { name: "Stop selecting on the page" }),
+        contentSelectOn(studio),
         "the button did not turn picking on",
       ).toBeVisible();
       // Still the normal view — that is the whole point of the button.
@@ -754,9 +957,7 @@ export function defineCanvasSuite(): void {
 
       // Switching to the fields view still turns it on by itself.
       await studio.getByRole("tab", { name: /On this page/ }).click();
-      await expect(
-        studio.getByRole("button", { name: "Stop selecting on the page" }),
-      ).toBeVisible();
+      await expect(contentSelectOn(studio)).toBeVisible();
     });
   });
 }

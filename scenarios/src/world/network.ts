@@ -11,7 +11,7 @@ export type Exchange = {
   from: string;
   method: string;
   path: string;
-  /** The answer's status, or where the request is. */
+  /** The answer's status, or where the request is; 0 when it was dropped (`Network.drop`). */
   status: number | "in-flight" | "held";
   /** Which handler answered, by the name it was given ({@link Network.name}). */
   to?: string;
@@ -45,6 +45,12 @@ export type Network = {
   hold(rule: HoldRule): void;
   /** Let held requests through, and stop holding. */
   release(): void;
+  /**
+   * Answer nothing to every request matching `rule`: its `fetch` rejects,
+   * as a browser's does when the connection drops. `times` limits how many
+   * it drops; every one when not given.
+   */
+  drop(rule: HoldRule & { times?: number }): void;
   /** Every request so far, in the order they were sent. */
   readonly log: readonly Exchange[];
   /** Resolves when no request is in flight or held. */
@@ -78,6 +84,7 @@ export function createNetwork(
   const names = new WeakMap<Handler, string>();
   const log: Exchange[] = [];
   const holds: HoldRule[] = [];
+  const drops: Array<HoldRule & { left: number }> = [];
   let waiting: Array<() => void> = [];
   let inFlight = 0;
   let idleWaiters: Array<() => void> = [];
@@ -121,6 +128,16 @@ export function createNetwork(
           status: "in-flight",
         };
         log.push(exchange);
+        const dropping = drops.find(
+          (rule) =>
+            rule.left > 0 &&
+            matches(rule, "request", from, method, url.pathname),
+        );
+        if (dropping !== undefined) {
+          dropping.left -= 1;
+          exchange.status = 0;
+          throw new TypeError("Failed to fetch");
+        }
         inFlight++;
         try {
           if (held("request", from, method, url.pathname)) {
@@ -157,6 +174,9 @@ export function createNetwork(
     },
     hold(rule) {
       holds.push(rule);
+    },
+    drop(rule) {
+      drops.push({ ...rule, left: rule.times ?? Infinity });
     },
     release() {
       holds.length = 0;

@@ -5,11 +5,15 @@ import {
   type Page,
 } from "@playwright/test";
 import {
+  chooseSelectMode,
   closeNavPanel,
+  contentSelect,
+  contentSelectOn,
   expandRow,
   openSiteMap,
   openStudio,
   test,
+  type SelectMode,
 } from "./studio";
 
 /**
@@ -58,39 +62,27 @@ export async function written(
   return values.at(-1) ?? null;
 }
 
-/** What Content's Select does with a pick: `CanvasSelectMode` in the Studio. */
-export type SelectMode = "select" | "edit";
-
 /**
  * The page in the preview, once Select is on in `mode` and there is
  * something to pick.
  *
- * "Select & edit" is chosen as a person chooses it, from the menu beside
- * Select -- which also turns it on.
+ * The mode is chosen as a person chooses it, from the menu beside Select --
+ * which also turns it on. `"default"` chooses nothing and presses Select
+ * itself: whatever mode a browser nobody has chosen in starts in.
  */
 export async function selectOnPreview(
   page: Page,
-  mode: SelectMode = "select",
+  mode: SelectMode | "default" = "select",
 ): Promise<FrameLocator> {
   // The page reporting its fields is when there is something to pick.
   await expect(page.getByRole("tab", { name: /On this page \d/ })).toBeVisible({
     timeout: 60_000,
   });
-  if (mode === "edit") {
-    await page
-      .getByRole("button", { name: "Choose what selecting on the page does" })
-      .click();
-    await page.getByRole("menuitemradio", { name: /Select & edit/ }).click();
-    await expect(
-      page.getByRole("button", {
-        name: "Stop selecting and editing on the page",
-      }),
-    ).toHaveAttribute("aria-pressed", "true");
+  if (mode === "default") {
+    await contentSelect(page).click();
+    await expect(contentSelectOn(page)).toHaveAttribute("aria-pressed", "true");
   } else {
-    await page.getByRole("button", { name: "Select on the page" }).click();
-    await expect(
-      page.getByRole("button", { name: "Stop selecting on the page" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    await chooseSelectMode(page, mode);
   }
   return page.frameLocator('iframe[title^="Preview of"]');
 }
@@ -130,7 +122,7 @@ const BLOG = "/blogs/blog1";
 /** The blog page both apps have, in the preview, with Select on. */
 async function openBlog(
   page: Page,
-  mode: SelectMode = "select",
+  mode: SelectMode | "default" = "select",
 ): Promise<FrameLocator> {
   await openStudio(page);
   const studio = await openSiteMap(page);
@@ -151,10 +143,22 @@ export function defineInlineEditingSuite(): void {
   test.use({ viewport: { width: 1512, height: 900 } });
 
   test.describe("editing on the page", () => {
-    test("Select, the mode it starts in, opens the field in the column", async ({
+    test("Select & edit is the mode Select starts in", async ({ page }) => {
+      // Select pressed, and nothing chosen from its menu.
+      const preview = await openBlog(page, "default");
+      await expect(
+        page.getByRole("button", {
+          name: "Stop selecting and editing on the page",
+        }),
+      ).toBeVisible();
+      await preview.locator("h1").click();
+      await expect(inlineEditor(preview)).toBeFocused();
+    });
+
+    test("Select, chosen from the menu, opens the field in the column", async ({
       page,
     }) => {
-      const preview = await openBlog(page);
+      const preview = await openBlog(page, "select");
       const headline = preview.locator("h1");
       await headline.click();
       // Opened in the column, which the page shows by outlining the field
@@ -312,22 +316,79 @@ export function defineInlineEditingSuite(): void {
             .toBe(JSON.stringify("Blog 1 held and replayed"));
         });
 
-        test("...and are dropped, typed nowhere, when the field opens in the column instead", async ({
+        /*
+         * The Studio's answer is held in the frame until the keys have
+         * been typed, so they are typed WHILE it is asked, every time. Left
+         * to the race, a Studio that answered first had put the caret in
+         * the column's field (`CanvasFields`: a pick puts the cursor in the
+         * field it picked), and the keys went there as from the keyboard --
+         * which is what the test called "flaky", and was its own timing.
+         */
+        test("...and are typed into the field, once, when it opens in the column instead", async ({
           page,
           request,
         }) => {
+          await page.addInitScript(() => {
+            if (window.parent === window) return;
+            const MARK = "__valHeldAnswer";
+            const held: MessageEvent[] = [];
+            Reflect.set(window, "__e2eReleaseAnswer", () => {
+              for (const event of held.splice(0)) {
+                window.dispatchEvent(
+                  new MessageEvent("message", {
+                    data: { ...Object(event.data), [MARK]: true },
+                    origin: event.origin,
+                    source: event.source,
+                  }),
+                );
+              }
+            });
+            window.addEventListener(
+              "message",
+              (event: MessageEvent) => {
+                const data: unknown = event.data;
+                if (
+                  typeof data !== "object" ||
+                  data === null ||
+                  Reflect.get(data, "type") !== "editInline" ||
+                  Reflect.get(data, MARK) === true
+                ) {
+                  return;
+                }
+                event.stopImmediatePropagation();
+                held.push(event);
+              },
+              { capture: true },
+            );
+          });
           const preview = await openBlog(page, "edit");
           // A name inside a sentence: a string, so the page holds the keys
           // and asks, and not one it can type in where it is.
           await preview.getByText(/^Author: /).click();
-          await page.keyboard.type("dropped");
+          await page.keyboard.type(" typed");
+          // Nothing yet: not on the page, not in the column, not written.
+          await expect(preview.getByText(/ typed/)).toHaveCount(0);
+          expect(page.url()).not.toMatch(/[?&]field=[^&]*authors[^&]*name/);
+
+          await expect
+            .poll(() =>
+              preview
+                .locator("body")
+                .evaluate(() => Reflect.has(window, "__e2eReleaseAnswer")),
+            )
+            .toBe(true);
+          await preview.locator("body").evaluate(() => {
+            const release: unknown = Reflect.get(window, "__e2eReleaseAnswer");
+            if (typeof release === "function") release();
+          });
+
           await expect(page).toHaveURL(/[?&]field=[^&]*authors[^&]*name/);
           await expect(inlineEditor(preview)).toHaveCount(0);
-          // Opening the field may take the canvas to the authors' page:
-          // the keys are on neither, and nothing was written with them.
-          await expect(preview.getByText(/dropped/)).toHaveCount(0);
-          const patches = await request.get("/api/val/patches");
-          expect(await patches.text()).not.toContain("dropped");
+          await expect
+            .poll(() => written(request, ["freekh", "name"]))
+            .toBe(JSON.stringify("Fredrik Ekholdt typed"));
+          // On neither page: the keys went to the field, and only there.
+          await expect(preview.getByText(/ typed/)).toHaveCount(0);
         });
       });
 
@@ -830,6 +891,30 @@ export function defineInlineEditingSuite(): void {
         await preview.getByText(/^Author: /).click();
         await expect(page).toHaveURL(/[?&]field=[^&]*authors[^&]*name/);
         await expect(inlineEditor(preview)).toHaveCount(0);
+        // The click was to type, so the caret goes where it can be: the
+        // field's row in the column.
+        await expect(
+          columnRow(page, '."name"').locator("input, textarea").first(),
+        ).toBeFocused();
+      });
+
+      test("...and with Content switched off, Content comes back with the caret in it", async ({
+        page,
+      }) => {
+        const preview = await openBlog(page, "edit");
+        await page.getByRole("button", { name: "Close Content" }).click();
+        await expect(
+          page.getByRole("button", { name: "Open Content" }),
+        ).toBeVisible();
+        await preview.getByText(/^Author: /).click();
+        await expect(
+          page.getByRole("button", { name: "Close Content" }),
+        ).toHaveAttribute("aria-pressed", "true");
+        const name = columnRow(page, '."name"')
+          .locator("input, textarea")
+          .first();
+        await expect(name).toBeVisible();
+        await expect(name).toBeFocused();
       });
     });
   });

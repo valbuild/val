@@ -3,7 +3,11 @@ import type {
   PageLogSnapshot,
 } from "@valbuild/shared/internal";
 import type { PageInteractRequest } from "../components/shell/canvas/CanvasFrame";
-import { PageRefusedError } from "../components/shell/canvas/canvasInteraction";
+import {
+  PageNoAnswerError,
+  PageRefusedError,
+} from "../components/shell/canvas/canvasInteraction";
+import { renderIdOf } from "@valbuild/shared/internal";
 import {
   INTERACT_PAGE_TOOL,
   NO_PREVIEW,
@@ -28,7 +32,12 @@ describe("read_page", () => {
   test("says the preview is closed, and how to open it", async () => {
     const answer = await runReadPage({}, { readPage: null, pointedAt: null });
     expect(answer).toEqual({
-      result: { success: false, error: NO_PREVIEW },
+      result: {
+        success: false,
+        code: "no-preview",
+        retry: "ask-person",
+        error: NO_PREVIEW,
+      },
       isError: true,
     });
     expect(NO_PREVIEW).toContain("Preview button");
@@ -58,6 +67,72 @@ describe("read_page", () => {
     });
   });
 
+  /*
+   * Reported live: after a green border, the assistant said "the quick
+   * preview didn't update the border. React doesn't repair mismatched
+   * inline styles when it hydrates" -- a quick preview does not hydrate the
+   * site (`QuickPreviewRender`, catalogue K31), so the page it read was not
+   * the quick preview of its change, and nothing told it so.
+   */
+  test("a page that does not show the latest change says so, and not why", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => ({ ...snapshot, renderId: "r-mx0abc-2" }),
+        pointedAt: null,
+        latestRender: () => "r-mx0abc-3",
+      },
+    );
+    expect(answer.isError).toBe(false);
+    expect(answer.result).toMatchObject({
+      success: true,
+      shows_latest_change: false,
+    });
+    const note = String(Reflect.get(Object(answer.result), "shows_note"));
+    expect(note).toContain("r-mx0abc-3");
+    expect(note).toContain("at");
+  });
+
+  test("a page that shows the latest change says that", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => ({ ...snapshot, renderId: "r-mx0abc-3" }),
+        pointedAt: null,
+        latestRender: () => "r-mx0abc-3",
+      },
+    );
+    expect(answer.result).toMatchObject({ shows_latest_change: true });
+    expect(Reflect.get(Object(answer.result), "shows_note")).toBeUndefined();
+  });
+
+  test("a page that has not said which change it shows is not called current", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => snapshot,
+        pointedAt: null,
+        latestRender: () => "r-mx0abc-3",
+      },
+    );
+    expect(answer.result).toMatchObject({ shows_latest_change: false });
+  });
+
+  test("with no change made, nothing is said about it", async () => {
+    const answer = await runReadPage(
+      {},
+      {
+        readPage: async () => snapshot,
+        pointedAt: null,
+        latestRender: () => null,
+      },
+    );
+    expect(answer).toEqual({
+      result: { success: true, ...snapshot },
+      isError: false,
+    });
+  });
+
   test("picked with nothing pointed at says how to point", async () => {
     const answer = await runReadPage(
       { picked: true },
@@ -72,13 +147,19 @@ describe("read_page", () => {
       {},
       {
         readPage: async () => {
-          throw new Error("The page did not answer.");
+          // As the canvas says it (`CanvasFrame`).
+          throw new PageNoAnswerError("The page did not answer.");
         },
         pointedAt: null,
       },
     );
     expect(answer).toEqual({
-      result: { success: false, error: "The page did not answer." },
+      result: {
+        success: false,
+        code: "page-not-answering",
+        retry: "now",
+        error: "The page did not answer.",
+      },
       isError: true,
     });
   });
@@ -145,15 +226,140 @@ describe("screenshot_page", () => {
       {},
       {
         screenshotPage: async () => {
-          throw new Error("The page did not answer.");
+          // As the canvas says it (`CanvasFrame`).
+          throw new PageNoAnswerError("The page did not answer.");
         },
         uploadImage: async () => ({ key: "k" }),
       },
     );
     expect(answer).toEqual({
-      result: { success: false, error: "The page did not answer." },
+      result: {
+        success: false,
+        code: "page-not-answering",
+        retry: "now",
+        error: "The page did not answer.",
+      },
       isError: true,
     });
+  });
+});
+
+/**
+ * Render ids (`proposals/renders.ts`): a tool that changes the page answers
+ * with one, the page writes it on itself once it shows the change, and
+ * `read_page` with `at` reads the page only once it does -- or says it does
+ * not yet, rather than answering with the page before the change.
+ */
+describe("read_page at a render id", () => {
+  const page = (renderId?: string) => ({
+    url: "https://p1--site.valstart.dev/",
+    title: "Home",
+    viewport: { width: 1280, height: 800, scrollY: 0, pageHeight: 2400 },
+    outline: [],
+    ...(renderId !== undefined ? { renderId } : {}),
+  });
+  const earlier = renderIdOf(1700000000000, 1);
+  const asked = renderIdOf(1700000000000, 2);
+  const later = renderIdOf(1700000000000, 3);
+
+  /** A page that shows these, one read after another, and a clock. */
+  function showing(...shows: (string | undefined)[]) {
+    let reads = 0;
+    let now = 0;
+    return {
+      deps: {
+        readPage: async () => page(shows[Math.min(reads++, shows.length - 1)]),
+        pointedAt: null,
+        now: () => now,
+        sleep: async (ms: number) => {
+          now += ms;
+        },
+      },
+      reads: () => reads,
+      waited: () => now,
+    };
+  }
+
+  test("says which change the page shows", async () => {
+    const answer = await runReadPage({}, showing(asked).deps);
+    expect(answer.result).toMatchObject({ success: true, renderId: asked });
+  });
+
+  test("waits for the page to show the change, then reads it", async () => {
+    const page = showing(earlier, earlier, asked);
+    const answer = await runReadPage({ at: asked }, page.deps);
+    expect(answer).toMatchObject({
+      isError: false,
+      result: { success: true, renderId: asked },
+    });
+    expect(page.reads()).toBe(3);
+  });
+
+  test("a page that shows a later change shows this one too", async () => {
+    const page = showing(later);
+    const answer = await runReadPage({ at: asked }, page.deps);
+    expect(answer.result).toMatchObject({ success: true, renderId: later });
+    expect(page.reads()).toBe(1);
+  });
+
+  test("gives up after 60 seconds, and says what the page shows instead", async () => {
+    const page = showing(earlier);
+    const answer = await runReadPage({ at: asked }, page.deps);
+    expect(answer.isError).toBe(true);
+    expect(page.waited()).toBeGreaterThanOrEqual(60_000);
+    expect(page.waited()).toBeLessThan(62_000);
+    const error = String(Reflect.get(Object(answer.result), "error"));
+    expect(error).toContain(asked);
+    expect(error).toContain(earlier);
+  });
+
+  test("a page that reloads while it waits is read again, not given up on", async () => {
+    let reads = 0;
+    let now = 0;
+    const answer = await runReadPage(
+      { at: asked },
+      {
+        readPage: async () => {
+          reads++;
+          // The document it asked went away: the canvas loads the next.
+          if (reads === 2) {
+            throw new PageNoAnswerError("The page did not answer.");
+          }
+          return page(reads >= 3 ? asked : earlier);
+        },
+        pointedAt: null,
+        now: () => now,
+        sleep: async (ms: number) => {
+          now += ms;
+        },
+      },
+    );
+    expect(answer.result).toMatchObject({ success: true, renderId: asked });
+  });
+
+  test("refuses an at that is no render id, rather than read any page", async () => {
+    // As a script, or a model, that sent the placeholder and not the id.
+    const page = showing(earlier);
+    const answer = await runReadPage({ at: "{{renderId}}" }, page.deps);
+    expect(answer.isError).toBe(true);
+    expect(String(Reflect.get(Object(answer.result), "error"))).toContain(
+      "renderId",
+    );
+    expect(page.reads()).toBe(0);
+  });
+
+  test("waits as long as it is asked to", async () => {
+    const page = showing(undefined);
+    const answer = await runReadPage(
+      { at: asked, timeout_ms: 5_000 },
+      page.deps,
+    );
+    expect(answer.isError).toBe(true);
+    expect(page.waited()).toBeLessThan(7_000);
+    // A page that never said which change it shows: said so.
+    expect(String(Reflect.get(Object(answer.result), "error"))).toContain(
+      "has not said",
+    );
   });
 });
 
@@ -223,7 +429,12 @@ describe("read_page_log", () => {
   test("says the preview is closed, and how to open it", async () => {
     const answer = await runReadPageLog({}, { readPageLog: null });
     expect(answer).toEqual({
-      result: { success: false, error: NO_PREVIEW },
+      result: {
+        success: false,
+        code: "no-preview",
+        retry: "ask-person",
+        error: NO_PREVIEW,
+      },
       isError: true,
     });
   });
@@ -287,13 +498,18 @@ describe("read_page_log", () => {
       {},
       {
         readPageLog: async () => {
-          throw new Error("Update @valbuild/tanstack to 0.153.5 or later");
+          // As the canvas says it (`unansweredRequestError`).
+          throw new PageNoAnswerError(
+            "Update @valbuild/tanstack to 0.153.5 or later",
+          );
         },
       },
     );
     expect(answer).toEqual({
       result: {
         success: false,
+        code: "page-not-answering",
+        retry: "now",
         error: "Update @valbuild/tanstack to 0.153.5 or later",
       },
       isError: true,

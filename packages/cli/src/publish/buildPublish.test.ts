@@ -39,6 +39,7 @@ type Run = {
   wiredBranch: string | null;
   warnedAboutBranch: boolean;
   warnedAboutPlatformFacts: boolean;
+  typecheckSaid: string[];
 };
 
 let probe: { fresh: Run; held: Run; elsewhere: Run };
@@ -82,12 +83,14 @@ test("the stored source is the project's own files", () => {
   expect(probe.fresh.sourceHasRoute).toBe(true);
 });
 
-test("a stylesheet is built, and not stored as source", () => {
-  // The Studio builds from the stored source, in a browser that cannot run a
-  // Tailwind `@plugin`; a stored stylesheet failed every Studio publish after
-  // the first. Without one it ships the live site's CSS, compiled here.
+test("a stylesheet is built, and stored as source", () => {
+  // The Studio's builds and Val Build start from the stored source, so a
+  // stylesheet they can compile is stored: the next build compiles the CSS of
+  // the code it builds. Left out, they shipped the live site's, which has no
+  // rule for a class a change adds (studioStyles.test.ts). A project whose
+  // stylesheet needs `@plugin` is still stored without it (storedSource.test.ts).
   expect(probe.fresh.cssHasRule).toBe(true);
-  expect(probe.fresh.sourceHasStylesheet).toBe(false);
+  expect(probe.fresh.sourceHasStylesheet).toBe(true);
 });
 
 test("an image the project imports reaches the build", () => {
@@ -140,4 +143,14 @@ test("the checkout is left as it was found", () => {
   // to a temporary directory, not into `.val/publish`.
   expect(probe.fresh.checkoutUntouched).toBe(true);
   expect(probe.held.checkoutUntouched).toBe(true);
+});
+
+test("the build typechecks the project, and says why when it cannot", () => {
+  // The probe's project has no pnpm-lock.yaml, so there is no layout to check
+  // in: said, and published all the same.
+  expect(probe.fresh.result.status).toBe("live");
+  expect(probe.fresh.typecheckSaid).toEqual([
+    "Typechecking",
+    "Not typechecked: there is no pnpm-lock.yaml beside its package.json, and only a pnpm project with its own lockfile is typechecked.",
+  ]);
 });

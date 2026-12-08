@@ -160,4 +160,10 @@ test("a manifest naming another base shows that base, with the edits on it", asy
       teddy: { name: OTHER_NAME },
       freekh: { name: "Pending on top" },
     });
+  // The edit makes the Studio read the manifest again, and that read is in
+  // the handler above when the test ends: closing the context then disposes
+  // the body `route.fetch()` gave it, and the handler's `response.json()`
+  // fails the test with "Response has been disposed" -- about 4 runs in 12.
+  // What it would have answered is no longer anyone's question.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });

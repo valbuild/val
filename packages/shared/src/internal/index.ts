@@ -9,6 +9,8 @@ export * from "./valClientHeader";
 export * from "./schema/compatibility";
 export * from "./newestCommitSha";
 export * from "./chainHead";
+// Caches on the serving path keep values, never promises: see the file.
+export * from "./settled";
 // What a module's content and a project answer ARE: see
 // `docs/plans/one-content-model.md`, "A version, per module".
 export * from "./content/version";
@@ -44,10 +46,13 @@ export * from "./inlineEditing";
 export * from "./inlineEditKeys";
 export * from "./emptyTextFields";
 export * from "./pageInspection";
+export * from "./renderMark";
 export * from "./pageScreenshot";
 export * from "./pageLog";
 export * from "./pageInteraction";
 export * from "./quickPreview";
+export * from "./studioApp";
+export * from "./inlineEditOnPage";
 // Schema-shaped helpers that both realms need: the Studio's chat tools run in
 // the browser, and the MCP tool registry in @valbuild/server runs server-side,
 // but the patches they build and the errors they filter are the same logic.

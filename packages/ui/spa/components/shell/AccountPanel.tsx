@@ -2,13 +2,18 @@ import { ReactNode } from "react";
 import {
   Bell,
   ArrowUpCircle,
+  ArrowUpRight,
+  ChevronRight,
   Compass,
   ExternalLink,
   LogOut,
+  MonitorDown,
   LucideIcon,
   Moon,
+  ScrollText,
   Settings2,
   ShieldAlert,
+  Smartphone,
   Sun,
   Users,
 } from "lucide-react";
@@ -26,6 +31,19 @@ import {
 } from "./types";
 import { VersionList } from "./VersionList";
 import type { UpgradeButton } from "../../upgrade/useUpgrade";
+
+/**
+ * The account panel's way onto the home screen:
+ *
+ * - `prompt`: the browser offered to install it, and the button asks it to.
+ * - `guide`: the button opens the install guide (Safari on iPhone and iPad).
+ * - `site`: in a proposal, which is not installed; the button opens the guide
+ *   at the way to the site's Studio, named here so the move is no surprise.
+ */
+export type ShellInstall =
+  | { kind: "prompt"; install: () => Promise<void> }
+  | { kind: "guide"; onOpen: () => void }
+  | { kind: "site"; host: string; onOpen: () => void };
 
 export type AccountPanelProps = {
   breakpoint: ShellBreakpoint;
@@ -62,6 +80,12 @@ export type AccountPanelProps = {
   /** Publishes in flight or recently finished. Absent when there is no feed. */
   deployments?: ShellDeployment[];
   /**
+   * Opens the hosted site's logs: its requests, what they printed, and its
+   * errors. Absent for a project Val Build does not host, which has none.
+   * See `LogsInPreviewsPlace`.
+   */
+  onOpenLogs?: () => void;
+  /**
    * Ends the session. Absent where there is not one.
    *
    * Optional rather than a no-op default: running against the working copy on
@@ -95,6 +119,11 @@ export type AccountPanelProps = {
    * Absent where there is no server to ask (a story that does not supply one).
    */
   versions?: ShellVersions;
+  /**
+   * How to put this Studio on the device's home screen. Absent where it
+   * cannot be or already is: the section goes.
+   */
+  install?: ShellInstall;
   onClose: () => void;
   /** Mobile destination switcher, rendered below the panel header. */
   navSwitcher?: ReactNode;
@@ -126,12 +155,14 @@ export function AccountPanel({
   onAutoSaveChange,
   branch,
   deployments,
+  onOpenLogs,
   onSignOut,
   onStartTour,
   members,
   activity,
   upgrade,
   versions,
+  install,
   onClose,
   navSwitcher,
 }: AccountPanelProps) {
@@ -210,6 +241,15 @@ export function AccountPanel({
           </div>
         </div>
 
+        {install && (
+          <>
+            <PanelSectionLabel divided>This device</PanelSectionLabel>
+            <div className="px-4 pt-1">
+              <InstallApp install={install} breakpoint={breakpoint} />
+            </div>
+          </>
+        )}
+
         {admin && (
           <>
             <PanelSectionLabel divided>Project</PanelSectionLabel>
@@ -227,6 +267,24 @@ export function AccountPanel({
                   label="Manage members"
                   description="Who can edit this project's content."
                 />
+              )}
+              {onOpenLogs && (
+                <button
+                  type="button"
+                  onClick={onOpenLogs}
+                  // As wide as the links above it, whose `-mx-2` an anchor
+                  // stretches into and a button does not.
+                  className="flex w-[calc(100%+1rem)] items-start gap-2 -mx-2 px-2 py-1.5 rounded-md text-left text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
+                >
+                  <ScrollText size={13} className="mt-0.5 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs text-fg-primary">Logs</span>
+                    <span className="block text-[0.6875rem] text-fg-secondary-alt">
+                      What the site is doing: its requests and errors, live.
+                    </span>
+                  </span>
+                  <ChevronRight size={12} className="mt-0.5 shrink-0" />
+                </button>
               )}
             </div>
           </>
@@ -323,6 +381,58 @@ export function AccountPanel({
         {versions && <VersionList versions={versions} mode={mode} />}
       </div>
     </FloatingPanel>
+  );
+}
+
+/**
+ * Put the Studio on the home screen: the browser's own install dialog where
+ * there is one, and on iPhone and iPad, where only the Share menu can do it,
+ * the two taps that do.
+ */
+function InstallApp({
+  install,
+  breakpoint,
+}: {
+  install: ShellInstall;
+  breakpoint: ShellBreakpoint;
+}) {
+  return (
+    <button
+      type="button"
+      aria-haspopup={install.kind === "prompt" ? undefined : "dialog"}
+      onClick={() => {
+        if (install.kind === "prompt") {
+          void install.install();
+        } else {
+          install.onOpen();
+        }
+      }}
+      className="flex w-full items-center gap-2.5 rounded-md bg-bg-float-raised px-3 py-2.5 text-left text-xs text-fg-primary hover:bg-bg-float-raised/80"
+    >
+      {breakpoint === "mobile" ? (
+        <Smartphone size={15} className="shrink-0 text-fg-secondary" />
+      ) : (
+        <MonitorDown size={15} className="shrink-0 text-fg-secondary" />
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium">
+          {breakpoint === "mobile" ? "Add to home" : "Install app"}
+        </span>
+        <span className="block text-[0.6875rem] text-fg-secondary-alt">
+          {install.kind === "site" ? (
+            <>
+              From your site&apos;s Studio, {install.host}: a proposal is not
+              added.
+            </>
+          ) : (
+            "Opens full screen, without the address bar."
+          )}
+        </span>
+      </span>
+      {install.kind === "site" && (
+        <ArrowUpRight size={14} className="shrink-0 text-fg-secondary" />
+      )}
+    </button>
   );
 }
 

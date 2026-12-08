@@ -1,6 +1,6 @@
 {
   "name": "@valbuild/shared",
-  "version": "0.154.0",
+  "version": "0.159.11",
   "private": false,
   "description": "Val shared types and utilities",
   "repository": {
@@ -30,9 +30,17 @@
       "module": "./internal/dist/valbuild-shared-internal.esm.js",
       "default": "./internal/dist/valbuild-shared-internal.cjs.js"
     },
+    "./codeTools": {
+      "module": "./codeTools/dist/valbuild-shared-codeTools.esm.js",
+      "default": "./codeTools/dist/valbuild-shared-codeTools.cjs.js"
+    },
     "./typecheck": {
       "module": "./typecheck/dist/valbuild-shared-typecheck.esm.js",
       "default": "./typecheck/dist/valbuild-shared-typecheck.cjs.js"
+    },
+    "./typecheck/node": {
+      "module": "./typecheck/node/dist/valbuild-shared-typecheck-node.esm.js",
+      "default": "./typecheck/node/dist/valbuild-shared-typecheck-node.cjs.js"
     },
     "./typecheck/testing": {
       "module": "./typecheck/testing/dist/valbuild-shared-typecheck-testing.esm.js",
@@ -45,9 +53,11 @@
     "entrypoints": [
       "./index.ts",
       "./client/index.ts",
+      "./codeTools/index.ts",
       "./internal/index.ts",
       "./publish/index.ts",
       "./typecheck/index.ts",
+      "./typecheck/node/index.ts",
       "./typecheck/testing/index.ts"
     ],
     "exports": true
@@ -65,12 +75,16 @@
     "dist",
     "client/dist",
     "client/package.json",
+    "codeTools/dist",
+    "codeTools/package.json",
     "internal/dist",
     "internal/package.json",
     "publish/dist",
     "publish/package.json",
     "typecheck/dist",
     "typecheck/package.json",
+    "typecheck/node/dist",
+    "typecheck/node/package.json",
     "typecheck/testing/dist",
     "typecheck/testing/package.json"
   ],

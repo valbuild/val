@@ -43,6 +43,7 @@ import {
   parseJob,
   AnalyticsBeacon,
   AIToolCallSummaries,
+  AITranscriptEntry,
   type ModuleVersion,
   type ProjectVersion,
   type ManifestJsonT,
@@ -111,6 +112,7 @@ import {
   warnAnalyticsUnauthorizedOnce,
 } from "./analyticsForward";
 import { VAL_CLIENT_HEADERS } from "./valClient";
+import { fetchFresh } from "./crossRequest";
 import { moduleFilePathOfRoute } from "./routePath";
 import { isLastingAnswer } from "./head";
 
@@ -433,7 +435,7 @@ export const ValServer = (
     if (!options.apiKey) {
       return null;
     }
-    return fetch(url, {
+    return fetchFresh(url, {
       method: "POST",
       headers: getAuthHeaders(options.apiKey, "application/json"), // NOTE: we use apiKey as auth on this endpoint (we do not have a token yet)
     })
@@ -1334,19 +1336,34 @@ export const ValServer = (
         },
       };
     }
-    const saved = await saveBeforeCode(
+    const saved = await saveBeforeCodeOutcome(
       cookies,
       "Saved before the code was changed",
     );
-    return saved === null
-      ? null
-      : {
-          status: saved.status,
-          json: {
-            message: `The code was not changed, because the changes waiting to be saved could not be saved first: ${saved.message}`,
-            details: { code: "save-failed" },
-          },
-        };
+    if ("saved" in saved) {
+      const savedFirst = saved.saved;
+      const staged = await proxyProposalsApi(
+        path,
+        "POST",
+        profileId,
+        JSON.stringify(body ?? {}),
+      );
+      /*
+       * `savedFirst` goes with content's answer: the tab that staged holds
+       * the proposal's files (`projectSnapshot.ts` in `@valbuild/ui`), and a
+       * save made here wrote `.val.ts` files it did not write itself.
+       */
+      return staged.status === 200 && isJsonObject(staged.json)
+        ? { status: 200, json: { ...staged.json, savedFirst } }
+        : staged;
+    }
+    return {
+      status: saved.status,
+      json: {
+        message: `The code was not changed, because the changes waiting to be saved could not be saved first: ${saved.message}`,
+        details: { code: "save-failed" },
+      },
+    };
   };
 
   /**
@@ -1357,6 +1374,20 @@ export const ValServer = (
     cookies: Parameters<typeof getAuth>[0],
     message: string,
   ): Promise<{ status: number; message: string } | null> => {
+    const outcome = await saveBeforeCodeOutcome(cookies, message);
+    return "saved" in outcome ? null : outcome;
+  };
+
+  /**
+   * {@link saveBeforeCode}, saying whether anything was saved: `saved: false`
+   * when nothing was pending. What a staging's answer tells the tab
+   * (`savedFirst`), which holds the proposal's files and has to know whether
+   * a save changed a `.val.ts` under them.
+   */
+  const saveBeforeCodeOutcome = async (
+    cookies: Parameters<typeof getAuth>[0],
+    message: string,
+  ): Promise<{ saved: boolean } | { status: number; message: string }> => {
     const chain = await serverOps.fetchPatches({ excludePatchOps: true });
     if (chain.error) {
       return { status: 502, message: chain.error.message };
@@ -1364,9 +1395,9 @@ export const ValServer = (
     const pending = chain.patches
       .filter((patch) => patch.appliedAt === null)
       .map((patch) => patch.patchId);
-    if (pending.length === 0) return null;
+    if (pending.length === 0) return { saved: false };
     const saved = await saveChanges(cookies, { patchIds: pending, message });
-    if (saved.status === 200) return null;
+    if (saved.status === 200) return { saved: true };
     const said =
       "message" in saved.json && typeof saved.json.message === "string"
         ? saved.json.message
@@ -1587,7 +1618,7 @@ export const ValServer = (
         if (typeof redirectToRes !== "string") {
           return redirectToRes;
         }
-        await callbacks.onEnable(true);
+        await callbacks.onEnable(true, enableOptionsFor(auth));
         return {
           status: 302,
           redirectTo: redirectToRes,
@@ -1747,10 +1778,12 @@ export const ValServer = (
         if (typeof redirectToRes !== "string") {
           return redirectToRes;
         }
-        await callbacks.onEnable(true);
+        await callbacks.onEnable(true, enableOptionsFor(auth));
         return {
           cookies: {
-            [VAL_ENABLE_COOKIE_NAME]: ENABLE_COOKIE_VALUE,
+            [VAL_ENABLE_COOKIE_NAME]: enableCookieUntil(
+              enableOptionsFor(auth).expires,
+            ),
           },
           status: 302,
           redirectTo: redirectToRes,
@@ -1888,7 +1921,8 @@ export const ValServer = (
         );
         // Signed in: now draft mode, which `/authorize` used to turn on for
         // whoever asked.
-        await callbacks.onEnable(true);
+        const sessionExpires = new Date(exp * 1000);
+        await callbacks.onEnable(true, { expires: sessionExpires });
 
         return {
           status: 302,
@@ -1896,7 +1930,7 @@ export const ValServer = (
             [VAL_STATE_COOKIE]: {
               value: null,
             },
-            [VAL_ENABLE_COOKIE_NAME]: ENABLE_COOKIE_VALUE,
+            [VAL_ENABLE_COOKIE_NAME]: enableCookieUntil(sessionExpires),
             [VAL_SESSION_COOKIE]: {
               value: cookie,
               options: {
@@ -2733,6 +2767,21 @@ export const ValServer = (
                   ...savedSoFar(),
                 },
               };
+            } else if (createPatchRes.error.errorType === "proposal-finished") {
+              /*
+               * The proposal was merged or closed: nothing more is written
+               * to it. Its own answer, so the Studio stops and says so
+               * rather than re-syncing and retrying as after a conflict.
+               */
+              return {
+                status: 409,
+                json: {
+                  type: "proposal-finished",
+                  message: `This proposal was ${createPatchRes.error.finished.status}: nothing more is saved in it.`,
+                  finished: createPatchRes.error.finished,
+                  ...savedSoFar(),
+                },
+              };
             } else if (createPatchRes.error.errorType === "plan-refused") {
               /*
                * Val Build refused it for the plan. Passed on as its 403 rather
@@ -2905,7 +2954,29 @@ export const ValServer = (
             },
           };
         }
-        const ids = query.id;
+        /*
+         * In the body, from the Studio; in the query, from a tab opened before
+         * the ids moved there. One or the other: a request with both is a bug
+         * in whatever sent it, and deleting the union would hide it.
+         */
+        const fromBody = req.body?.ids;
+        const fromQuery = query.id;
+        if (fromBody !== undefined && fromQuery !== undefined) {
+          return {
+            status: 400,
+            json: {
+              message:
+                "Send the patch ids either in the body (`ids`) or in the query (`id`), not both",
+            },
+          };
+        }
+        const ids = fromBody ?? fromQuery ?? [];
+        if (ids.length === 0) {
+          return {
+            status: 400,
+            json: { message: "At least one patch id is required" },
+          };
+        }
         const deleteRes = await serverOps.deletePatches(ids);
         if ("error" in deleteRes && deleteRes.error !== undefined) {
           /*
@@ -2932,6 +3003,15 @@ export const ValServer = (
             status: 500,
             json: {
               message: "Failed to delete patches",
+              /*
+               * The ones that went, though others did not. Without them the
+               * Studio kept showing -- and saving, and publishing -- changes
+               * that were already gone.
+               */
+              deleted: deleteRes.deleted,
+              ...(deleteRes.headVersion !== undefined
+                ? { headVersion: deleteRes.headVersion }
+                : {}),
               errors: Object.entries(deleteRes.errors).map(([id, error]) => ({
                 patchId: id as PatchId,
                 ...error,
@@ -3554,7 +3634,7 @@ export const ValServer = (
         const execFetch = async (headers: HeadersInit) => {
           try {
             const upstreamUrl = `${options.valContentUrl}/v1/${options.project}/profiles`;
-            const upstreamRes = await fetch(upstreamUrl, {
+            const upstreamRes = await fetchFresh(upstreamUrl, {
               method: "GET",
               headers,
             });
@@ -3659,7 +3739,7 @@ export const ValServer = (
         const execFetch = async (headers: HeadersInit) => {
           try {
             const upstreamUrl = `${options.valContentUrl}/v1/${options.project}/ai/initialize`;
-            const upstreamRes = await fetch(upstreamUrl, {
+            const upstreamRes = await fetchFresh(upstreamUrl, {
               method: "POST",
               headers,
               body: JSON.stringify({}),
@@ -3841,7 +3921,7 @@ export const ValServer = (
             }
             const qs = params.toString();
             const upstreamUrl = `${options.valContentUrl}/v1/${options.project}/ai/sessions${qs ? `?${qs}` : ""}`;
-            const upstreamRes = await fetch(upstreamUrl, { headers });
+            const upstreamRes = await fetchFresh(upstreamUrl, { headers });
             if (!upstreamRes.ok) {
               const text = await upstreamRes.text();
               return {
@@ -3929,7 +4009,7 @@ export const ValServer = (
         const execFetch = async (headers: HeadersInit) => {
           try {
             const upstreamUrl = `${options.valContentUrl}/v1/${options.project}/ai/sessions/${encodeURIComponent(sessionId)}`;
-            const upstreamRes = await fetch(upstreamUrl, {
+            const upstreamRes = await fetchFresh(upstreamUrl, {
               method: "PATCH",
               headers,
               body: JSON.stringify({ name: req.body.name }),
@@ -4045,7 +4125,7 @@ export const ValServer = (
             const upstreamUrl =
               `${options.valContentUrl}/v1/${options.project}/ai/sessions/${encodeURIComponent(sessionId)}/messages` +
               (qs ? `?${qs}` : "");
-            const upstreamRes = await fetch(upstreamUrl, { headers });
+            const upstreamRes = await fetchFresh(upstreamUrl, { headers });
             if (!upstreamRes.ok) {
               const text = await upstreamRes.text();
               return {
@@ -4105,6 +4185,127 @@ export const ValServer = (
         );
       },
     },
+    "/ai/transcript": {
+      GET: async (req) => {
+        const cookies = req.cookies;
+        const auth = getAuth(cookies);
+        if (auth.error) {
+          return { status: 401, json: { message: auth.error } };
+        }
+        if (!options.project) {
+          return {
+            status: 500,
+            json: { message: "Project is not configured" },
+          };
+        }
+        const sessionId = (req.path || "").split("/").filter(Boolean)[0];
+        if (!sessionId) {
+          return {
+            status: 500,
+            json: { message: "Missing sessionId in path" },
+          };
+        }
+        const authDataRes = await getRemoteFileAuth();
+        if (authDataRes.status !== 200) {
+          return {
+            status: 500,
+            json: {
+              message: authDataRes.json.message,
+            },
+          };
+        }
+        const authData = authDataRes.json.remoteFileAuth;
+        const execFetch = async (headers: HeadersInit) => {
+          try {
+            const upstreamRes = await fetchFresh(
+              `${options.valContentUrl}/v1/${options.project}/ai/sessions/${encodeURIComponent(sessionId)}/transcript`,
+              { headers },
+            );
+            if (upstreamRes.status === 404) {
+              // A content service from before the transcript: the Studio
+              // reads `/ai/messages` instead.
+              return {
+                status: 404 as const,
+                json: { message: "No transcript for this chat" },
+              };
+            }
+            if (!upstreamRes.ok) {
+              const text = await upstreamRes.text();
+              return {
+                status: 500 as const,
+                json: {
+                  message: `AI session transcript failed: ${upstreamRes.status} ${text}`,
+                },
+              };
+            }
+            const json = z
+              .object({
+                complete: z.boolean(),
+                entries: z.array(z.unknown()),
+              })
+              .safeParse(await upstreamRes.json());
+            if (!json.success) {
+              return {
+                status: 500 as const,
+                json: {
+                  message:
+                    "Could not parse AI session transcript: " +
+                    fromError(json.error).toString(),
+                },
+              };
+            }
+            // Entry by entry: one this version cannot read (a kind added
+            // later) is left out, and the rest is still shown. A chat that
+            // lost an entry that way is not the whole chat any more.
+            const entries = json.data.entries.flatMap((entry) => {
+              const parsed = AITranscriptEntry.safeParse(entry);
+              return parsed.success ? [parsed.data] : [];
+            });
+            return {
+              status: 200 as const,
+              json: {
+                complete:
+                  json.data.complete &&
+                  entries.length === json.data.entries.length,
+                entries,
+              },
+            };
+          } catch (err) {
+            return {
+              status: 500 as const,
+              json: {
+                message:
+                  err instanceof Error
+                    ? err.message
+                    : "AI session transcript error",
+              },
+            };
+          }
+        };
+        if (serverOps.patchesAreLocal) {
+          return execFetch(
+            getProfileAuthHeaders(authData, null, "application/json"),
+          );
+        }
+        if (!options.valSecret) {
+          return {
+            status: 500,
+            json: { message: "Secret is not configured" },
+          };
+        }
+        return withAuth(
+          verifyJwt,
+          options.valSecret,
+          cookies,
+          "ai/sessions/transcript",
+          (data) => {
+            return execFetch(
+              getProfileAuthHeaders(authData, data, "application/json"),
+            );
+          },
+        );
+      },
+    },
     "/ai/session-image-to-patch-file": {
       POST: async (req) => {
         const cookies = req.cookies;
@@ -4147,7 +4348,7 @@ export const ValServer = (
         const execFetch = async () => {
           try {
             const upstreamUrl = `${options.valContentUrl}/v1/${options.project}/patches/${encodeURIComponent(req.body.patchId)}/files/from-session-file`;
-            const upstreamRes = await fetch(upstreamUrl, {
+            const upstreamRes = await fetchFresh(upstreamUrl, {
               method: "POST",
               headers,
               body: JSON.stringify({
@@ -4251,7 +4452,7 @@ export const ValServer = (
                 const downloadUrl = `${options.valContentUrl}/v1/${options.project}/ai/images?key=${encodeURIComponent(sessionKey)}`;
                 let binaryRes: Response;
                 try {
-                  binaryRes = await fetch(downloadUrl, { headers });
+                  binaryRes = await fetchFresh(downloadUrl, { headers });
                 } catch (err) {
                   return {
                     status: 500 as const,
@@ -4368,7 +4569,7 @@ export const ValServer = (
         const execFetch = async () => {
           try {
             const upstreamUrl = `${options.valContentUrl}/v1/${options.project}/ai/images`;
-            const upstreamRes = await fetch(upstreamUrl, {
+            const upstreamRes = await fetchFresh(upstreamUrl, {
               method: "PATCH",
               headers,
               body: JSON.stringify({
@@ -4728,7 +4929,14 @@ export const ValServer = (
 
 export type ValServerCallbacks = {
   isEnabled: () => Promise<boolean>;
-  onEnable: (success: boolean) => Promise<void>;
+  /**
+   * Turn draft mode on for this browser.
+   *
+   * `expires` is when the session it was turned on for runs out, when there
+   * is one: draft mode should last as long, not until the browser closes.
+   * See {@link enableCookieUntil}.
+   */
+  onEnable: (success: boolean, options?: { expires?: Date }) => Promise<void>;
   onDisable: (success: boolean) => Promise<void>;
 };
 
@@ -4994,6 +5202,36 @@ export const ENABLE_COOKIE_VALUE = {
     sameSite: "lax",
   },
 } as const;
+
+/**
+ * `val_enable`, for as long as the session it was turned on for.
+ *
+ * Signing in, and turning preview on while signed in, set it to run out with
+ * `val_session`. Without an `Expires` it went with the browser while the
+ * session stayed: after a restart the editor was signed in but not enabled,
+ * and the page in the canvas mounted no Val code, could not answer, and was
+ * loaded again through `/enable` after `ANSWER_TIMEOUT_MS`. With no session
+ * to follow (fs mode), it is the browser's, as before.
+ */
+function enableCookieUntil(expires: Date | undefined): {
+  value: "true";
+  options: { httpOnly: false; sameSite: "lax"; expires?: Date };
+} {
+  return {
+    value: ENABLE_COOKIE_VALUE.value,
+    options: {
+      ...ENABLE_COOKIE_VALUE.options,
+      ...(expires !== undefined ? { expires } : {}),
+    },
+  };
+}
+
+/** What `onEnable` is told: when the caller's session runs out, if it does. */
+function enableOptionsFor(auth: SessionAuth): { expires?: Date } {
+  return "exp" in auth && typeof auth.exp === "number"
+    ? { expires: new Date(auth.exp * 1000) }
+    : {};
+}
 const chunkSize = 1024 * 1024;
 
 /**
@@ -5421,4 +5659,8 @@ function sourceFilePatchErrorsOf(json: unknown): string[] {
     }
   }
   return messages;
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

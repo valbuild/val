@@ -1,5 +1,12 @@
 /** @jest-environment jsdom */
-import { holdKeys, replayKeys, type HeldKey } from "./inlineEditKeys";
+import {
+  holdKeys,
+  isHeldKeys,
+  MAX_HANDED_KEYS,
+  replayKeys,
+  replayKeysIntoField,
+  type HeldKey,
+} from "./inlineEditKeys";
 import {
   INLINE_EDITOR_ATTRIBUTE,
   startInlineEditing,
@@ -160,5 +167,108 @@ describe("replaying them into the text being typed in", () => {
     document.body.innerHTML = "<h1>Blog 1</h1>";
     replayKeys(document, [key("x")]);
     expect(document.body.textContent).toBe("Blog 1");
+  });
+});
+
+/*
+ * A pick the page could not start an edit for opens in the Studio's column,
+ * which puts the caret in the field: the keys held while the Studio was
+ * asked go there too, first, so a word typed straight after the click is
+ * the field's whole, not its tail.
+ */
+describe("replaying them into the field the column opened instead", () => {
+  const key = (k: string, mods: Partial<HeldKey> = {}): HeldKey => ({
+    key: k,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    ...mods,
+  });
+  const field = (value: string) => {
+    const input = document.createElement("input");
+    input.value = value;
+    document.body.appendChild(input);
+    input.focus();
+    input.setSelectionRange(value.length, value.length);
+    return input;
+  };
+
+  test("letters are typed at the caret, in order, as input events", () => {
+    const input = field("Fredrik Ekholdt");
+    const inputs: string[] = [];
+    input.addEventListener("input", (e) =>
+      inputs.push((e as InputEvent).data ?? ""),
+    );
+    replayKeysIntoField(
+      input,
+      [..."here"].map((c) => key(c)),
+    );
+    expect(input.value).toBe("Fredrik Ekholdthere");
+    expect(inputs).toEqual(["h", "e", "r", "e"]);
+  });
+
+  test("Backspace, Delete and the caret keys edit as on a keyboard", () => {
+    const input = field("abc");
+    replayKeysIntoField(input, [
+      key("Backspace"),
+      key("Home"),
+      key("x"),
+      key("ArrowRight"),
+      key("Delete"),
+      key("End"),
+      key("ArrowLeft"),
+      key("y"),
+    ]);
+    // abc → ab → xab → xa → xya
+    expect(input.value).toBe("xya");
+  });
+
+  test("select-all, then typing, replaces the value", () => {
+    const input = field("old");
+    replayKeysIntoField(input, [key("a", { metaKey: true }), key("n")]);
+    expect(input.value).toBe("n");
+  });
+
+  test("Enter, Tab and shortcuts type nothing in a single line", () => {
+    const input = field("a");
+    replayKeysIntoField(input, [
+      key("Enter"),
+      key("Tab"),
+      key("s", { ctrlKey: true }),
+      key("b"),
+    ]);
+    expect(input.value).toBe("ab");
+  });
+
+  test("Enter is a new line in a multi-line field", () => {
+    const area = document.createElement("textarea");
+    area.value = "a";
+    document.body.appendChild(area);
+    area.focus();
+    area.setSelectionRange(1, 1);
+    replayKeysIntoField(area, [key("Enter"), key("b")]);
+    expect(area.value).toBe("a\nb");
+  });
+
+  test("a field that is not focused, or is read-only, is not typed in", () => {
+    const input = field("a");
+    input.readOnly = true;
+    replayKeysIntoField(input, [key("b")]);
+    expect(input.value).toBe("a");
+    const other = field("c");
+    input.readOnly = false;
+    replayKeysIntoField(input, [key("b")]);
+    expect(input.value).toBe("a");
+    expect(other.value).toBe("c");
+  });
+
+  test("what crosses the frame is checked, and capped", () => {
+    expect(isHeldKeys([key("a")])).toBe(true);
+    expect(isHeldKeys([{ key: "a" }])).toBe(false);
+    expect(isHeldKeys("a")).toBe(false);
+    expect(
+      isHeldKeys(Array.from({ length: MAX_HANDED_KEYS + 1 }, () => key("a"))),
+    ).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import { thinkingTail } from "./aiThinking";
 import { Internal } from "@valbuild/core";
 import React, {
   useState,
@@ -89,9 +90,18 @@ import {
 import type {
   AskUserQuestionAnswer,
   AskUserQuestionItem,
+  GuideCardActions,
   ToolActivity,
 } from "./AIChatToolActivities";
 import type { CodeModeRequest } from "./CodeModeRequestCard";
+import {
+  type MessagePart,
+  withText,
+  withThinking,
+  withToolCall,
+  withoutToolCall,
+} from "./aiMessageParts";
+import type { GuideRequest } from "./shell/assistantGuide";
 import { Spinner } from "./designSystem/spinner";
 import { Avatar } from "./Avatar";
 import { PeopleStack } from "./proposals/PeopleStack";
@@ -140,6 +150,14 @@ export type ChatMessage = {
    */
   errorDetails?: string;
   toolActivities?: ToolActivity[];
+  /**
+   * An assistant message's text, thinking and tool calls in the order they
+   * happened (`aiMessageParts.ts`), which is the order they are drawn in.
+   * Absent on a message built without it -- a chat read from the server's
+   * older `GET .../messages` -- which is drawn as before: its tools above
+   * its text.
+   */
+  parts?: MessagePart[];
   attachments?: ChatMessageAttachment[];
   /**
    * For user messages composed in the rich editor, the original document so
@@ -153,6 +171,12 @@ export type ChatMessage = {
    * show none.
    */
   turnStats?: TurnStats;
+  /**
+   * The model's thinking, summarised, since it last said or did something:
+   * shown as one line while the reply is on its way (`aiThinking.ts`). Never
+   * on a message that is over.
+   */
+  thinking?: string;
   /**
    * Who wrote a user message, in a chat several people write in. See
    * `AIChatTogether`.
@@ -319,12 +343,32 @@ export type AIChatHandle = {
     action?: { label: string; url: string },
     details?: string,
   ) => void;
-  /** Add a tool call indicator to the current assistant message */
+  /**
+   * A tool call the model is still writing (`ai_tool_call_progress`): a row
+   * for it, and what it is about once that is known. `addToolCall` with the
+   * same id turns it into the call.
+   */
+  noteToolCallWriting: (
+    messageId: string,
+    toolCallId: string,
+    toolName: string,
+    detail?: string,
+  ) => void;
+  /** The call being written will not come: its row goes. */
+  dropToolCallWriting: (messageId: string, toolCallId: string) => void;
+  /** More of the model's thinking (`ai_thinking`). */
+  appendThinking: (id: string, chunk: string) => void;
+  /**
+   * Add a tool call indicator to the current assistant message. `detail` is
+   * what it is about, from its arguments (`toolCallDetailOfArguments`), as
+   * the chat opened again says it too.
+   */
   addToolCall: (
     messageId: string,
     toolCallId: string,
     toolName: string,
     questions?: AskUserQuestionItem[],
+    detail?: string,
   ) => void;
   /**
    * Show a tool call as the assistant asking for code mode, or move the card
@@ -334,6 +378,16 @@ export type AIChatHandle = {
     messageId: string,
     toolCallId: string,
     request: CodeModeRequest,
+  ) => void;
+  /**
+   * Show a tool call as the assistant offering to show how something is done,
+   * or move the card on: offered, showing, declined, ended. See
+   * `GuideRequestCard`.
+   */
+  setGuideRequest: (
+    messageId: string,
+    toolCallId: string,
+    request: GuideRequest,
   ) => void;
   /**
    * Turn a tool call's row, already shown, into a question for the person:
@@ -347,12 +401,29 @@ export type AIChatHandle = {
   ) => void;
   /** Mark a tool call as complete */
   completeToolCall: (messageId: string, toolCallId: string) => void;
-  /** Mark a tool call as errored */
-  errorToolCall: (messageId: string, toolCallId: string) => void;
+  /**
+   * Mark a tool call as errored. `error` is the tool's own message, shown
+   * quietly under its row (`ToolCallGroup`).
+   */
+  errorToolCall: (
+    messageId: string,
+    toolCallId: string,
+    error?: string,
+  ) => void;
+  /**
+   * The message a tool call failed with, as its answer went out
+   * (`useAI`'s `sendToolResult`), for the row `errorToolCall` marks.
+   */
+  noteToolError: (toolCallId: string, error: string) => void;
   /** Clear all messages (used when starting a new session) */
   clearMessages: () => void;
-  /** Bulk-load historical messages (e.g. when restoring a session) */
-  loadMessages: (messages: ChatMessage[]) => void;
+  /**
+   * Bulk-load historical messages (e.g. when restoring a session).
+   * `running` names the one of them still being written: a turn this Studio
+   * re-attached to after a reload (`ai_watch_session.resume`). It goes on
+   * as the message being written, so the turn's live events land on it.
+   */
+  loadMessages: (messages: ChatMessage[], running?: string) => void;
   /**
    * Sends `text` as the person's own message, the way a suggestion chip
    * does: shown in the chat, then sent. Ignored while a turn is running.
@@ -510,6 +581,12 @@ export type AIChatProps = {
   onEnableCodeMode?: (toolCallId: string) => void;
   /** Its "Not now". */
   onDeclineCodeMode?: (toolCallId: string) => void;
+  /**
+   * A `show_guide` card's buttons: start the tour, say no, or stop it. The
+   * app answers the tool call and updates the activity's `guideRequest`.
+   * See `GuideRequestCard`.
+   */
+  guideActions?: GuideCardActions;
   /** A chat several people work in: see `AIChatTogether`. */
   together?: AIChatTogether;
   /**
@@ -973,6 +1050,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     onCancelToolQuestion,
     onEnableCodeMode,
     onDeclineCodeMode,
+    guideActions,
     initialMessages,
     initialShowSessions = false,
     together,
@@ -1069,7 +1147,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         if (!prev) return null;
         if (id !== null && prev.message.id !== id) return prev;
         const now = Date.now();
-        const settled = finish(prev.message);
+        const settled = withoutUnfinished(finish(prev.message));
         // Every way out stops the clock — the timeout and an error as much as
         // a reply. `finish` may already have ended it with a count, and
         // `endTurn` leaves an ended turn alone.
@@ -1321,7 +1399,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       const { toolActivities: _shown, ...rest } = before;
       return {
         lastActivityAt: Date.now(),
-        message: { ...rest, content: "" },
+        message: { ...rest, content: "", parts: [] },
       };
     });
   }, []);
@@ -1352,6 +1430,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           id,
           role: "assistant",
           content: "",
+          parts: [],
           status: "streaming",
           turnStats: startTurn(awaitingSinceRef.current ?? now),
         },
@@ -1370,7 +1449,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
               lastActivityAt: Date.now(),
               message: {
                 ...prev.message,
+                // It is answering: what it thought on the way is over.
+                thinking: undefined,
                 content: getTextContent(prev.message.content) + chunk,
+                parts: withText(prev.message.parts ?? [], chunk),
                 turnStats:
                   prev.message.turnStats && fromModel
                     ? addStreamedText(prev.message.turnStats, chunk)
@@ -1429,24 +1511,42 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       toolCallId: string,
       toolName: string,
       questions?: AskUserQuestionItem[],
+      detail?: string,
     ) {
       const activity: ToolActivity = {
         toolCallId,
         name: toolName,
         status: "pending",
         ...(questions ? { questions } : {}),
+        ...(detail !== undefined ? { detail } : {}),
       };
       setCurrentMessage((prev) => {
         if (prev && prev.message.id === messageId) {
+          const shown = prev.message.toolActivities ?? [];
+          // A row is there already when the call was seen being written
+          // (`noteToolCallWriting`): it becomes the call, where it stands.
+          const written = shown.find((t) => t.toolCallId === toolCallId);
           return {
             lastActivityAt: Date.now(),
             message: withPauseSynced(
               {
                 ...prev.message,
-                toolActivities: [
-                  ...(prev.message.toolActivities ?? []),
-                  activity,
-                ],
+                thinking: undefined,
+                parts: withToolCall(prev.message.parts ?? [], toolCallId),
+                toolActivities: written
+                  ? shown.map((t) =>
+                      t.toolCallId === toolCallId
+                        ? {
+                            ...activity,
+                            // What it was seen to be about while written,
+                            // unless the call itself says.
+                            ...((activity.detail ?? t.detail)
+                              ? { detail: activity.detail ?? t.detail }
+                              : {}),
+                          }
+                        : t,
+                    )
+                  : [...shown, activity],
               },
               Date.now(),
             ),
@@ -1455,44 +1555,90 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         return prev;
       });
     },
+    noteToolCallWriting(
+      messageId: string,
+      toolCallId: string,
+      toolName: string,
+      detail?: string,
+    ) {
+      setCurrentMessage((prev) => {
+        if (!prev || prev.message.id !== messageId) return prev;
+        const shown = prev.message.toolActivities ?? [];
+        const row = shown.find((t) => t.toolCallId === toolCallId);
+        // The call itself is here already: nothing more to say of writing it.
+        if (row && !row.writing) return prev;
+        const writing: ToolActivity = {
+          toolCallId,
+          name: toolName,
+          status: "pending",
+          writing: true,
+          ...((detail ?? row?.detail) ? { detail: detail ?? row?.detail } : {}),
+        };
+        return {
+          lastActivityAt: Date.now(),
+          message: {
+            ...prev.message,
+            thinking: undefined,
+            parts: withToolCall(prev.message.parts ?? [], toolCallId),
+            toolActivities: row
+              ? shown.map((t) => (t.toolCallId === toolCallId ? writing : t))
+              : [...shown, writing],
+          },
+        };
+      });
+    },
+    dropToolCallWriting(messageId: string, toolCallId: string) {
+      setCurrentMessage((prev) => {
+        if (!prev || prev.message.id !== messageId) return prev;
+        return {
+          lastActivityAt: Date.now(),
+          message: {
+            ...prev.message,
+            toolActivities: (prev.message.toolActivities ?? []).filter(
+              (t) => !(t.toolCallId === toolCallId && t.writing),
+            ),
+            parts: prev.message.toolActivities?.some(
+              (t) => t.toolCallId === toolCallId && t.writing,
+            )
+              ? withoutToolCall(prev.message.parts ?? [], toolCallId)
+              : prev.message.parts,
+          },
+        };
+      });
+    },
+    appendThinking(id: string, chunk: string) {
+      setCurrentMessage((prev) =>
+        prev?.message.id === id
+          ? {
+              lastActivityAt: Date.now(),
+              message: {
+                ...prev.message,
+                thinking: (prev.message.thinking ?? "") + chunk,
+                parts: withThinking(prev.message.parts ?? [], chunk),
+              },
+            }
+          : prev,
+      );
+    },
     setCodeModeRequest(
       messageId: string,
       toolCallId: string,
       request: CodeModeRequest,
     ) {
-      const withRequest = (activities: ToolActivity[] | undefined) =>
-        (activities ?? []).map((t) =>
-          t.toolCallId === toolCallId ? { ...t, codeModeRequest: request } : t,
-        );
-      setCurrentMessage((prev) => {
-        if (!prev || prev.message.id !== messageId) return prev;
-        return {
-          lastActivityAt: Date.now(),
-          message: withPauseSynced(
-            {
-              ...prev.message,
-              toolActivities: withRequest(prev.message.toolActivities),
-            },
-            Date.now(),
-          ),
-        };
-      });
-      // A card answered after its turn ended is in the transcript by then.
-      setCompletedMessages((prev) =>
-        prev.some(
-          (message) =>
-            message.id === messageId || message.segmentOf === messageId,
-        )
-          ? prev.map((message) =>
-              message.id === messageId || message.segmentOf === messageId
-                ? {
-                    ...message,
-                    toolActivities: withRequest(message.toolActivities),
-                  }
-                : message,
-            )
-          : prev,
-      );
+      updateToolActivity(messageId, toolCallId, (t) => ({
+        ...t,
+        codeModeRequest: request,
+      }));
+    },
+    setGuideRequest(
+      messageId: string,
+      toolCallId: string,
+      request: GuideRequest,
+    ) {
+      updateToolActivity(messageId, toolCallId, (t) => ({
+        ...t,
+        guideRequest: request,
+      }));
     },
     askToolQuestions(
       messageId: string,
@@ -1528,8 +1674,11 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           lastActivityAt: Date.now(),
           message: {
             ...prev.message,
+            // A call answered as failed stays failed: a handler that
+            // completes whatever it ran must not turn a refusal into a tick
+            // beside the model's "Done!".
             toolActivities: (prev.message.toolActivities ?? []).map((t) =>
-              t.toolCallId === toolCallId
+              t.toolCallId === toolCallId && t.status !== "error"
                 ? { ...t, status: "complete" as const }
                 : t,
             ),
@@ -1537,17 +1686,38 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         };
       });
     },
-    errorToolCall(messageId: string, toolCallId: string) {
+    errorToolCall(messageId: string, toolCallId: string, error?: string) {
       setCurrentMessage((prev) => {
         if (!prev || prev.message.id !== messageId) return prev;
         return {
           lastActivityAt: Date.now(),
           message: {
             ...prev.message,
-            toolActivities: (prev.message.toolActivities ?? []).map((t) =>
-              t.toolCallId === toolCallId
-                ? { ...t, status: "error" as const }
-                : t,
+            toolActivities: (prev.message.toolActivities ?? []).map(
+              (t): ToolActivity =>
+                t.toolCallId === toolCallId
+                  ? { ...t, status: "error", ...(error ? { error } : {}) }
+                  : t,
+            ),
+          },
+        };
+      });
+    },
+    noteToolError(toolCallId: string, error: string) {
+      setCurrentMessage((prev) => {
+        if (
+          !prev ||
+          !prev.message.toolActivities?.some((t) => t.toolCallId === toolCallId)
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          message: {
+            ...prev.message,
+            toolActivities: prev.message.toolActivities.map(
+              (t): ToolActivity =>
+                t.toolCallId === toolCallId ? { ...t, error } : t,
             ),
           },
         };
@@ -1557,9 +1727,26 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       setCompletedMessages([]);
       setCurrentMessage(null);
     },
-    loadMessages(messages: ChatMessage[]) {
-      setCurrentMessage(null);
-      setCompletedMessages(messages);
+    loadMessages(messages: ChatMessage[], running?: string) {
+      const live =
+        running === undefined
+          ? undefined
+          : messages.find((m) => m.id === running && m.role === "assistant");
+      setCurrentMessage(
+        live === undefined
+          ? null
+          : {
+              message: {
+                ...live,
+                status: "streaming",
+                parts: live.parts ?? [],
+              },
+              lastActivityAt: Date.now(),
+            },
+      );
+      setCompletedMessages(
+        live === undefined ? messages : messages.filter((m) => m !== live),
+      );
     },
     appendMessage(message: ChatMessage) {
       setCompletedMessages((prev) => [...prev, message]);
@@ -2325,7 +2512,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
 
       {/* Message list */}
       <ScrollArea className="flex-1 min-h-0">
-        <div className="flex flex-col gap-4 p-4 min-w-0 max-w-full">
+        <div
+          data-testid="ai-transcript"
+          className="flex flex-col gap-4 p-4 min-w-0 max-w-full"
+        >
           {authError ? (
             <AuthPrompt mode={mode} />
           ) : isLoadingSession && isEmpty ? (
@@ -2364,6 +2554,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                 }}
                 onEnableCodeMode={onEnableCodeMode}
                 onDeclineCodeMode={onDeclineCodeMode}
+                guideActions={guideActions}
               />
             ))
           )}
@@ -3024,6 +3215,7 @@ function MessageBubble({
   onCancelToolQuestion,
   onEnableCodeMode,
   onDeclineCodeMode,
+  guideActions,
   footer,
 }: {
   message: ChatMessage;
@@ -3039,6 +3231,7 @@ function MessageBubble({
   onCancelToolQuestion: (toolCallId: string) => void;
   onEnableCodeMode?: (toolCallId: string) => void;
   onDeclineCodeMode?: (toolCallId: string) => void;
+  guideActions?: GuideCardActions;
 }) {
   if (message.fromChecks) {
     return <ChecksNotice text={getTextContent(message.content)} />;
@@ -3059,6 +3252,14 @@ function MessageBubble({
   const textContent = getTextContent(message.content);
   const fileUrls = getImageUrls(message.content);
   const turnStats = isUser ? undefined : message.turnStats;
+  /**
+   * Drawn in the order it happened (`aiMessageParts.ts`): each text in a
+   * bubble of its own, the tools and thinking between them where they were.
+   * The bubble below is then only for what is not a part: an error, an
+   * image, "Empty response", or the cursor before any text has come.
+   */
+  const parts = isUser ? undefined : message.parts;
+  const hasTextParts = parts?.some((part) => part.kind === "text") ?? false;
   // See aiChatBubble.ts - the rule is subtler than it looks.
   const { hasBubble, showCursor } = decideBubble({
     isUser,
@@ -3097,151 +3298,194 @@ function MessageBubble({
           {author.isViewer ? "You" : author.person.name}
         </span>
       )}
-      {/* Tool calls are a row of their own, above the answer - see
-          ToolActivities. */}
-      {!isUser && activities.length > 0 && (
+      {parts && (
+        <MessageParts
+          parts={parts}
+          activities={activities}
+          live={isStreamingMsg}
+          showCursor={showCursor}
+          onSubmitToolAnswers={onSubmitToolAnswers}
+          onCancelToolQuestion={onCancelToolQuestion}
+          onEnableCodeMode={onEnableCodeMode}
+          onDeclineCodeMode={onDeclineCodeMode}
+          guideActions={guideActions}
+        />
+      )}
+      {/* Without parts, tool calls are a row of their own, above the answer
+          - see ToolActivities. */}
+      {!isUser && parts === undefined && activities.length > 0 && (
         <ToolActivities
           activities={activities}
           onSubmitAnswers={onSubmitToolAnswers}
           onCancel={onCancelToolQuestion}
           onEnableCodeMode={onEnableCodeMode}
           onDeclineCodeMode={onDeclineCodeMode}
+          guideActions={guideActions}
         />
       )}
-      {hasBubble && (
-        <div
-          className={cn(
-            "min-w-0 overflow-hidden rounded-lg px-4 py-2.5 text-sm touch:text-base leading-relaxed",
-            "[overflow-wrap:anywhere]",
-            isUser
-              ? "bg-bg-secondary text-fg-primary max-w-[80%]"
-              : "bg-bg-tertiary text-fg-primary w-full max-w-full",
-            isError && "border border-border-error-primary",
-          )}
-        >
-          {isUser ? (
-            <>
-              {message.attachments && message.attachments.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 mb-1.5">
-                  {message.attachments.map((a) =>
-                    a.mimeType?.startsWith("image/") && a.previewUrl ? (
-                      <img
-                        key={a.key}
-                        src={a.previewUrl}
-                        alt={a.name}
-                        className="h-16 w-16 rounded object-cover"
-                      />
-                    ) : (
-                      <div
-                        key={a.key}
-                        className="flex items-center gap-1 rounded border border-border-primary bg-bg-primary px-2 py-1 text-xs text-fg-secondary"
-                      >
-                        <FileText className="h-3 w-3 shrink-0" />
-                        <span className="max-w-[120px] truncate">{a.name}</span>
-                      </div>
-                    ),
-                  )}
-                </div>
-              )}
-              {fileUrls.length > 0 && (
-                <div className="mb-2 flex flex-wrap gap-2">
-                  {fileUrls.map((url) => (
-                    <img
-                      key={url}
-                      src={url}
-                      alt="Session attachment"
-                      className="max-h-48 rounded object-contain"
-                    />
-                  ))}
-                </div>
-              )}
-              {message.userDoc ? (
-                <ChatDocumentRenderer doc={message.userDoc} />
-              ) : (
-                textContent && renderUserMessageText(textContent)
-              )}
-            </>
-          ) : (
-            <div
-              className={cn(
-                "prose prose-sm dark:prose-invert max-w-none",
-                "[&_pre]:overflow-x-auto [&_pre]:max-w-full",
-                "[&_code]:break-words",
-                "[&_table]:block [&_table]:overflow-x-auto [&_table]:max-w-full",
-                "[&_a]:break-all",
-              )}
-            >
-              {fileUrls.length > 0 && (
-                <div className="not-prose mb-3 flex flex-wrap gap-2">
-                  {fileUrls.map((url) => (
-                    <img
-                      key={url}
-                      src={url}
-                      alt="AI session image"
-                      className="max-h-64 rounded border border-border-primary object-contain"
-                    />
-                  ))}
-                </div>
-              )}
-              {textContent ? (
-                <ReactMarkdown components={assistantMarkdownComponents}>
-                  {textContent}
-                </ReactMarkdown>
-              ) : isStreamingMsg ||
-                isError ||
-                fileUrls.length > 0 ||
-                hasPendingQuestion ? null : (
-                <p className="text-fg-secondary italic">Empty response</p>
-              )}
-              {showCursor && <StreamingCursor />}
-            </div>
-          )}
-
-          {isError && (
-            <div className="mt-2 flex items-center gap-2">
-              <div className="flex flex-col gap-1">
-                <p className="text-xs text-fg-error-primary">
-                  {message.error ?? "Something went wrong"}
-                </p>
-                {message.errorAction && safeHref(message.errorAction.url) && (
-                  <a
-                    href={safeHref(message.errorAction.url)}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="text-xs text-fg-brand-primary underline"
-                  >
-                    {message.errorAction.label}
-                  </a>
+      {hasBubble &&
+        (parts === undefined ||
+          isError ||
+          fileUrls.length > 0 ||
+          !hasTextParts) && (
+          <div
+            className={cn(
+              "min-w-0 overflow-hidden rounded-lg px-4 py-2.5 text-sm touch:text-base leading-relaxed",
+              "[overflow-wrap:anywhere]",
+              isUser
+                ? "bg-bg-secondary text-fg-primary max-w-[80%]"
+                : "bg-bg-tertiary text-fg-primary w-full max-w-full",
+              isError && "border border-border-error-primary",
+            )}
+          >
+            {isUser ? (
+              <>
+                {message.attachments && message.attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mb-1.5">
+                    {message.attachments.map((a) =>
+                      a.mimeType?.startsWith("image/") && a.previewUrl ? (
+                        <img
+                          key={a.key}
+                          src={a.previewUrl}
+                          alt={a.name}
+                          className="h-16 w-16 rounded object-cover"
+                        />
+                      ) : (
+                        <div
+                          key={a.key}
+                          className="flex items-center gap-1 rounded border border-border-primary bg-bg-primary px-2 py-1 text-xs text-fg-secondary"
+                        >
+                          <FileText className="h-3 w-3 shrink-0" />
+                          <span className="max-w-[120px] truncate">
+                            {a.name}
+                          </span>
+                        </div>
+                      ),
+                    )}
+                  </div>
                 )}
-                {/*
+                {fileUrls.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    {fileUrls.map((url) => (
+                      <img
+                        key={url}
+                        src={url}
+                        alt="Session attachment"
+                        className="max-h-48 rounded object-contain"
+                      />
+                    ))}
+                  </div>
+                )}
+                {message.userDoc ? (
+                  <ChatDocumentRenderer doc={message.userDoc} />
+                ) : (
+                  textContent && renderUserMessageText(textContent)
+                )}
+              </>
+            ) : (
+              <div
+                className={cn(
+                  "prose prose-sm dark:prose-invert max-w-none",
+                  "[&_pre]:overflow-x-auto [&_pre]:max-w-full",
+                  "[&_code]:break-words",
+                  "[&_table]:block [&_table]:overflow-x-auto [&_table]:max-w-full",
+                  "[&_a]:break-all",
+                )}
+              >
+                {fileUrls.length > 0 && (
+                  <div className="not-prose mb-3 flex flex-wrap gap-2">
+                    {fileUrls.map((url) => (
+                      <img
+                        key={url}
+                        src={url}
+                        alt="AI session image"
+                        className="max-h-64 rounded border border-border-primary object-contain"
+                      />
+                    ))}
+                  </div>
+                )}
+                {parts !== undefined ? (
+                  // The text is in its parts, above.
+                  !hasTextParts &&
+                  !isStreamingMsg &&
+                  !isError &&
+                  fileUrls.length === 0 &&
+                  !hasPendingQuestion && (
+                    <p className="text-fg-secondary italic">Empty response</p>
+                  )
+                ) : textContent ? (
+                  <ReactMarkdown components={assistantMarkdownComponents}>
+                    {textContent}
+                  </ReactMarkdown>
+                ) : isStreamingMsg ||
+                  isError ||
+                  fileUrls.length > 0 ||
+                  hasPendingQuestion ? null : (
+                  <p className="text-fg-secondary italic">Empty response</p>
+                )}
+                {showCursor && (parts === undefined || !hasTextParts) && (
+                  <StreamingCursor />
+                )}
+              </div>
+            )}
+
+            {isError && (
+              <div className="mt-2 flex items-center gap-2">
+                <div className="flex flex-col gap-1">
+                  <p className="text-xs text-fg-error-primary">
+                    {message.error ?? "Something went wrong"}
+                  </p>
+                  {message.errorAction && safeHref(message.errorAction.url) && (
+                    <a
+                      href={safeHref(message.errorAction.url)}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="text-xs text-fg-brand-primary underline"
+                    >
+                      {message.errorAction.label}
+                    </a>
+                  )}
+                  {/*
                   A plain `<details>`: closed by default, so it costs nothing to
                   everyone who cannot act on it, and one click for whoever can.
                   No component needed, and it works with find-in-page once open.
                 */}
-                {message.errorDetails && (
-                  <details className="text-xs text-fg-secondary">
-                    <summary className="cursor-pointer select-none">
-                      Details
-                    </summary>
-                    <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-bg-secondary p-2 font-mono text-[11px] text-fg-secondary">
-                      {message.errorDetails}
-                    </pre>
-                  </details>
-                )}
+                  {message.errorDetails && (
+                    <details className="text-xs text-fg-secondary">
+                      <summary className="cursor-pointer select-none">
+                        Details
+                      </summary>
+                      <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-bg-secondary p-2 font-mono text-[11px] text-fg-secondary">
+                        {message.errorDetails}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => onRetry(message.id)}
+                  aria-label="Retry"
+                  className="h-6 w-6"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-fg-error-primary" />
+                </Button>
               </div>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => onRetry(message.id)}
-                aria-label="Retry"
-                className="h-6 w-6"
-              >
-                <RotateCcw className="h-3.5 w-3.5 text-fg-error-primary" />
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        )}
+      {parts === undefined &&
+        isStreamingMsg &&
+        message.thinking &&
+        thinkingTail(message.thinking) && (
+          <div
+            className="px-1 truncate text-xs touch:text-sm text-fg-tertiary"
+            data-testid="ai-thinking"
+            aria-hidden
+          >
+            {thinkingTail(message.thinking)}
+          </div>
+        )}
       {turnStats && (
         <TurnStatsLine
           className="px-1"
@@ -3257,6 +3501,123 @@ function MessageBubble({
       )}
       {footer}
     </div>
+  );
+}
+
+/**
+ * An assistant message's parts, in the order they happened: text, the tools
+ * it ran, its thinking (see `aiMessageParts.ts`). A run of tool calls is one
+ * group, which collapses in place as the rows above the answer always did.
+ */
+function MessageParts({
+  parts,
+  activities,
+  live,
+  showCursor,
+  onSubmitToolAnswers,
+  onCancelToolQuestion,
+  onEnableCodeMode,
+  onDeclineCodeMode,
+  guideActions,
+}: {
+  parts: MessagePart[];
+  activities: ToolActivity[];
+  /** The message is still being written: its last part may be growing. */
+  live: boolean;
+  showCursor: boolean;
+  onSubmitToolAnswers: (
+    toolCallId: string,
+    answers: AskUserQuestionAnswer[],
+  ) => void;
+  onCancelToolQuestion: (toolCallId: string) => void;
+  onEnableCodeMode?: (toolCallId: string) => void;
+  onDeclineCodeMode?: (toolCallId: string) => void;
+  guideActions?: GuideCardActions;
+}) {
+  const byId = new Map(activities.map((a) => [a.toolCallId, a]));
+  return (
+    <>
+      {parts.map((part, index) => {
+        const last = index === parts.length - 1;
+        switch (part.kind) {
+          case "text":
+            return (
+              <div
+                key={index}
+                className={cn(
+                  "min-w-0 overflow-hidden rounded-lg px-4 py-2.5 text-sm touch:text-base leading-relaxed",
+                  "[overflow-wrap:anywhere]",
+                  "bg-bg-tertiary text-fg-primary w-full max-w-full",
+                )}
+              >
+                <div
+                  className={cn(
+                    "prose prose-sm dark:prose-invert max-w-none",
+                    "[&_pre]:overflow-x-auto [&_pre]:max-w-full",
+                    "[&_code]:break-words",
+                    "[&_table]:block [&_table]:overflow-x-auto [&_table]:max-w-full",
+                    "[&_a]:break-all",
+                  )}
+                >
+                  <ReactMarkdown components={assistantMarkdownComponents}>
+                    {part.text}
+                  </ReactMarkdown>
+                  {showCursor && last && <StreamingCursor />}
+                </div>
+              </div>
+            );
+          case "thinking":
+            return (
+              <ThinkingPart key={index} text={part.text} live={live && last} />
+            );
+          case "tools": {
+            const shown = part.toolCallIds.flatMap((id) => {
+              const activity = byId.get(id);
+              return activity ? [activity] : [];
+            });
+            if (shown.length === 0) return null;
+            return (
+              <ToolActivities
+                key={index}
+                activities={shown}
+                onSubmitAnswers={onSubmitToolAnswers}
+                onCancel={onCancelToolQuestion}
+                onEnableCodeMode={onEnableCodeMode}
+                onDeclineCodeMode={onDeclineCodeMode}
+                guideActions={guideActions}
+              />
+            );
+          }
+        }
+      })}
+    </>
+  );
+}
+
+/**
+ * The model's thinking, where it thought it. While it is the newest thing in
+ * a reply on its way: its last line, as a sign of work (`aiThinking.ts`).
+ * After that: one quiet line, "Thought", which opens to all of it.
+ */
+function ThinkingPart({ text, live }: { text: string; live: boolean }) {
+  const tail = thinkingTail(text);
+  if (!tail) return null;
+  if (live) {
+    return (
+      <div
+        className="px-1 truncate text-xs touch:text-sm text-fg-tertiary"
+        data-testid="ai-thinking"
+        aria-hidden
+      >
+        {tail}
+      </div>
+    );
+  }
+  return (
+    <details className="px-1 text-xs touch:text-sm text-fg-tertiary">
+      <summary className="cursor-pointer select-none">Thought</summary>
+      <p className="mt-1 whitespace-pre-wrap">{text}</p>
+    </details>
   );
 }
 
@@ -3345,6 +3706,28 @@ function StrandedSteers({
       </ol>
     </section>
   );
+}
+
+/**
+ * A message that is over, without what only a running one shows: the model's
+ * thinking, and the rows of calls it was still writing, which never came.
+ */
+function withoutUnfinished(message: ChatMessage): ChatMessage {
+  const { thinking: _thought, ...rest } = message;
+  const unwritten = (rest.toolActivities ?? []).filter((t) => t.writing);
+  if (unwritten.length === 0) return rest;
+  return {
+    ...rest,
+    toolActivities: (rest.toolActivities ?? []).filter((t) => !t.writing),
+    ...(rest.parts
+      ? {
+          parts: unwritten.reduce(
+            (parts, t) => withoutToolCall(parts, t.toolCallId),
+            rest.parts,
+          ),
+        }
+      : {}),
+  };
 }
 
 /**

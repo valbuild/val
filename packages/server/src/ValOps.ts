@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import { printSourceFile } from "./printSourceText";
 import {
   isMediaFilePath,
   isSafePatchId,
@@ -2886,17 +2887,13 @@ export abstract class ValOps {
         // Diagnosis: expose what the source file would look like with the
         // appliable patches applied, so a caller can diff it even though the
         // commit is (correctly) refused.
-        partiallyPatchedSourceFiles[path] = unescape(
-          tsSourceFile.getText(tsSourceFile).replace(/\\u/g, "%u"),
-        );
+        partiallyPatchedSourceFiles[path] = printSourceFile(tsSourceFile);
       }
       if (errors.length === 0) {
         // https://github.com/microsoft/TypeScript/issues/36174
         let sourceFileText: string | null = null;
         if (tsChanged) {
-          sourceFileText = unescape(
-            tsSourceFile.getText(tsSourceFile).replace(/\\u/g, "%u"),
-          );
+          sourceFileText = printSourceFile(tsSourceFile);
           if (this.options?.formatter) {
             try {
               sourceFileText = await this.options.formatter(
@@ -3170,6 +3167,7 @@ export abstract class ValOps {
       | { errorType: "patch-head-conflict" }
       | PlanRefusedError
       | ServiceErrorSavingPatch
+      | ProposalFinishedSavingPatch
     >
   > {
     // The id names a directory and each `file` op names a file in it, and
@@ -3200,9 +3198,12 @@ export abstract class ValOps {
       sessionId,
     );
     if (result.isErr(saveRes)) {
-      if (saveRes.error.errorType === "plan-refused") {
-        // The project's plan, not a failure: the Studio keeps the edit and
-        // sends it again later, so an error line here would be one a minute.
+      if (
+        saveRes.error.errorType === "plan-refused" ||
+        saveRes.error.errorType === "proposal-finished"
+      ) {
+        // The project's plan, or a proposal that was merged or closed: not a
+        // failure, and the Studio says so; an error line here says nothing.
         return result.err(saveRes.error);
       }
       Internal.log.error(
@@ -3754,6 +3755,7 @@ export type SaveSourceFilePatchResult = result.Result<
   | { errorType: "patch-head-conflict" }
   | PlanRefusedError
   | ServiceErrorSavingPatch
+  | ProposalFinishedSavingPatch
 >;
 
 /**
@@ -3767,6 +3769,39 @@ export type SaveSourceFilePatchResult = result.Result<
  * offers to send it again. Only `retryable` failures are this; a 4xx from the
  * service is still a refusal of the patch.
  */
+/**
+ * The proposal this server is at was merged or closed: content refuses every
+ * write to it with one typed answer (valbuild/home `proposalFinished.ts`).
+ * Not a conflict -- a re-sync does not help, and retrying would never end --
+ * and not a bad patch either: the Studio keeps the edit and says what
+ * happened (`finishedProposal.ts`).
+ */
+export type ProposalFinishedSavingPatch = {
+  errorType: "proposal-finished";
+  finished: {
+    status: "merged" | "closed";
+    at: string | null;
+    continuedIn: string | null;
+  };
+};
+
+/** Content's `details` of a refused write, read: null when it is not a finished proposal's. */
+export function proposalFinishedOf(
+  details: unknown,
+): ProposalFinishedSavingPatch["finished"] | null {
+  if (typeof details !== "object" || details === null) return null;
+  if (Reflect.get(details, "code") !== "proposal-finished") return null;
+  const status: unknown = Reflect.get(details, "status");
+  if (status !== "merged" && status !== "closed") return null;
+  const at: unknown = Reflect.get(details, "at");
+  const continuedIn: unknown = Reflect.get(details, "continuedIn");
+  return {
+    status,
+    at: typeof at === "string" ? at : null,
+    continuedIn: typeof continuedIn === "string" ? continuedIn : null,
+  };
+}
+
 export type ServiceErrorSavingPatch = {
   errorType: "service-error";
   /** For the person. See `ContentServiceFailure`. */

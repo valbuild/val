@@ -27,6 +27,7 @@ import {
   Sparkles,
   ShieldCheck,
   Tag,
+  TriangleAlert,
   User,
   XCircle,
 } from "lucide-react";
@@ -38,6 +39,15 @@ import {
   CodeModeRequestCard,
   type CodeModeRequest,
 } from "./CodeModeRequestCard";
+import { GuideRequestCard } from "./GuideRequestCard";
+import type { GuideRequest } from "./shell/assistantGuide";
+
+/** What a `show_guide` card's buttons do, by tool call. */
+export type GuideCardActions = {
+  start: (toolCallId: string) => void;
+  decline: (toolCallId: string) => void;
+  stop: (toolCallId: string) => void;
+};
 
 // ---------------------------------------------------------------------------
 // Types
@@ -72,6 +82,26 @@ export type ToolActivity = {
    * `CodeModeRequestCard`.
    */
   codeModeRequest?: CodeModeRequest;
+  /**
+   * `show_guide`: the assistant offering to show how something is done. A
+   * card of its own, which the turn waits on. See `GuideRequestCard`.
+   */
+  guideRequest?: GuideRequest;
+  /**
+   * The model is still writing this call: it has not reached the Studio yet,
+   * and nothing runs. A row for it all the same, because a call that writes a
+   * file takes the model many seconds to write. Cleared when the call comes;
+   * a row still writing when its turn ends is removed.
+   */
+  writing?: boolean;
+  /** What the call is about, once known: a file's path. */
+  detail?: string;
+  /**
+   * A failed call's own message, when it had one. Shown quietly under its
+   * row: the assistant reads it and goes on, so it is not the person's to
+   * act on.
+   */
+  error?: string;
 };
 
 /**
@@ -95,6 +125,11 @@ export function isPendingQuestion(activity: ToolActivity): boolean {
 export function isWaitingOnPerson(activity: ToolActivity): boolean {
   return (
     isPendingQuestion(activity) ||
+    // Offered and not yet answered, or being shown: the person has it.
+    (activity.guideRequest !== undefined &&
+      activity.status === "pending" &&
+      (activity.guideRequest.state.kind === "offered" ||
+        activity.guideRequest.state.kind === "showing")) ||
     (activity.codeModeRequest !== undefined &&
       activity.status === "pending" &&
       (activity.codeModeRequest.state === "asking" ||
@@ -277,6 +312,10 @@ const CODE_TOOL_DISPLAY: Partial<Record<string, ToolDisplay>> = {
     label: "Asking for code mode",
     icon: <CodeXml className="h-3 w-3" />,
   },
+  show_guide: {
+    label: "Offering to show you how",
+    icon: <Navigation className="h-3 w-3" />,
+  },
 };
 
 /**
@@ -314,10 +353,14 @@ function toolDisplay(name: string): ToolDisplay {
   );
 }
 
-/** What a status is called for a screen reader, where the icon says nothing. */
+/**
+ * What a status is called for a screen reader, where the icon says nothing.
+ * A failure is said as plainly as it is drawn: the assistant handles it, so
+ * it is news, not an alarm.
+ */
 function statusLabel(status: ToolActivityStatus): string {
   if (status === "pending") return "Running";
-  if (status === "error") return "Failed";
+  if (status === "error") return "Did not work";
   return "Completed";
 }
 
@@ -341,6 +384,7 @@ export function ToolActivities({
   onCancel,
   onEnableCodeMode,
   onDeclineCodeMode,
+  guideActions,
   defaultExpanded,
 }: {
   activities: ToolActivity[];
@@ -353,12 +397,18 @@ export function ToolActivities({
   onEnableCodeMode?: (toolCallId: string) => void;
   /** Its "Not now". */
   onDeclineCodeMode?: (toolCallId: string) => void;
+  /** A `show_guide` card's buttons. Without them its buttons do nothing. */
+  guideActions?: GuideCardActions;
   /** Stories and tests open the list without a click. */
   defaultExpanded?: boolean;
 }) {
   const toolCalls = activities.filter(
-    (a) => a.questions === undefined && a.codeModeRequest === undefined,
+    (a) =>
+      a.questions === undefined &&
+      a.codeModeRequest === undefined &&
+      a.guideRequest === undefined,
   );
+  const guideRequests = activities.filter((a) => a.guideRequest !== undefined);
   const questions = activities.filter((a) => a.questions !== undefined);
   const codeModeRequests = activities.filter(
     (a) => a.codeModeRequest !== undefined,
@@ -417,16 +467,33 @@ export function ToolActivities({
           />
         ) : null,
       )}
+      {guideRequests.map((activity) =>
+        activity.guideRequest !== undefined ? (
+          <GuideRequestCard
+            key={activity.toolCallId}
+            request={activity.guideRequest}
+            onStart={() => guideActions?.start(activity.toolCallId)}
+            onDecline={() => guideActions?.decline(activity.toolCallId)}
+            onStop={() => guideActions?.stop(activity.toolCallId)}
+          />
+        ) : null,
+      )}
     </div>
   );
 }
 
 function summarize(activities: ToolActivity[]): string {
   // The running tool is what the reader wants named; only once nothing is
-  // running does the row become a count of what happened.
+  // running does the row become a count of what happened. Failed calls are
+  // NOT counted apart ("· 1 failed", in red, it was): the assistant reads a
+  // failure and goes on, so there is nothing in it for the person to do.
+  // The row says it quietly, with the tool's own words under it. A failure
+  // that ends the turn with nothing done is the turn's error, which says so
+  // with a Retry (`AIChat`), not this row's.
   const running = activities.find((a) => a.status === "pending");
   if (running) {
-    return `${toolDisplay(running.name).label}…`;
+    const label = toolDisplay(running.name).label;
+    return running.detail ? `${label}: ${running.detail}…` : `${label}…`;
   }
   if (activities.length === 1) {
     return toolDisplay(activities[0].name).label;
@@ -444,7 +511,6 @@ function ToolCallGroup({
   const [expanded, setExpanded] = useState(defaultExpanded === true);
   const listId = useId();
   const running = activities.find((a) => a.status === "pending");
-  const errorCount = activities.filter((a) => a.status === "error").length;
   const label = summarize(activities);
   const headIcon = toolDisplay(
     (running ?? activities[activities.length - 1]).name,
@@ -475,11 +541,6 @@ function ToolCallGroup({
         <span className="min-w-0 flex-1 truncate text-fg-secondary">
           <span className={cn(running && "val-shimmer-text")}>{label}</span>
         </span>
-        {errorCount > 0 && (
-          <span className="shrink-0 text-fg-error-on-surface">
-            {errorCount} failed
-          </span>
-        )}
       </button>
       {expanded && (
         <ul
@@ -491,40 +552,59 @@ function ToolCallGroup({
             return (
               <li
                 key={activity.toolCallId}
-                className={cn(
-                  "flex items-center gap-1.5 text-xs touch:text-sm",
-                  activity.status === "error"
-                    ? "text-fg-error-on-surface"
-                    : "text-fg-secondary",
-                )}
+                data-tool-call-id={activity.toolCallId}
+                data-status={activity.status}
+                className="flex flex-col text-xs touch:text-sm text-fg-secondary"
               >
-                {/* Status is a glyph and a colour, neither of which reaches a
-                    screen reader - so the word goes in, and the two icons come
-                    out. Without it "Updating content" is all three of running,
-                    failed and done. */}
-                <span className="shrink-0" aria-hidden="true">
-                  {activity.status === "pending" ? (
-                    <Spinner size={12} />
-                  ) : activity.status === "error" ? (
-                    <XCircle className="h-3 w-3" />
-                  ) : (
-                    <Check className="h-3 w-3" />
-                  )}
-                </span>
-                <span className="sr-only">{statusLabel(activity.status)}</span>
-                <span className="shrink-0 text-fg-tertiary" aria-hidden="true">
-                  {display.icon}
-                </span>
-                <span className="min-w-0 truncate">
-                  <span
-                    className={cn(
-                      activity.status === "pending" && "val-shimmer-text",
+                <span className="flex items-center gap-1.5">
+                  {/* Status is a glyph and a colour, neither of which reaches
+                      a screen reader - so the word goes in, and the two icons
+                      come out. Without it "Updating content" is all three of
+                      running, failed and done. A failure is a muted warning,
+                      never error red: the assistant reads it and goes on
+                      (see `ToolCallGroup`). */}
+                  <span className="shrink-0" aria-hidden="true">
+                    {activity.status === "pending" ? (
+                      <Spinner size={12} />
+                    ) : activity.status === "error" ? (
+                      <TriangleAlert className="h-3 w-3 text-fg-warning-primary-alt" />
+                    ) : (
+                      <Check className="h-3 w-3" />
                     )}
+                  </span>
+                  <span className="sr-only">
+                    {statusLabel(activity.status)}
+                  </span>
+                  <span
+                    className="shrink-0 text-fg-tertiary"
+                    aria-hidden="true"
                   >
-                    {display.label}
-                    {activity.status === "pending" ? "…" : ""}
+                    {display.icon}
+                  </span>
+                  <span className="min-w-0 truncate">
+                    <span
+                      className={cn(
+                        activity.status === "pending" && "val-shimmer-text",
+                      )}
+                    >
+                      {display.label}
+                      {activity.status === "pending" ? "…" : ""}
+                    </span>
+                    {activity.detail && (
+                      <span className="ml-1.5 text-fg-tertiary">
+                        {activity.detail}
+                      </span>
+                    )}
                   </span>
                 </span>
+                {activity.status === "error" && activity.error && (
+                  <span
+                    className="ml-[18px] line-clamp-2 break-words text-fg-tertiary"
+                    title={activity.error}
+                  >
+                    {activity.error}
+                  </span>
+                )}
               </li>
             );
           })}

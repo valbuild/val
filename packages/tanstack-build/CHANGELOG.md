@@ -1,5 +1,72 @@
 # @valbuild/tanstack-build
 
+## 0.159.0
+
+### Patch Changes
+
+- [#1129](https://github.com/valbuild/val/pull/1129) [`fc783c4`](https://github.com/valbuild/val/commit/fc783c4244469a4a660e85cc6509ee415fcdee97) Thanks [@freekh](https://github.com/freekh)! - `val publish` stops at the first thing that is wrong, and says how to fix it:
+
+  - **An install that does not match `package.json` stops the publish first**, before anything is validated, typechecked or built, naming each dependency that changed and the install command to run. Switching to an update's branch without `pnpm install` used to surface as type errors and a build of the old versions.
+  - **Type errors stop the publish**, and the typecheck now runs before the dependency layer and the site are built rather than after. `--no-typecheck` publishes without the check.
+  - **`val publish --fix`** repairs what `val validate --fix` repairs, then validates. When it changes files it stops, so they can be committed before the publish.
+  - **TanStack at another version than Val's hosting runs** now prints the exact edit: which packages to pin in `package.json`, which to pin with `overrides`, and the versions, instead of only naming the mismatch.
+
+## 0.158.2
+
+### Patch Changes
+
+- [#1120](https://github.com/valbuild/val/pull/1120) [`f064c76`](https://github.com/valbuild/val/commit/f064c765d92db45ba4200aa0d412ec12b31d4b6d) Thanks [@freekh](https://github.com/freekh)! - **Code mode, from the site to the proposal, in one conversation.** When the assistant asks for code mode on the site and you choose a proposal, the proposal's Studio now opens with the conversation open, loads it without first showing an empty chat, and carries on by itself once code mode is on. It carries on once: a reload or a second tab sends nothing more. Only an id travels in the address, never words, so a link cannot make the assistant say anything.
+
+  - **The assistant reads the page it changed.** A tool that changes the page in the preview (a content edit, `write_files`, `quick_preview`, a Build) now answers with a `renderId`, and the page notes which change it shows. `read_page` takes `at` (and `timeout_ms`, 60 seconds by default) to read the page only once it shows that change, through reloads, or says what it shows instead. An `at` that is not a render id is refused.
+  - **The page check says "blocked" by itself** for a change a quick preview cannot show: a page added or removed, or a dependency added. Build the proposal to see those.
+  - **An image the assistant writes is built as an image.** An SVG written with `write_files` and imported from a component no longer breaks the quick preview and the Build.
+  - **A `?panel=ai` link opens the assistant** even while the Studio is still connecting; it used to close it again.
+
+- [#1112](https://github.com/valbuild/val/pull/1112) [`ba03e5c`](https://github.com/valbuild/val/commit/ba03e5c90f0456b36f4995ad217e4b694cff4bf5) Thanks [@freekh](https://github.com/freekh)! - **A publish from Val Studio no longer goes out without the site's styles.** A build in the Studio uses the live site's stylesheet, because the source Val stores holds no stylesheets. It could still publish a site with an empty stylesheet:
+
+  - **On a proposal's preview** it read the stylesheet from the preview's own address, so one empty build of a proposal made every rebuild of it empty too. It now reads the live site's stylesheet, and its public files, from the site's address.
+  - **When the live stylesheet could not be read**, it published with none. Now only a site that serves no stylesheet is published without one. Any other failure stops the publish and says to try again.
+  - **When the site's styles are missing and the live site has none**, it published the site unstyled. It now stops and says how to get the styles back: publish from the repository with `val publish`, or restore a build that has them from History.
+
+  `buildUserApp` reports the stylesheets the project's modules import that it was not given, as `missingStylesheets`.
+
+- [#1112](https://github.com/valbuild/val/pull/1112) [`ba03e5c`](https://github.com/valbuild/val/commit/ba03e5c90f0456b36f4995ad217e4b694cff4bf5) Thanks [@freekh](https://github.com/freekh)! - **A Tailwind class added in Val Studio's code mode is now styled in its quick preview and its Build.** `val publish` used to store the project's source without its stylesheets. So every build made from that source, in the Studio or by Val Build, compiled no CSS and shipped the live site's stylesheet. That stylesheet was compiled before the change and has no rule for a class the change adds. A site that imports its stylesheet for its effect (`import "../styles.css"`) could not be built from the Studio at all.
+
+  `val publish` now stores the stylesheets whenever the Studio can compile them, which covers every template. They are still left out when one needs a module loader (`@plugin` or `@config`), because the Studio cannot run those while compiling. Such a project keeps using the live stylesheet, and a stylesheet it imports for its effect no longer fails the build.
+
+  This takes effect at the next `val publish` from the repository.
+
+## 0.154.2
+
+### Patch Changes
+
+- [#1049](https://github.com/valbuild/val/pull/1049) [`d90b9e2`](https://github.com/valbuild/val/commit/d90b9e2f856d4023821698cd22b4fbbab046c2ff) Thanks [@freekh](https://github.com/freekh)! - Experimental: link an object to the component that renders it, and let Val render and arrange it
+
+  `s.object(...).component(() => import("./Hero"))` links an object schema to a component. The link is type checked against the component's own props: when the object's fields are the props nothing else is needed, and for any other component a `props` function says how to make them.
+
+  ```ts
+  export const heroFields = s.object({
+    type: s.literal("hero"),
+    title: s.string(),
+  });
+  export const hero = heroFields.component(() => import("../components/Hero"));
+
+  export const note = s
+    .object({ type: s.literal("note"), title: s.string(), urgent: s.boolean() })
+    .component(() => import("../components/Callout"), {
+      props: (note) => ({
+        heading: note.title,
+        tone: note.urgent ? "warning" : "info",
+      }),
+    });
+  ```
+
+  `<ValComponentEditor value={page.sections} />`, from `@valbuild/tanstack` and `@valbuild/next`, renders a list of linked objects (or a single one) with their components, with no map from a `type` to a component to keep. It only accepts values that are linked: a list with a variant that has no component is a type error. It is optional, and a component can use it for a list of components of its own.
+
+  In Val Studio, a list rendered this way can be arranged on the page itself: drag a section to another place, add one between two others, or remove one.
+
+  This replaces the experimental `.render({ as: "component", component })` on objects. Move its `component` to the first argument of `.component()` and the rest of its options to the second.
+
 ## 0.154.0
 
 ### Minor Changes

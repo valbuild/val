@@ -28,7 +28,13 @@ export type CodeModeRequest = {
   where:
     | { kind: "proposal"; displayName: string }
     | { kind: "site"; siteCode?: boolean };
-  state: "asking" | "turning-on" | "on" | "declined";
+  /**
+   * `handed-over`: on the site, the button was pressed and the change goes
+   * on elsewhere -- the proposals to open were shown, or the site's own code
+   * mode is opening. The request has done its job there, so the card
+   * settles: a button left on it would do nothing.
+   */
+  state: "asking" | "turning-on" | "on" | "declined" | "handed-over";
 };
 
 export function CodeModeRequestCard({
@@ -50,6 +56,21 @@ export function CodeModeRequestCard({
         <Check className="h-3 w-3 text-fg-proposal" />
         <CodeXml className="h-3 w-3" />
         <span>Code mode turned on</span>
+      </div>
+    );
+  }
+  if (request.state === "handed-over") {
+    const siteCode =
+      request.where.kind === "site" && request.where.siteCode === true;
+    return (
+      <div className="flex items-center gap-1.5 py-0.5 text-xs text-fg-secondary">
+        <Check className="h-3 w-3 text-fg-proposal" />
+        <CodeXml className="h-3 w-3" />
+        <span>
+          {siteCode
+            ? "Opened code mode for the site"
+            : "Shown the proposals to open in code mode"}
+        </span>
       </div>
     );
   }

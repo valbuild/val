@@ -1,4 +1,5 @@
 import type { ProposalJson, ProposalStaged } from "../proposalsClient";
+import { stagedTextSha } from "../projectSnapshot";
 
 /**
  * The Studio's requests to its own origin, counted: the network is the edge
@@ -95,13 +96,38 @@ export function installCountingFetch(): CountingFetch {
           typeof body === "object" && body !== null && "files" in body
             ? body.files
             : {};
+        // As content checks it: a path changed since it was read is refused.
+        const basedOn: unknown =
+          typeof body === "object" && body !== null && "basedOn" in body
+            ? body.basedOn
+            : {};
+        const moved = Object.entries(Object(basedOn)).filter(([path, sha]) => {
+          const text = own[path];
+          return (
+            (typeof text === "string" ? stagedTextSha(text) : null) !== sha
+          );
+        });
+        if (moved.length > 0) {
+          return {
+            status: 409,
+            body: {
+              message: `${moved.map(([path]) => path).join(", ")} changed in the proposal since it was read.`,
+              details: { code: "file-moved", paths: moved.map(([p]) => p) },
+            },
+          };
+        }
         for (const [path, text] of Object.entries(files ?? {})) {
           own[path] = typeof text === "string" ? text : null;
         }
         stagings += 1;
         return {
           status: 200,
-          body: { commit: `commit-${stagings}`, staged: staged() },
+          // `savedFirst` is Val's relay's: nothing was pending to save.
+          body: {
+            commit: `commit-${stagings}`,
+            staged: staged(),
+            savedFirst: false,
+          },
         };
       }
       case "POST /proposals-api/:name/quick-preview":

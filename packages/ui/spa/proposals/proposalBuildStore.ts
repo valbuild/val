@@ -22,23 +22,7 @@ export type ProposalBuildState = {
   /** Why the last build failed; cleared by the next. A cancel is not one. */
   error: string | null;
   changed: number;
-  /**
-   * Moves when something asked the person to open a proposal to change code
-   * in: the assistant, on the site. The proposals bar opens New proposal.
-   */
-  proposalRequested: number;
-  /**
-   * Built in a builder tab, because this page cannot build (`canBuildHere`):
-   * Safari, an iPhone. `blocked` while the browser has not let the tab open
-   * -- the assistant's `build_proposal` is no tap -- and then Build opens it
-   * (`openBuilder`). `step` is the tab's, as it reports it.
-   */
-  inTab: {
-    blocked: boolean;
-    step: string | null;
-    percent?: number | null;
-  } | null;
-  /** Where a build in this page is, around its deploy; `null` when none is. */
+  /** Where the build on Val Build is; `null` when none runs. */
   step: StudioBuildStep | null;
   /** `Date.now()` when the running build started; `null` when none runs. */
   startedAt: number | null;
@@ -48,6 +32,33 @@ export type ProposalBuildState = {
   stepLabel: string | null;
   /** How the last build ended, and what it took; `null` before the first. */
   last: LastBuild | null;
+  /**
+   * What the last staging made from this Studio left staged, as the staging
+   * itself answered ({@link proposalStaged}): what shows the change starts
+   * from this rather than reading the proposal again to learn it. `null`
+   * before the first. A staging made elsewhere is not here: it is heard of
+   * through the proposal's `seq`.
+   */
+  staged: StagedNow | null;
+  /**
+   * The assistant is working on a turn in this Studio
+   * ({@link setAssistantWorking}): more writes may follow the last one. The
+   * one bit of the chat that what shows a change needs, to tell a pause
+   * between two edits from the end of the change.
+   */
+  assistantWorking: boolean;
+};
+
+/** A proposal's staged files as a staging answered them. */
+export type StagedNow = {
+  /** The proposal. */
+  name: string;
+  /** What a build of the staged files is named for; `null`: nothing staged. */
+  inputs: string | null;
+  /** Its address does not serve a build of them. */
+  buildRequired: boolean;
+  /** Counts this Studio's stagings: a read begun before it is older. */
+  count: number;
 };
 
 /** One step of a build, and how long it took. */
@@ -67,13 +78,13 @@ const INITIAL: ProposalBuildState = {
   building: false,
   error: null,
   changed: 0,
-  proposalRequested: 0,
-  inTab: null,
   step: null,
   startedAt: null,
   timings: [],
   stepLabel: null,
   last: null,
+  staged: null,
+  assistantWorking: false,
 };
 let current: ProposalBuildState = INITIAL;
 const listeners = new Set<() => void>();
@@ -100,9 +111,30 @@ export function proposalCodeChanged() {
   set({ changed: current.changed + 1 });
 }
 
-/** Ask the person to open a proposal: code is changed in one. */
-export function requestProposal() {
-  set({ proposalRequested: current.proposalRequested + 1 });
+/**
+ * Files were staged in proposal `name` from this Studio, and this is what
+ * the staging answered. Called by the proposals client for every staging it
+ * makes -- the assistant's writes, a format, lint fixes -- so there is one
+ * place a staging is announced from.
+ */
+export function proposalStaged(
+  name: string,
+  staged: { inputs: string | null; buildRequired: boolean },
+) {
+  set({
+    staged: {
+      name,
+      inputs: staged.inputs,
+      buildRequired: staged.buildRequired,
+      count: (current.staged?.count ?? 0) + 1,
+    },
+  });
+}
+
+/** The assistant began a turn in this Studio, or ended one. */
+export function setAssistantWorking(working: boolean) {
+  if (current.assistantWorking === working) return;
+  set({ assistantWorking: working });
 }
 
 /** For tests: back to no build. */
@@ -176,12 +208,6 @@ export function runProposalBuild(
     stepLabel: null,
   });
   const watchdog = setInterval(() => {
-    // Not while it waits on a person (a builder tab not let open) or on the
-    // wait for content, which has a limit of its own and says so.
-    if (current.inTab?.blocked || current.step?.kind === "waiting") {
-      lastProgress = now();
-      return;
-    }
     if (now() - lastProgress < stallMs) return;
     controller.abort(
       new Error(
@@ -196,6 +222,7 @@ export function runProposalBuild(
       (error): ProposalBuildOutcome => ({
         status: "failed",
         message: error instanceof Error ? error.message : String(error),
+        cause: error,
       }),
     )
     .then((outcome) => {
@@ -265,7 +292,7 @@ export function buildReport(
   if (state.building) {
     return {
       status: "building",
-      step: state.inTab?.step ?? state.stepLabel,
+      step: state.stepLabel,
       elapsed_seconds:
         state.startedAt === null ? 0 : seconds(now - state.startedAt),
       steps: stepTimes(state.timings),
@@ -315,13 +342,7 @@ export function stepLabel(step: StudioBuildStep): string {
   switch (step.kind) {
     case "reading":
       return "Reading the proposal";
-    case "deploying":
-      return "Building";
     case "on-server":
       return "Building on Val Build";
-    case "serving":
-      return "Serving the build at the proposal's address";
-    case "waiting":
-      return "Waiting for Val Build to serve it";
   }
 }

@@ -1,3 +1,4 @@
+import { reportFinishedAtThisAddress } from "../../proposals/finishedProposal";
 import type { ModuleFilePath, PatchId } from "@valbuild/core";
 import { Internal } from "@valbuild/core";
 import type { ValClient } from "@valbuild/shared/internal";
@@ -65,6 +66,23 @@ export type UploadSettings = () => Promise<
     }
   | { status: "error"; error: string }
 >;
+
+/**
+ * The largest save sent with `keepalive`. The browser refuses a keepalive
+ * request when the bodies of all of them in flight come to more than 64 KiB,
+ * so this leaves room for another. A patch carries a file's hash, never its
+ * bytes (`splitPatchFileOps`), so almost every save is far below it; a larger
+ * one is sent as before, and the warning on leaving covers it.
+ */
+export const MAX_KEEPALIVE_SAVE_BYTES = 48 * 1024;
+
+/** Whether a save's body is small enough to outlive the page. */
+export function fitsKeepalive(body: unknown): boolean {
+  return (
+    new TextEncoder().encode(JSON.stringify(body)).length <=
+    MAX_KEEPALIVE_SAVE_BYTES
+  );
+}
 
 export function createValSystem(
   client: ValClient,
@@ -560,82 +578,87 @@ export function createValSystem(
     },
 
     discardPatches: async (patchIds) => {
+      if (patchIds.length === 0) {
+        // Not a request: the server requires at least one id.
+        return { status: "discarded", patchIds: [] };
+      }
       /*
-       * One request per chunk the URL can carry: "discard all" on a long chain
-       * otherwise built a query string the server refuses before the handler
-       * sees it.
-       *
-       * SEQUENTIAL, not a fan-out: each request deletes patches the next one's
-       * chain is computed against, and a half-applied `Promise.all` is harder to
-       * reason about than a stop at the first failure. (This rationale used to
-       * live in `chunkPatchIdsForDelete`'s docblock; it belongs at the call site
-       * that depends on it, not in the splitter, which has no opinion on order.)
+       * ONE request, with the ids in the body. They used to go in the query
+       * string, which a long chain outgrew, so a big discard was a sequence of
+       * deletes -- and when one after the first failed, the ones before it had
+       * deleted patches this answer then did not mention.
        */
-      const deleted: PatchId[] = [];
-      // The highest any chunk reported: each delete moves the chain on, so the
-      // last is the newest, and taking the max says so without relying on it.
-      let headVersion: number | undefined = undefined;
-      for (const chunk of chunkPatchIds(patchIds, "id")) {
-        const res = await client("/patches", "DELETE", {
-          query: { id: chunk },
-          body: { reportHeadVersion: true },
-        });
-        if (res.status !== 200) {
-          // A change held by a running publish is refused one patch at a time,
-          // and the refusal names the publish: that is what lets the Studio
-          // offer to cancel it rather than only say no.
-          if (res.status === 500 && "errors" in res.json) {
-            for (const error of res.json.errors) {
-              if ("publishJobId" in error && error.publishJobId !== undefined) {
-                return {
-                  status: "error",
-                  message: error.message,
-                  publishJobId: error.publishJobId,
-                };
-              }
-            }
-          }
-          return {
-            status: "error",
-            message:
-              res.status !== null && "message" in res.json
-                ? res.json.message
-                : `DELETE /patches failed with status ${res.status ?? "network"}`,
-          };
-        }
-        // The ids the server says it deleted. A partial delete must not make the
-        // client forget a patch that still exists.
+      const res = await client("/patches", "DELETE", {
+        // Not in the query any more: see `ids` on the route.
+        query: { id: undefined },
+        body: { ids: patchIds, reportHeadVersion: true },
+      });
+      if (res.status === 200) {
         if (Array.isArray(res.json)) {
           // A server that predates `reportHeadVersion` answers with the bare
           // ids, and says nothing about the version.
-          deleted.push(...res.json);
-        } else {
-          deleted.push(...res.json.deleted);
-          const reported = res.json.headVersion;
-          if (
-            reported !== undefined &&
-            (headVersion === undefined || reported > headVersion)
-          ) {
-            headVersion = reported;
-          }
+          return { status: "discarded", patchIds: res.json };
         }
+        return {
+          status: "discarded",
+          // The ids the server says it deleted, not the ids we asked about.
+          patchIds: res.json.deleted,
+          ...(res.json.headVersion !== undefined
+            ? { headVersion: res.json.headVersion }
+            : {}),
+        };
       }
+      if (res.status === 500 && "errors" in res.json) {
+        /*
+         * Some patches were refused, one at a time -- and the others may well
+         * have gone, which `deleted` says. A change held by a running publish
+         * names the publish: that is what lets the Studio offer to cancel it
+         * rather than only say no.
+         */
+        const held = res.json.errors.find(
+          (error) =>
+            "publishJobId" in error && error.publishJobId !== undefined,
+        );
+        const firstError = res.json.errors[0];
+        return {
+          status: "error",
+          message:
+            held !== undefined
+              ? held.message
+              : firstError !== undefined
+                ? firstError.message
+                : res.json.message,
+          ...(held !== undefined && "publishJobId" in held && held.publishJobId
+            ? { publishJobId: held.publishJobId }
+            : {}),
+          discarded: res.json.deleted ?? [],
+          ...(res.json.headVersion !== undefined
+            ? { headVersion: res.json.headVersion }
+            : {}),
+        };
+      }
+      // Nothing is known to be deleted: the server, or the store behind it,
+      // failed as a whole.
       return {
-        status: "discarded",
-        patchIds: deleted,
-        ...(headVersion !== undefined ? { headVersion } : {}),
+        status: "error",
+        message:
+          res.status !== null && "message" in res.json
+            ? res.json.message
+            : `DELETE /patches failed with status ${res.status ?? "network"}`,
+        discarded: [],
       };
     },
 
     ...(options?.writes === true
       ? {
           savePatches: async ({ patches, parentRef, sessionId }) => {
+            const body = { patches, parentRef, sessionId };
             const res = await client("/patches", "PUT", {
-              body: {
-                patches,
-                parentRef,
-                sessionId,
-              },
+              body,
+              // A save on its way when the page is reloaded or left still
+              // lands: an image's bytes are uploaded before this, and a
+              // reload that cancelled it lost the image they belong to.
+              ...(fitsKeepalive(body) ? { keepalive: true } : {}),
             });
             if (res.status === null) {
               /*
@@ -660,6 +683,30 @@ export function createValSystem(
               return {
                 status: unparseable ? "unparseable-response" : "network-error",
                 message,
+              };
+            }
+            if (res.status === 409 && res.json.type === "proposal-finished") {
+              // The proposal was merged or closed: kept, held, and said --
+              // never re-synced and retried as a conflict would be.
+              const { newPatchIds, parentRef } = res.json;
+              reportFinishedAtThisAddress(res.json.finished);
+              return {
+                status: "finished",
+                message: res.json.message,
+                finished: res.json.finished,
+                ...(newPatchIds !== undefined &&
+                newPatchIds.length > 0 &&
+                parentRef !== undefined
+                  ? {
+                      saved: {
+                        newPatchIds,
+                        parentRef,
+                        ...(res.json.headVersion !== undefined
+                          ? { headVersion: res.json.headVersion }
+                          : {}),
+                      },
+                    }
+                  : {}),
               };
             }
             if (res.status === 409) {
@@ -722,9 +769,19 @@ export function createValSystem(
                 refusal: { message: res.json.message, error: res.json.error },
               };
             }
+            if (res.status === 401) {
+              return { status: "unauthorized", message: res.json.message };
+            }
             if (res.status !== 200) {
+              /*
+               * A server error that says nothing about the patches: retried,
+               * and said out loud if it goes on. It used to be called
+               * `unauthorized` with the 401, and since a refused save asks the
+               * person to log in (`useLoginRequiredOnRefusedSave`), a passing
+               * 500 turned the Studio into "Log in required".
+               */
               return {
-                status: "unauthorized",
+                status: "network-error",
                 message:
                   "message" in res.json
                     ? res.json.message

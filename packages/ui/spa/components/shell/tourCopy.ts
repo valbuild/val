@@ -79,7 +79,7 @@ export const TOUR_COPY: Record<TourStepId, TourText> = {
   },
   review: {
     title: "Review before you send",
-    body: "Every change you have made, side by side with what is there now. It is also where you throw away an edit you have changed your mind about.",
+    body: "Every change you have made, side by side with what is there now. It is also where you throw away an edit you have changed your mind about. On a phone it is behind the small arrow at the top right.",
   },
   preview: {
     title: "Preview on the real page",

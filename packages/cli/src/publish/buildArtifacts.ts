@@ -4,6 +4,12 @@ import path from "path";
 import zlib from "zlib";
 import type { BuildTarget, PublishArtifact } from "@valbuild/tanstack-build";
 import type { VendorLayer } from "@valbuild/tanstack-build/node";
+import {
+  typecheckInstalled,
+  type InstalledTypecheck,
+} from "@valbuild/shared/typecheck/node";
+import { installCommand } from "./installCheck";
+import { pinSkewAdvice } from "./pinSkewAdvice";
 
 /**
  * `val publish`'s build: the site, built from the checkout, as the artifacts
@@ -41,8 +47,13 @@ export type BuiltArtifacts =
       /** The base layer this was built against: the build target's `base.rev`. */
       baseRev: string;
       warnings: string[];
+      /** The project's typecheck, made on the install the layer was built from. */
+      typecheck: BuildTypecheck;
     }
   | { status: "error"; message: string };
+
+/** `off` when the build was asked not to typecheck (`--no-typecheck`). */
+export type BuildTypecheck = InstalledTypecheck | { status: "off" };
 
 type TanstackBuild = typeof import("@valbuild/tanstack-build");
 type TanstackBuildNode = typeof import("@valbuild/tanstack-build/node");
@@ -199,26 +210,41 @@ const CODE_FILE = /\.(tsx?|jsx?|mjs|cjs|css)$/;
 const JSON_FILE = /\.json$/;
 
 /**
- * The project's source as it is STORED, which is what the Studio builds from:
- * every file this build read, less the stylesheets.
+ * The project's source as it is STORED, which is what the Studio's build and
+ * Val Build start from: every file this build read -- with its stylesheets,
+ * unless the tab could not compile them.
  *
- * This build compiles them, because it can run what a stylesheet asks for -- a
- * Tailwind `@plugin` is a module resolved and executed from `node_modules`. A
- * build in the browser cannot, and refuses the stylesheet rather than ship a
- * page that is quietly unstyled; the starter's `src/styles.css` has
- * `@plugin "@tailwindcss/typography"`. So a stored stylesheet made every
- * Studio publish after the first one fail. Without it, the Studio's build has
- * no CSS of its own and ships the live site's (`liveStylesheet` in the
- * Studio), which is right: a Studio save changes content and uploaded files,
- * never a stylesheet. It is also what the platform's own publish has always
- * stored.
+ * Kept, the next build compiles the CSS from the code it builds, so a class a
+ * code-mode change adds is styled in its quick preview and its Build. Left
+ * out, every such build had no stylesheet of its own and shipped the live
+ * site's, compiled before the change and with no rule for its new classes
+ * (`studioStyles.test.ts`, the code-mode catalogue's K2, K7, K17 and K22); a
+ * stylesheet imported for its effect did not even resolve (K1).
+ *
+ * Left out only when a stylesheet needs a module loader -- `@plugin` or
+ * `@config`, which Tailwind resolves and EXECUTES while compiling. A build in
+ * the browser has no loader and refuses them (`refuseModule` in
+ * tanstack-build's `tailwind.ts`), so a stored stylesheet with one made every
+ * Studio publish after the first fail. Then all of them are left out: half a
+ * set would compile into a stylesheet missing whatever the rest held, with no
+ * error. Those projects keep the live-stylesheet fallback, which cannot style
+ * a new class -- publishing from the repository can.
  */
-export function withoutStylesheets(
+export function storedSource(
   sources: Record<string, string>,
 ): Record<string, string> {
+  const stylesheets = Object.entries(sources).filter(([key]) =>
+    key.endsWith(".css"),
+  );
+  if (!stylesheets.some(([, css]) => needsModuleLoader(css))) return sources;
   return Object.fromEntries(
     Object.entries(sources).filter(([key]) => !key.endsWith(".css")),
   );
+}
+
+/** A directive Tailwind loads a JS module for, outside comments. */
+export function needsModuleLoader(css: string): boolean {
+  return /@(plugin|config)\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, ""));
 }
 
 /**
@@ -337,6 +363,12 @@ export async function buildArtifacts(options: {
   log?: (line: string) => void;
   /** Where to write; a fresh temporary directory by default. */
   outDir?: string;
+  /**
+   * Typecheck the project too, on the install the layer is built from, so
+   * the declarations are read from disk rather than fetched again. Runs
+   * before anything is built, and a type error stops the build. On by default.
+   */
+  typecheck?: boolean;
 }): Promise<BuiltArtifacts> {
   const log = options.log ?? (() => {});
   const loaded = await loadBuilder();
@@ -370,7 +402,50 @@ export async function buildArtifacts(options: {
       ),
     );
     const sources = wiring?.files ?? onDisk;
-    const projectSource = withoutStylesheets(sources);
+    const projectSource = storedSource(sources);
+
+    const fileBased = await node.isFileBased(root);
+    const files = fileBased
+      ? await node.generateRouteTree(root, sources)
+      : sources;
+
+    /*
+     * The typecheck, first: the one `typecheckProject` the Studio and the
+     * upgrade page run, reading the declarations from the install on disk
+     * instead of fetching them. Of the files this build builds -- wired, and
+     * with the generated route tree a checkout may not have -- since there is
+     * no site to compare with here, and an import of a file only the build
+     * makes is not an error in the project.
+     *
+     * Before the layer and the site are built, and a type error stops the
+     * publish: a project that does not typecheck is not one to spend minutes
+     * building, and finding that out at the end of the run is finding it out
+     * too late. `--no-typecheck` is how to publish one anyway.
+     */
+    let typecheck: BuildTypecheck = { status: "off" };
+    if (options.typecheck !== false) {
+      log("Typechecking");
+      // With a route tree that keeps its types: the build's strips them, and
+      // without them every `createFileRoute` is a type error.
+      const checked = fileBased
+        ? await node.generateRouteTree(root, sources, { types: true })
+        : sources;
+      typecheck = await typecheckInstalled({ root, files: checked });
+      for (const line of typecheckReport(typecheck)) log(line);
+      if (
+        typecheck.status === "checked" &&
+        typecheck.result.errors.length > 0
+      ) {
+        const count = typecheck.result.errors.length;
+        return {
+          status: "error",
+          message:
+            `Not published: ${count} type error${count === 1 ? "" : "s"}. ` +
+            `Fix ${count === 1 ? "it" : "them"} and publish again, or publish ` +
+            `without the check with --no-typecheck.`,
+        };
+      }
+    }
 
     // The dependency layer: from what the project imports, of what it declares.
     log("Building the dependency layer");
@@ -431,10 +506,6 @@ export async function buildArtifacts(options: {
     }
 
     log("Building the site");
-    const fileBased = await node.isFileBased(root);
-    const files = fileBased
-      ? await node.generateRouteTree(root, sources)
-      : sources;
     /*
      * The project's copy of the splitter first, then the one beside this CLI
      * -- where a package manager puts an optional peer the project installed
@@ -460,7 +531,7 @@ export async function buildArtifacts(options: {
       dependencyAssets,
       // The project's own files, without the generated tree or the
       // stylesheets: what the next publish -- the Studio's included -- starts
-      // from. See `withoutStylesheets`.
+      // from. See `storedSource`.
       projectSource,
       loadCssModule: node.cssModuleLoader(root),
       ...(splitter ? { routeSplitter: splitter } : {}),
@@ -493,13 +564,75 @@ export async function buildArtifacts(options: {
       ...(layerRev !== undefined ? { layerRev } : {}),
       baseRev: target.base.rev,
       warnings,
+      typecheck,
     };
   } catch (e) {
+    if (e instanceof node.PinSkewError) {
+      return {
+        status: "error",
+        message: pinSkewAdvice(
+          root,
+          e.skew,
+          target.base.rev,
+          installCommand(root),
+        ),
+      };
+    }
     return {
       status: "error",
       message: `The site could not be built: ${
         e instanceof Error ? e.message.split("\n")[0] : String(e)
       }`,
     };
+  }
+}
+
+/** At most this many type errors are printed; the count says how many there were. */
+const SHOWN_TYPE_ERRORS = 20;
+
+/**
+ * What `val publish` prints of the typecheck, as soon as it has run. Type
+ * errors stop the publish (see `buildArtifacts`); a typecheck that could not
+ * run, or packages whose types were not installed, are warnings.
+ */
+export function typecheckReport(typecheck: BuildTypecheck): string[] {
+  switch (typecheck.status) {
+    case "off":
+      return [];
+    case "skipped":
+      return [`Not typechecked: ${typecheck.reason}.`];
+    case "failed":
+      return [
+        `warn: the project could not be typechecked: ${typecheck.message}`,
+      ];
+    case "checked": {
+      const { errors, missing } = typecheck.result;
+      const lines: string[] = [];
+      if (errors.length === 0) {
+        lines.push("Typechecked: no type errors.");
+      } else {
+        lines.push(
+          `${errors.length} type error${errors.length === 1 ? "" : "s"} (--no-typecheck publishes without the check):`,
+        );
+        for (const error of errors.slice(0, SHOWN_TYPE_ERRORS)) {
+          const at =
+            error.file === null
+              ? error.tsconfig
+              : `${error.file}${error.line !== null ? `:${error.line}:${error.column ?? 1}` : ""}`;
+          lines.push(`  ${at} TS${error.code} ${error.message.split("\n")[0]}`);
+        }
+        if (errors.length > SHOWN_TYPE_ERRORS) {
+          lines.push(`  and ${errors.length - SHOWN_TYPE_ERRORS} more`);
+        }
+      }
+      if (missing.length > 0) {
+        lines.push(
+          `warn: the types of ${missing.length} package${missing.length === 1 ? " were" : "s were"} not installed, ` +
+            `so errors about ${missing.length === 1 ? "it" : "them"} may be missing or wrong: ` +
+            missing.map((pkg) => `${pkg.name}@${pkg.version}`).join(", "),
+        );
+      }
+      return lines;
+    }
   }
 }

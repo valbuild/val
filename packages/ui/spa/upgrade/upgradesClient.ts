@@ -53,6 +53,21 @@ const UpgradeCheck = z.union([
       val: z.object({ from: z.string(), to: z.string() }).nullish(),
     }),
     majors: z.object({ packages: z.array(UpgradePackage) }),
+    /**
+     * Updates are on hold for every project, and this is what to show in
+     * their place. Val Build's daily update check found either that the
+     * newest versions break a site (Minor versions and Full update are held)
+     * or that Val Build itself is failing (every update is held, Security
+     * fixes included). `paths` says which; what is held is empty. A Val Build
+     * from before `paths` held Minor versions and Full update only.
+     */
+    held: z
+      .object({
+        title: z.string(),
+        message: z.string(),
+        paths: z.array(z.enum(["cves", "latest", "majors"])).optional(),
+      })
+      .optional(),
   }),
 ]);
 /** What content's check says there is to upgrade. */

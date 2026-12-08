@@ -23,7 +23,8 @@
     "dev:storybook": "pnpm --filter @valbuild/ui run storybook",
     "dev:storybook:host": "pnpm --filter @valbuild/ui run storybook:host",
     "build:storybook": "pnpm --filter @valbuild/ui run build-storybook",
-    "debug:replay": "tsx scripts/debugReplay.ts"
+    "debug:replay": "tsx scripts/debugReplay.ts",
+    "local-hosted": "tsx e2e/mock-content-host/localHosted.ts"
   },
   "devDependencies": {
     "@babel/core": "^7.29.6",
@@ -51,6 +52,7 @@
     "jest": "30.5.0",
     "prettier": "~3.8.5",
     "tsx": "^4.23.12",
+    "typescript": "^6.0.3",
     "ws": "^8.21.3"
   },
   "preconstruct": {

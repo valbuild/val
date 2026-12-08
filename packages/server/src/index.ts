@@ -34,14 +34,18 @@ export {
   proposalFromEnv,
   layeredSnapshot,
   proposalSnapshot,
-  proposalSnapshotForReaders,
 } from "./proposal";
+export { proposalSnapshotForReaders } from "./proposalJsonEntries";
 export type { ValContentVersion, ValProposal } from "./proposal";
 // Exported for a host that has to build the same config the API router builds:
 // two copies of this decision drift, and a registry that thinks it is in fs mode
 // while the Studio thinks it is in proxy mode reads different content from the
 // same project.
 export { initHandlerOptions, createValOps } from "./valServerConfig";
+// The process's runtime for a project, for `@valbuild/mcp`'s tools to share
+// with the API and the readers. Here rather than in `./internal`, which the
+// readers import on every page and must not evaluate the data layer.
+export { valRuntime, type ValRuntime } from "./valRuntime";
 // Which credential talks to the content host about remote files: the app's api
 // key, else the developer's own `val login` token off disk. Exported for
 // `@valbuild/mcp`'s image tool, which needs the same answer the Studio's api
@@ -55,6 +59,28 @@ export type {
   RemoteFileAuth,
   ResolveRemoteFileAuthResult,
 } from "./valServerConfig";
+// A hosted site's recent errors from Val Build, for `val errors` and the MCP
+// tool `get_site_errors`: one client, so the two read the same answer the same
+// way. The Studio reads it through its admin proxy instead.
+export { fetchSiteErrors } from "./siteErrors";
+export type {
+  FetchSiteErrorsOptions,
+  FetchSiteErrorsResult,
+  SiteError,
+  SiteErrorsAnswer,
+  SiteErrorsFailureReason,
+} from "./siteErrors";
+// And its last hour of requests, for `val logs` and the MCP tool `get_logs`.
+export { fetchSiteLogs, siteLogRequestLevel } from "./siteLogs";
+export type {
+  FetchSiteLogsOptions,
+  FetchSiteLogsResult,
+  SiteLogLine,
+  SiteLogRequest,
+  SiteLogRequestLevel,
+  SiteLogsAnswer,
+  SiteLogsFailureReason,
+} from "./siteLogs";
 export { ValModuleLoader } from "./ValModuleLoader";
 export { getCompilerOptions } from "./getCompilerOptions";
 export { ValSourceFileHandler } from "./ValSourceFileHandler";
@@ -146,6 +172,7 @@ export { createPrettierFormatter } from "./createPrettierFormatter";
 export type {
   PrettierLike,
   PrettierLikeConfig,
+  PrettierLoader,
   ValFormatter,
 } from "./createPrettierFormatter";
 export {

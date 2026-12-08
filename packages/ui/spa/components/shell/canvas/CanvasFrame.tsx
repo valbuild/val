@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   bridgeAnswers,
   bridgeInfoOf,
@@ -30,22 +37,29 @@ import {
   type PickModifier,
   VAL_CANVAS_MESSAGE,
   ValCanvasElement,
+  type ValCanvasComponentEdit,
   type ValCanvasPageMessage,
   ValCanvasStudioMessage,
   withValCanvasParam,
+  type HeldKey,
 } from "@valbuild/shared/internal";
 import { useValSystem } from "../../../stores/react/SystemContext";
 import { ModuleFilePath, SourcePath } from "@valbuild/core";
 import { CanvasPinch } from "./CanvasWindow";
 import { CanvasPreviewStatus } from "./CanvasPreviewNotice";
 import { CANVAS_DEVICE_WIDTHS, CanvasDevice, CanvasPoint } from "./types";
+import type { CanvasAddress } from "./frameAddress";
+import { useFrameAddress } from "./useFrameAddress";
 import {
   INTERACT_ANSWER_MARGIN_MS,
+  PageNoAnswerError,
   PageRefusedError,
+  PageReloadedError,
   sitePathOf,
   trustedApproval,
 } from "./canvasInteraction";
 import {
+  frameHasContent,
   frameHasFocus,
   sameDocument,
   withQuickPreview,
@@ -61,6 +75,7 @@ import {
 } from "../../../stores/react/sourceRelay";
 import type { ModuleVersion } from "@valbuild/shared/internal";
 import { unansweredRequestError, type FrameBridge } from "./canvasCapabilities";
+import { connectRenderTarget } from "../../../proposals/renders";
 import {
   INLINE_TOOLBAR_ATTRIBUTE,
   PREVIEW_VIEW_CONTROL_ATTRIBUTE,
@@ -101,6 +116,20 @@ type FrameState =
  * it is telling someone to enable a mode that is already on.
  */
 export const ANSWER_TIMEOUT_MS = 8000;
+
+/**
+ * How often a document swapped in is looked at, once it has said it is
+ * there, for something rendered in it: the one it replaces is taken off the
+ * screen when there is, and never before one look.
+ */
+export const SWAP_PAINT_MS = 50;
+
+/**
+ * How long that goes on at most. A page that says it is there and has
+ * nothing in its `<body>` is a blank page by its own design, and it is
+ * shown as one.
+ */
+export const SWAP_PAINT_MAX_MS = 3_000;
 
 /** How often a new document held for a focused page looks again. */
 export const FOCUS_RECHECK_MS = 500;
@@ -213,7 +242,11 @@ export type CanvasFrameProps = {
    */
   onInlineEditEnded?: (path: SourcePath) => void;
   /** The page can edit none of what was offered. */
-  onInlineEditUnavailable?: (requestId: string) => void;
+  /**
+   * `keys`: what was pressed on the page while it was asked, for the field
+   * that opens in the column instead.
+   */
+  onInlineEditUnavailable?: (requestId: string, keys: HeldKey[]) => void;
   /**
    * What is selected in a richtext being edited on the page: what the
    * Studio's formatting controls act on.
@@ -285,10 +318,31 @@ export type CanvasFrameProps = {
    * when the page's code catches up. See `CanvasCodeChangedNotice`.
    */
   onCodeChanged?: (modules: ModuleFilePath[]) => void;
+  /**
+   * The editor arranged a list of components on the page itself
+   * (`ValComponentEditor`): moved one, removed one, asked to add one. The
+   * page can only ask - see `useCanvasComponentEdits`, which writes it.
+   */
+  onComponentEdit?: (edit: ValCanvasComponentEdit) => void;
+  /**
+   * EXPERIMENTAL: the editor asked, from the controls over a component on
+   * the page, to see it in the Components view.
+   */
+  onOpenComponent?: (path: SourcePath) => void;
   /** Whether the page says it is re-rendering. See `ValCanvasBridge`. */
   onRefreshingChange?: (isRefreshing: boolean) => void;
   /** Where the page is, as it moves: its path and scroll (`location`). */
   onLocation?: (location: PageLocation) => void;
+  /**
+   * Where the frame really is, as it moves: what the address bar shows. Not
+   * only Val's pages, which say so themselves (`location`), but any page on
+   * the site, and another site a link on the page went to. See
+   * `CanvasAddress`.
+   *
+   * A `url` that moves to where the frame already is does not load it again:
+   * that is the Studio catching up with a link followed on the page.
+   */
+  onAddress?: (address: CanvasAddress) => void;
   /**
    * Where each new document is scrolled to once it says it is there: a
    * new build swapped in where the last one was.
@@ -395,6 +449,10 @@ export type PageReader = (options: {
   maxItems?: number;
 }) => Promise<PageSnapshot>;
 
+/** What a read sent to a document that was replaced before it answered says. */
+const PAGE_RELOADED =
+  "The page was replaced (it reloaded or navigated) before it answered, so it was asked nothing.";
+
 /** How long a page is given to answer `readPage`. */
 export const PAGE_READ_TIMEOUT_MS = 5000;
 
@@ -462,7 +520,10 @@ export function CanvasFrame({
   enableKey = 0,
   onStatusChange,
   onCodeChanged,
+  onComponentEdit,
+  onOpenComponent,
   onLocation,
+  onAddress,
   scrollTo = null,
   onPageReader,
   onPageCamera,
@@ -538,24 +599,76 @@ export function CanvasFrame({
   /** Where the page last said it was (`location`). */
   const lastLocation = useRef<PageLocation | null>(null);
   /**
-   * Where a document swapped in is opened: where the last one was. Only for
-   * the page it was swapped on (`url`): a page the Studio asks for since --
-   * picked in Pages, typed in the address bar -- opens where it says.
+   * Where the Studio last loaded the frame, which is `url` -- unless `url`
+   * moved to where the frame had already gone by itself (a link followed on
+   * the page, reported by `onAddress`). Loading it again then would be a
+   * second, pointless load of the page on screen, which also throws away its
+   * scroll and anything typed into it. A reload is always a load of `url`.
+   *
+   * A document swapped in is opened where the last one was (`at`), not at
+   * `url`: the page it was swapped on, until the Studio asks for another --
+   * picked in Pages, typed in the address bar -- which opens where it says.
+   *
+   * `loads` counts the loads asked for, and is in the frame's key: after a
+   * link was followed, the frame's `src` is still the route it was loaded at,
+   * so going back to that route is a load the `src` alone would not show.
    */
-  const [swapAt, setSwapAt] = useState<{
-    at: PageLocation;
-    url: string;
-  } | null>(null);
+  const [loaded, setLoaded] = useState({ url, reloadKey, at: url, loads: 0 });
   /** Where a document swapped in is scrolled to, once it is there. */
   const swapScroll = useRef<{ x: number; y: number } | null>(null);
+  /*
+   * The document a swap replaces, left on screen over the one loading under
+   * it until that one says it is there: the page it shows is taken away when
+   * there is another to look at, never for a blank frame. `epoch` is the
+   * {@link documentEpoch} the swap was made at -- the next one is the new
+   * document's.
+   *
+   * Only for a swap: the same page, as another build or quick preview. A
+   * reload the person asked for and another route load in the open, as they
+   * did, because what was there is what they asked to be rid of.
+   */
+  const [leaving, setLeaving] = useState<{
+    key: string;
+    src: string;
+    epoch: number;
+  } | null>(null);
+  /**
+   * How many swaps there have been, in the frame's key: a swap is always a
+   * new `<iframe>`, also back to a document the canvas held a moment ago.
+   * Without it that frame's key is the one still leaving, React hands the
+   * old element back as the frame, and the canvas waits for a `ready` that
+   * document said long ago.
+   */
+  const [swaps, setSwaps] = useState(0);
+  /** The frame as it is rendered now, for the swap to leave on screen. */
+  const frameNow = useRef<{
+    key: string;
+    src: string;
+    epoch: number;
+    answered: boolean;
+  } | null>(null);
   useEffect(() => {
     if (sameDocument(held, wanted)) return;
     const swap = (): boolean => {
       if (frameHasFocus(frameRef.current)) return false;
+      // Someone is editing a text on the page. The focus alone does not
+      // say so: a press on the Studio's own formatting toolbar takes it
+      // for a moment, and a swap then would end the edit with its document.
+      if (inlineEditing.current !== null) return false;
       const at = lastLocation.current;
       swapScroll.current =
         at === null ? null : { x: at.scrollX, y: at.scrollY };
-      setSwapAt(at === null ? null : { at, url });
+      if (at !== null) setLoaded((before) => ({ ...before, at: at.path }));
+      const now = frameNow.current;
+      setLeaving((before) => {
+        if (now === null) return before;
+        // One still leaving: it stays, over a document nobody has seen yet.
+        if (before !== null) return { ...before, epoch: now.epoch };
+        // A page that never answered is not worth keeping on screen.
+        if (!now.answered) return null;
+        return { key: now.key, src: now.src, epoch: now.epoch };
+      });
+      setSwaps((count) => count + 1);
       setHeld(wanted);
       return true;
     };
@@ -571,7 +684,7 @@ export function CanvasFrame({
       clearInterval(timer);
     };
   }, [held, wanted, url]);
-  const openAt = swapAt !== null && swapAt.url === url ? swapAt.at.path : url;
+  const openAt = loaded.at;
   const heldQuick = useRef(held.quick);
   heldQuick.current = held.quick;
 
@@ -603,7 +716,9 @@ export function CanvasFrame({
   /** Why the page will not answer `request`: see `unansweredRequestError`. */
   const unanswered = useCallback((request: CanvasRequest): Error | null => {
     const error = unansweredRequestError(request, bridge.current);
-    return error === null ? null : new Error(error);
+    // A bridge that cannot answer this (not ready, or older than the
+    // Studio): the page is not answering it, whatever is asked.
+    return error === null ? null : new PageNoAnswerError(error);
   }, []);
 
   /**
@@ -634,7 +749,79 @@ export function CanvasFrame({
    * not one the action took the page to, and must not be read as if it were.
    */
   const interruptions = useRef(new Set<(error: Error) => void>());
-  const frameIdentity = `${frameSrc}\n${reloadKey}\n${held.documentKey}`;
+  const loads = loaded.loads;
+  const frameIdentity = `${frameSrc}\n${loads}\n${held.documentKey}`;
+  const frameKey = `${frameSrc}-${loads}-${held.documentKey}-${swaps}`;
+  const { observe, onFrameLoad, observedPath } = useFrameAddress({
+    frameRef,
+    frameKey,
+    askedPath: openAt,
+    onAddress,
+  });
+  /*
+   * `loaded` follows the props: see there. A layout effect, so the frame is
+   * loaded before anything is painted. The render before it still has the
+   * last `loaded`, and nothing in the frame's key is a prop for that reason:
+   * the key moves with `loads`, so that render keeps the frame as it is
+   * rather than load it at the route it is leaving, and the next loads it
+   * once, where it should be.
+   */
+  useLayoutEffect(() => {
+    setLoaded((before) => {
+      if (before.url === url && before.reloadKey === reloadKey) return before;
+      if (before.reloadKey === reloadKey && url === observedPath) {
+        return { ...before, url };
+      }
+      return { url, reloadKey, at: url, loads: before.loads + 1 };
+    });
+  }, [url, reloadKey, observedPath]);
+  frameNow.current = {
+    key: frameKey,
+    src: frameSrc,
+    epoch: documentEpoch,
+    answered: state.status === "ready",
+  };
+  // Another page, or a reload asked for: nothing of the last one is kept.
+  const lastAsked = useRef({ url, reloadKey });
+  useEffect(() => {
+    if (
+      lastAsked.current.url === url &&
+      lastAsked.current.reloadKey === reloadKey
+    ) {
+      return;
+    }
+    lastAsked.current = { url, reloadKey };
+    setLeaving(null);
+  }, [url, reloadKey]);
+  // The new document is there (and has had a moment to paint), or will not
+  // be: either way the old one has nothing left to stand in for.
+  const leavingEpoch = leaving?.epoch ?? null;
+  useEffect(() => {
+    if (leavingEpoch === null) return;
+    if (state.status === "no-answer") {
+      setLeaving(null);
+      return;
+    }
+    if (documentEpoch === leavingEpoch) return;
+    /*
+     * It said it is there, which is its bridge mounting, not its page being
+     * drawn: a quick preview renders in the browser from an emptied
+     * `<body>`, and a route can still be loading its own code. So the old
+     * document goes when the new one has something in it.
+     */
+    let looks = 0;
+    const timer = setInterval(() => {
+      looks += 1;
+      if (
+        frameHasContent(frameRef.current) ||
+        looks * SWAP_PAINT_MS >= SWAP_PAINT_MAX_MS
+      ) {
+        setLeaving(null);
+      }
+    }, SWAP_PAINT_MS);
+    return () => clearInterval(timer);
+  }, [leavingEpoch, documentEpoch, state.status]);
+  const isSwapping = leaving !== null && leaving.key !== frameKey;
   const lastFrameIdentity = useRef(frameIdentity);
   useEffect(() => {
     if (lastFrameIdentity.current === frameIdentity) return;
@@ -653,7 +840,7 @@ export function CanvasFrame({
     bridgeHolds.current = NO_HOLDS;
     setState({ status: "waiting" });
     onRefreshingChange?.(false);
-  }, [frameSrc, reloadKey, held.documentKey, onRefreshingChange]);
+  }, [frameSrc, loads, held.documentKey, onRefreshingChange]);
 
   useEffect(() => {
     if (state.status !== "waiting") return;
@@ -662,7 +849,7 @@ export function CanvasFrame({
       ANSWER_TIMEOUT_MS,
     );
     return () => clearTimeout(timer);
-  }, [state.status, frameSrc, reloadKey, held.documentKey]);
+  }, [state.status, frameSrc, loads, held.documentKey]);
 
   // What the page says.
   useEffect(() => {
@@ -710,6 +897,16 @@ export function CanvasFrame({
           lastDocument.current = document;
           documentsSeen.current += 1;
           for (const waiter of Array.from(documentWaiters.current)) waiter();
+          // A read sent to the document that went is never answered: it
+          // ends now, saying so, instead of waiting out its timeout.
+          for (const gone of Array.from(sentToGoneDocument.current)) gone();
+          sentToGoneDocument.current.clear();
+          // A quick preview handed to the document that went: that one
+          // will never answer, and this one has not heard of it. On a
+          // site's first proposal the page reloads (code mode turned on)
+          // just as the Studio hands it over, so without this it waits out
+          // the whole timeout for an answer that cannot come.
+          resendQuickPreviews.current();
         }
         onDocument?.({ quick: heldQuick.current });
         setIsEnabling(false);
@@ -744,11 +941,12 @@ export function CanvasFrame({
           scrollX: message.scrollX,
           scrollY: message.scrollY,
         });
+        observe(message.path);
       } else if (message.type === "quickPreviewStored") {
         const storing = storings.current.get(message.id);
         if (storing === undefined) return;
         storings.current.delete(message.id);
-        storing(message.error);
+        storing.settle(message.error);
       } else if (message.type === "pageRead") {
         const reading = readings.current.get(message.requestId);
         if (reading === undefined) return;
@@ -778,7 +976,7 @@ export function CanvasFrame({
         };
         onInlineEditSelection?.(message.path, message.selection);
       } else if (message.type === "inlineEditUnavailable") {
-        onInlineEditUnavailable?.(message.requestId);
+        onInlineEditUnavailable?.(message.requestId, message.keys ?? []);
       } else if (message.type === "pageLogRead") {
         const reading = logReadings.current.get(message.requestId);
         if (reading === undefined) return;
@@ -797,11 +995,17 @@ export function CanvasFrame({
         }
         interactions.current.delete(message.requestId);
         interacting.answer(interactOutcomeOf(message.outcome));
+      } else if (message.type === "componentEdit") {
+        onComponentEdit?.(message.edit);
+      } else if (message.type === "openComponent") {
+        onOpenComponent?.(message.path);
       } else if (message.type === "pageScreenshot") {
         const shooting = shootings.current.get(message.requestId);
         if (shooting === undefined) return;
         shootings.current.delete(message.requestId);
         shooting(message);
+      } else if (message.type === "rendered") {
+        // The page wrote the id on itself: `read_page` reads it from there.
       } else {
         pickedHere.current = message.paths[0] ?? null;
         onPick?.(message.paths);
@@ -826,9 +1030,20 @@ export function CanvasFrame({
     onZoom,
     onRefreshingChange,
     onLocation,
+    observe,
     onDocument,
     onCodeChanged,
+    onComponentEdit,
+    onOpenComponent,
   ]);
+
+  /**
+   * What each read waiting for the page does when the document it was sent
+   * to is replaced (a navigation, a reload, a quick preview coming to the
+   * front): it ends at once, as `PageReloadedError`, and the assistant's
+   * tools ask the new document (`runTool`).
+   */
+  const sentToGoneDocument = useRef(new Set<() => void>());
 
   /** `readPage` requests the page has not answered yet, by id. */
   const readings = useRef(
@@ -843,16 +1058,24 @@ export function CanvasFrame({
         const refused = unanswered("readPage");
         if (refused !== null) return reject(refused);
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const gone = () => {
+          clearTimeout(timer);
+          readings.current.delete(requestId);
+          reject(new PageReloadedError(PAGE_RELOADED));
+        };
+        sentToGoneDocument.current.add(gone);
         const timer = setTimeout(() => {
+          sentToGoneDocument.current.delete(gone);
           readings.current.delete(requestId);
           reject(
-            new Error(
+            new PageNoAnswerError(
               "The page did not answer. It may still be loading, or its Val packages may be older than the Studio's and cannot be read from here.",
             ),
           );
         }, PAGE_READ_TIMEOUT_MS);
         readings.current.set(requestId, (answer) => {
           clearTimeout(timer);
+          sentToGoneDocument.current.delete(gone);
           if (answer.snapshot !== null) {
             // What the page read, which the page said in `ready`.
             resolve({ ...answer.snapshot, modules: [...bridgeHolds.current] });
@@ -893,16 +1116,24 @@ export function CanvasFrame({
         const refused = unanswered("readPageLog");
         if (refused !== null) return reject(refused);
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const gone = () => {
+          clearTimeout(timer);
+          logReadings.current.delete(requestId);
+          reject(new PageReloadedError(PAGE_RELOADED));
+        };
+        sentToGoneDocument.current.add(gone);
         const timer = setTimeout(() => {
+          sentToGoneDocument.current.delete(gone);
           logReadings.current.delete(requestId);
           reject(
-            new Error(
+            new PageNoAnswerError(
               "The page did not answer. It may still be loading: try again in a moment.",
             ),
           );
         }, PAGE_READ_TIMEOUT_MS);
         logReadings.current.set(requestId, (answer) => {
           clearTimeout(timer);
+          sentToGoneDocument.current.delete(gone);
           if (answer.log !== null) resolve(answer.log);
           else
             reject(
@@ -942,16 +1173,24 @@ export function CanvasFrame({
         const refused = unanswered("screenshotPage");
         if (refused !== null) return reject(refused);
         const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        const gone = () => {
+          clearTimeout(timer);
+          shootings.current.delete(requestId);
+          reject(new PageReloadedError(PAGE_RELOADED));
+        };
+        sentToGoneDocument.current.add(gone);
         const timer = setTimeout(() => {
+          sentToGoneDocument.current.delete(gone);
           shootings.current.delete(requestId);
           reject(
-            new Error(
+            new PageNoAnswerError(
               "The page did not answer. It may still be loading, or its Val packages may be older than the Studio's and cannot take a picture.",
             ),
           );
         }, PAGE_SCREENSHOT_TIMEOUT_MS);
         shootings.current.set(requestId, (answer) => {
           clearTimeout(timer);
+          sentToGoneDocument.current.delete(gone);
           if (answer.screenshot !== null) resolve(answer.screenshot);
           else
             reject(
@@ -975,8 +1214,20 @@ export function CanvasFrame({
     return () => onPageCamera(null);
   }, [onPageCamera, screenshotPage]);
 
-  /** Quick previews the page has not said it stored, by id. */
-  const storings = useRef(new Map<string, (error?: string) => void>());
+  /**
+   * Quick previews the page has not said it stored, by id, with their files,
+   * so a document that replaces the one they were handed to can be handed
+   * them again (`resendQuickPreviews`).
+   */
+  const storings = useRef(
+    new Map<
+      string,
+      {
+        files: Parameters<QuickPreviewStorer>[1];
+        settle: (error?: string) => void;
+      }
+    >(),
+  );
   const storeQuickPreview = useCallback<QuickPreviewStorer>(
     (id, files) =>
       new Promise<void>((resolve, reject) => {
@@ -990,15 +1241,35 @@ export function CanvasFrame({
             ),
           );
         }, QUICK_PREVIEW_STORE_TIMEOUT_MS);
-        storings.current.set(id, (error) => {
-          clearTimeout(timer);
-          if (error === undefined) resolve();
-          else reject(new Error(error));
+        storings.current.set(id, {
+          files,
+          settle: (error) => {
+            clearTimeout(timer);
+            if (error === undefined) resolve();
+            else reject(new Error(error));
+          },
         });
         send({ val: VAL_CANVAS_MESSAGE, type: "quickPreview", id, files });
       }),
     [send, unanswered],
   );
+  /**
+   * Hand every quick preview still waiting to the document that just said
+   * `ready`. The wait keeps its first deadline: a reload does not buy more
+   * time. A document that cannot take one ends that wait at once, with why.
+   */
+  const resendQuickPreviews = useRef(() => {});
+  resendQuickPreviews.current = () => {
+    for (const [id, { files, settle }] of Array.from(storings.current)) {
+      const refused = unanswered("quickPreview");
+      if (refused !== null) {
+        storings.current.delete(id);
+        settle(refused.message);
+        continue;
+      }
+      send({ val: VAL_CANVAS_MESSAGE, type: "quickPreview", id, files });
+    }
+  };
   useEffect(() => {
     if (onQuickPreviewStorer === undefined) return;
     onQuickPreviewStorer(storeQuickPreview);
@@ -1350,7 +1621,7 @@ export function CanvasFrame({
     // A page whose bridge predates editing in place never answers: said for
     // it, so the pick opens the field in the column as it always did.
     if (!bridgeAnswers(bridge.current?.capabilities, "editInline")) {
-      unavailable.current?.(inlineRequestId);
+      unavailable.current?.(inlineRequestId, []);
       return;
     }
     send({
@@ -1711,6 +1982,28 @@ export function CanvasFrame({
   const holds = state.status === "ready" ? state.holds : NO_HOLDS;
   const holdsVersions =
     state.status === "ready" ? state.holdsVersions : NO_HELD_VERSIONS;
+  /**
+   * The page in the preview, as the target of render ids
+   * (`proposals/renders.ts`): each document that is live and says it writes
+   * them is sent every id it can show. A page this Studio relays nothing to
+   * (a proposal's, reading its own drafts) is told no version to wait for:
+   * nothing here tells it when its content moves.
+   */
+  const rendersHere =
+    state.status === "ready" &&
+    bridgeAnswers(bridge.current?.capabilities, "render");
+  useEffect(() => {
+    if (!rendersHere) return;
+    return connectRenderTarget((id, seq) =>
+      send({
+        val: VAL_CANVAS_MESSAGE,
+        type: "render",
+        id,
+        seq: relaySources ? seq : null,
+      }),
+    );
+  }, [rendersHere, documentEpoch, relaySources, send]);
+
   useValCatchUp(isLive, documentEpoch, {
     update: relaySources ? sendSourceUpdate : null,
     holds: () => holds,
@@ -1764,7 +2057,9 @@ export function CanvasFrame({
       : isEnabling
         ? "enabling"
         : state.status === "waiting"
-          ? "connecting"
+          ? isSwapping
+            ? "swapping"
+            : "connecting"
           : state.draftMode
             ? "live"
             : "preview-off";
@@ -1785,12 +2080,45 @@ export function CanvasFrame({
         // Remounting is the reload: assigning the same `src` to a live frame is
         // not reliably a navigation, and `contentWindow.location.reload()` is a
         // cross-document call a stricter origin setup would refuse.
-        key={`${frameSrc}-${reloadKey}-${held.documentKey}`}
+        key={frameKey}
         src={frameSrc}
+        onLoad={onFrameLoad}
         title={`Preview of ${url}`}
         style={{ width, height, border: "none", display: "block" }}
         referrerPolicy="same-origin"
       />
+      {/*
+       * The document a swap replaces, over the one loading under it. It is
+       * the element that WAS the frame (same key), and it must never be
+       * moved in the DOM: an `<iframe>` that is moved loads its page again,
+       * which is the blank frame this is here to avoid. AFTER the frame in
+       * this list for that reason -- React puts the new frame in before it
+       * and leaves it where it is -- and `canvasSwap.test.tsx` holds it to
+       * that. Out of reach: a click or a key press in a page about to go
+       * would be lost with it.
+       */}
+      {leaving !== null && leaving.key !== frameKey && (
+        <iframe
+          key={leaving.key}
+          src={leaving.src}
+          title=""
+          aria-hidden
+          tabIndex={-1}
+          data-val-canvas-leaving=""
+          style={{
+            width,
+            height,
+            border: "none",
+            display: "block",
+            position: "absolute",
+            top: 0,
+            left: 0,
+            zIndex: 1,
+            pointerEvents: "none",
+          }}
+          referrerPolicy="same-origin"
+        />
+      )}
       {/*
        * Nothing is drawn over the page here any more.
        *
@@ -1806,7 +2134,7 @@ export function CanvasFrame({
 }
 
 /** The page, through `/api/val/enable`: sets the cookie, then lands on the page. */
-function enableUrlOf(frameSrc: string): string {
+export function enableUrlOf(frameSrc: string): string {
   const redirectTo = new URL(frameSrc, window.origin).toString();
   return `/api/val/enable?redirect_to=${encodeURIComponent(redirectTo)}`;
 }

@@ -3,6 +3,7 @@ import {
   Fragment,
   ReactNode,
   SetStateAction,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -24,6 +25,7 @@ import { DataPanel } from "./DataPanel";
 import { checkExternalUrls } from "./externalUrlChecks";
 import { toRows } from "./externalPageGroups";
 import { ShellPanelProvider } from "./shellPanelLink";
+import { ShellTourProvider } from "./shellTour";
 import { EmptyEditorState, PageEditor } from "./EditorCanvas";
 import {
   CanvasView,
@@ -38,12 +40,24 @@ import {
   canvasShowsEditedContent,
 } from "./canvasPageScope";
 import {
-  GlobalSearch,
   SearchResult,
   collectSearchResults,
   useGlobalSearchShortcut,
 } from "./GlobalSearch";
-import { LeftRail } from "./LeftRail";
+import { sameFields, useKept } from "../../stores/react/useStoreValue";
+import {
+  LiveActivitySheet,
+  LiveChangesSheet,
+  LiveGlobalSearch,
+  LiveLeftRail,
+  LivePublishButton,
+  LiveStatusBar,
+  LiveStudioTour,
+  LiveTopBar,
+  LiveUtilityPanel,
+  ShellLiveProvider,
+  type ShellLive,
+} from "./ShellLive";
 import { MediaPanel } from "./MediaPanel";
 import { NavSwitcher, needsNavSwitcher } from "./NavSwitcher";
 import { ProjectSwitcher } from "./ProjectSwitcher";
@@ -54,20 +68,28 @@ import { PendingChangesGate } from "./PendingChangesGate";
 import type { ChainProgress } from "../../utils/describePendingChangesStall";
 
 import { NotificationsPanel } from "./NotificationsPanel";
-import { ActivitySheet } from "./ActivitySheet";
-import { ChangesSheet } from "./ChangesSheet";
 import { ProposalSheet } from "../proposals/ProposalSheet";
 import { PagesPanel } from "./PagesPanel";
-import { AccountPanel } from "./AccountPanel";
+import {
+  useStudioInstall,
+  useStudioInstallGuide,
+} from "../../studioApp/useStudioInstall";
+import {
+  canInstallStudio,
+  closeStudioInstallGuide,
+  isIosSafari,
+  openStudioInstallGuide,
+  studioAppIosIconSrc,
+} from "../../studioApp/studioApp";
+import { InstallAppGuide } from "./InstallAppDialog";
+import { AccountPanel, type ShellInstall } from "./AccountPanel";
 import { NoSettingsModule, SettingsPanel } from "./SettingsPanel";
 import { ShellAccountError } from "./AccountError";
-import { StatusBar, SaveState, StatusBarProps } from "./StatusBar";
+import { SaveState, StatusBarProps } from "./StatusBar";
 import {
   ProjectName,
-  PublishButton,
   PublishState,
   PublishPlaceholder,
-  TopBar,
   type TopBarProposals,
   type TopBarSketchpad,
 } from "./TopBar";
@@ -78,15 +100,22 @@ import {
   ProposalSaveAndBuildButton,
   ProposalSaveButton,
   nextProposalAction,
+  publishRefusingErrors,
 } from "../proposals/ProposalBar";
-import { UtilityPanel } from "./UtilityPanel";
 import {
   FloatingNotices,
   FoldedNoticeChip,
   type FloatingNoticeItem,
 } from "./FloatingNotices";
-import { availableDestinations } from "./shellDataMapping";
-import { StudioTour, TourActions, TourObserved } from "./StudioTour";
+import { availableDestinations, pageSourcePathsOf } from "./shellDataMapping";
+import {
+  TourActions,
+  TourObserved,
+  isTargetOnScreen,
+  isTargetRendered,
+  tourTargetsOnScreen,
+} from "./StudioTour";
+import { revealFor, withoutTheLesson } from "./tourReveal";
 import {
   readTourCompleted,
   studioTourSteps,
@@ -124,7 +153,11 @@ import {
 import { usePrefersReducedMotion } from "./canvas/usePrefersReducedMotion";
 import { placePanes } from "./workspace/placePanes";
 import { PaneStrip, SideTabs } from "./workspace/WorkspaceChrome";
-import { PaneSwitches, type PaneSwitch } from "./workspace/PaneSwitches";
+import {
+  PaneSwitches,
+  type PaneSwitch,
+  type PreviewSource,
+} from "./workspace/PaneSwitches";
 import type { JsonValuesLoadStatus } from "../useJsonValuesLoad";
 import {
   ShellBreakpoint,
@@ -176,8 +209,9 @@ export type ShellSelection = {
   isTracked?: boolean;
 };
 
-/** How many recent changes the search offers. See `recentSearchResults`. */
-const RECENT_SEARCH_LIMIT = 5;
+export type ShellInstallTarget =
+  | { at: "here" }
+  | { at: "site"; url: string | null };
 
 export type ShellProps = {
   data: ShellData;
@@ -340,6 +374,7 @@ export type ShellProps = {
   /** The canvas's address bar. See `PageWorkspaceProps`. */
   canvasRoute?: PageWorkspaceProps["canvasRoute"];
   onCanvasRouteChange?: PageWorkspaceProps["onCanvasRouteChange"];
+  onCanvasRouteFollowed?: PageWorkspaceProps["onCanvasRouteFollowed"];
   canvasRoutes?: PageWorkspaceProps["canvasRoutes"];
   /** Where a link left the canvas looking. See `PageWorkspaceProps`. */
   initialCanvasTransform?: PageWorkspaceProps["initialTransform"];
@@ -458,6 +493,31 @@ export type ShellProps = {
    */
   editorOverride?: ReactNode;
   /**
+   * Something in the preview's place, for as long as it is given: the
+   * Components view's components, which are previews of their own, so the
+   * site's page has nothing to add beside them. Content and the Assistant
+   * still come from the top bar as they do beside a page; Preview is on and
+   * cannot be switched off (the stage IS that pane), and Sketch is off, since
+   * a sketch is about a page and there is none.
+   *
+   * On a phone, where the panes are one at a time, it is the Content pane.
+   */
+  stage?: ReactNode;
+  /**
+   * What the Preview pane shows, and the way to change it: the Preview
+   * switch's menu offers Page and Components. See `PreviewSource`.
+   */
+  previewSource?: {
+    current: PreviewSource;
+    onChange: (source: PreviewSource) => void;
+  };
+  /**
+   * EXPERIMENTAL: the Components view (`VAL_COMPONENTS_ROUTE`), in the rail,
+   * for a project that links components to its content. Absent otherwise:
+   * an icon that opens an empty view reads as something broken.
+   */
+  components?: { active: boolean; onOpen: () => void };
+  /**
    * The Sketch pane, while a sketchpad is open: one of the workspace's panes,
    * laid out beside Content and the preview by `workspaceLayout`. On a phone,
    * until its pane bar exists, it takes the whole screen as it did.
@@ -541,6 +601,17 @@ export type ShellProps = {
     now: (editor: ReactNode) => ReactNode;
     past: ReactNode;
   };
+  /**
+   * The hosted site's logs, opened from the account panel: shown where the
+   * preview is, as History's past is, until closed. A phone has no preview
+   * column, so there it covers the Studio instead.
+   */
+  logsPage?: ReactNode;
+  /**
+   * The account panel's Logs, for a site Val Build hosts: the app opens
+   * `logsPage`. The panel closes first, so the page is not under it.
+   */
+  onOpenLogs?: () => void;
   onPublish?: () => void;
   /**
    * The real publish control, when there is one. See `TopBarProps` — the app
@@ -613,6 +684,12 @@ export type ShellProps = {
   onOpenValidate?: () => void;
   /** See `TopBar`'s `upgrade`; on a phone, a row in the account sheet. */
   upgrade?: UpgradeButton;
+  /**
+   * Where this Studio is added to the home screen from: here, or, in a
+   * proposal, the site (its address, once the proposals list has said it).
+   * Absent is here. See `InstallAppGuide`.
+   */
+  installTarget?: ShellInstallTarget;
   /** See `AccountPanel`'s `versions`. */
   versions?: ShellVersions;
   validateActive?: boolean;
@@ -696,7 +773,90 @@ export type ShellProps = {
  */
 const NO_FLOATING_NOTICES: FloatingNoticeItem[] = [];
 
+/** The props that move with a field write, and go to `ShellLive`. */
+type ShellLiveProps =
+  | "saveState"
+  | "onRetrySave"
+  | "pendingChanges"
+  | "reviewCount"
+  | "onDiscardAll"
+  | "discardAllDescription";
+
+/**
+ * A key per tour run, so a run started in place of another starts at its own
+ * first step rather than at the step the other had reached.
+ */
+const tourRunKeys = new WeakMap<TourRun, string>();
+let nextTourRunKey = 0;
+function tourRunKey(run: TourRun): string {
+  let key = tourRunKeys.get(run);
+  if (key === undefined) {
+    key = `run-${nextTourRunKey++}`;
+    tourRunKeys.set(run, key);
+  }
+  return key;
+}
+
+/**
+ * The shell, as the app and the stories render it.
+ *
+ * Only a split: the props a field write moves go into `ShellLive`'s store,
+ * with `data.activity`, and everything else goes to {@link ShellFrame},
+ * which is a `memo`. So a write renders this function and the few components
+ * that show what it moved, and not the frame. See `ShellLive.tsx`.
+ */
 export function Shell({
+  saveState = "saved",
+  onRetrySave,
+  pendingChanges = 12,
+  reviewCount,
+  onDiscardAll,
+  discardAllDescription,
+  data,
+  ...frame
+}: ShellProps) {
+  const { activity, pendingChanges: _pendingChanges, ...rest } = data;
+  void _pendingChanges;
+  // The data without what moves per write: the same object while every part
+  // of it is the one it was, so the frame sees no new prop.
+  const frameData = useKept<ShellData>(rest, sameFields);
+  const live = useMemo<ShellLive>(
+    () => ({
+      saveState,
+      onRetrySave,
+      pendingChanges,
+      reviewCount,
+      onDiscardAll,
+      discardAllDescription,
+      activity,
+    }),
+    [
+      saveState,
+      onRetrySave,
+      pendingChanges,
+      reviewCount,
+      onDiscardAll,
+      discardAllDescription,
+      activity,
+    ],
+  );
+  return (
+    <ShellLiveProvider value={live}>
+      <ShellFrame {...frame} data={frameData} />
+    </ShellLiveProvider>
+  );
+}
+
+/**
+ * Everything of the shell that a field write does not move.
+ *
+ * A `memo`, and it has to stay one that holds: a prop here that is a new
+ * value for each write -- a count, a list rebuilt from the patches, a
+ * callback made in a component that renders per write -- renders the whole
+ * Studio for it. What a write moves is read where it is shown, from
+ * `ShellLive`.
+ */
+const ShellFrame = memo(function ShellFrame({
   data,
   initialPanel = null,
   initialSelectionId = null,
@@ -715,15 +875,11 @@ export function Shell({
   themeStyle,
   onThemeChange,
   mode,
-  saveState = "saved",
-  onRetrySave,
   autoSave = false,
   onAutoSaveChange,
   selectMode,
   onSelectModeChange,
   isDevMode = true,
-  pendingChanges = 12,
-  reviewCount,
   publishState = "idle",
   publishIndicator,
   isLoading = false,
@@ -737,6 +893,7 @@ export function Shell({
   editingCanvasPath,
   canvasRoute,
   onCanvasRouteChange,
+  onCanvasRouteFollowed,
   canvasRoutes,
   initialCanvasTransform,
   onViewStateChange,
@@ -753,6 +910,9 @@ export function Shell({
   renderSettings,
   renderExternalPages,
   editorOverride,
+  stage,
+  previewSource,
+  components,
   sketchPane,
   canvasPinned = false,
   revealPreview = 0,
@@ -767,6 +927,8 @@ export function Shell({
   renderHistory,
   previewStatus,
   history,
+  logsPage,
+  onOpenLogs,
   onPublish,
   publishSlot,
   onPreview,
@@ -782,6 +944,7 @@ export function Shell({
   onOpenValidate,
   upgrade,
   versions,
+  installTarget,
   validateActive,
   validateCount,
   onMentionField,
@@ -795,8 +958,6 @@ export function Shell({
   onRenamePage,
   onUploadMedia,
   onCompare,
-  onDiscardAll,
-  discardAllDescription,
   portalContainer,
   getMediaFileUrl,
   searchContentResults,
@@ -804,8 +965,32 @@ export function Shell({
   searchContentLoad,
   onSearchQueryChange,
   onOpenSearchResult,
-}: ShellProps) {
+}: Omit<ShellProps, ShellLiveProps>) {
   const breakpoint = useShellBreakpoint();
+  // Changes once or twice per page at most: when the browser offers to
+  // install the Studio, and when it has been.
+  const install = useStudioInstall();
+  const installGuide = useStudioInstallGuide();
+  const installSiteUrl =
+    installTarget?.at === "site" ? installTarget.url : null;
+  const inProposalForInstall = installTarget?.at === "site";
+  const accountInstall = useMemo<ShellInstall | undefined>(() => {
+    if (inProposalForInstall) {
+      if (installSiteUrl === null || !canInstallStudio()) return undefined;
+      return {
+        kind: "site",
+        host: hostOfUrl(installSiteUrl),
+        onOpen: openStudioInstallGuide,
+      };
+    }
+    if (install.kind === "prompt") {
+      return { kind: "prompt", install: install.install };
+    }
+    if (install.kind === "ios") {
+      return { kind: "guide", onOpen: openStudioInstallGuide };
+    }
+    return undefined;
+  }, [inProposalForInstall, installSiteUrl, install]);
   const breakpointRef = useRef(breakpoint);
   breakpointRef.current = breakpoint;
   const [openPanel, setOpenPanelState] = useState<ShellPanel | null>(
@@ -843,6 +1028,9 @@ export function Shell({
   });
   const phonePane = phone.pane;
   const pagePane = phone.page;
+  /** For callbacks that must stay stable. See `openPanelForTour`. */
+  const pagePaneRef = useRef(pagePane);
+  pagePaneRef.current = pagePane;
   /**
    * A phone's full screen: no top bar, and the pane bar a small row of
    * icons, so the pane in front has the screen (`PhonePaneBar`). Every pane
@@ -893,7 +1081,8 @@ export function Shell({
   }, [openPanel]);
   /** Whether the assistant is on screen: in its place, or in front on a phone. */
   const assistantOpen =
-    breakpoint === "mobile" ? chatOpen && phonePane === "chat" : chatOpen;
+    aiEnabled &&
+    (breakpoint === "mobile" ? chatOpen && phonePane === "chat" : chatOpen);
   /*
    * Dismissed floating notices, by id. In memory: a reload shows them again,
    * which is what a reload is for, and a notice with new words has a new id.
@@ -1079,34 +1268,6 @@ export function Shell({
   const openSearch = useCallback(() => setIsSearchOpen(true), []);
   useGlobalSearchShortcut(openSearch);
   const searchResults = useMemo(() => collectSearchResults(data), [data]);
-  /**
-   * The last few things that changed, as search rows.
-   *
-   * From the activity feed, which is the patch sets — already newest first and
-   * already grouped by the thing that changed. Five, because this is a "take me
-   * back" list rather than a history: past that it stops being a shortcut and
-   * starts being something to read.
-   *
-   * Changes only: the feed also carries publishes, and a search result is a
-   * thing to open. Filtered BEFORE the slice, so a busy publishing afternoon
-   * does not leave the recent list short.
-   */
-  const recentSearchResults = useMemo(
-    (): SearchResult[] =>
-      (data.activity ?? [])
-        .filter((entry) => entry.kind === "change")
-        .slice(0, RECENT_SEARCH_LIMIT)
-        .map((entry) => ({
-          id: entry.sourcePath,
-          kind: "recent",
-          label: entry.title,
-          detail: entry.author
-            ? `${entry.timestamp} · ${entry.author}`
-            : entry.timestamp,
-        })),
-    [data.activity],
-  );
-
   /** See `availableDestinations`. */
   const destinations = useMemo(
     () => availableDestinations(data, isLoading),
@@ -1126,8 +1287,25 @@ export function Shell({
   const [tourCompleted, setTourCompleted] = useState(readTourCompleted);
   /** The tour that is open, when it is not the usual one. See `TourRun`. */
   const [tourRun, setTourRun] = useState<TourRun | null>(null);
+  /**
+   * The same, for callbacks that must not change identity with it: the tour
+   * re-runs `onOpenPanel` whenever that does.
+   */
+  const tourRunRef = useRef<TourRun | null>(null);
+  /**
+   * The panel the tour opened to show a step's target, to close when a later
+   * step does not need it. See `revealForTour`.
+   */
+  const tourOpenedPanelRef = useRef<ShellPanel | null>(null);
   const startTour = useCallback((run?: TourRun) => {
+    // A tour replaced by another is a tour left part way, and whoever
+    // started it -- the assistant, waiting on its answer -- is told so.
+    const replaced = tourRunRef.current;
+    if (replaced !== null && replaced !== run) {
+      replaced.onClose?.({ backToChat: false });
+    }
     run?.onStart?.();
+    tourRunRef.current = run ?? null;
     setTourRun(run ?? null);
     setIsTourOpen(true);
   }, []);
@@ -1137,8 +1315,45 @@ export function Shell({
    * panel on every keystroke elsewhere in the shell.
    */
   const openPanelForTour = useCallback(
-    (panel: ShellPanel | null | undefined) => setOpenPanel(panel ?? null),
-    [],
+    (panel: ShellPanel | null | undefined) => {
+      /*
+       * The assistant's guide asks the person to open things themselves, so
+       * it leaves the panels as they have them: closing Pages because the
+       * next step is about a row IN Pages would undo the step before. On a
+       * phone it still leaves the conversation, which fills the screen.
+       */
+      if (tourRunRef.current?.from === "assistant" && !panel) {
+        if (breakpointRef.current === "mobile") {
+          setPhonePane((pane) =>
+            pane === "chat" ? pagePaneRef.current : pane,
+          );
+        }
+        return;
+      }
+      /*
+       * Each step shows the one panel it is about, and nothing left over
+       * from the step before.
+       *
+       * The assistant is a PANE rather than a panel (`setOpenPanel` keeps
+       * whatever panel was open when it opens one), so on a phone the Data
+       * panel stayed open on top of it: the assistant's step outlined a patch
+       * of Data. Every other panel goes first.
+       *
+       * And on a phone the assistant is the whole screen, which closing a
+       * panel does not leave: Review, Preview and Publish were explained over
+       * the conversation. Any step that is not about it goes back to the page.
+       */
+      if (panel === "ai") {
+        setOpenPanel(null);
+        setOpenPanel("ai");
+        return;
+      }
+      setOpenPanel(panel ?? null);
+      if (breakpointRef.current === "mobile") {
+        setPhonePane((pane) => (pane === "chat" ? pagePaneRef.current : pane));
+      }
+    },
+    [setOpenPanel, setPhonePane],
   );
   /**
    * Leaving the tour, however it was left.
@@ -1148,38 +1363,98 @@ export function Shell({
    * the clearest possible answer to that. The tour never becomes unreachable:
    * Quick actions and the Account panel both keep it.
    */
-  const closeTour = useCallback(() => {
-    setIsTourOpen(false);
-    setTourCompleted(true);
-    writeTourCompleted(true);
-    onTourClose?.();
-  }, [onTourClose]);
+  const closeTour = useCallback(
+    (how?: { backToChat: boolean }) => {
+      const run = tourRunRef.current;
+      tourRunRef.current = null;
+      tourOpenedPanelRef.current = null;
+      setTourRevealRow(null);
+      setIsTourOpen(false);
+      // A guide the assistant wrote is not the Studio's tour, and having
+      // been shown where Publish is says nothing about having seen the rest.
+      if (run?.from !== "assistant") {
+        setTourCompleted(true);
+        writeTourCompleted(true);
+        onTourClose?.();
+      }
+      run?.onClose?.({ backToChat: how?.backToChat === true });
+    },
+    [onTourClose],
+  );
+  /** Close `run` from outside the tour: the assistant's Stop. */
+  const stopTour = useCallback(
+    (run: TourRun) => {
+      if (tourRunRef.current === run) closeTour();
+    },
+    [closeTour],
+  );
+  /** The shell's own element, which the assistant's guide looks inside. */
+  const shellRootRef = useRef<HTMLDivElement>(null);
+  const tourTargetsNow = useCallback(
+    () =>
+      shellRootRef.current === null
+        ? []
+        : tourTargetsOnScreen(shellRootRef.current),
+    [],
+  );
+  /** The phone's "Back to chat": the tour closes, and the conversation is in front. */
+  const backToChatFromTour = useCallback(() => {
+    closeTour({ backToChat: true });
+    // A panel the guide had them open is drawn over the conversation.
+    setOpenPanel(null);
+    setChatOpen(true);
+    setPhonePane("chat");
+  }, [closeTour, setOpenPanel, setPhonePane]);
   /** What a step that moves on by itself watches. See `TourObserved`. */
-  const tourObserved = useMemo<TourObserved>(
+  /** Every page there is, by source path. See `TourObserved.pages`. */
+  const pagePaths = useMemo(() => pageSourcePathsOf(data.pages), [data.pages]);
+  const tourObserved = useMemo<Omit<TourObserved, "reviewCount">>(
     () => ({
       selectedPath: selectedCanvasPath ?? null,
-      reviewCount: reviewCount ?? 0,
       openPanel,
       locale: locale ?? null,
+      pages: pagePaths,
     }),
-    [selectedCanvasPath, reviewCount, openPanel, locale],
+    [selectedCanvasPath, openPanel, locale, pagePaths],
   );
   /** "Do it for me": the same calls the visitor's own clicks make. */
-  const tourActions = useMemo<TourActions>(
-    () => ({
-      ...(onSelectCanvasPath
+  const tourActions = useMemo<TourActions>(() => {
+    const openPath = onSelectCanvasPath
+      ? (path: SourcePath) => {
+          onSelectCanvasPath(path);
+          // As a tap on the page does (`onPicked`): on a phone the field
+          // is in the other pane, and opening it without going there
+          // leaves the visitor looking at the page it was opened from.
+          // And out from under a panel, as picking a row in one does
+          // (`select`): the assistant's guide leaves Pages open between
+          // steps, and on a phone it covers the field just opened.
+          if (breakpoint === "mobile") {
+            setWorkspacePane("editor");
+            setOpenPanel(null);
+          }
+        }
+      : undefined;
+    return {
+      ...(openPath ? { openPath } : {}),
+      ...(onTourWrite ? { write: onTourWrite } : {}),
+      ...(onTourAddPage
         ? {
-            openPath: (path: SourcePath) => {
-              onSelectCanvasPath(path);
-              // As a tap on the page does (`onPicked`): on a phone the field
-              // is in the other pane, and opening it without going there
-              // leaves the visitor looking at the page it was opened from.
-              if (breakpoint === "mobile") setWorkspacePane("editor");
+            /*
+             * Never over a page that is there already: the add is an `add`
+             * at the page's key, and on an existing key that replaces the
+             * page with an empty one. The New page form refuses a taken URL;
+             * here the page is opened instead, which is what the step wanted
+             * to get to (`hasMovedOn` counts it).
+             */
+            addPage: (path: SourcePath) => {
+              if (pagePaths.has(path)) {
+                openPath?.(path);
+                return;
+              }
+              onTourAddPage(path);
             },
           }
         : {}),
-      ...(onTourWrite ? { write: onTourWrite } : {}),
-      ...(onTourAddPage ? { addPage: onTourAddPage } : {}),
       ...(onLocaleChange && locales && locales.length > 0
         ? {
             nextLocale: () => {
@@ -1190,16 +1465,110 @@ export function Shell({
             },
           }
         : {}),
-    }),
-    [
-      onSelectCanvasPath,
-      breakpoint,
-      onTourWrite,
-      onTourAddPage,
-      onLocaleChange,
-      locales,
-      locale,
-    ],
+    };
+  }, [
+    onSelectCanvasPath,
+    breakpoint,
+    setOpenPanel,
+    onTourWrite,
+    onTourAddPage,
+    pagePaths,
+    onLocaleChange,
+    locales,
+    locale,
+  ]);
+  /**
+   * A row a tour step is about, for its panel to expand the folders it is
+   * in. A fresh object per step, so asking twice for the same row (Back, then
+   * Next) still reaches the panel. See `tourReveal.ts`.
+   */
+  const [tourRevealRow, setTourRevealRow] = useState<{
+    page?: string;
+    module?: string;
+    /** Counts every ask, so the same row asked for again is asked again. */
+    nonce: number;
+  } | null>(null);
+  const tourRevealCount = useRef(0);
+  const mediaModulePaths = useMemo(
+    () => new Set(data.media.map((gallery) => gallery.moduleFilePath)),
+    [data.media],
+  );
+  const dataModulePaths = useMemo(
+    () => new Set(data.data.map((module) => module.moduleFilePath)),
+    [data.data],
+  );
+  const tourModulesRef = useRef({
+    media: mediaModulePaths,
+    data: dataModulePaths,
+  });
+  tourModulesRef.current = { media: mediaModulePaths, data: dataModulePaths };
+  const tourActionsRef = useRef(tourActions);
+  tourActionsRef.current = tourActions;
+  const openPanelRef = useRef(openPanel);
+  openPanelRef.current = openPanel;
+  /**
+   * Open whatever a step's target is inside, so it can be seen and
+   * outlined: the menu, panel, phone pane or folder it is in, or the page a
+   * field is on. Never what the step asks the person to do.
+   */
+  const revealForTour = useCallback(
+    (step: TourStep) => {
+      const reveal = withoutTheLesson(
+        revealFor(step, breakpointRef.current, tourModulesRef.current),
+        step.moveOn,
+      );
+      /*
+       * A panel the tour opened to show the last step's target, and this
+       * step does not need, is closed again: the Review sheet a phone's step
+       * opened covers the bar the next step points at. One the person
+       * opened is theirs, and stays.
+       */
+      const opened = tourOpenedPanelRef.current;
+      if (
+        opened !== null &&
+        opened !== reveal.panel &&
+        openPanelRef.current === opened
+      ) {
+        setOpenPanel(null);
+      }
+      tourOpenedPanelRef.current =
+        reveal.panel !== undefined && openPanelRef.current !== reveal.panel
+          ? reveal.panel
+          : null;
+      if (reveal.panel) setOpenPanel(reveal.panel);
+      if (breakpointRef.current === "mobile" && reveal.pane) {
+        setPhonePane(reveal.pane);
+      }
+      if (reveal.canvas) setIsCanvasOpen(true);
+      // Only for this step: a row left asked for would open its folders
+      // every time the panel opened again, long after the tour.
+      setTourRevealRow(
+        reveal.pageRow !== undefined || reveal.moduleRow !== undefined
+          ? {
+              page: reveal.pageRow,
+              module: reveal.moduleRow,
+              nonce: ++tourRevealCount.current,
+            }
+          : null,
+      );
+      const root = shellRootRef.current;
+      if (
+        reveal.field !== undefined &&
+        root !== null &&
+        !isTargetOnScreen(root, undefined, reveal.field)
+      ) {
+        // Out from under a panel first, at every size: a panel floats over
+        // the editor on a tablet as it does on a phone.
+        setOpenPanel(null);
+        // Opened only if it is not on the page at all: one scrolled away is
+        // the field the person has open, and the tour scrolls to it
+        // (`revealTarget`) rather than changing what they are editing.
+        if (!isTargetRendered(root, undefined, reveal.field)) {
+          tourActionsRef.current.openPath?.(reveal.field);
+        }
+      }
+    },
+    [setOpenPanel, setPhonePane],
   );
   const tourSteps = useMemo(
     () =>
@@ -1259,12 +1628,18 @@ export function Shell({
   // Same rule for the assistant, which is not a destination but is just as
   // absent: a `?panel=ai` link into a project without one would otherwise
   // restore an empty panel that nothing can fill.
+  //
+  // Not by closing it: `aiEnabled` is false until the Studio is connected,
+  // too, so closing it here closed every `?panel=ai` link -- and the
+  // conversation the `</>` menu carries to a proposal -- before the Studio
+  // knew there WAS an assistant. Open stays what the person asked for, and
+  // the assistant is shown while there is one (`assistantOpen`, the layout's
+  // `aiEnabled && chatOpen`).
   useEffect(() => {
     if (openPanel === "ai" && !aiEnabled) {
       setOpenPanel(null);
     }
-    if (chatOpen && !aiEnabled) setChatOpen(false);
-  }, [openPanel, chatOpen, aiEnabled, setOpenPanel]);
+  }, [openPanel, aiEnabled, setOpenPanel]);
   // The phone's own sheets. Above a phone the switcher, the proposal's menu and
   // the top bar's buttons are those things, so a sheet left open across a
   // resize - or restored from a link - would be a second copy of them.
@@ -1599,44 +1974,47 @@ export function Shell({
    * navigation and its real pending-changes gate, not a second rendering of it
    * that would drift.
    */
-  const editorBody = editorOverride ? (
-    editorOverride
-  ) : selection === null ? (
-    <EmptyEditorState
-      destinations={destinations}
+  const editorBody =
+    breakpoint === "mobile" && stage !== undefined ? (
+      stage
+    ) : editorOverride ? (
+      editorOverride
+    ) : selection === null ? (
+      <EmptyEditorState
+        destinations={destinations}
+        /*
+         * One of the two places the tour is offered, so it follows the project's
+         * setting: with `studio.tour` off nobody is prompted anywhere, and the
+         * tour is reached from Quick actions by whoever wants it.
+         */
+        onStartTour={tourEnabled && canStartTour ? startTour : undefined}
+        tourPrompt={showTourPrompt}
+      />
+    ) : (
       /*
-       * One of the two places the tour is offered, so it follows the project's
-       * setting: with `studio.tour` off nobody is prompted anywhere, and the
-       * tour is reached from Quick actions by whoever wants it.
+       * Held until the server's pending changes have landed — see
+       * `PendingChangesGate`. Around the fields only: the compare and errors
+       * views above are their own thing, and neither offers a field to type
+       * the wrong value into.
        */
-      onStartTour={tourEnabled && canStartTour ? startTour : undefined}
-      tourPrompt={showTourPrompt}
-    />
-  ) : (
-    /*
-     * Held until the server's pending changes have landed — see
-     * `PendingChangesGate`. Around the fields only: the compare and errors
-     * views above are their own thing, and neither offers a field to type
-     * the wrong value into.
-     */
-    <PendingChangesGate
-      ready={pendingChangesLoaded}
-      progress={pendingChangesProgress ?? noProgress}
-      fetchError={pendingChangesError}
-    >
-      {renderEditor ? (
-        renderEditor(selection)
-      ) : (
-        <PageEditor
-          title={selection.title}
-          urlPath={selection.urlPath}
-          sourcePath={selection.sourcePath}
-          isDevMode={isDevMode}
-          hasDraft={selection.hasDraft}
-        />
-      )}
-    </PendingChangesGate>
-  );
+      <PendingChangesGate
+        ready={pendingChangesLoaded}
+        progress={pendingChangesProgress ?? noProgress}
+        fetchError={pendingChangesError}
+      >
+        {renderEditor ? (
+          renderEditor(selection)
+        ) : (
+          <PageEditor
+            title={selection.title}
+            urlPath={selection.urlPath}
+            sourcePath={selection.sourcePath}
+            isDevMode={isDevMode}
+            hasDraft={selection.hasDraft}
+          />
+        )}
+      </PendingChangesGate>
+    );
   /**
    * The ONE action the phone's bottom bar has room for.
    *
@@ -1653,14 +2031,21 @@ export function Shell({
   // `TopBarProposals.onSaveAndBuild`.
   const phoneSaveAndBuild =
     proposals?.onBuild !== undefined ? proposals.onSaveAndBuild : undefined;
-  // Save that updates the preview stays the main action for good, as it is
-  // in `ProposalActionButton`: Commit and Publish are behind the caret.
+  // The same rule as `ProposalActionButton`: Save while there is anything
+  // to save or update, and Publish once there is not.
   const phoneAction =
     proposals !== undefined && phoneProposal !== null
-      ? phoneSaveAndBuild !== undefined
-        ? "save"
-        : nextProposalAction(phoneProposal, proposals.onBuild !== undefined)
+      ? nextProposalAction(
+          phoneProposal,
+          proposals.onBuild !== undefined,
+          phoneSaveAndBuild !== undefined,
+        )
       : null;
+  const phonePublishErrors =
+    publishRefusingErrors(proposals?.saveBlockedBy, {
+      codeMode: proposals?.codeMode?.on === true,
+      saveBuilds: phoneSaveAndBuild !== undefined,
+    }) ?? undefined;
   const mobilePrimary =
     proposals !== undefined && phoneProposal !== null ? (
       phoneAction === "save" && phoneSaveAndBuild !== undefined ? (
@@ -1692,6 +2077,7 @@ export function Shell({
         <ProposalPublishButton
           location={phoneProposal}
           onPublish={proposals.onPublish}
+          blockedBy={phonePublishErrors}
           className="h-8"
         />
       )
@@ -1699,8 +2085,7 @@ export function Shell({
       <PublishPlaceholder className="h-8" />
     ) : (
       (publishSlot ?? (
-        <PublishButton
-          pendingChanges={pendingChanges}
+        <LivePublishButton
           onPublish={onPublish ?? (() => undefined)}
           publishState={
             publishState === "idle" && validationErrorCount > 0
@@ -1741,15 +2126,31 @@ export function Shell({
    * edit opens it again -- a field opened is a field to be seen.
    */
   const [contentOpen, setContentOpen] = useState(true);
+  /**
+   * Whether the stage is shown, while there is one: the Preview switch
+   * shows and hides it as it does the page. Shown again each time the
+   * stage is chosen.
+   */
+  const [stageOpen, setStageOpen] = useState(true);
+  const hasStage = stage !== undefined;
+  useEffect(() => {
+    if (hasStage) setStageOpen(true);
+  }, [hasStage]);
   useEffect(() => {
     setContentOpen(true);
   }, [selectionId]);
   const openPanes = useMemo(
     () => ({
       content: contentOpen,
-      // History takes the preview's place: the column is there either way.
-      preview: (isCanvasOpen && canCanvas) || history !== undefined,
-      sketch: sketchOpen,
+      // History and Logs take the preview's place: the column is there
+      // either way.
+      preview:
+        logsPage !== undefined ||
+        (stage !== undefined
+          ? stageOpen
+          : (isCanvasOpen && canCanvas) || history !== undefined),
+      // A sketch is about a page, and the stage shows none
+      sketch: sketchOpen && stage === undefined,
       chat: aiEnabled && chatOpen,
     }),
     [
@@ -1757,9 +2158,12 @@ export function Shell({
       isCanvasOpen,
       canCanvas,
       history,
+      logsPage,
       sketchOpen,
       aiEnabled,
       chatOpen,
+      stage,
+      stageOpen,
     ],
   );
   /** The widths the columns were dragged to: see `ColumnDivider`. */
@@ -1786,8 +2190,8 @@ export function Shell({
   ]);
   // A pane that opens is the one in use.
   useEffect(() => {
-    if (chatOpen) usePane("chat");
-  }, [chatOpen, usePane]);
+    if (aiEnabled && chatOpen) usePane("chat");
+  }, [aiEnabled, chatOpen, usePane]);
   useEffect(() => {
     if (contentOpen) usePane("content");
   }, [contentOpen, usePane]);
@@ -1798,8 +2202,8 @@ export function Shell({
    */
   const switchedOn = {
     content: contentOpen,
-    preview: isCanvasOpen && canCanvas,
-    sketch: sketchpad?.open === true,
+    preview: stage !== undefined ? stageOpen : isCanvasOpen && canCanvas,
+    sketch: stage === undefined && sketchpad?.open === true,
     chat: aiEnabled && chatOpen,
   };
   const openCount = Object.values(switchedOn).filter(Boolean).length;
@@ -1817,10 +2221,14 @@ export function Shell({
     {
       pane: "preview",
       open: switchedOn.preview,
-      onToggle: togglePreview,
-      unavailable: !canCanvas
-        ? "There is no page to show for this"
-        : lastOpen("preview"),
+      onToggle:
+        stage !== undefined
+          ? () => setStageOpen((open) => !open)
+          : togglePreview,
+      unavailable:
+        stage === undefined && !canCanvas
+          ? "There is no page to show for this"
+          : lastOpen("preview"),
     },
   ];
   if (sketchpad !== undefined) {
@@ -1829,7 +2237,10 @@ export function Shell({
       open: sketchpad.open,
       onToggle: sketchpad.onToggle,
       changed: sketchpad.changed,
-      unavailable: lastOpen("sketch"),
+      unavailable:
+        stage !== undefined
+          ? "A sketch is about a page, and this view shows none"
+          : lastOpen("sketch"),
     });
   }
   if (aiEnabled) {
@@ -1892,6 +2303,7 @@ export function Shell({
         onPreview={onPreview ?? (() => undefined)}
         previewHref={previewHref}
         switches={switches}
+        previewSource={previewSource}
       />
     );
   useEffect(() => {
@@ -1946,726 +2358,789 @@ export function Shell({
 
   return (
     <ShellPanelProvider openPanel={openPanelFromLink}>
-      <div
-        data-mode={theme}
-        className="relative w-full overflow-clip bg-bg-canvas text-fg-primary font-sans"
-        // The theme travels with `data-mode`: everything below draws its brand
-        // tokens out of these custom properties. See `ValThemeProvider`.
-        style={{
-          height: "100svh",
-          ...themeStyle,
-          // Where the phone's panes start and end: see `PHONE_TOP`.
-          ...(breakpoint === "mobile" ? phoneInsets(phoneFullScreen) : {}),
-        }}
+      <ShellTourProvider
+        start={startTour}
+        stop={stopTour}
+        targetsOnScreen={tourTargetsNow}
       >
-        {/*
-         * Everything the editor works in, which a docked assistant moves out
-         * from under it rather than covering: the editor column, the canvas,
-         * or the Sketchpad's panes.
-         */}
         <div
-          className="absolute inset-0"
-          // On a phone, while the Assistant or the Sketch is in front: slid
-          // off to the left, as it was left (`phoneTrack`).
-          {...(breakpoint === "mobile" && pageOffset !== 0
-            ? { inert: true, "aria-hidden": true }
-            : {})}
-          style={
-            breakpoint === "mobile"
-              ? phoneSlideStyle(pageOffset, { gap: 0, animate: slide })
-              : placed !== null && placed.rightWidth > 0
-                ? { right: placed.rightWidth }
-                : undefined
-          }
+          ref={shellRootRef}
+          data-mode={theme}
+          className="relative w-full overflow-clip bg-bg-canvas text-fg-primary font-sans"
+          // The theme travels with `data-mode`: everything below draws its brand
+          // tokens out of these custom properties. See `ValThemeProvider`.
+          style={{
+            height: "100svh",
+            ...themeStyle,
+            // Where the phone's panes start and end: see `PHONE_TOP`.
+            ...(breakpoint === "mobile" ? phoneInsets(phoneFullScreen) : {}),
+          }}
         >
-          <PageWorkspace
-            breakpoint={breakpoint}
-            page={canCanvas ? canvasPage : undefined}
-            renderCanvas={canCanvas ? renderCanvas : undefined}
-            canvasPaths={canCanvas ? canvasPaths : undefined}
-            onSelectCanvasPath={onSelectCanvasPath}
-            selectedCanvasPath={selectedCanvasPath}
-            editingCanvasPath={canCanvas ? editingCanvasPath : undefined}
-            selectMode={selectMode}
-            onSelectModeChange={canCanvas ? onSelectModeChange : undefined}
-            canvasRoute={canCanvas ? canvasRoute : undefined}
-            onCanvasRouteChange={onCanvasRouteChange}
-            canvasRoutes={canvasRoutes}
-            initialTransform={initialCanvasTransform}
-            onTransformChange={setCanvasTransform}
-            isCanvasOpen={isCanvasOpen && canCanvas}
-            onCloseCanvas={closeCanvas}
-            view={canvasView}
-            onViewChange={setCanvasView}
-            pane={workspacePane}
-            onPaneChange={setWorkspacePane}
-            isDevMode={isDevMode}
-            onAttachToChat={aiEnabled ? attachToChat : undefined}
-            skipTransition={skipTransition}
-            previewStatus={previewStatus}
-            replacePreview={
-              breakpoint !== "mobile" && history !== undefined ? (
-                <HistoryInPreviewsPlace label={history.label}>
-                  {history.past}
-                </HistoryInPreviewsPlace>
-              ) : undefined
-            }
-            contentPlacement={placed?.content}
-            onContentWidthChange={(width) => setColumnWidth(["content"], width)}
-            contentWidthMax={
-              placed?.content.kind === "column"
-                ? placed.content.width + placed.slack
-                : undefined
-            }
-            codeMode={assistantSelect?.codeMode === true}
-            onUseContent={() => usePane("content")}
-            // Closing Content's sheet hands its room back to the pane
-            // beside it -- or, with none open, switches Content off, since
-            // there is nothing to fold it behind (the top bar's switch
-            // brings it back).
-            onFoldContent={() => {
-              const shown: Record<"sketch" | "chat", boolean> = {
-                sketch: sketchOpen,
-                chat: aiEnabled && chatOpen,
-              };
-              const other = sideFront === "sketch" ? "chat" : "sketch";
-              if (shown[sideFront]) usePane(sideFront);
-              else if (shown[other]) usePane(other);
-              else setContentOpen(false);
-            }}
-            isAssistantPicking={assistantPicking}
-            onStopAssistantPicking={
-              assistantPicking ? () => stopAssistantPicking?.(false) : undefined
-            }
-          >
-            {/*
-             * The editor column, built once and then either rendered on its own
-             * or handed to `renderHistory` as the left half. Built once because
-             * the alternative - the same tree written twice, in two branches -
-             * is the shape where the two quietly stop matching.
-             */}
-            {breakpoint !== "mobile" && history !== undefined
-              ? history.now(editorColumn)
-              : renderHistory
-                ? renderHistory(editorColumn, breakpoint)
-                : editorColumn}
-          </PageWorkspace>
-        </div>
-
-        {/*
-         * The Sketch pane, mounted for as long as a sketchpad is open and
-         * placed rather than moved: a sketch keeps its caret, its undo and
-         * what is not saved yet only while it stays where it is in the tree.
-         * Hidden, not unmounted, while it is folded or behind the
-         * Assistant's tab.
-         */}
-        {sketchPane !== undefined && (
+          {/*
+           * Everything the editor works in, which a docked assistant moves out
+           * from under it rather than covering: the editor column, the canvas,
+           * or the Sketchpad's panes.
+           */}
           <div
-            data-val-pane="sketch"
-            onPointerDownCapture={() => usePane("sketch")}
-            {...(breakpoint === "mobile" && sketchOffset !== 0
+            className="absolute inset-0"
+            // On a phone, while the Assistant or the Sketch is in front: slid
+            // off to the left, as it was left (`phoneTrack`).
+            {...(breakpoint === "mobile" && pageOffset !== 0
               ? { inert: true, "aria-hidden": true }
               : {})}
-            className={cn(
-              "absolute flex flex-col gap-2",
-              breakpoint === "mobile"
-                ? // A phone's pane: below the top bar, above the pane bar,
-                  // beside the others on the phone's strip (`phoneTrack`).
-                  "inset-x-3"
-                : cn(
-                    "top-20 bottom-14",
-                    placed?.sketch == null && "hidden",
-                    placed?.sketch?.sheet === true && "z-window",
-                  ),
-            )}
             style={
               breakpoint === "mobile"
-                ? {
-                    top: PHONE_TOP,
-                    bottom: PHONE_BOTTOM,
-                    ...phoneSlideStyle(sketchOffset, {
-                      gap: PHONE_PANE_GAP,
-                      animate: slide,
-                    }),
-                  }
-                : placed?.sketch != null
-                  ? {
-                      right: GUTTER + placed.sketch.right,
-                      width: placed.sketch.width,
-                    }
+                ? phoneSlideStyle(pageOffset, { gap: 0, animate: slide })
+                : placed !== null && placed.rightWidth > 0
+                  ? { right: placed.rightWidth }
                   : undefined
             }
           >
-            <div
-              className={cn(
-                "min-h-0 flex-1",
-                placed?.sketch?.sheet === true && "rounded-lg shadow-2xl",
-              )}
-            >
-              {/* In the sketch's own header, beside Build: see `PaneTabs`. */}
-              <PaneTabsProvider
-                tabs={
-                  placed?.sketch?.tabs != null ? (
-                    <SideTabs
-                      tabs={placed.sketch.tabs}
-                      front="sketch"
-                      onChange={usePane}
-                    />
-                  ) : null
-                }
-              >
-                {sketchPane}
-              </PaneTabsProvider>
-            </div>
-          </div>
-        )}
-        {/*
-         * The left edge of Sketch's column and of the Assistant's, to drag
-         * them wider or narrower. The preview gives and takes the room, and
-         * stops a drag at its minimum. A column the two share as tabs is one
-         * column, so it has one edge, and its width is both of theirs.
-         */}
-        {placed !== null &&
-          RESIZABLE_SIDES.map((pane) => {
-            const column = placed[pane];
-            if (column === null || column.sheet) return null;
-            const panes = column.tabs ?? [pane];
-            return (
-              <ColumnDivider
-                key={pane}
-                label={
-                  panes.length === 2
-                    ? "Resize Sketch and the Assistant"
-                    : pane === "sketch"
-                      ? "Resize Sketch"
-                      : "Resize the Assistant"
-                }
-                edge="left"
-                width={column.width}
-                min={RESIZE_MIN[pane]}
-                max={column.width + placed.slack}
-                onResize={(width) => setColumnWidth(panes, width)}
-                onReset={() => setColumnWidth(panes, null)}
-                // In the gap left of the column, the line in its middle.
-                className="absolute top-20 bottom-14 z-hover"
-                style={{
-                  right: GUTTER + column.right + column.width + GAP / 2 - 6,
-                }}
-              />
-            );
-          })}
-        {placed?.strips.map((strip) => (
-          <PaneStrip
-            key={strip.panes.join(",")}
-            panes={strip.panes}
-            style={{ right: GUTTER + strip.right, width: strip.width }}
-            onUse={usePane}
-          />
-        ))}
-
-        {breakpoint === "desktop" && (
-          <LeftRail
-            openPanel={openPanel}
-            onSelect={togglePanel}
-            destinations={destinations}
-            user={data.user}
-            hasDraftChanges={pendingChanges > 0}
-            accountError={accountError}
-            logo={data.logo}
-            isLoading={isLoading}
-          />
-        )}
-
-        {/* Full screen on a phone is the pane without the bars around it. */}
-        {!phoneFullScreen && (
-          <TopBar
-            breakpoint={breakpoint}
-            projectName={data.projectName}
-            projectHref={data.admin?.project}
-            webComponentsUrl={data.webComponentsUrl}
-            studioMode={data.studioMode}
-            logo={data.logo}
-            openPanel={openPanel}
-            aiOpen={assistantOpen}
-            onTogglePanel={togglePanel}
-            // The menu button opens the first destination this project has, which
-            // is Pages wherever there is one — but a project with no routes has to
-            // land somewhere that exists.
-            onOpenMenu={() => setOpenPanel(destinations[0] ?? "account")}
-            onOpenSearch={openSearch}
-            locales={locales}
-            locale={locale}
-            onLocaleChange={onLocaleChange}
-            unreadNotifications={
-              data.notifications === undefined ? undefined : unreadNotifications
-            }
-            // The rail owns the account wherever it is shown. Passing the user
-            // here too would put the same avatar in two corners of one screen.
-            user={breakpoint === "desktop" ? undefined : data.user}
-            // The rail carries the mark on desktop; below that the top bar owns the
-            // account, so it owns the mark — and has to put a button there at all,
-            // since a failed load means there is no avatar to hang it on.
-            accountError={breakpoint === "desktop" ? undefined : accountError}
-            isLoading={isLoading}
-            aiEnabled={aiEnabled}
-            sketchpad={sketchpad}
-            proposals={proposals}
-            planStatus={
-              breakpoint === "desktop"
-                ? renderPlanStatus?.("top-bar")
-                : undefined
-            }
-            historyEnabled={historyEnabled}
-            historyActive={historyActive}
-            onOpenHistory={onOpenHistory}
-            onOpenValidate={onOpenValidate}
-            upgrade={upgrade}
-            validateActive={validateActive}
-            validateCount={validateCount}
-            onPreview={onPreview ?? (() => undefined)}
-            previewHref={previewHref}
-            onToggleCanvas={canCanvas ? togglePreview : undefined}
-            isCanvasOpen={isCanvasOpen}
-            paneSwitches={paneSwitches}
-            phoneActions={
-              <>
-                {/* The tour's Publish step points here on a phone. */}
-                <span data-val-tour="publish" className="inline-flex">
-                  {mobilePrimary}
-                </span>
-                <button
-                  type="button"
-                  aria-label="More for these changes"
-                  aria-pressed={openPanel === "changes"}
-                  onClick={() => togglePanel("changes")}
-                  className="grid h-8 w-7 shrink-0 place-items-center rounded-md text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
-                >
-                  <ChevronDown size={15} />
-                </button>
-              </>
-            }
-            accountDot={activityCount > 0}
-            onPublish={onPublish ?? (() => undefined)}
-            publishSlot={publishSlot}
-            pendingChanges={pendingChanges}
-            onCompare={onCompare}
-            reviewCount={reviewCount ?? pendingChanges}
-            publishState={
-              publishState === "idle" && validationErrorCount > 0
-                ? "blocked"
-                : publishState
-            }
-          />
-        )}
-
-        {breakpoint === "mobile" ? (
-          <PhonePaneBar
-            panes={phonePanes}
-            shown={phonePane}
-            fullScreen={phoneFullScreen}
-            onFullScreenChange={setPhoneFullScreen}
-            attention={activityCount > 0}
-          />
-        ) : (
-          <StatusBar
-            breakpoint={breakpoint}
-            saveState={saveState}
-            onRetrySave={onRetrySave}
-            mode={mode}
-            autoSave={autoSave}
-            onAutoSaveChange={onAutoSaveChange}
-            branch={data.branch}
-            unsavedInProposal={
-              proposals?.location.kind === "proposal"
-                ? proposals.location.unsaved
-                : 0
-            }
-            deployments={deployments}
-            studioIsDeployer={studioIsDeployer}
-            publishIndicator={publishIndicator}
-            deploymentsOpen={deploymentsOpen}
-            onDeploymentsOpenChange={setDeploymentsOpen}
-            notice={
-              statusNotice === undefined && foldedNotices.length === 0 ? (
-                statusNotice
-              ) : (
-                <>
-                  {foldedNotices.map((each) => (
-                    <FoldedNoticeChip
-                      key={each.id}
-                      notice={each}
-                      onOpen={() => toggleNotice(each.id, false)}
-                    />
-                  ))}
-                  {statusNotice}
-                </>
-              )
-            }
-          />
-        )}
-        {breakpoint !== "mobile" && (
-          <FloatingNotices
-            notices={openNotices}
-            onDismiss={(id) => toggleNotice(id, true)}
-            // Above the status bar, at the right edge the bar ends at.
-            className="bottom-14 right-3"
-          />
-        )}
-
-        {openPanel === "pages" && (
-          <PagesPanel
-            breakpoint={breakpoint}
-            pages={data.pages}
-            externalPages={data.externalPages}
-            selectedId={selection?.id ?? null}
-            // A row with no source path is a path segment rather than a page —
-            // `/blog` existing because `/blog/why-val` does. Clicking it expands
-            // it; there is nothing to open.
-            onSelectPage={(page) => {
-              const next = toPageSelection(page);
-              if (next) select(next);
-            }}
-            onOpenExternalPages={
-              renderExternalPages
-                ? () => setIsExternalPagesOpen(true)
-                : undefined
-            }
-            externalIssueCount={externalIssueCount}
-            externalPagesLoading={data.externalPagesLoading}
-            onNewPage={onNewPage ?? (() => undefined)}
-            onDuplicatePage={onDuplicatePage}
-            onRenamePage={onRenamePage}
-            onSketchPage={onSketchPage}
-            // Only where a route accepts one. A project of static routes has no
-            // key to invent, so there is nothing for a New page button to do.
-            newPage={onNewPage ? data.newPage : undefined}
-            onClose={closePanel}
-            navSwitcher={navSwitcher}
-            isLoading={isLoading}
-            loadError={loadError}
-          />
-        )}
-
-        {isExternalPagesOpen &&
-          renderExternalPages?.({
-            close: () => setIsExternalPagesOpen(false),
-            onSelectExternalPage: (page) => {
-              const next = toExternalSelection(page);
-              if (next) select(next);
-            },
-            breakpoint,
-          })}
-
-        {openPanel === "media" && (
-          <MediaPanel
-            breakpoint={breakpoint}
-            media={data.media}
-            selectedId={selection?.id ?? null}
-            onSelect={(gallery) => select(toMediaSelection(gallery))}
-            onSelectFile={(gallery, file) =>
-              select({
-                kind: "media",
-                // The file's own entry, so the editor opens that one rather than
-                // the whole gallery.
-                id: file.sourcePath,
-                title: file.ref.split("/").pop() ?? file.ref,
-                urlPath: servedPath(gallery.dir),
-                sourcePath: file.sourcePath,
-              })
-            }
-            getFileUrl={getMediaFileUrl}
-            // The panel asks which gallery; it used to guess from the selection,
-            // so the button did nothing at all unless a gallery happened to be
-            // open — which is most of the time.
-            onUpload={onUploadMedia}
-            onClose={closePanel}
-            navSwitcher={navSwitcher}
-            isLoading={isLoading}
-            loadError={loadError}
-          />
-        )}
-
-        {openPanel === "data" && (
-          <DataPanel
-            breakpoint={breakpoint}
-            data={data.data}
-            selectedId={selection?.id ?? null}
-            onSelect={(module) => select(toDataSelection(module))}
-            onClose={closePanel}
-            navSwitcher={navSwitcher}
-            isLoading={isLoading}
-            loadError={loadError}
-          />
-        )}
-
-        {openPanel === "settings" && (
-          <SettingsPanel
-            breakpoint={breakpoint}
-            onClose={closePanel}
-            navSwitcher={navSwitcher}
-            isLoading={isLoading}
-            loadError={loadError}
-          >
-            {renderSettings ? renderSettings() : <NoSettingsModule />}
-          </SettingsPanel>
-        )}
-
-        {openPanel === "account" && (
-          <AccountPanel
-            breakpoint={breakpoint}
-            // The status bar is not shown on a phone; this sheet is. Acting
-            // on the notice closes the sheet, so what it brings back (the card
-            // above the editor) is in view rather than underneath.
-            notice={
-              breakpoint === "mobile" && statusNotice ? (
-                <div onClick={closePanel}>{statusNotice}</div>
-              ) : undefined
-            }
-            mode={mode}
-            user={data.user}
-            accountError={accountError}
-            theme={theme}
-            onThemeChange={onThemeChange}
-            admin={data.admin}
-            autoSave={autoSave}
-            onAutoSaveChange={onAutoSaveChange}
-            branch={data.branch}
-            /**
-             * No deploy feed in dev.
-             *
-             * Running against the working copy on disk there is nothing to
-             * publish to, so the section could only ever say "nothing published
-             * yet" — a heading and an explanation for something that will never
-             * happen here. The status bar already applies this rule to its own
-             * feed (`mode === "http"`); the panel was missed.
-             */
-            deployments={mode === "fs" ? undefined : deployments}
-            // Passed through as-is: absent means there is no session to end, and
-            // the panel then shows no Sign out button rather than a dead one.
-            onSignOut={onSignOut}
-            onStartTour={
-              breakpoint === "mobile" && canStartTour ? startTour : undefined
-            }
-            upgrade={breakpoint === "mobile" ? upgrade : undefined}
-            versions={versions}
-            activity={
-              breakpoint === "mobile"
-                ? {
-                    count: activityCount,
-                    onOpen: () => setOpenPanel("notifications"),
-                  }
-                : undefined
-            }
-            members={
-              breakpoint === "mobile" &&
-              orgOfProject(data.projectName) !== null &&
-              data.admin?.project !== undefined &&
-              data.webComponentsUrl !== undefined ? (
-                <ProjectMembersButton
-                  variant="row"
-                  projectName={data.projectName}
-                  projectHref={data.admin.project}
-                  webComponentsUrl={data.webComponentsUrl}
-                  studioMode={data.studioMode}
-                  breakpoint={breakpoint}
-                />
-              ) : undefined
-            }
-            onClose={closePanel}
-            // Not on a phone: the account is not a destination, and its sheet
-            // carrying the destination tabs made it a second navigation menu
-            // beside the one behind the menu button.
-            navSwitcher={breakpoint === "mobile" ? undefined : navSwitcher}
-          />
-        )}
-
-        {openPanel === "utility" && (
-          <UtilityPanel
-            breakpoint={breakpoint}
-            activity={data.activity}
-            validationErrors={data.validationErrors}
-            onSelectValidationError={
-              onSelectValidationError ?? (() => undefined)
-            }
-            // Both quick actions are shortcuts to the panel that owns the flow:
-            // the route picker and the gallery picker live there, and a second
-            // copy of either would be a second set of rules for what a URL or a
-            // directory may be.
-            onNewPage={() => setOpenPanel("pages")}
-            onUploadMedia={() => setOpenPanel("media")}
-            destinations={destinations}
-            onOpenAI={aiEnabled ? () => setOpenPanel("ai") : undefined}
-            onCompare={onCompare}
-            reviewCount={reviewCount ?? pendingChanges}
-            // The tour's permanent home, whatever the project's setting says —
-            // but not until the destinations it is built from are the real ones.
-            onStartTour={canStartTour ? startTour : undefined}
-            onDiscardAll={onDiscardAll}
-            discardAllDescription={discardAllDescription}
-            portalContainer={portalContainer}
-            pendingChanges={pendingChanges}
-            onSelectActivity={onSelectActivity ?? (() => undefined)}
-            onClose={closePanel}
-          />
-        )}
-
-        {/*
-         * Mounted for as long as the studio is, and merely hidden when dismissed.
-         * Everything else here comes and goes with `openPanel`; the assistant
-         * cannot, because closing it would drop a turn in flight — see `hidden`
-         * on `FloatingPanel`.
-         */}
-        {/*
-         * On a phone the Assistant's Select is in a sheet that is out of the
-         * way while it picks, so its pressed state is said here, over the
-         * page it is picking on, with the way out.
-         */}
-        {breakpoint === "mobile" && assistantPicking && (
-          <PointingPill
-            codeMode={assistantSelect?.codeMode === true}
-            onCancel={() => stopAssistantPicking?.(false)}
-          />
-        )}
-        {aiEnabled && (
-          <AIChatPanel
-            breakpoint={breakpoint}
-            // On a phone always there, on the phone's strip beside the
-            // others, so it slides in and out like them (`phoneTrack`).
-            hidden={breakpoint === "mobile" ? false : !assistantPlaced}
-            phoneOffset={chatOffset}
-            phoneAnimate={slide}
-            docked={placed?.chat != null && !placed.chat.sheet}
-            // As wide as its column: the layout's, which a drag of its
-            // edge sets.
-            width={placed?.chat?.width}
-            // While pointing, a click on the page is a pick, not a click
-            // outside the panel that closes it.
-            modal={!assistantPicking}
-            // A sheet over the preview folds back to its strip when closed,
-            // handing its room back to the page; a column closes.
-            onClose={
-              // With Content switched off there is nothing to fold back
-              // to, so the X closes it.
-              placed?.chat?.sheet === true && contentOpen
-                ? () => usePane("content")
-                : closeAssistant
-            }
-            onUse={() => usePane("chat")}
-            headerEnd={
-              placed?.chat?.tabs != null ? (
-                <SideTabs
-                  tabs={placed.chat.tabs}
-                  front="chat"
-                  onChange={usePane}
-                />
-              ) : undefined
-            }
-            headerStart={
-              canPointAssistant && assistantSelect !== undefined ? (
-                <SelectButton
-                  selectFor="assistant"
-                  pressed={assistantPicking}
-                  onPressedChange={pressAssistantSelect}
-                  codeMode={assistantSelect.codeMode}
-                  unavailable={assistantSelect.unavailable}
-                />
-              ) : undefined
-            }
-          >
-            {aiSlot ?? <NoAssistantConfigured />}
-          </AIChatPanel>
-        )}
-
-        {openPanel === "notifications" &&
-          (breakpoint === "mobile" ? (
-            <ActivitySheet
+            <PageWorkspace
               breakpoint={breakpoint}
-              notifications={
-                data.notifications === undefined ? undefined : notifications
+              page={canCanvas ? canvasPage : undefined}
+              renderCanvas={canCanvas ? renderCanvas : undefined}
+              canvasPaths={canCanvas ? canvasPaths : undefined}
+              onSelectCanvasPath={onSelectCanvasPath}
+              selectedCanvasPath={selectedCanvasPath}
+              editingCanvasPath={canCanvas ? editingCanvasPath : undefined}
+              selectMode={selectMode}
+              onSelectModeChange={canCanvas ? onSelectModeChange : undefined}
+              canvasRoute={canCanvas ? canvasRoute : undefined}
+              onCanvasRouteChange={onCanvasRouteChange}
+              onCanvasRouteFollowed={onCanvasRouteFollowed}
+              canvasRoutes={canvasRoutes}
+              initialTransform={initialCanvasTransform}
+              onTransformChange={setCanvasTransform}
+              isCanvasOpen={isCanvasOpen && canCanvas}
+              onCloseCanvas={closeCanvas}
+              view={canvasView}
+              onViewChange={setCanvasView}
+              pane={workspacePane}
+              onPaneChange={setWorkspacePane}
+              isDevMode={isDevMode}
+              onAttachToChat={aiEnabled ? attachToChat : undefined}
+              skipTransition={skipTransition}
+              previewStatus={previewStatus}
+              replacePreview={
+                breakpoint !== "mobile" && logsPage !== undefined ? (
+                  logsPage
+                ) : breakpoint !== "mobile" &&
+                  stage !== undefined &&
+                  stageOpen ? (
+                  <div className="h-full min-h-0" data-val-pane="components">
+                    {stage}
+                  </div>
+                ) : breakpoint !== "mobile" && history !== undefined ? (
+                  <HistoryInPreviewsPlace label={history.label}>
+                    {history.past}
+                  </HistoryInPreviewsPlace>
+                ) : undefined
               }
-              onSelectNotification={markNotificationRead}
-              onMarkAllRead={markAllNotificationsRead}
+              contentPlacement={placed?.content}
+              onContentWidthChange={(width) =>
+                setColumnWidth(["content"], width)
+              }
+              contentWidthMax={
+                placed?.content.kind === "column"
+                  ? placed.content.width + placed.slack
+                  : undefined
+              }
+              codeMode={assistantSelect?.codeMode === true}
+              onUseContent={() => usePane("content")}
+              // A pick opened a field in Content: switched off, it is switched
+              // on, and folded, it is used, which is what unfolds it.
+              onRevealContent={() => {
+                setContentOpen(true);
+                usePane("content");
+              }}
+              // Closing Content's sheet hands its room back to the pane
+              // beside it -- or, with none open, switches Content off, since
+              // there is nothing to fold it behind (the top bar's switch
+              // brings it back).
+              onFoldContent={() => {
+                const shown: Record<"sketch" | "chat", boolean> = {
+                  sketch: sketchOpen,
+                  chat: aiEnabled && chatOpen,
+                };
+                const other = sideFront === "sketch" ? "chat" : "sketch";
+                if (shown[sideFront]) usePane(sideFront);
+                else if (shown[other]) usePane(other);
+                else setContentOpen(false);
+              }}
+              isAssistantPicking={assistantPicking}
+              onStopAssistantPicking={
+                assistantPicking
+                  ? () => stopAssistantPicking?.(false)
+                  : undefined
+              }
+            >
+              {/*
+               * The editor column, built once and then either rendered on its own
+               * or handed to `renderHistory` as the left half. Built once because
+               * the alternative - the same tree written twice, in two branches -
+               * is the shape where the two quietly stop matching.
+               */}
+              {breakpoint !== "mobile" && history !== undefined
+                ? history.now(editorColumn)
+                : renderHistory
+                  ? renderHistory(editorColumn, breakpoint)
+                  : editorColumn}
+            </PageWorkspace>
+          </div>
+
+          {/*
+           * The Sketch pane, mounted for as long as a sketchpad is open and
+           * placed rather than moved: a sketch keeps its caret, its undo and
+           * what is not saved yet only while it stays where it is in the tree.
+           * Hidden, not unmounted, while it is folded or behind the
+           * Assistant's tab.
+           */}
+          {sketchPane !== undefined && (
+            <div
+              data-val-pane="sketch"
+              onPointerDownCapture={() => usePane("sketch")}
+              {...(breakpoint === "mobile" && sketchOffset !== 0
+                ? { inert: true, "aria-hidden": true }
+                : {})}
+              className={cn(
+                "absolute flex flex-col gap-2",
+                breakpoint === "mobile"
+                  ? // A phone's pane: below the top bar, above the pane bar,
+                    // beside the others on the phone's strip (`phoneTrack`).
+                    "inset-x-3"
+                  : cn(
+                      "top-20 bottom-14",
+                      placed?.sketch == null && "hidden",
+                      placed?.sketch?.sheet === true && "z-window",
+                    ),
+              )}
+              style={
+                breakpoint === "mobile"
+                  ? {
+                      top: PHONE_TOP,
+                      bottom: PHONE_BOTTOM,
+                      ...phoneSlideStyle(sketchOffset, {
+                        gap: PHONE_PANE_GAP,
+                        animate: slide,
+                      }),
+                    }
+                  : placed?.sketch != null
+                    ? {
+                        right: GUTTER + placed.sketch.right,
+                        width: placed.sketch.width,
+                      }
+                    : undefined
+              }
+            >
+              <div
+                className={cn(
+                  "min-h-0 flex-1",
+                  placed?.sketch?.sheet === true && "rounded-lg shadow-2xl",
+                )}
+              >
+                {/* In the sketch's own header, beside Build: see `PaneTabs`. */}
+                <PaneTabsProvider
+                  tabs={
+                    placed?.sketch?.tabs != null ? (
+                      <SideTabs
+                        tabs={placed.sketch.tabs}
+                        front="sketch"
+                        onChange={usePane}
+                      />
+                    ) : null
+                  }
+                >
+                  {sketchPane}
+                </PaneTabsProvider>
+              </div>
+            </div>
+          )}
+          {/*
+           * The left edge of Sketch's column and of the Assistant's, to drag
+           * them wider or narrower. The preview gives and takes the room, and
+           * stops a drag at its minimum. A column the two share as tabs is one
+           * column, so it has one edge, and its width is both of theirs.
+           */}
+          {placed !== null &&
+            RESIZABLE_SIDES.map((pane) => {
+              const column = placed[pane];
+              if (column === null || column.sheet) return null;
+              const panes = column.tabs ?? [pane];
+              return (
+                <ColumnDivider
+                  key={pane}
+                  label={
+                    panes.length === 2
+                      ? "Resize Sketch and the Assistant"
+                      : pane === "sketch"
+                        ? "Resize Sketch"
+                        : "Resize the Assistant"
+                  }
+                  edge="left"
+                  width={column.width}
+                  min={RESIZE_MIN[pane]}
+                  max={column.width + placed.slack}
+                  onResize={(width) => setColumnWidth(panes, width)}
+                  onReset={() => setColumnWidth(panes, null)}
+                  // In the gap left of the column, the line in its middle.
+                  className="absolute top-20 bottom-14 z-hover"
+                  style={{
+                    right: GUTTER + column.right + column.width + GAP / 2 - 6,
+                  }}
+                />
+              );
+            })}
+          {placed?.strips.map((strip) => (
+            <PaneStrip
+              key={strip.panes.join(",")}
+              panes={strip.panes}
+              style={{ right: GUTTER + strip.right, width: strip.width }}
+              onUse={usePane}
+            />
+          ))}
+
+          {breakpoint === "desktop" && (
+            <LiveLeftRail
+              openPanel={openPanel}
+              onSelect={togglePanel}
+              destinations={destinations}
+              user={data.user}
+              accountError={accountError}
+              logo={data.logo}
+              isLoading={isLoading}
+              components={components}
+            />
+          )}
+
+          {/* Full screen on a phone is the pane without the bars around it. */}
+          {!phoneFullScreen && (
+            <LiveTopBar
+              breakpoint={breakpoint}
+              projectName={data.projectName}
+              projectHref={data.admin?.project}
+              webComponentsUrl={data.webComponentsUrl}
+              studioMode={data.studioMode}
+              logo={data.logo}
+              openPanel={openPanel}
+              aiOpen={assistantOpen}
+              onTogglePanel={togglePanel}
+              // The menu button opens the first destination this project has, which
+              // is Pages wherever there is one — but a project with no routes has to
+              // land somewhere that exists.
+              onOpenMenu={() => setOpenPanel(destinations[0] ?? "account")}
+              onOpenSearch={openSearch}
+              locales={locales}
+              locale={locale}
+              onLocaleChange={onLocaleChange}
+              unreadNotifications={
+                data.notifications === undefined
+                  ? undefined
+                  : unreadNotifications
+              }
+              // The rail owns the account wherever it is shown. Passing the user
+              // here too would put the same avatar in two corners of one screen.
+              user={breakpoint === "desktop" ? undefined : data.user}
+              // The rail carries the mark on desktop; below that the top bar owns the
+              // account, so it owns the mark — and has to put a button there at all,
+              // since a failed load means there is no avatar to hang it on.
+              accountError={breakpoint === "desktop" ? undefined : accountError}
+              isLoading={isLoading}
+              aiEnabled={aiEnabled}
+              sketchpad={sketchpad}
+              proposals={proposals}
+              planStatus={
+                breakpoint === "desktop"
+                  ? renderPlanStatus?.("top-bar")
+                  : undefined
+              }
+              historyEnabled={historyEnabled}
+              historyActive={historyActive}
+              onOpenHistory={onOpenHistory}
+              onOpenValidate={onOpenValidate}
+              upgrade={upgrade}
+              validateActive={validateActive}
+              validateCount={validateCount}
+              onPreview={onPreview ?? (() => undefined)}
+              previewHref={previewHref}
+              onToggleCanvas={canCanvas ? togglePreview : undefined}
+              isCanvasOpen={isCanvasOpen}
+              paneSwitches={paneSwitches}
+              phoneActions={
+                <>
+                  {/* The tour's Publish step points here on a phone. */}
+                  <span data-val-tour="publish" className="inline-flex">
+                    {mobilePrimary}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="More for these changes"
+                    aria-pressed={openPanel === "changes"}
+                    onClick={() => togglePanel("changes")}
+                    className="grid h-8 w-7 shrink-0 place-items-center rounded-md text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+                  >
+                    <ChevronDown size={15} />
+                  </button>
+                </>
+              }
+              accountDot={activityCount > 0}
+              onPublish={onPublish ?? (() => undefined)}
+              publishSlot={publishSlot}
+              onCompare={onCompare}
+              publishState={
+                publishState === "idle" && validationErrorCount > 0
+                  ? "blocked"
+                  : publishState
+              }
+            />
+          )}
+
+          {breakpoint === "mobile" ? (
+            <PhonePaneBar
+              panes={phonePanes}
+              shown={phonePane}
+              fullScreen={phoneFullScreen}
+              onFullScreenChange={setPhoneFullScreen}
+              attention={activityCount > 0}
+            />
+          ) : (
+            <LiveStatusBar
+              breakpoint={breakpoint}
+              mode={mode}
+              autoSave={autoSave}
+              onAutoSaveChange={onAutoSaveChange}
+              branch={data.branch}
+              unsavedInProposal={
+                proposals?.location.kind === "proposal"
+                  ? proposals.location.unsaved
+                  : 0
+              }
+              deployments={deployments}
+              studioIsDeployer={studioIsDeployer}
+              publishIndicator={publishIndicator}
+              deploymentsOpen={deploymentsOpen}
+              onDeploymentsOpenChange={setDeploymentsOpen}
+              notice={
+                statusNotice === undefined && foldedNotices.length === 0 ? (
+                  statusNotice
+                ) : (
+                  <>
+                    {foldedNotices.map((each) => (
+                      <FoldedNoticeChip
+                        key={each.id}
+                        notice={each}
+                        onOpen={() => toggleNotice(each.id, false)}
+                      />
+                    ))}
+                    {statusNotice}
+                  </>
+                )
+              }
+            />
+          )}
+          {breakpoint !== "mobile" && (
+            <FloatingNotices
+              notices={openNotices}
+              onDismiss={(id) => toggleNotice(id, true)}
+              // Above the status bar, at the right edge the bar ends at.
+              className="bottom-14 right-3"
+            />
+          )}
+
+          {openPanel === "pages" && (
+            <PagesPanel
+              breakpoint={breakpoint}
+              pages={data.pages}
+              externalPages={data.externalPages}
+              selectedId={selection?.id ?? null}
+              // A row with no source path is a path segment rather than a page —
+              // `/blog` existing because `/blog/why-val` does. Clicking it expands
+              // it; there is nothing to open.
+              onSelectPage={(page) => {
+                const next = toPageSelection(page);
+                if (next) select(next);
+              }}
+              onOpenExternalPages={
+                renderExternalPages
+                  ? () => setIsExternalPagesOpen(true)
+                  : undefined
+              }
+              externalIssueCount={externalIssueCount}
+              externalPagesLoading={data.externalPagesLoading}
+              onNewPage={onNewPage ?? (() => undefined)}
+              onDuplicatePage={onDuplicatePage}
+              onRenamePage={onRenamePage}
+              revealUrl={tourRevealRow?.page ?? null}
+              revealNonce={tourRevealRow?.nonce ?? 0}
+              onSketchPage={onSketchPage}
+              // Only where a route accepts one. A project of static routes has no
+              // key to invent, so there is nothing for a New page button to do.
+              newPage={onNewPage ? data.newPage : undefined}
+              onClose={closePanel}
+              navSwitcher={navSwitcher}
+              isLoading={isLoading}
+              loadError={loadError}
+            />
+          )}
+
+          {isExternalPagesOpen &&
+            renderExternalPages?.({
+              close: () => setIsExternalPagesOpen(false),
+              onSelectExternalPage: (page) => {
+                const next = toExternalSelection(page);
+                if (next) select(next);
+              },
+              breakpoint,
+            })}
+
+          {openPanel === "media" && (
+            <MediaPanel
+              breakpoint={breakpoint}
+              media={data.media}
+              selectedId={selection?.id ?? null}
+              onSelect={(gallery) => select(toMediaSelection(gallery))}
+              onSelectFile={(gallery, file) =>
+                select({
+                  kind: "media",
+                  // The file's own entry, so the editor opens that one rather than
+                  // the whole gallery.
+                  id: file.sourcePath,
+                  title: file.ref.split("/").pop() ?? file.ref,
+                  urlPath: servedPath(gallery.dir),
+                  sourcePath: file.sourcePath,
+                })
+              }
+              getFileUrl={getMediaFileUrl}
+              // The panel asks which gallery; it used to guess from the selection,
+              // so the button did nothing at all unless a gallery happened to be
+              // open — which is most of the time.
+              onUpload={onUploadMedia}
+              onClose={closePanel}
+              navSwitcher={navSwitcher}
+              isLoading={isLoading}
+              loadError={loadError}
+            />
+          )}
+
+          {openPanel === "data" && (
+            <DataPanel
+              breakpoint={breakpoint}
+              data={data.data}
+              selectedId={selection?.id ?? null}
+              revealNonce={tourRevealRow?.nonce ?? 0}
+              revealId={
+                tourRevealRow?.module === undefined
+                  ? null
+                  : (data.data.find(
+                      (module) =>
+                        module.moduleFilePath === tourRevealRow.module,
+                    )?.id ?? null)
+              }
+              onSelect={(module) => select(toDataSelection(module))}
+              onClose={closePanel}
+              navSwitcher={navSwitcher}
+              isLoading={isLoading}
+              loadError={loadError}
+            />
+          )}
+
+          {openPanel === "settings" && (
+            <SettingsPanel
+              breakpoint={breakpoint}
+              onClose={closePanel}
+              navSwitcher={navSwitcher}
+              isLoading={isLoading}
+              loadError={loadError}
+            >
+              {renderSettings ? renderSettings() : <NoSettingsModule />}
+            </SettingsPanel>
+          )}
+
+          <InstallAppGuide
+            guide={installGuide}
+            install={install}
+            ios={isIosSafari()}
+            siteUrl={inProposalForInstall ? installSiteUrl : null}
+            iconSrc={studioAppIosIconSrc()}
+            onClose={closeStudioInstallGuide}
+            portalContainer={portalContainer}
+          />
+          {openPanel === "account" && (
+            <AccountPanel
+              breakpoint={breakpoint}
+              // The status bar is not shown on a phone; this sheet is. Acting
+              // on the notice closes the sheet, so what it brings back (the card
+              // above the editor) is in view rather than underneath.
+              notice={
+                breakpoint === "mobile" && statusNotice ? (
+                  <div onClick={closePanel}>{statusNotice}</div>
+                ) : undefined
+              }
+              mode={mode}
+              user={data.user}
+              accountError={accountError}
+              theme={theme}
+              onThemeChange={onThemeChange}
+              admin={data.admin}
+              autoSave={autoSave}
+              onAutoSaveChange={onAutoSaveChange}
+              branch={data.branch}
+              /**
+               * No deploy feed in dev.
+               *
+               * Running against the working copy on disk there is nothing to
+               * publish to, so the section could only ever say "nothing published
+               * yet" — a heading and an explanation for something that will never
+               * happen here. The status bar already applies this rule to its own
+               * feed (`mode === "http"`); the panel was missed.
+               */
+              deployments={mode === "fs" ? undefined : deployments}
+              onOpenLogs={
+                onOpenLogs
+                  ? () => {
+                      closePanel();
+                      onOpenLogs();
+                    }
+                  : undefined
+              }
+              // Passed through as-is: absent means there is no session to end, and
+              // the panel then shows no Sign out button rather than a dead one.
+              onSignOut={onSignOut}
+              onStartTour={
+                breakpoint === "mobile" && canStartTour ? startTour : undefined
+              }
+              upgrade={breakpoint === "mobile" ? upgrade : undefined}
+              versions={versions}
+              install={accountInstall}
+              activity={
+                breakpoint === "mobile"
+                  ? {
+                      count: activityCount,
+                      onOpen: () => setOpenPanel("notifications"),
+                    }
+                  : undefined
+              }
+              members={
+                breakpoint === "mobile" &&
+                orgOfProject(data.projectName) !== null &&
+                data.admin?.project !== undefined &&
+                data.webComponentsUrl !== undefined ? (
+                  <ProjectMembersButton
+                    variant="row"
+                    projectName={data.projectName}
+                    projectHref={data.admin.project}
+                    webComponentsUrl={data.webComponentsUrl}
+                    studioMode={data.studioMode}
+                    breakpoint={breakpoint}
+                  />
+                ) : undefined
+              }
+              onClose={closePanel}
+              // Not on a phone: the account is not a destination, and its sheet
+              // carrying the destination tabs made it a second navigation menu
+              // beside the one behind the menu button.
+              navSwitcher={breakpoint === "mobile" ? undefined : navSwitcher}
+            />
+          )}
+
+          {breakpoint === "mobile" && logsPage !== undefined && (
+            // No preview column on a phone to put it in: the whole screen,
+            // with the page's own way back.
+            <div className="fixed inset-0 z-overlay bg-bg-primary p-2">
+              {logsPage}
+            </div>
+          )}
+
+          {openPanel === "utility" && (
+            <LiveUtilityPanel
+              breakpoint={breakpoint}
               validationErrors={data.validationErrors}
               onSelectValidationError={
                 onSelectValidationError ?? (() => undefined)
               }
-              onOpenValidate={onOpenValidate}
-              activity={data.activity}
+              // Both quick actions are shortcuts to the panel that owns the flow:
+              // the route picker and the gallery picker live there, and a second
+              // copy of either would be a second set of rules for what a URL or a
+              // directory may be.
+              onNewPage={() => setOpenPanel("pages")}
+              onUploadMedia={() => setOpenPanel("media")}
+              destinations={destinations}
+              onOpenAI={aiEnabled ? () => setOpenPanel("ai") : undefined}
+              onCompare={onCompare}
+              // The tour's permanent home, whatever the project's setting says —
+              // but not until the destinations it is built from are the real ones.
+              onStartTour={canStartTour ? startTour : undefined}
+              portalContainer={portalContainer}
               onSelectActivity={onSelectActivity ?? (() => undefined)}
-              onOpenHistory={historyEnabled ? onOpenHistory : undefined}
               onClose={closePanel}
             />
-          ) : (
-            <NotificationsPanel
+          )}
+
+          {/*
+           * Mounted for as long as the studio is, and merely hidden when dismissed.
+           * Everything else here comes and goes with `openPanel`; the assistant
+           * cannot, because closing it would drop a turn in flight — see `hidden`
+           * on `FloatingPanel`.
+           */}
+          {/*
+           * On a phone the Assistant's Select is in a sheet that is out of the
+           * way while it picks, so its pressed state is said here, over the
+           * page it is picking on, with the way out.
+           */}
+          {breakpoint === "mobile" && assistantPicking && (
+            <PointingPill
+              codeMode={assistantSelect?.codeMode === true}
+              onCancel={() => stopAssistantPicking?.(false)}
+            />
+          )}
+          {aiEnabled && (
+            <AIChatPanel
               breakpoint={breakpoint}
-              notifications={notifications}
-              onSelect={markNotificationRead}
-              onMarkAllRead={markAllNotificationsRead}
+              // On a phone always there, on the phone's strip beside the
+              // others, so it slides in and out like them (`phoneTrack`).
+              hidden={breakpoint === "mobile" ? false : !assistantPlaced}
+              phoneOffset={chatOffset}
+              phoneAnimate={slide}
+              docked={placed?.chat != null && !placed.chat.sheet}
+              // As wide as its column: the layout's, which a drag of its
+              // edge sets.
+              width={placed?.chat?.width}
+              // While pointing, a click on the page is a pick, not a click
+              // outside the panel that closes it.
+              modal={!assistantPicking}
+              // A sheet over the preview folds back to its strip when closed,
+              // handing its room back to the page; a column closes.
+              onClose={
+                // With Content switched off there is nothing to fold back
+                // to, so the X closes it.
+                placed?.chat?.sheet === true && contentOpen
+                  ? () => usePane("content")
+                  : closeAssistant
+              }
+              onUse={() => usePane("chat")}
+              headerEnd={
+                placed?.chat?.tabs != null ? (
+                  <SideTabs
+                    tabs={placed.chat.tabs}
+                    front="chat"
+                    onChange={usePane}
+                  />
+                ) : undefined
+              }
+              headerStart={
+                canPointAssistant && assistantSelect !== undefined ? (
+                  <SelectButton
+                    selectFor="assistant"
+                    pressed={assistantPicking}
+                    onPressedChange={pressAssistantSelect}
+                    codeMode={assistantSelect.codeMode}
+                    unavailable={assistantSelect.unavailable}
+                  />
+                ) : undefined
+              }
+            >
+              {aiSlot ?? <NoAssistantConfigured />}
+            </AIChatPanel>
+          )}
+
+          {openPanel === "notifications" &&
+            (breakpoint === "mobile" ? (
+              <LiveActivitySheet
+                breakpoint={breakpoint}
+                notifications={
+                  data.notifications === undefined ? undefined : notifications
+                }
+                onSelectNotification={markNotificationRead}
+                onMarkAllRead={markAllNotificationsRead}
+                validationErrors={data.validationErrors}
+                onSelectValidationError={
+                  onSelectValidationError ?? (() => undefined)
+                }
+                onOpenValidate={onOpenValidate}
+                onSelectActivity={onSelectActivity ?? (() => undefined)}
+                onOpenHistory={historyEnabled ? onOpenHistory : undefined}
+                onClose={closePanel}
+              />
+            ) : (
+              <NotificationsPanel
+                breakpoint={breakpoint}
+                notifications={notifications}
+                onSelect={markNotificationRead}
+                onMarkAllRead={markAllNotificationsRead}
+                onClose={closePanel}
+              />
+            ))}
+
+          {openPanel === "proposals" && proposals !== undefined && (
+            <ProposalSheet
+              breakpoint={breakpoint}
+              proposals={proposals}
               onClose={closePanel}
             />
-          ))}
+          )}
 
-        {openPanel === "proposals" && proposals !== undefined && (
-          <ProposalSheet
-            breakpoint={breakpoint}
-            proposals={proposals}
-            onClose={closePanel}
-          />
-        )}
+          {openPanel === "changes" && (
+            <LiveChangesSheet
+              breakpoint={breakpoint}
+              proposals={proposals}
+              onCompare={onCompare}
+              portalContainer={portalContainer}
+              onClose={closePanel}
+            />
+          )}
 
-        {openPanel === "changes" && (
-          <ChangesSheet
-            breakpoint={breakpoint}
-            proposals={proposals}
-            onCompare={onCompare}
-            reviewCount={reviewCount ?? pendingChanges}
-            pendingChanges={pendingChanges}
-            onDiscardAll={onDiscardAll}
-            discardAllDescription={discardAllDescription}
-            portalContainer={portalContainer}
-            onClose={closePanel}
-          />
-        )}
+          {/*
+           * Not while the tour is open: one card at a time, and on a phone the
+           * two were stacked on top of each other. The tour is started from it,
+           * so it is back the moment the tour is left.
+           */}
+          {!isTourOpen && renderDemoBanner?.(startTour)}
 
-        {/*
-         * Not while the tour is open: one card at a time, and on a phone the
-         * two were stacked on top of each other. The tour is started from it,
-         * so it is back the moment the tour is left.
-         */}
-        {!isTourOpen && renderDemoBanner?.(startTour)}
+          {isTourOpen && (
+            <LiveStudioTour
+              // A new run starts at its first step, even in place of another.
+              key={tourRun === null ? "studio" : tourRunKey(tourRun)}
+              steps={tourRun?.steps ?? tourSteps}
+              onFinish={tourRun?.onFinish}
+              onClose={closeTour}
+              onOpenPanel={openPanelForTour}
+              onReveal={revealForTour}
+              onStepEnd={tourRun?.onStepEnd}
+              onStepChange={tourRun?.onStepChange}
+              from={tourRun?.from}
+              onBackToChat={
+                tourRun?.from === "assistant" && breakpoint === "mobile"
+                  ? backToChatFromTour
+                  : undefined
+              }
+              // The assistant's guide asks the person to DO things, as the
+              // demo's does, so the Studio stays usable under it.
+              look={tourRun?.from === "assistant" ? "ring" : tourLook}
+              observed={tourObserved}
+              act={tourActions}
+              onHighlightPage={onTourHighlightPage}
+            />
+          )}
 
-        {isTourOpen && (
-          <StudioTour
-            steps={tourRun?.steps ?? tourSteps}
-            onFinish={tourRun?.onFinish}
-            onClose={closeTour}
-            onOpenPanel={openPanelForTour}
-            look={tourLook}
-            observed={tourObserved}
-            act={tourActions}
-            onHighlightPage={onTourHighlightPage}
-          />
-        )}
-
-        {isSearchOpen && (
-          <GlobalSearch
-            results={searchResults}
-            contentResults={searchContentResults}
-            recentResults={recentSearchResults}
-            isSearchingContent={isSearchingContent}
-            contentLoad={searchContentLoad}
-            onQueryChange={onSearchQueryChange}
-            onSelect={(result) => {
-              setIsSearchOpen(false);
-              selectSearchResult(result);
-            }}
-            onClose={() => setIsSearchOpen(false)}
-          />
-        )}
-      </div>
+          {isSearchOpen && (
+            <LiveGlobalSearch
+              results={searchResults}
+              contentResults={searchContentResults}
+              isSearchingContent={isSearchingContent}
+              contentLoad={searchContentLoad}
+              onQueryChange={onSearchQueryChange}
+              onSelect={(result) => {
+                setIsSearchOpen(false);
+                selectSearchResult(result);
+              }}
+              onClose={() => setIsSearchOpen(false)}
+            />
+          )}
+        </div>
+      </ShellTourProvider>
     </ShellPanelProvider>
   );
-}
+});
 
 /**
  * One page row as a selection, or null when the row cannot be opened.
@@ -2841,4 +3316,12 @@ function HistoryInPreviewsPlace({
       </div>
     </div>
   );
+}
+
+function hostOfUrl(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }

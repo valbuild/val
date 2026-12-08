@@ -129,6 +129,22 @@ export type SaveResult =
       status: "refused";
       saved: SavedPatches;
       refusal: { message: string; error: PlanRefusalErrorT };
+    }
+  /**
+   * The proposal this Studio is at was merged or closed: nothing more is
+   * saved in it. Kept and held for good -- not dropped, since they are good
+   * edits, and not retried, since the answer will not change -- and said
+   * (`patch:save-finished`), so the Studio shows what happened.
+   */
+  | {
+      status: "finished";
+      message: string;
+      finished: {
+        status: "merged" | "closed";
+        at: string | null;
+        continuedIn: string | null;
+      };
+      saved?: SavedPatches;
     };
 
 /**
@@ -273,7 +289,12 @@ export type SyncState =
    * sent again after {@link REFUSED_RETRY_MS} or on {@link PatchSync.resume};
    * an edit made meanwhile joins them rather than being sent to be refused.
    */
-  | { status: "refused"; patches: PatchId[]; message: string };
+  | { status: "refused"; patches: PatchId[]; message: string }
+  /**
+   * The proposal was merged or closed: these are kept and never sent. See
+   * the `finished` save result.
+   */
+  | { status: "finished"; patches: PatchId[]; message: string };
 
 /**
  * The write-back loop.
@@ -443,6 +464,11 @@ export class PatchSync {
    * flush sends nothing: every write would be refused, one per keystroke.
    */
   private refused: { message: string } | null = null;
+  /**
+   * The proposal was merged or closed (`finished` save result): the queue is
+   * held for good, and an edit made after joins it unsent.
+   */
+  private finished: { message: string } | null = null;
   /** Bumped per refusal and per resume, so only the latest timed retry runs. */
   private refusals = 0;
   /** Refusals in a row since the last save went through; sets the backoff. */
@@ -689,6 +715,14 @@ export class PatchSync {
       if (this.stopped) {
         return;
       }
+      if (this.finished !== null) {
+        this.setState({
+          status: "finished",
+          patches: records.map((record) => record.patchId),
+          message: this.finished.message,
+        });
+        return;
+      }
       if (this.refused !== null) {
         this.setState({
           status: "refused",
@@ -793,6 +827,28 @@ export class PatchSync {
       // Keep looping. More may have been created while this request was in
       // flight, and the loop's own emptiness check is what terminates it — a
       // second condition here would be a second place to get it wrong.
+      return false;
+    }
+    if (result.status === "finished") {
+      this.attempt = 0;
+      if (result.saved !== undefined && result.saved.newPatchIds.length > 0) {
+        this.recordSaved(result.saved, parentRef);
+      }
+      const held = this.patchStore
+        .unsavedRecords()
+        .map((record) => record.patchId);
+      this.setState({
+        status: "finished",
+        patches: held,
+        message: result.message,
+      });
+      this.events.emit({
+        type: "patch:save-finished",
+        patches: held,
+        finished: result.finished,
+      });
+      // Nothing more is sent: held for good, by the check at the top of the loop.
+      this.finished = { message: result.message };
       return false;
     }
     if (result.status === "refused") {

@@ -1,3 +1,4 @@
+import { printSourceText } from "./printSourceText";
 import ts from "typescript";
 import path from "path";
 import { IValFSHost } from "./ValFSHost";
@@ -39,8 +40,7 @@ export class ValSourceFileHandler {
   writeSourceFile(sourceFile: ts.SourceFile) {
     return this.writeFile(
       sourceFile.fileName,
-      // https://github.com/microsoft/TypeScript/issues/36174
-      unescape(sourceFile.text.replace(/\\u/g, "%u")),
+      printSourceText(sourceFile.text),
       "utf8",
     );
   }

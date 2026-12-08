@@ -35,6 +35,7 @@ import {
   type PageState,
 } from "./pageInteraction";
 import { isQuickPreviewFiles, type QuickPreviewFiles } from "./quickPreview";
+import { isHeldKeys, type HeldKey } from "./inlineEditKeys";
 import {
   isInlineEditCandidate,
   isInlineEditValue,
@@ -142,6 +143,8 @@ export type CanvasRequest =
   | "readPageLog"
   | "quickPreview"
   | "editInline"
+  /** Writes a `render` id on the page once it shows the change. */
+  | "render"
   | InteractCapability;
 
 /** An action of `interact`, as a capability: see {@link CanvasRequest}. */
@@ -164,6 +167,7 @@ export const BRIDGE_CAPABILITIES: readonly CanvasRequest[] = [
   "readPageLog",
   "quickPreview",
   "editInline",
+  "render",
   // Written out, not mapped from `PAGE_ACTION_KINDS`: this module is read
   // while `pageInteraction.ts` is still loading (it imports the inspection,
   // which imports this). `pageInteraction.test.ts` holds the two equal.
@@ -204,6 +208,92 @@ export type CanvasBridgeInfo = {
   /** Its version, where it knows it. */
   version: string | null;
 };
+
+/**
+ * An edit to a list of components, asked for on the page itself.
+ *
+ * `ValComponentEditor` renders a list of objects with the components their
+ * schemas link them to, and in the canvas it lets the editor arrange that
+ * list where it is shown: drag a section, add one between two others, take
+ * one away. The page cannot make the edit - it has no patch store, and the
+ * studio is the one writer - so it says what was asked for and the studio
+ * writes the patch, which comes back as a `sourceUpdate` like any other edit.
+ *
+ * `list` is the path of the array. Indices are positions in it as the page
+ * last rendered it:
+ *
+ * - `move`: the item at `from` ends up at `to`, as a JSON patch `move` does.
+ * - `remove`: the item at `index` is deleted.
+ * - `insert`: a new item goes in at `index`, pushing what was there down.
+ *   The page does not say WHICH: the studio has the schema, so it asks the
+ *   editor when there is more than one kind to choose from.
+ */
+export type ValCanvasComponentEdit =
+  | { op: "move"; list: SourcePath; from: number; to: number }
+  | { op: "remove"; list: SourcePath; index: number }
+  | { op: "insert"; list: SourcePath; index: number };
+
+/**
+ * On the layer that holds the controls `ValComponentEditor` draws over a
+ * list: the handle, the arrows, the add and remove buttons.
+ *
+ * They are Val's own, drawn in the page, so a click on one is never a click
+ * on the page's content - though it may well sit inside an element that has a
+ * `data-val-path`, a list inside a component being the case. Whatever asks
+ * "what content is under this click" asks {@link isOnValCanvasControls} first.
+ */
+export const VAL_CANVAS_CONTROLS_ATTRIBUTE = "data-val-component-controls";
+
+/**
+ * On the canvas page's `<html>` while Content's Select is on (its
+ * `setPicking`): what the controls over a list of components are shown by.
+ *
+ * An attribute the bridge sets, rather than the message itself, because the
+ * bridge is there from the first render and a list is not: one on a page
+ * navigated to later never heard the message, and an attribute is still
+ * there to be read.
+ */
+export const VAL_CANVAS_EDITING_ATTRIBUTE = "data-val-canvas-editing";
+
+/**
+ * On the element around each item `ValComponentEditor` renders. The canvas
+ * bridge leaves it out of its own outlines: the controls draw one for it.
+ */
+export const VAL_COMPONENT_ATTRIBUTE = "data-val-component";
+
+/**
+ * On the page's root element while a section is being dragged. The canvas
+ * bridge draws no outlines around editable content then: the drag has its own
+ * markers for where the section can go, and the rest is only in the way.
+ */
+export const VAL_COMPONENT_DRAGGING_ATTRIBUTE = "data-val-component-dragging";
+
+/**
+ * The Studio's selection colour, as a CSS custom property the canvas bridge
+ * sets on the page's root. The controls over a list are drawn with it, so
+ * they are the colour of everything else the canvas outlines, whenever they
+ * were rendered.
+ */
+export const VAL_CANVAS_SELECTION_PROPERTY = "--val-canvas-selection";
+
+/** Whether an element is one of the controls drawn over a list of components. */
+export function isOnValCanvasControls(element: Element): boolean {
+  return element.closest(`[${VAL_CANVAS_CONTROLS_ATTRIBUTE}]`) !== null;
+}
+
+/** Narrow an unknown value to a {@link ValCanvasComponentEdit}. */
+export function isValCanvasComponentEdit(
+  value: unknown,
+): value is ValCanvasComponentEdit {
+  if (typeof value !== "object" || value === null) return false;
+  const edit = value as Record<string, unknown>;
+  if (typeof edit.list !== "string" || edit.list === "") return false;
+  const isIndex = (index: unknown) =>
+    typeof index === "number" && Number.isInteger(index) && index >= 0;
+  if (edit.op === "move") return isIndex(edit.from) && isIndex(edit.to);
+  if (edit.op === "remove" || edit.op === "insert") return isIndex(edit.index);
+  return false;
+}
 
 /** What the page tells the studio. */
 export type ValCanvasPageMessage =
@@ -401,6 +491,15 @@ export type ValCanvasPageMessage =
     }
   | {
       /**
+       * The page shows the change `id` (`render`), and has written it on
+       * itself for `read_page` (`renderMark.ts`).
+       */
+      val: typeof VAL_CANVAS_MESSAGE;
+      type: "rendered";
+      id: string;
+    }
+  | {
+      /**
        * What `readPageLog` asked for: what the page logged as going wrong
        * (`pageLog.ts`), or why it could not be read.
        */
@@ -453,6 +552,28 @@ export type ValCanvasPageMessage =
       val: typeof VAL_CANVAS_MESSAGE;
       type: "codeChanged";
       modules: ModuleFilePath[];
+    }
+  | {
+      /**
+       * The editor arranged a list of components on the page
+       * ({@link ValCanvasComponentEdit}). A studio that predates it ignores
+       * it, as it ignores any type it does not know, and the page then simply
+       * does not change.
+       */
+      val: typeof VAL_CANVAS_MESSAGE;
+      type: "componentEdit";
+      edit: ValCanvasComponentEdit;
+    }
+  | {
+      /**
+       * EXPERIMENTAL: open the component at `path` - an item of a list
+       * `ValComponentEditor` renders - in the Studio's Components view, from
+       * the controls drawn over it on the page. A studio that predates it
+       * ignores it.
+       */
+      val: typeof VAL_CANVAS_MESSAGE;
+      type: "openComponent";
+      path: SourcePath;
     }
   | {
       /**
@@ -513,6 +634,13 @@ export type ValCanvasPageMessage =
       type: "inlineEditUnavailable";
       /** The `editInline` this answers. */
       requestId: string;
+      /**
+       * The keys pressed on the page while the Studio was asked
+       * (`holdKeys`), for the field the Studio opens instead: it types them
+       * there (`replayKeysIntoField`). Absent from an older page, and where
+       * none were held.
+       */
+      keys?: HeldKey[];
     };
 
 /** What the studio tells the page. */
@@ -587,6 +715,21 @@ export type ValCanvasStudioMessage =
        */
       val: typeof VAL_CANVAS_MESSAGE;
       type: "confirmed";
+      seq: number | null;
+    }
+  | {
+      /**
+       * The page shows the change `id` once it shows the server's content at
+       * `seq` (`null`: as it is once connected): write `id` on the page then
+       * (`markRendered`), for `read_page` to wait for (`renderMark.ts`).
+       *
+       * Sent once the change can be on this document: an edit once the
+       * server holds it, a quick preview or a Build once this document is
+       * it. Asked only of a bridge whose `ready` lists `render`.
+       */
+      val: typeof VAL_CANVAS_MESSAGE;
+      type: "render";
+      id: string;
       seq: number | null;
     }
   | {
@@ -868,6 +1011,8 @@ export function isValCanvasPageMessage(
       typeof (data as { requestId?: unknown }).requestId === "string") ||
     (message.type === "pageLogRead" &&
       typeof (data as { requestId?: unknown }).requestId === "string") ||
+    (message.type === "rendered" &&
+      typeof Reflect.get(Object(data), "id") === "string") ||
     (message.type === "interacted" &&
       typeof (data as { requestId?: unknown }).requestId === "string") ||
     (message.type === "quickPreviewStored" &&
@@ -875,6 +1020,10 @@ export function isValCanvasPageMessage(
     (message.type === "codeChanged" &&
       Array.isArray((data as { modules?: unknown }).modules) &&
       isModulePathList((data as { modules?: unknown }).modules)) ||
+    (message.type === "componentEdit" &&
+      isValCanvasComponentEdit((data as { edit?: unknown }).edit)) ||
+    (message.type === "openComponent" &&
+      typeof (data as { path?: unknown }).path === "string") ||
     (message.type === "inlineEditStarted" &&
       (typeof (data as { requestId?: unknown }).requestId === "string" ||
         (data as { requestId?: unknown }).requestId === null) &&
@@ -885,7 +1034,9 @@ export function isValCanvasPageMessage(
       typeof (data as { path?: unknown }).path === "string" &&
       isInlineEditValue((data as { value?: unknown }).value)) ||
     (message.type === "inlineEditUnavailable" &&
-      typeof (data as { requestId?: unknown }).requestId === "string") ||
+      typeof (data as { requestId?: unknown }).requestId === "string" &&
+      ((data as { keys?: unknown }).keys === undefined ||
+        isHeldKeys((data as { keys?: unknown }).keys))) ||
     (message.type === "inlineEditSelection" && isSelectionReport(data))
   );
 }
@@ -1167,7 +1318,22 @@ function isPickedElement(value: unknown): value is PickedElement {
     typeof element.selector === "string" &&
     Array.isArray(element.classes) &&
     element.classes.every((item) => typeof item === "string") &&
-    (element.valPath === undefined || typeof element.valPath === "string")
+    (element.valPath === undefined || typeof element.valPath === "string") &&
+    (element.ancestors === undefined ||
+      (Array.isArray(element.ancestors) &&
+        element.ancestors.every(isPickedAncestor)))
+  );
+}
+
+function isPickedAncestor(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "tag" in value &&
+    typeof value.tag === "string" &&
+    "classes" in value &&
+    Array.isArray(value.classes) &&
+    value.classes.every((item: unknown) => typeof item === "string")
   );
 }
 
@@ -1336,7 +1502,11 @@ export function isValCanvasStudioMessage(
     message.type === "focusInlineEdit" ||
     (message.type === "confirmed" &&
       ((data as { seq?: unknown }).seq === null ||
-        typeof (data as { seq?: unknown }).seq === "number"))
+        typeof (data as { seq?: unknown }).seq === "number")) ||
+    (message.type === "render" &&
+      typeof Reflect.get(Object(data), "id") === "string" &&
+      (Reflect.get(Object(data), "seq") === null ||
+        typeof Reflect.get(Object(data), "seq") === "number"))
   );
 }
 

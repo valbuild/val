@@ -2,7 +2,7 @@ import { Internal } from "@valbuild/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { ValClient } from "@valbuild/shared/internal";
-import { studioAITurnTrace } from "./aiTurnTrace";
+import { studioAITurnTrace, withTraceRequest } from "./aiTurnTrace";
 import {
   resolvePreferredModel,
   writePreferredModel,
@@ -245,6 +245,13 @@ export const AIToolCallMessage = z.object({
   toolCallId: z.string(),
   name: z.string(),
   arguments: z.unknown(),
+  /**
+   * Sent again to a Studio that re-attached to its turn after a reload
+   * (`ai_watch_session.resume`): the tab that was sent it first went away
+   * before it answered, and may have run it. A read is run again; a write is
+   * checked against what is staged (`redeliveredWrites.ts`).
+   */
+  redelivered: z.boolean().optional(),
 });
 export type AIToolCallMessage = z.infer<typeof AIToolCallMessage>;
 
@@ -375,6 +382,78 @@ export const AIUsageMessage = z.object({
 });
 export type AIUsageMessage = z.infer<typeof AIUsageMessage>;
 
+/**
+ * How long one step of the turn took, measured on the content service: the
+ * model's share of a turn, which the tab cannot see from its end of the
+ * socket. Sent only when the prompt asked (`reportTimings`). Whole
+ * milliseconds.
+ *
+ * - `reply`: one model request. `firstByteMs` is until the provider's first
+ *   stream event (it was reading the prompt, which is what caching
+ *   shortens), `firstOutputMs` until the first text, thinking or tool call.
+ *   `inputTokens` is everything the model read; the two cache counts are
+ *   parts of it.
+ * - `tools`: from that reply's tool calls going out to the tab until the
+ *   last result came back, and `afterMs` from then until the next model
+ *   request could be made.
+ *
+ * `step` counts the model's replies from 1, and a `tools` step has the
+ * number of the reply that asked for them.
+ */
+export const AIStepTimingMessage = z.object({
+  type: z.literal("ai_step_timing"),
+  id: z.string(),
+  // A kind this client does not know is kept as it came rather than failing
+  // the parse: the trace ignores what it cannot place.
+  kind: z.string(),
+  step: z.number(),
+  totalMs: z.number(),
+  firstByteMs: z.number().optional(),
+  firstOutputMs: z.number().optional(),
+  afterMs: z.number().optional(),
+  inputTokens: z.number().optional(),
+  cacheReadTokens: z.number().optional(),
+  cacheWriteTokens: z.number().optional(),
+  outputTokens: z.number().optional(),
+  toolCalls: z.array(z.string()).optional(),
+});
+export type AIStepTimingMessage = z.infer<typeof AIStepTimingMessage>;
+
+/**
+ * A tool call the model is still writing: its name first, then what is
+ * complete of its arguments. Sent only when the prompt asked
+ * (`reportToolCallProgress`): the chat shows a row for the call while it is
+ * written. Nothing is ever run from it: `ai_tool_call` is the call.
+ */
+export const AIToolCallProgressMessage = z.object({
+  type: z.literal("ai_tool_call_progress"),
+  id: z.string(),
+  toolCallId: z.string(),
+  name: z.string(),
+  /** `writing`, or `dropped` when the model abandoned the call. */
+  status: z.string(),
+  argumentChars: z.number().optional(),
+  /** The short string arguments that are complete, such as `path`. */
+  arguments: z.record(z.string(), z.string()).optional(),
+  /** For object arguments, their keys: `write_files`' file names. */
+  keys: z.record(z.string(), z.array(z.string())).optional(),
+});
+export type AIToolCallProgressMessage = z.infer<
+  typeof AIToolCallProgressMessage
+>;
+
+/**
+ * A piece of the summary of the model's thinking, to show while waiting: not
+ * part of the answer, and not saved. Sent only when the prompt asked
+ * (`reportThinking`): the chat shows its last line.
+ */
+export const AIThinkingMessage = z.object({
+  type: z.literal("ai_thinking"),
+  id: z.string(),
+  chunk: z.string(),
+});
+export type AIThinkingMessage = z.infer<typeof AIThinkingMessage>;
+
 export const AIMessageContentBlock = z.union([
   z.object({ type: z.literal("text"), text: z.string() }),
   z.object({ type: z.literal("image_key"), key: z.string() }),
@@ -433,8 +512,10 @@ export const AITurnStartedEvent = z.object({
 });
 
 /**
- * A tool ran in a watched turn, and how it went: the row the asker sees,
- * without the request to run it, which is theirs alone.
+ * A tool of the turn ran without this Studio being asked to run it, and how
+ * it went: in a watched turn, the asker's Studio ran it; in the asker's own
+ * turn, the server ran it, as the Studio let it (`ai_prompt.serverTools`,
+ * valbuild/home#455). Either way it is a row to draw, never a call to answer.
  */
 export const AIToolActivityEvent = z.object({
   type: z.literal("ai_tool_activity"),
@@ -442,7 +523,20 @@ export const AIToolActivityEvent = z.object({
   toolCallId: z.string(),
   name: z.string(),
   status: z.enum(["pending", "complete", "error"]),
+  /** With `pending`, when the server ran it: what it was called with. */
+  arguments: z.unknown().optional(),
 });
+
+/**
+ * A chat's name changed: the server ran `set_session_name` for the Studio
+ * (`serverTools`). Every Studio showing the chat names it so.
+ */
+export const AISessionNamedMessage = z.object({
+  type: z.literal("ai_session_named"),
+  sessionId: z.string(),
+  name: z.string(),
+});
+export type AISessionNamedMessage = z.infer<typeof AISessionNamedMessage>;
 
 /** That question's turn is over, however it ended. */
 export const AITurnEndedEvent = z.object({
@@ -468,6 +562,7 @@ export const AIWatchedMessage = z.object({
     AIErrorMessage,
     AITurnEndedEvent,
     AISteerStatusMessage,
+    AISessionNamedMessage,
   ]),
 });
 export type AIWatchedMessage = z.infer<typeof AIWatchedMessage>;
@@ -477,7 +572,33 @@ export const AIWatchingMessage = z.object({
   type: z.literal("ai_watching"),
   sessionId: z.string(),
   runningAuthorId: z.string().nullable(),
+  /**
+   * This socket took over the author's own turn running in the chat
+   * (`resume`): its prompt id, which its events and calls carry from now on.
+   */
+  runningPromptId: z.string().optional(),
 });
+
+/**
+ * What a Studio that re-attached to its running turn cannot read from the
+ * chat's log yet (valbuild/home `AITurnSnapshotMessage`), sent after
+ * `ai_watching` and before the calls sent again. Draw the log's entries,
+ * leaving out this turn's above `afterSeq` (all of them when it is null),
+ * then `entries`, then `streaming`, then the live events.
+ *
+ * `entries` are read one by one (`snapshotEntries`): one this version cannot
+ * read is left out rather than losing the whole snapshot.
+ */
+export const AITurnSnapshotMessage = z.object({
+  type: z.literal("ai_turn_snapshot"),
+  id: z.string(),
+  sessionId: z.string(),
+  turnId: z.string(),
+  afterSeq: z.number().int().nullable(),
+  entries: z.array(z.unknown()),
+  streaming: z.object({ text: z.string(), thinking: z.string() }),
+});
+export type AITurnSnapshotMessage = z.infer<typeof AITurnSnapshotMessage>;
 
 export const AIServerMessage = z.discriminatedUnion("type", [
   AIResponseMessage,
@@ -491,7 +612,13 @@ export const AIServerMessage = z.discriminatedUnion("type", [
   AIUsageMessage,
   AIWatchedMessage,
   AIWatchingMessage,
+  AITurnSnapshotMessage,
   AISteerStatusMessage,
+  AIStepTimingMessage,
+  AIToolCallProgressMessage,
+  AIThinkingMessage,
+  AIToolActivityEvent,
+  AISessionNamedMessage,
 ]);
 
 export type AIServerMessage = z.infer<typeof AIServerMessage>;
@@ -515,11 +642,29 @@ export const AIPromptMessage = z.object({
   /** Ask for `ai_usage` messages while the turn runs. */
   reportUsage: z.boolean().optional(),
   /**
+   * Ask for `ai_step_timing` messages. Set where every prompt leaves
+   * (`send`), and only while debug is on: they are for the turn trace. A
+   * content service that does not know the field drops it.
+   */
+  reportTimings: z.boolean().optional(),
+  /** Ask for `ai_tool_call_progress` messages: a row for a call being written. */
+  reportToolCallProgress: z.boolean().optional(),
+  /** Ask for `ai_thinking` messages: one line of the model's thinking. */
+  reportThinking: z.boolean().optional(),
+  /**
    * The proposal the Studio is in, by name. A chat created with one belongs to
    * it, and everyone on the project can read and continue it (valbuild/home
    * `docs/proposals.md`, Flow H). Honoured only when the session is created.
    */
   proposal: z.string().optional(),
+  /**
+   * The Studio tools the server may run itself rather than send to this tab
+   * (valbuild/home#455): it runs those it knows, tells the Studio with
+   * `ai_tool_activity` and what each changed (`ai_session_named`), and sends
+   * the rest as `ai_tool_call`. Run there, a tool goes on while the tab
+   * reloads. A server that does not know the field sends every call.
+   */
+  serverTools: z.array(z.string()).max(100).optional(),
   agents: z.array(AIAgentDefinition).min(1),
 });
 export type AIPromptMessage = z.infer<typeof AIPromptMessage>;
@@ -612,6 +757,12 @@ export const AIWatchSessionMessage = z.object({
    * Studio released before steering would fail to parse it.
    */
   steering: z.boolean().optional(),
+  /**
+   * Take over this author's own turn in the chat when the tab that asked it
+   * went away (a reload): it is sent `ai_watching.runningPromptId`, an
+   * `ai_turn_snapshot` and the calls it still waits on (valbuild/home #449).
+   */
+  resume: z.boolean().optional(),
 });
 export type AIWatchSessionMessage = z.infer<typeof AIWatchSessionMessage>;
 
@@ -908,9 +1059,12 @@ export function useAIWebSocket(
 
   const send = useCallback((message: AIClientMessage): boolean => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(message));
-      // Where every prompt and every tool result leaves: see `aiTurnTrace.ts`.
-      studioAITurnTrace.sent(message);
+      // While debug is on, the turn is traced (`aiTurnTrace.ts`), and the
+      // content service is asked for its side of it: the model's share.
+      const sent = withTraceRequest(message);
+      wsRef.current.send(JSON.stringify(sent));
+      // Where every prompt and every tool result leaves.
+      studioAITurnTrace.sent(sent);
       return true;
     }
     Internal.log.debug("AI WebSocket not open, cannot send");

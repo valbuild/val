@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
-  ExternalLink,
   GitCommit,
   Hammer,
   Package,
@@ -114,8 +113,6 @@ export function ProposalSaveButton({
  *
  * - `behind`: the code or the packages changed since the preview was made.
  * - `updating`: any of the steps is running.
- * - `blocked`: this browser makes the preview in a new tab, which did not
- *   open (Safari).
  * - `failed`: it could not be made. Never shown on Save: see
  *   `PreviewProblem`. `canRetry` is false where trying again would fail the
  *   same way -- packages that could not be installed only install once
@@ -125,7 +122,6 @@ export type PreviewUpdate =
   | { state: "up-to-date" }
   | { state: "behind" }
   | { state: "updating" }
-  | { state: "blocked" }
   | { state: "failed"; error: string; canRetry: boolean };
 
 export function previewUpdateOf(code: ProposalCodeState | null): PreviewUpdate {
@@ -136,8 +132,6 @@ export function previewUpdateOf(code: ProposalCodeState | null): PreviewUpdate {
     case "building":
     case "dependencies-building":
       return { state: "updating" };
-    case "blocked":
-      return { state: "blocked" };
     case "failed":
       return { state: "failed", error: code.error, canRetry: true };
     case "lockfile":
@@ -157,14 +151,13 @@ export function previewUpdateOf(code: ProposalCodeState | null): PreviewUpdate {
 
 /**
  * Whether pressing Save, with nothing unsaved, would update the preview: it
- * is behind, or the tab it is made in has to be opened (pressing Save is
- * what may open one). NOT when the last update failed: that is almost always
+ * is behind. NOT when the last update failed: that is almost always
  * the code, so pressing Save again would fail the same way -- see
  * `PreviewProblem`, which is where a failure is shown and fixed.
  */
 export function buildIsDue(code: ProposalCodeState | null): boolean {
   const update = previewUpdateOf(code);
-  return update.state === "behind" || update.state === "blocked";
+  return update.state === "behind";
 }
 
 /**
@@ -295,7 +288,6 @@ export function ProposalBuildButton({
     );
   }
   const building = code.state === "building";
-  const blocked = code.state === "blocked";
   const failed = code.state === "failed" ? code : null;
   return (
     <button
@@ -307,9 +299,7 @@ export function ProposalBuildButton({
           ? `The build failed: ${failed.error}. Press to build again.`
           : building
             ? "Building the proposal's code, so its preview shows it."
-            : blocked
-              ? "This browser builds the proposal in a new tab, and did not let it open. Press to open it."
-              : "Code has changed in this proposal. Build it so the preview shows the change."
+            : "Code has changed in this proposal. Build it so the preview shows the change."
       }
       className={cn(
         "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-3 text-xs font-medium",
@@ -324,8 +314,6 @@ export function ProposalBuildButton({
         <Spinner size={14} />
       ) : failed !== null ? (
         <AlertTriangle size={14} className="shrink-0" />
-      ) : blocked ? (
-        <ExternalLink size={14} className="shrink-0" />
       ) : (
         <Hammer size={14} className="shrink-0" />
       )}
@@ -334,9 +322,7 @@ export function ProposalBuildButton({
           ? "Building…"
           : failed !== null
             ? "Build failed"
-            : blocked
-              ? "Open the tab to build"
-              : "Build required"}
+            : "Build required"}
       </span>
     </button>
   );
@@ -460,15 +446,23 @@ function DependenciesButton({
  * one -- and wears the proposal's colour rather than the site's green.
  *
  * At a published proposal's address it says so instead, and does nothing: a
- * merged proposal is finished.
+ * merged proposal is finished. A closed one says Closed.
  */
 export function ProposalPublishButton({
   location,
   onPublish,
+  blockedBy,
   className,
 }: {
   location: InProposal;
+  /** Opens the publish dialog, which asks before anything is published. */
   onPublish: () => void;
+  /**
+   * Validation errors Publish would be refused for. The button is "Fix N"
+   * and goes to them, as the site's Publish is: a disabled Publish with the
+   * reason only on hover was the alternative.
+   */
+  blockedBy?: { errors: number; onShow: () => void };
   className?: string;
 }) {
   if (location.proposal.status === "merged") {
@@ -484,6 +478,46 @@ export function ProposalPublishButton({
       >
         <Check size={14} className="shrink-0" />
         <span className="truncate">Published</span>
+      </button>
+    );
+  }
+  if (location.proposal.status === "closed") {
+    // Closed: nothing is saved, built or published from it until it is
+    // reopened (`MergedProposalDialog` offers that).
+    return (
+      <button
+        type="button"
+        disabled
+        title={location.publishBlockedBy ?? "This proposal is closed"}
+        className={cn(
+          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-primary px-3 text-xs font-medium text-fg-secondary",
+          className,
+        )}
+      >
+        <span className="truncate">Closed</span>
+      </button>
+    );
+  }
+  if (
+    blockedBy !== undefined &&
+    blockedBy.errors > 0 &&
+    location.publishBlockedBy === null
+  ) {
+    return (
+      <button
+        type="button"
+        onClick={blockedBy.onShow}
+        title={`${blockedBy.errors} validation ${blockedBy.errors === 1 ? "error" : "errors"} to fix before publishing. Press to see ${blockedBy.errors === 1 ? "it" : "them"}.`}
+        className={cn(
+          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium",
+          "bg-bg-error-primary text-fg-error-primary hover:bg-bg-error-primary-hover",
+          className,
+        )}
+      >
+        <AlertTriangle size={14} className="shrink-0" />
+        <span className="truncate">
+          {`Fix ${blockedBy.errors > 9 ? "9+" : blockedBy.errors}`}
+        </span>
       </button>
     );
   }
@@ -526,6 +560,21 @@ export type ProposalCommit = {
   /** Everything saved is on the branch already: nothing to commit. */
   upToDate?: boolean;
 };
+
+/**
+ * The validation errors that refuse Publish, or `null`. Only where a save
+ * does not stop them first: in code mode, where a save takes invalid content,
+ * and where Save updates the preview too. Otherwise Save is "Fix N" while
+ * there are errors, and nothing unsaved means nothing invalid is waiting.
+ * One rule for the top bar's button, the phone's and the changes sheet.
+ */
+export function publishRefusingErrors(
+  saveBlockedBy: { errors: number; onShow: () => void } | undefined,
+  { codeMode, saveBuilds }: { codeMode: boolean; saveBuilds: boolean },
+): { errors: number; onShow: () => void } | null {
+  if (saveBlockedBy === undefined || saveBlockedBy.errors === 0) return null;
+  return codeMode || saveBuilds ? saveBlockedBy : null;
+}
 
 /** What a proposal's one primary action is: whichever step comes next. */
 export type ProposalNextAction = "save" | "build" | "publish";
@@ -632,7 +681,10 @@ export function ProposalActionButton({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [isOpen]);
 
-  if (location.proposal.status === "merged") {
+  if (
+    location.proposal.status === "merged" ||
+    location.proposal.status === "closed"
+  ) {
     return <ProposalPublishButton location={location} onPublish={onPublish} />;
   }
   const saveAndBuild =
@@ -640,14 +692,16 @@ export function ProposalActionButton({
       ? onSaveAndBuild
       : null;
   /*
-   * Save that updates the preview is the main half for good: it is disabled
-   * when there is nothing to save or update, and Commit and Publish are in
-   * its menu. Without it, the main half is whichever step comes next.
+   * The main half is whichever step comes next. With Save that updates the
+   * preview, that is Save while there is anything to save or update, and
+   * Publish once there is not -- a disabled Save with nothing to do hid the
+   * one step left behind the caret.
    */
-  const action: ProposalNextAction =
-    saveAndBuild !== null
-      ? "save"
-      : nextProposalAction(location, onBuild !== undefined, false);
+  const action: ProposalNextAction = nextProposalAction(
+    location,
+    onBuild !== undefined,
+    saveAndBuild !== null,
+  );
   const saving = location.save.state === "saving";
   const saveFailed = location.save.state === "failed";
   const errors =
@@ -666,28 +720,25 @@ export function ProposalActionButton({
             label:
               code.state === "building"
                 ? "Building…"
-                : code.state === "blocked"
-                  ? "Open the tab to build"
-                  : code.state === "failed"
-                    ? "Build again"
-                    : "Build",
+                : code.state === "failed"
+                  ? "Build again"
+                  : "Build",
             detail:
               code.state === "failed"
                 ? `The build failed: ${code.error}`
-                : code.state === "blocked"
-                  ? "This browser builds the proposal in a new tab, and did not let it open."
-                  : "Code changed in this proposal. Build it so the preview shows it.",
+                : "Code changed in this proposal. Build it so the preview shows it.",
             busy: code.state === "building",
             failed: code.state === "failed",
           };
 
+  const publishErrors = publishRefusingErrors(saveBlockedBy, {
+    codeMode,
+    saveBuilds: saveAndBuild !== null,
+  });
   const mainDisabled =
     action === "save"
       ? saving ||
-        (saveAndBuild !== null &&
-          location.unsaved === 0 &&
-          !buildIsDue(code) &&
-          !saveFailed)
+        (saveAndBuild !== null && previewUpdateOf(code).state === "updating")
       : action === "build"
         ? build === null ||
           build.busy ||
@@ -702,7 +753,9 @@ export function ProposalActionButton({
         ? build?.failed
           ? "error"
           : "outline"
-        : "primary";
+        : publishErrors !== null && location.publishBlockedBy === null
+          ? "error"
+          : "primary";
   const caretTone: Tone = mainDisabled ? "muted" : mainTone;
 
   const choose = (act: () => void) => () => {
@@ -711,8 +764,8 @@ export function ProposalActionButton({
   };
   const publishRefusedBy =
     location.publishBlockedBy ??
-    (errors !== null && (codeMode || saveAndBuild !== null)
-      ? `Fix the ${errors.errors === 1 ? "validation error" : `${errors.errors} validation errors`} first: only valid content is published.`
+    (publishErrors !== null
+      ? `Fix the ${publishErrors.errors === 1 ? "validation error" : `${publishErrors.errors} validation errors`} first: only valid content is published.`
       : blocked !== null
         ? "Fix the validation errors first: publishing saves the changes."
         : null);
@@ -745,6 +798,7 @@ export function ProposalActionButton({
           <ProposalPublishButton
             location={location}
             onPublish={onPublish}
+            blockedBy={publishErrors ?? undefined}
             className="rounded-r-none"
           />
         )}

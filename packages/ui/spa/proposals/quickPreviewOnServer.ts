@@ -1,6 +1,24 @@
-import type { QuickPreviewOutcome } from "@valbuild/shared/publish";
+import type { QuickPreviewFiles } from "@valbuild/shared/internal";
 import { ProposalsApiError, type ProposalsClient } from "./proposalsClient";
-import type { ServerOff } from "./serverFirst";
+import type { ServerOff } from "./serverOff";
+
+/** What a quick preview on Val Build came to, short of it being off. */
+export type QuickPreviewOutcome =
+  | {
+      status: "built";
+      files: QuickPreviewFiles;
+      /** What the proposal's files were staged as: the build is of these. */
+      inputs: string | null;
+    }
+  | {
+      status: "failed";
+      message: string;
+      /**
+       * What it failed on, when that was a refused or unanswered request:
+       * for whoever tells causes apart, as the assistant's tools do.
+       */
+      cause?: unknown;
+    };
 
 /**
  * A quick preview made by Val Build (valbuild/home
@@ -10,7 +28,7 @@ import type { ServerOff } from "./serverFirst";
  * is bundled here, so the page needs no cross-origin isolation and opens no
  * builder tab, and a Build of the same files afterwards is the same build.
  *
- * `off` for a project Val Build does not build yet, which content says with
+ * `off` for a project Val Build does not build, which content says with
  * `server-builds-off`, and which content from before quick previews were
  * made there says with a 404.
  */
@@ -22,13 +40,25 @@ export async function quickPreviewOnServer(
     quickPreview: ProposalsClient["quickPreview"];
   },
   onStep: (label: string) => void,
+  /**
+   * The staged inputs, when whoever asks already knows them -- the staging
+   * that made them answered with them -- so the proposal is not read again
+   * to learn what was just said. Val Build refuses inputs that are not the
+   * proposal's any more, so knowing them a moment late costs a failed
+   * preview, never a wrong one.
+   */
+  known?: string,
 ): Promise<QuickPreviewOutcome | ServerOff> {
-  onStep("Reading the proposal");
   let inputs: string | null;
-  try {
-    inputs = (await client.get(name)).staged?.inputs ?? null;
-  } catch (error) {
-    return { status: "failed", message: messageOf(error) };
+  if (known !== undefined) {
+    inputs = known;
+  } else {
+    onStep("Reading the proposal");
+    try {
+      inputs = (await client.get(name)).staged?.inputs ?? null;
+    } catch (error) {
+      return { status: "failed", message: messageOf(error), cause: error };
+    }
   }
   if (inputs === null) {
     return {
@@ -43,7 +73,7 @@ export async function quickPreviewOnServer(
     return { status: "built", files: answer.files, inputs: answer.inputs };
   } catch (error) {
     if (quickPreviewOff(error)) return { status: "off" };
-    return { status: "failed", message: messageOf(error) };
+    return { status: "failed", message: messageOf(error), cause: error };
   }
 }
 

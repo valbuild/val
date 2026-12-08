@@ -84,6 +84,15 @@ export { ENTRY_SHIM };
 export async function generateRouteTree(
   dir: string,
   files: Record<string, string>,
+  options: {
+    /**
+     * Keep the type declarations (`FileRoutesByPath` and friends). Off for a
+     * build, which strips types anyway; on for a TYPECHECK, which without
+     * them reports every `createFileRoute` and typed `Link` as an error -- 59
+     * of them in a project with none (blankno-v4).
+     */
+    types?: boolean;
+  } = {},
 ): Promise<Record<string, string>> {
   // A bare specifier, so an ordinary `import()` and not `dynamicImport`: the
   // CJS build turns this into `require("@tanstack/router-generator")`, which
@@ -126,8 +135,8 @@ export async function generateRouteTree(
       // anywhere in its dist -- so it had been inert for however long. The cast
       // is gone with it, so the next key that stops existing is a type error.
       // The builder strips types anyway, and the generated declarations are by
-      // far the largest part of the file.
-      disableTypes: true,
+      // far the largest part of the file. A typecheck asks for them.
+      disableTypes: options.types !== true,
       addExtensions: false,
       // Not the plugin's auto-splitting, which is a separate transform this
       // platform does not run. `.lazy.tsx` still works: the generator expresses
