@@ -1,7 +1,7 @@
 /**
  * What the Studio shows about proposals: editor-managed branches of the
  * site's content, each with its own address. valbuild/home
- * `docs/proposals.md`, flows B (managing them) and C (working in one).
+ * `docs/features/proposals.md`, "Lifecycle".
  *
  * Plain data, shaped for the screens and nothing else: the components in this
  * folder are presentational, and `ValShell` turns the content service's
@@ -20,9 +20,9 @@ export type ProposalPerson = {
 };
 
 /**
- * Someone working on a proposal, or writing in one of its chats.
- * valbuild/home `docs/proposals.md`, Flow H. The id is a profile id: two
- * people can share a name, and "You" is decided by it.
+ * Someone working on a proposal, or writing in one of its chats. valbuild/home
+ * `docs/plans/proposals.md`, "H. Working together in a proposal". The id is a
+ * profile id: two people can share a name, and "You" is decided by it.
  */
 export type ProposalParticipant = ProposalPerson & { id: string };
 
@@ -48,8 +48,8 @@ export type ProposalSummary = {
   upgrade?: boolean;
   /**
    * The site's own code mode (`</>` on the site): shown as the site in code
-   * mode rather than as a proposal. valbuild/home `docs/proposals.md`, "Code
-   * mode on the site".
+   * mode rather than as a proposal. valbuild/home
+   * `docs/technical/proposals.md`, "Code mode on the site".
    */
   siteCode?: boolean;
   /** ISO time of its last change. */
@@ -79,7 +79,8 @@ export type StudioLocation =
       renderCheck: ProposalJobState | null;
       /**
        * Why Publish (merging the proposal into the site) is not offered yet.
-       * Merging arrives in a later session (`docs/proposals.md`, Flow F), so
+       * Merging arrives in a later session (`docs/technical/proposals.md`,
+       * "The merge"), so
        * for now this always says so.
        */
       publishBlockedBy: string | null;
@@ -87,7 +88,7 @@ export type StudioLocation =
        * Its code: files are staged that its address does not serve a build
        * of yet, a build is running, or the last one failed and why. `null`
        * when there is nothing to build. valbuild/home
-       * `docs/hosted-publishing.md`, step 7.
+       * `docs/technical/proposals.md`, "Staged files".
        */
       code: ProposalCodeState | null;
     };
@@ -98,10 +99,11 @@ export type ProposalCodeState =
   | { state: "building" }
   | { state: "failed"; error: string }
   /**
-   * Its dependencies changed and the lockfile does not match them: nothing
-   * can be built until it is computed, which the button does (valbuild/home
-   * `docs/adept.md`, step 6). `computing` while content has adept at it;
-   * `error` says why it could not be, or why adept found the lockfile stale.
+   * Its dependencies changed and the lockfile does not match them: nothing can
+   * be built until it is computed, which the button does (valbuild/home
+   * `docs/technical/builds.md`, "Computing a lockfile"). `computing` while
+   * content has adept at it; `error` says why it could not be, or why adept
+   * found the lockfile stale.
    */
   | { state: "lockfile"; computing: boolean; error: string | null }
   /** Its dependencies are being built: Build can be pressed once they are. */

@@ -3286,7 +3286,7 @@ export abstract class ValOps {
 
   /**
    * Does a press of Publish run as a publish job (valbuild/home,
-   * docs/app-mode.md, "Publishing is a queued job")? Never for a project
+   * docs/technical/publishing.md, "A publish job")? Never for a project
    * with no content service.
    */
   publishesAsJobs(): boolean {

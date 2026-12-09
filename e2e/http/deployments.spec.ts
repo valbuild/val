@@ -301,7 +301,8 @@ test.describe("the deploy feed", () => {
       list.getByText("Set the name to Waiting to go out"),
     ).toBeVisible();
     // The row says when it started and nothing about how it is going: the
-    // bar's one status does (valbuild/home docs/hosted-publishing.md, step 10).
+    // bar's one status does (valbuild/home docs/technical/publishing.md, "The
+    // deploy feed").
     await expect(list.getByText(/^Started /)).toBeVisible();
   });
 

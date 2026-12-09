@@ -3,7 +3,8 @@ import type { ProposalJson } from "./proposalsClient";
 /**
  * Whether Publish in this proposal needs a build: the guess a page that cannot
  * build (an iPhone, Safari) makes at the tap, because only a tap may open the
- * builder tab. valbuild/home `docs/hosted-publishing.md`, step 8.
+ * builder tab. valbuild/home `docs/technical/proposals.md`, "How the merge job
+ * is built".
  *
  * - **Content only** (nothing staged): no. The merge is a ref update, and its
  *   content goes live on the build the site already serves.

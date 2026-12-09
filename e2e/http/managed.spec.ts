@@ -127,8 +127,8 @@ test.describe("a project with no repository", () => {
  * a host picks it up, and `Building` becomes `Live` because something outside
  * moves it. Here there is no repository and no host watching one, and a
  * managed publish is a JOB whose commit content records at the seal -- once
- * its build is live (valbuild/home, docs/app-mode.md, "Publishing is a queued
- * job"). So a managed commit is never on its way out, and the feed never says
+ * its build is live (valbuild/home, docs/technical/publishing.md, "The
+ * seal"). So a managed commit is never on its way out, and the feed never says
  * `Building` for one: the wait is the tab's own publish, not a row.
  *
  * This is the only place that difference can be seen in a browser, because it

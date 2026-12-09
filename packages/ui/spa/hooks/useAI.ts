@@ -402,9 +402,9 @@ export function useAI(
     [sketchpadsState, chatRef],
   );
   /*
-   * The code tools (valbuild/home `docs/hosted-publishing.md`, step 7): the
-   * proposal this Studio is in, its build, and the two APIs they read. Refs,
-   * because the message handler below is subscribed once.
+   * The code tools (valbuild/home `docs/technical/proposals.md`, "Staged
+   * files"): the proposal this Studio is in, its build, and the two APIs they
+   * read. Refs, because the message handler below is subscribed once.
    */
   const studioProposal = useCurrentProposal();
   const currentProposal = studioProposal;
@@ -999,7 +999,7 @@ export function useAI(
 
   /*
    * A proposal's chats are everyone's on the project (valbuild/home
-   * `docs/proposals.md`, Flow H).
+   * `docs/technical/proposals.md`, "Chats in a proposal").
    */
   const sharedProposalName = studioProposal?.name ?? null;
   const sharedProposalNameRef = useRef(sharedProposalName);
@@ -4638,7 +4638,8 @@ export function useAI(
 }
 
 // ---------------------------------------------------------------------------
-// A proposal's chat, shared (valbuild/home `docs/proposals.md`, Flow H)
+// A proposal's chat, shared (valbuild/home `docs/technical/proposals.md`,
+// "Chats in a proposal")
 // ---------------------------------------------------------------------------
 
 type ServerMessage = AIMessagesResponse["messages"][number];

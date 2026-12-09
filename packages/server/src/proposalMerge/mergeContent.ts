@@ -17,9 +17,9 @@ import { diffOps, mergeValues, valueAt, type Value } from "./threeWay";
 
 /**
  * Update from the site when only content changed (valbuild/home
- * `docs/hosted-publishing.md` step 8.2, slice 1a): the proposal staged no code
- * and the site still serves the build the proposal stands on. Then all three
- * sides share one schema -- the running build's -- so the merge needs no
+ * `docs/technical/proposals.md`, "Update from the site"): the proposal staged
+ * no code and the site still serves the build the proposal stands on. Then all
+ * three sides share one schema -- the running build's -- so the merge needs no
  * project loaded, which is what lets Val's server at a proposal's address run
  * it (it cannot evaluate a `.val.ts`).
  *

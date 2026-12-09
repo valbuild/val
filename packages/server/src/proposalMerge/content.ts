@@ -9,8 +9,8 @@ import type { StoredFile, StoredPatch, ValPatchStore } from "../ValOpsMemory";
  * code, and builds named by the code they were made of.
  *
  * It never loads a module or reads a schema -- that is the line the design
- * draws (`docs/hosted-publishing.md` step 8.2: "Content service should not
- * need to know about patch sets"). Where Val's answer is needed, Val gives it
+ * draws (valbuild/home `docs/technical/proposals.md`, "Update from the site").
+ * Where Val's answer is needed, Val gives it
  * (`world.ts`): the files of a save, of a site publish and of a merge commit,
  * and which pending changes leave the site. What content checks on its own is
  * generic: the site's head is the one the answer was computed against, and the

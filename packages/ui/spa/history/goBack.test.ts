@@ -7,7 +7,7 @@ const { s } = initVal();
 /**
  * "Go back to this point": every module whose content differs from what it
  * was at the commit is put back whole (valbuild/home
- * `docs/hosted-publishing.md`, step 9).
+ * `docs/technical/proposals.md`, "Restore and going back").
  */
 describe("going back to a point", () => {
   const schema = s.object({ title: s.string() })["executeSerialize"]();

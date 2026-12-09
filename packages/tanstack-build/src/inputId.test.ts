@@ -5,9 +5,9 @@ import type { BuildTarget } from "./contract";
 
 /**
  * A build is named by what it was built FROM (valbuild/home
- * `docs/hosted-publishing.md`, step 3): the same inputs are the same build,
- * which the platform then never builds twice, and anything that could change
- * a byte of the output is an input.
+ * `docs/technical/publishing.md`, "Builds named by their inputs"): the same
+ * inputs are the same build, which the platform then never builds twice, and
+ * anything that could change a byte of the output is an input.
  */
 
 const target: BuildTarget = {

@@ -9,7 +9,8 @@ import {
  * (`base`), and each side's version. Pure JSON -- the schema decides nothing
  * here, and is checked afterwards (the schema check in `merge.ts`).
  *
- * The rules (valbuild/home `docs/hosted-publishing.md` step 8.2):
+ * The rules (valbuild/home `docs/technical/proposals.md`, "Update from the
+ * site"):
  *
  * - Changed on one side: that side's.
  * - Changed on both: a conflict -- even to the same value, which is an easy

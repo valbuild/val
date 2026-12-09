@@ -4,7 +4,7 @@ import { RestoreCodeNotice } from "../RestoreCodeNotice";
 /**
  * Above the editor in the proposal a "Go back to this point" opened: the code
  * of that point is brought back there when the Studio loads (valbuild/home
- * `docs/hosted-publishing.md`, step 9).
+ * `docs/technical/proposals.md`, "Restore and going back").
  */
 const meta: Meta<typeof RestoreCodeNotice> = {
   title: "Proposals/Restore code",

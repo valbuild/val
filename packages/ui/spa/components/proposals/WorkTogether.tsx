@@ -18,7 +18,7 @@ export type WorkTogetherState =
 
 /**
  * "Work together", from a chat on the SITE. valbuild/home
- * `docs/proposals.md`, Flow H.
+ * `docs/plans/proposals.md`, "H. Working together in a proposal".
  *
  * Chats on the site are the editor's own, so working together on one means
  * taking it into a proposal: this is Flow G's proposal card, offered by the

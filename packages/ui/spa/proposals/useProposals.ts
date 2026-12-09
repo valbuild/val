@@ -7,8 +7,9 @@ import {
 } from "./proposalsClient";
 
 /**
- * The project's proposals, and the one this Studio is in, as the switcher,
- * the bar and the list read them. valbuild/home `docs/proposals.md`, Flow B.
+ * The project's proposals, and the one this Studio is in, as the switcher, the
+ * bar and the list read them. valbuild/home `docs/features/proposals.md`,
+ * "Lifecycle".
  *
  * `off` is the answer for a project that has none here -- proposals turned
  * off, or a server with no content service -- and then nothing about

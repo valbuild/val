@@ -26,7 +26,8 @@ import type { StudioStylesReport } from "./__fixtures__/studioStylesProbe";
  * the stored source and not the probe.
  *
  * A proposal's Build and quick preview are Val Build's (valbuild/home
- * `docs/plans/server-builds.md`), and not seen here.
+ * `docs/technical/builds.md`, "Server builds of proposals" and "Quick
+ * previews"), and not seen here.
  *
  * The build runs in a child process because `@rolldown/browser` is ESM-only
  * and jest runs CommonJS here.

@@ -92,8 +92,9 @@ function withResolvedProject(
  * Not `config.gitBranch` alone, which is the git mirror's and absent for a
  * managed project -- whose history content holds all the same, under the
  * branch it reports for the project. In a proposal it is the proposal's, so
- * its History is its own saves (valbuild/home `docs/hosted-publishing.md`,
- * step 9). Never in `fs` mode, where `ValOpsFS` has no commits to list.
+ * its History is its own saves (valbuild/home `docs/technical/proposals.md`,
+ * "Restore and going back"). Never in `fs` mode, where `ValOpsFS` has no
+ * commits to list.
  */
 export function historyBranchOf(input: {
   mode: "fs" | "http";

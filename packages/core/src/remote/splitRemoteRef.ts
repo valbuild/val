@@ -1,9 +1,9 @@
 /**
- * The host part may carry a `/_val` prefix: a ref served by the platform
- * loader names `https://www.acme.no/_val/file/…`, because a customer's site
- * can have a `/file/…` route of its own. The prefix is part of `remoteHost`,
- * so `createRemoteRef(remoteHost, …)` writes it back unchanged. See valbuild/home
- * `docs/remote-files-on-platform.md`, "The ref".
+ * The host part may carry a `/_val` prefix: a ref served by the platform loader
+ * names `https://www.acme.no/_val/file/…`, because a customer's site can have a
+ * `/file/…` route of its own. The prefix is part of `remoteHost`, so
+ * `createRemoteRef(remoteHost, …)` writes it back unchanged. See valbuild/home
+ * `docs/technical/media.md`, "The ref".
  */
 const RegEx =
   /^(https?:\/\/[^/]+(?:\/_val)?)\/file\/p\/([^/]+)\/b\/([^/]+)\/v\/([^/]+)\/h\/([^/]+)\/f\/([^/]+)\/p\/(.+)$/;

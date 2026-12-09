@@ -16,10 +16,11 @@ import { siteOrigin, sitePageUrl } from "./sitePageUrl";
  * site serves it, or as this proposal does.
  *
  * Both are real renders, not a reconstruction. A proposal is deployed to its
- * own address (valbuild/home `docs/proposals.md`), which is where this Studio
- * runs, so the right is the page at this origin -- saved and unsaved alike, by
- * the canvas's own frame, which keeps a draft render up with every edit. The
- * left is the same route at the site's address: what visitors see now.
+ * own address (valbuild/home `docs/technical/proposals.md`, "Addresses"), which
+ * is where this Studio runs, so the right is the page at this origin -- saved
+ * and unsaved alike, by the canvas's own frame, which keeps a draft render up
+ * with every edit. The left is the same route at the site's address: what
+ * visitors see now.
  *
  * Neither can be scrolled in step with the other. The site is another origin,
  * and nothing it would answer is in the canvas protocol.

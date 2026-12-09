@@ -73,7 +73,8 @@ export const VAL_CHANGES_ROUTE = "/val/changes";
  * adept, tried out: lockfiles, upgrades and type bundles for this project.
  *
  * Linked from nowhere on purpose. It is for the people building adept, until
- * the Upgrade button that uses it exists (docs/adept.md in valbuild/home), and
+ * the Upgrade button that uses it exists (docs/technical/builds.md in
+ * valbuild/home, "Endpoints and who calls them"), and
  * reached by typing the address.
  */
 export const VAL_ADEPT_ROUTE = "/val/adept";

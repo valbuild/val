@@ -30,8 +30,8 @@ import {
 /**
  * The type errors a project would have after `pnpm install`, computed in
  * memory: the layout from the lockfile, the types its imports reach from
- * adept, and the project's own TypeScript over both. See `docs` in
- * valbuild/home's `adept.md`, step 4.
+ * adept, and the project's own TypeScript over both. See valbuild/home's
+ * `docs/technical/builds.md`, "Typechecks".
  */
 
 export type TypecheckInput = {

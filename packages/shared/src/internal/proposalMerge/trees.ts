@@ -10,8 +10,8 @@ import type { JSONValue } from "@valbuild/core/patch";
 
 /**
  * Update from the site, for a proposal with code (valbuild/home
- * `docs/hosted-publishing.md` step 8.2, slice 1b): what content hands over,
- * what the builder tab makes of it, and what Val's server reads -- one
+ * `docs/technical/proposals.md`, "Update from the site"): what content hands
+ * over, what the builder tab makes of it, and what Val's server reads -- one
  * definition of each for the three.
  */
 
