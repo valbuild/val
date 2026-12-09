@@ -27,7 +27,7 @@ export {
 
 /**
  * Update from the site, for a proposal with code (valbuild/home
- * `docs/hosted-publishing.md` step 8.2, slice 1b): Val's server's half.
+ * `docs/technical/proposals.md`, "Update from the site"): Val's server's half.
  *
  * Nothing here runs project code. Content hands over the three trees and each
  * module's Source in each (`merge-trees`); the builder tab evaluates each

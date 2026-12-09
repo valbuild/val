@@ -15,7 +15,8 @@ import {
  * Errors are kept only for sites Val Build hosts: the platform's tail is what
  * sees them. A site served anywhere else answers `not-hosted`, which is said
  * rather than shown as an empty list, so "no errors" never means "nobody is
- * watching". See `docs/site-errors.md` in valbuild/home.
+ * watching". See `docs/technical/logs-and-errors.md`, "Reading them", in
+ * valbuild/home.
  *
  * Either credential `resolveRemoteFileAuth` gives works: the project's API key
  * or a developer's `val login` token.

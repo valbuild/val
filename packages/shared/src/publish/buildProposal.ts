@@ -1,7 +1,8 @@
 /*
  * Building a proposal's staged files and serving the build at its address:
- * valbuild/home `docs/hosted-publishing.md`, step 7. Val Build builds every
- * one (`docs/plans/server-builds.md`); the Studio asks from its proposals
+ * valbuild/home `docs/technical/proposals.md`, "Staged files". Val Build
+ * builds every one (`docs/technical/builds.md`, "Server builds of
+ * proposals"); the Studio asks from its proposals
  * bar, and home's upgrade page for an upgrade's. Each reaches content its own
  * way, so the client is the caller's.
  */
@@ -165,7 +166,8 @@ export const SERVER_BUILD_POLL_MS = 1_000;
 
 /**
  * How long a build by the platform is waited for. It is seconds
- * (valbuild/home `docs/plans/server-builds.md`); this is for the platform not
+ * (valbuild/home `docs/technical/builds.md`, "Server builds of proposals");
+ * this is for the platform not
  * answering, never for a build that is merely slow.
  */
 export const SERVER_BUILD_WAIT_MS = 4 * 60_000;
@@ -240,7 +242,8 @@ function serverBuildsOff(error: unknown): boolean {
 
 /**
  * Have the platform build the proposal's staged files and serve the build at
- * its address (valbuild/home `docs/plans/server-builds.md`): nothing is built
+ * its address (valbuild/home `docs/technical/builds.md`, "Server builds of
+ * proposals"): nothing is built
  * in this tab, so no bundler is loaded, no builder tab is opened, and a tab
  * that closes meanwhile loses nothing.
  *

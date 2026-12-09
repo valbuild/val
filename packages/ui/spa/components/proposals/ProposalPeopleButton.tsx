@@ -13,8 +13,8 @@ import type { ProposalParticipant } from "./types";
 
 /**
  * Who is working on a proposal, and the way to bring someone else in.
- * valbuild/home `docs/proposals.md`, Flow H. In the proposal bar and in the
- * header of a chat that belongs to a proposal.
+ * valbuild/home `docs/plans/proposals.md`, "H. Working together in a proposal".
+ * In the proposal bar and in the header of a chat that belongs to a proposal.
  *
  * Alone, it says so ("Only you"): that is the moment an invite helps most, and
  * a lone avatar beside "Invite" reads as decoration.

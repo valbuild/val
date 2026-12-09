@@ -110,8 +110,8 @@ export type AccountPanelProps = {
   activity?: { count: number; onOpen: () => void };
   /**
    * The Updates notice, on a phone, where the top bar has no room for it
-   * (valbuild/home `docs/plans/upgrades-v2.md`, piece E). Absent while there
-   * is nothing to upgrade.
+   * (valbuild/home `docs/features/upgrades.md`, "Where people meet it"). Absent
+   * while there is nothing to upgrade.
    */
   upgrade?: UpgradeButton;
   /**

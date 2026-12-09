@@ -343,8 +343,8 @@ export const parseProjectSource = (body: unknown): ProjectSourceResponse =>
 // ------------------------------------------------------ publish jobs
 
 /*
- * Publishing as a queued job (valbuild/home docs/app-mode.md, "Publishing is a
- * queued job"): a press is a request, the tab builds and uploads the job it is
+ * Publishing as a queued job (valbuild/home docs/technical/publishing.md, "A
+ * publish job"): a press is a request, the tab builds and uploads the job it is
  * given, and content runs verify and the seal. Each parser is typed against
  * the copy in `contentApi.ts`, so a copy brought up to date fails to compile
  * here until these follow it.

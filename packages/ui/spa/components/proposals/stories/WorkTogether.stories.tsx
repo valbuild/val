@@ -18,7 +18,8 @@ import { WorkTogetherButton, WorkTogetherOffer } from "../WorkTogether";
 import type { ProposalParticipant, ProposalParticipantReason } from "../types";
 
 /**
- * Working together in a proposal: valbuild/home `docs/proposals.md`, Flow H.
+ * Working together in a proposal: valbuild/home `docs/plans/proposals.md`, "H.
+ * Working together in a proposal".
  *
  * A proposal has people, and its AI chats belong to it: everyone on the
  * project can read and continue them, one question at a time. Chats on the

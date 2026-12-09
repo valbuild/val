@@ -7,7 +7,8 @@ import type { ValBuildAccess } from "./useValBuildAccess";
  * `<val-env-vars>`, Val Build's variables and secrets for THIS project: what
  * its hosted site reads at runtime, as `process.env.NAME` on the server and
  * `import.meta.env.PUBLIC_NAME` in the browser (valbuild/home,
- * `web-components/src/env-vars`, and `docs/env-vars.md`).
+ * `web-components/src/env-vars`, and `docs/technical/variables-and-secrets.md`,
+ * "The web component and the Studio").
  *
  * Mounted under the same rules as the AI setup -- a connected project, and
  * Val Build reachable (after `val login` locally) -- and otherwise not at

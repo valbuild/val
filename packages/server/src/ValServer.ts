@@ -3294,14 +3294,14 @@ export const ValServer = (
         }
         const { jobId, tab, patchIds } = req.body;
         /*
-         * CONNECTED: the job's sources are what `/save` would commit -- its
-         * own changes, applied as `/save` applies them -- and content pushes
-         * them at the seal. The tab ALSO builds the job, as a managed one is
-         * built (docs/app-mode.md, "Since changed: connected builds in the
-         * tab"): from this deployment's embedded source, the commits since it
-         * and the job's changes. A deployment that embeds no source answers
-         * `buildable: false`, and the tab reports "no build": CI builds the
-         * push either way.
+         * CONNECTED: the job's sources are what `/save` would commit -- its own
+         * changes, applied as `/save` applies them -- and content pushes them
+         * at the seal. The tab ALSO builds the job, as a managed one is built
+         * (valbuild/home docs/features/publishing-and-hosting.md, "Decisions
+         * and trade-offs"): from this deployment's embedded source, the commits
+         * since it and the job's changes. A deployment that embeds no source
+         * answers `buildable: false`, and the tab reports "no build": CI builds
+         * the push either way.
          */
         if (serverOps.sourceMode() === "connected") {
           const jobPatches = await serverOps.fetchPatches({
@@ -5439,11 +5439,12 @@ async function buildSourcesOf(
   /*
    * The job's content, in two steps from this build's embedded source.
    *
-   * The commits since this build, as though pending, are the branch's
-   * head. The job's pending changes on top of them are its content: whatever was applied since the job started came
-   * out of its own changes (docs/app-mode.md, "Publishing is a queued
-   * job"), and were that ever not so, the seal would restart the job
-   * rather than publish it. Chain order, both times.
+   * The commits since this build, as though pending, are the branch's head. The
+   * job's pending changes on top of them are its content: whatever was applied
+   * since the job started came out of its own changes (valbuild/home
+   * docs/technical/publishing.md, "A publish job"), and were that ever not so,
+   * the seal would restart the job rather than publish it. Chain order, both
+   * times.
    */
   const job = new Set<string>(patchIds);
   const committed = chain.patches

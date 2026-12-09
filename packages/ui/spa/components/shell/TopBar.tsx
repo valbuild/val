@@ -66,7 +66,8 @@ import { Spinner } from "../designSystem/spinner";
 
 /**
  * Proposals, when this project has them: the switcher, and in a proposal the
- * controls that take Publish's place. See `docs/proposals.md`, Flow B.
+ * controls that take Publish's place. See valbuild/home
+ * `docs/features/proposals.md`, "Lifecycle".
  */
 export type TopBarProposals = {
   location: StudioLocation;
@@ -209,10 +210,11 @@ export type TopBarProps = {
    */
   onOpenValidate?: () => void;
   /**
-   * The Updates notice (valbuild/home `docs/plans/upgrades-v2.md`, piece E):
-   * there only while there is something to upgrade, marked when that fixes a
-   * vulnerability, and opening the project's Updates in Val Build, where
-   * upgrades are made. On a phone it is a row in the account sheet.
+   * The Updates notice (valbuild/home `docs/features/upgrades.md`, "Where
+   * people meet it"): there only while there is something to upgrade, marked
+   * when that fixes a vulnerability, and opening the project's Updates in Val
+   * Build, where upgrades are made. On a phone it is a row in the account
+   * sheet.
    */
   upgrade?: UpgradeButton;
   /** Whether the Validate page is the one being shown. */

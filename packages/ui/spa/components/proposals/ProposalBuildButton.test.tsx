@@ -27,8 +27,9 @@ const location = (code: ProposalCodeState | null): InProposal => ({
 
 /*
  * Build, in a proposal with staged code (valbuild/home
- * `docs/hosted-publishing.md`, step 7): shown only while there is something to
- * build, and a failed build says why and builds again when pressed.
+ * `docs/technical/proposals.md`, "Staged files"): shown only while there is
+ * something to build, and a failed build says why and builds again when
+ * pressed.
  */
 describe("the Build button", () => {
   test("is not there when there is nothing to build", () => {
@@ -82,8 +83,8 @@ describe("the Build button", () => {
 
   /*
    * Its dependencies changed without a lockfile to match (valbuild/home
-   * `docs/adept.md`, step 6): "Build required: dependencies changed", and the
-   * button computes the lockfile.
+   * `docs/technical/builds.md`, "Computing a lockfile"): "Build required:
+   * dependencies changed", and the button computes the lockfile.
    */
   test("dependencies changed without a lockfile: it computes the lockfile when pressed", () => {
     const onBuild = jest.fn();

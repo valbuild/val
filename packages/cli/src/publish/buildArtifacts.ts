@@ -13,8 +13,8 @@ import { pinSkewAdvice } from "./pinSkewAdvice";
 
 /**
  * `val publish`'s build: the site, built from the checkout, as the artifacts
- * the publish API takes (valbuild/home, docs/app-mode.md, "Briefing:
- * val-publish" and "Flow B").
+ * the publish API takes (valbuild/home,
+ * docs/features/publishing-and-hosting.md, "Connected projects").
  *
  * The same builder the Studio runs in a tab -- `@valbuild/tanstack-build` --
  * plus the half a tab cannot run: the project's dependency layer, built from

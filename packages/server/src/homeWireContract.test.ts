@@ -1520,7 +1520,8 @@ test("a content API that does not say which changes are publishing leaves it abs
 });
 
 /**
- * A proposal's address (valbuild/home `docs/proposals.md`). The e2e mock
+ * A proposal's address (valbuild/home `docs/technical/proposals.md`,
+ * "Addresses"). The e2e mock
  * keeps a chain per branch, saves, stagings and merges now
  * (`scenarios/src/proposals.scenario.test.ts`), so what it is held to is
  * pinned here against `home`'s `Api.ts`.

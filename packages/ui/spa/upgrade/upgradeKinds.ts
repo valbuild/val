@@ -1,11 +1,11 @@
 import type { CheckedUpgrades, UpgradePath } from "./upgradesClient";
 
 /*
- * The three kinds of upgrade (valbuild/home `docs/adept.md`, decision 10;
- * `docs/plans/upgrades-v2.md`, piece A), as Settings → Updates says what the
- * check found: only the ones that move something, each by what it moves --
- * counts, and the Val it moves to. Choosing one is Val Build's: its Updates
- * page.
+ * The three kinds of upgrade (valbuild/home `docs/features/upgrades.md`, "Three
+ * kinds of update"; `docs/technical/upgrade-lifecycle.md`, "The check"), as
+ * Settings → Updates says what the check found: only the ones that move
+ * something, each by what it moves -- counts, and the Val it moves to. Choosing
+ * one is Val Build's: its Updates page.
  */
 
 /**

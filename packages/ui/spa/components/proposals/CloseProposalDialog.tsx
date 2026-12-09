@@ -11,7 +11,7 @@ import { Spinner } from "../designSystem/spinner";
 /**
  * Close a proposal: how one is discarded, and always recoverable. Anyone can
  * close anyone's; the owner sees who did. Its changes stay where they are and
- * Reopen brings it back as it was. `docs/proposals.md`, Flow B.
+ * Reopen brings it back as it was. `docs/features/proposals.md`, "Lifecycle".
  */
 export function CloseProposalDialog({
   open,

@@ -9,10 +9,11 @@ import {
 import type { CommitRefused } from "../CommitRefusedNotice";
 
 /**
- * Publish, in a proposal: merging it into the site. `docs/proposals.md` in
- * valbuild/home, Flow F. The merge checks say whether it may go; Publish
- * saves anything unsaved, builds the site with the proposal, checks it renders
- * and makes it live as one change. A merged proposal is finished.
+ * Publish, in a proposal: merging it into the site.
+ * `docs/technical/proposals.md` in valbuild/home, "The merge". The merge checks
+ * say whether it may go; Publish saves anything unsaved, builds the site with
+ * the proposal, checks it renders and makes it live as one change. A merged
+ * proposal is finished.
  */
 const meta: Meta<typeof PublishProposalDialog> = {
   title: "Proposals/Publish",
@@ -98,7 +99,7 @@ export const BlockedByUnpublishedChanges = at({
 
 /**
  * Someone changed the same field on the site since: blocked, naming the field
- * and who (valbuild/home `docs/hosted-publishing.md`, step 8).
+ * and who (valbuild/home `docs/technical/proposals.md`, "The merge checks").
  */
 export const BlockedByTheSameField = at({
   kind: "ready",

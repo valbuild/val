@@ -12,8 +12,8 @@ import {
 } from "../designSystem/dialog";
 
 /**
- * The Studio at a merged proposal's address. `docs/proposals.md` in
- * valbuild/home, "A merged proposal is finished": it is never built on again,
+ * The Studio at a merged proposal's address. `docs/technical/proposals.md` in
+ * valbuild/home, "Carry-over": it is never built on again,
  * so there is nothing more to do in it -- nothing saved here is kept, and it
  * cannot be published twice. So it is a dialog that does not close onto the
  * proposal, and offers only the ways out of it.

@@ -202,8 +202,8 @@ export type ChatMessage = {
 };
 
 /**
- * A chat that belongs to a proposal, which everyone on the project can read
- * and continue. valbuild/home `docs/proposals.md`, Flow H.
+ * A chat that belongs to a proposal, which everyone on the project can read and
+ * continue. valbuild/home `docs/technical/proposals.md`, "Chats in a proposal".
  *
  * Optional, and nothing changes without it: a chat on the site is the
  * editor's own, and only gets `header` (Work together).

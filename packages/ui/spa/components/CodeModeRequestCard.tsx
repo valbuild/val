@@ -15,7 +15,7 @@ import { RequestAccessButton } from "./access/RequestAccess";
  * other tool calls.
  *
  * On the site, where the project lets it, the button turns on the site's
- * own code mode (valbuild/home `docs/proposals.md`, "Code mode on the
+ * own code mode (valbuild/home `docs/technical/proposals.md`, "Code mode on the
  * site"). Where it does not, code is changed in a proposal, so the button
  * chooses one instead, and the proposal opens with code mode on.
  */

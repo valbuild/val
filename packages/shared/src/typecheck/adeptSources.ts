@@ -14,7 +14,8 @@ import type { CompilerBundle } from "./typescriptCompiler";
  *   `@valbuild/ui`).
  * - Home's upgrade page: `base` is content's `/v1/adept`, called with the
  *   person's own credential in `headers` (valbuild/home
- *   `docs/plans/upgrades-v2.md`, piece E).
+ *   `docs/technical/upgrade-lifecycle.md`, "Nothing is built in admin's
+ *   page").
  * - adept itself (`http://127.0.0.1:4300/v1`), which is how the parity script
  *   runs.
  *

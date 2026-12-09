@@ -5,7 +5,7 @@ import { sp } from "./testSystem";
 
 /**
  * A managed project's Publish is a REQUEST for a publish job (valbuild/home,
- * docs/app-mode.md, "Publishing is a queued job"): the same gate, and then
+ * docs/technical/publishing.md, "A publish job"): the same gate, and then
  * nothing committed. The job takes the changes, and content seals them.
  */
 const project = () => {

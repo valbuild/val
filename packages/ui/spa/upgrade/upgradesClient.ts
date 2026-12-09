@@ -3,9 +3,11 @@ import { callJson } from "@valbuild/shared/publish";
 
 /*
  * Whether there is anything to upgrade, and the site's lockfile (valbuild/home
- * `docs/adept.md`, step 7, decision 19). Content answers both, through this
- * origin's publish proxy: the check from adept's audit and outdated reads,
- * kept per project for hours; the lockfile from where it records the site's.
+ * `docs/technical/upgrade-lifecycle.md`, "The check", and
+ * `docs/technical/builds.md`, "The site's lockfile"). Content answers both,
+ * through this origin's publish proxy: the check from adept's audit and
+ * outdated reads, kept per project for hours; the lockfile from where it
+ * records the site's.
  */
 
 const UpgradePackage = z.object({

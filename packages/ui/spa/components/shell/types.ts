@@ -567,7 +567,8 @@ export type ShellDeployment = {
   /**
    * When the publish started, relative ("12 minutes ago"): what the deploy
    * feed's rows say, and the only thing they say about it beside its name
-   * (valbuild/home `docs/hosted-publishing.md`, step 10). Absent where only
+   * (valbuild/home `docs/technical/publishing.md`, "The deploy feed"). Absent
+   * where only
    * when it last changed is known; the row says that instead.
    */
   started?: string;

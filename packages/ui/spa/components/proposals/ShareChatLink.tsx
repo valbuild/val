@@ -7,7 +7,8 @@ import type { ProposalParticipant } from "./types";
 
 /**
  * Who is in a proposal's chat, and a link to it: the header of a shared chat
- * until the invite menu is wired (valbuild/home `docs/proposals.md`, Flow H).
+ * until the invite menu is wired (valbuild/home `docs/plans/proposals.md`, "H.
+ * Working together in a proposal").
  *
  * The link is the page as it is, which carries the chat (`?session=`), so
  * whoever opens it on the project lands in this conversation.

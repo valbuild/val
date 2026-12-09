@@ -22,9 +22,9 @@ jest.mock("react-markdown", () => ({
 }));
 
 /**
- * A chat several people write in: valbuild/home `docs/proposals.md`, Flow H.
- * One question runs at a time, so a message written during someone else's
- * turn waits in this tab and is sent when that turn ends.
+ * A chat several people write in: valbuild/home `docs/technical/proposals.md`,
+ * "Chats in a proposal". One question runs at a time, so a message written
+ * during someone else's turn waits in this tab and is sent when that turn ends.
  */
 
 const FREDRIK = { id: "p-fredrik", name: "Fredrik Ekholdt" };
