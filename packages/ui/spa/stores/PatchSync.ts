@@ -5,7 +5,7 @@ import { StoreBus } from "./StoreBus";
 import type { PatchRecord, SystemEvent } from "./types";
 import type { PatchStore } from "./PatchStore";
 import { noopActivity, type ActivitySink } from "./activity";
-import type { PlanRefusalErrorT } from "@valbuild/shared/internal";
+import type { PlanRefusalErrorT, Problem } from "@valbuild/shared/internal";
 
 /**
  * `PUT /patches`, as a seam.
@@ -112,6 +112,8 @@ export type SaveResult =
       message: string;
       /** The service's status line and words, for "Details". */
       details?: string;
+      /** The service's own explanation, with where it is fixed. */
+      problem?: Problem;
     }
   /**
    * Val Build refused the write for the project's plan: the Free week's
@@ -282,6 +284,12 @@ export type SyncState =
       patches: PatchId[];
       message: string;
       details?: string;
+      /**
+       * What the service wrote for the person, when it explained the
+       * failure: its link goes beside the message, and its `retryable`
+       * decides whether Try again is offered.
+       */
+      problem?: Problem;
       attempt: number;
     }
   /**
@@ -394,6 +402,8 @@ function sameState(a: SyncState, b: SyncState): boolean {
     return (
       a.message === b.message &&
       a.details === b.details &&
+      a.problem?.action?.url === b.problem?.action?.url &&
+      a.problem?.retryable === b.problem?.retryable &&
       a.attempt === b.attempt
     );
   }
@@ -485,7 +495,11 @@ export class PatchSync {
    * more than once: see the `failed` {@link SyncState}. While held, a flush
    * sends nothing; {@link retry} and the timed retry release it.
    */
-  private failed: { message: string; details?: string } | null = null;
+  private failed: {
+    message: string;
+    details?: string;
+    problem?: Problem;
+  } | null = null;
   /** Bumped per hold and per release, so only the latest timed retry runs. */
   private failures = 0;
   /** Holds in a row since the last save went through; sets the backoff. */
@@ -738,6 +752,9 @@ export class PatchSync {
           message: this.failed.message,
           ...(this.failed.details !== undefined
             ? { details: this.failed.details }
+            : {}),
+          ...(this.failed.problem !== undefined
+            ? { problem: this.failed.problem }
             : {}),
           attempt: this.attempt,
         });
@@ -1023,12 +1040,14 @@ export class PatchSync {
     this.failed = {
       message: result.message,
       ...(result.details !== undefined ? { details: result.details } : {}),
+      ...(result.problem !== undefined ? { problem: result.problem } : {}),
     };
     this.setState({
       status: "failed",
       patches: held,
       message: result.message,
       ...(result.details !== undefined ? { details: result.details } : {}),
+      ...(result.problem !== undefined ? { problem: result.problem } : {}),
       attempt: this.attempt,
     });
     this.events.emit({

@@ -418,6 +418,43 @@ test("a 500 from home is the service failing, not the patch", async () => {
   }
 });
 
+test("an error home explained reaches the editor in its words, and the change is kept", async () => {
+  // Any error answer may carry a `problem`: what the service wrote for the
+  // person, with where it is fixed. A 4xx with one (403 here) is the service explaining
+  // the situation, not refusing the patch -- so the change is kept.
+  const problem = {
+    code: "project-paused",
+    message: "acme/site is paused. An owner of acme can resume it.",
+    action: {
+      label: "Open project settings",
+      url: "https://admin.val.build/~/acme/site",
+    },
+    retryable: false,
+  };
+  const { ops, restore } = opsAnswering(
+    { statusCode: 403, message: "Project paused", problem },
+    403,
+  );
+  try {
+    const res = await ops.createPatch(
+      "/content/landing.val.ts" as ModuleFilePath,
+      [{ op: "replace", path: ["title"], value: "Hello" }],
+      "44444444-4444-4444-8444-444444444444" as PatchId,
+      { type: "head", headBaseSha: "base" as never },
+      null,
+      PROFILE,
+    );
+    if (!result.isErr(res) || res.error.errorType !== "service-error") {
+      throw new Error("an explained error must be a service-error");
+    }
+    expect(res.error.message).toBe(problem.message);
+    expect(res.error.problem).toEqual(problem);
+    expect(res.error.details).toContain("HTTP 403");
+  } finally {
+    restore();
+  }
+});
+
 test("a 4xx from home is still a refusal of the patch", async () => {
   // A parent the service does not hold: nothing a retry can fix.
   const { ops, restore } = opsAnswering(
@@ -2010,10 +2047,22 @@ test("the site's server neither turns a proposal's code mode, commits it, nor ta
  * response", which is how a project whose GitHub app had lost access to its
  * repository failed every publish for weeks with nothing anyone could act on.
  *
- * `home` now names that case with a `code`, a sentence for a person and the
- * page where an owner fixes it. Copied from `home`'s `putFiles.ts`.
+ * `home` now explains that case with a `problem` (`Problem` in
+ * `@valbuild/shared`): a code, a sentence for a person and the page where it
+ * is fixed. Copied from `home`'s `putFiles.ts`.
  */
 const SOURCE_PATH = "/app/page.val.ts";
+
+const REPO_NO_ACCESS_PROBLEM = {
+  code: "repository-no-access",
+  message:
+    "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
+  action: {
+    label: "Open repository settings",
+    url: "https://admin.val.build/~/acme/site/repository?check=1",
+  },
+  retryable: false,
+};
 
 const HOME_REPO_NO_ACCESS = {
   files: [],
@@ -2023,13 +2072,8 @@ const HOME_REPO_NO_ACCESS = {
       location: "repo",
       commitSha: "commit-sha",
       root: "/web",
-      code: "repository-no-access",
-      message:
-        "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
-      action: {
-        label: "Give access on GitHub",
-        url: "https://github.com/apps/val-build/installations/1",
-      },
+      message: REPO_NO_ACCESS_PROBLEM.message,
+      problem: REPO_NO_ACCESS_PROBLEM,
     },
   ],
 };
@@ -2039,15 +2083,8 @@ test("a repository Val Build cannot read is said in home's words, with the way t
   try {
     const res = await ops.readProjectFile(SOURCE_PATH);
     expect(res.error).toEqual({
-      message:
-        "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
-      repositoryAccess: {
-        code: "repository-no-access",
-        action: {
-          label: "Give access on GitHub",
-          url: "https://github.com/apps/val-build/installations/1",
-        },
-      },
+      message: REPO_NO_ACCESS_PROBLEM.message,
+      problem: REPO_NO_ACCESS_PROBLEM,
     });
   } finally {
     restore();
@@ -2080,9 +2117,17 @@ test("an older content service's reason is still passed on, with the commit it r
   }
 });
 
-test("a repository deleted or moved has no code, and is still said with its fix", async () => {
-  // `home` names this one with an action alone: the fix is to connect the
-  // repository again in Val Build, and there is no access code for it.
+test("a repository deleted or moved is a problem of its own, said with its fix", async () => {
+  const problem = {
+    code: "repository-missing",
+    message:
+      "acme/site is not on GitHub any more, or it has moved to another account. Someone who manages this project has to connect the repository again.",
+    action: {
+      label: "Open repository settings",
+      url: "https://admin.val.build/~/acme/site/repository?check=1",
+    },
+    retryable: false,
+  };
   const { ops, restore } = opsAnswering({
     files: [],
     errors: [
@@ -2091,27 +2136,14 @@ test("a repository deleted or moved has no code, and is still said with its fix"
         location: "repo",
         commitSha: "commit-sha",
         root: "/web",
-        message:
-          "acme/site is no longer on GitHub. It may have been deleted, renamed or moved.",
-        action: {
-          label: "Connect the repository",
-          url: "https://admin.val.build/new/connect?org=acme&project=site",
-        },
+        message: problem.message,
+        problem,
       },
     ],
   });
   try {
     const res = await ops.readProjectFile(SOURCE_PATH);
-    expect(res.error).toEqual({
-      message:
-        "acme/site is no longer on GitHub. It may have been deleted, renamed or moved.",
-      repositoryAccess: {
-        action: {
-          label: "Connect the repository",
-          url: "https://admin.val.build/new/connect?org=acme&project=site",
-        },
-      },
-    });
+    expect(res.error).toEqual({ message: problem.message, problem });
   } finally {
     restore();
   }

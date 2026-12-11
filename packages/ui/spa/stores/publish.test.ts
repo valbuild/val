@@ -192,15 +192,17 @@ describe("publish", () => {
     });
     system.dispose();
   });
-  it("says Val Build cannot read the repository, and blames no change", async () => {
-    const { system } = makeSystem({
-      status: "repository-access",
+  it("says what Val Build explained, and blames no change", async () => {
+    const problem = {
+      code: "repository-no-access",
       message: "Val's GitHub app cannot read acme/site.",
       action: {
-        label: "Give access on GitHub",
-        url: "https://github.com/apps/val-build/installations/1",
+        label: "Open repository settings",
+        url: "https://admin.val.build/~/acme/site/repository?check=1",
       },
-    });
+      retryable: false,
+    };
+    const { system } = makeSystem({ status: "problem", problem });
     await edit(system, "published value");
 
     const res = await system.publish([]);
@@ -208,13 +210,8 @@ describe("publish", () => {
     expect(res).toEqual({
       status: "failed",
       message: "Val's GitHub app cannot read acme/site.",
-      repositoryAccess: {
-        action: {
-          label: "Give access on GitHub",
-          url: "https://github.com/apps/val-build/installations/1",
-        },
-      },
-      // Nothing changes until someone gives the app access: not retried by
+      problem,
+      // Nothing changes until the fix is made elsewhere: not retried by
       // itself. The same publish works afterwards, so no change is held back.
       retryable: false,
     });

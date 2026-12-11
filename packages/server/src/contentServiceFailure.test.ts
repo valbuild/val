@@ -41,6 +41,46 @@ describe("content service failures", () => {
     expect(failure.retryable).toBe(true);
   });
 
+  test("a problem in the body is what the person reads, with its link and its say on retrying", () => {
+    const problem = {
+      code: "repository-no-access",
+      message:
+        "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
+      action: {
+        label: "Open repository settings",
+        url: "https://admin.val.build/~/acme/site/repository?check=1",
+      },
+      retryable: false,
+    };
+    const failure = contentServiceAnswered("Val Build", "publish", {
+      status: 502,
+      statusText: "Bad Gateway",
+      body: JSON.stringify({
+        statusCode: 502,
+        message: "GitHub refused",
+        problem,
+      }),
+    });
+    expect(failure.message).toBe(problem.message);
+    expect(failure.problem).toEqual(problem);
+    // A 502 alone would be worth retrying; the service knows better.
+    expect(failure.retryable).toBe(false);
+    expect(failure.details).toMatch(/^HTTP 502 Bad Gateway from Val Build: /);
+  });
+
+  test("a problem that does not parse is no problem: the generic sentence stands", () => {
+    const failure = contentServiceAnswered("Val Build", "publish", {
+      status: 500,
+      statusText: "Internal Server Error",
+      body: JSON.stringify({ message: "x", problem: { code: 1 } }),
+    });
+    expect(failure.problem).toBeUndefined();
+    expect(failure.message).toBe(
+      "Val Build answered with an error, so Val could not publish.",
+    );
+    expect(failure.retryable).toBe(true);
+  });
+
   test("a 4xx is a refusal, and retrying it cannot help", () => {
     const failure = contentServiceAnswered(
       "the content service at localhost:4568",

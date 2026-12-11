@@ -35,7 +35,6 @@ import {
   OrderedPatches,
   SourcesSha,
   type PublishRefusal,
-  type RepositoryAccess,
   proposalFinishedOf,
 } from "./ValOps";
 import { z } from "zod";
@@ -74,6 +73,7 @@ import { result } from "@valbuild/core/fp";
 import {
   getErrorMessageFromUnknownJson,
   newestCommitSha,
+  Problem,
   valModulesEntryPath,
   type BuildRegistry,
 } from "@valbuild/shared/internal";
@@ -270,11 +270,6 @@ const GetApplicablePatches = z.object({
    */
   relativeTo: z.union([z.literal("live"), z.literal("caller")]).optional(),
 });
-const RepositoryAccessCode = z.union([
-  z.literal("repository-no-access"),
-  z.literal("installation-missing"),
-  z.literal("installation-suspended"),
-]);
 const FilesResponse = z.object({
   files: z.array(
     z.union([
@@ -310,11 +305,10 @@ const FilesResponse = z.object({
           message: z.string(),
           /*
            * Set by a content service that knows the repository itself could
-           * not be read (Val's GitHub app has no access), not just this file.
-           * Absent from older ones.
+           * not be read (Val's GitHub app has no access), not just this file:
+           * its explanation for the person. Absent from older ones.
            */
-          code: RepositoryAccessCode.optional(),
-          action: z.object({ label: z.string(), url: z.string() }).optional(),
+          problem: Problem.optional(),
         }),
       ]),
     )
@@ -2857,17 +2851,25 @@ export class ValOpsHttp extends ValOps {
           "save your change",
           { status: res.status, statusText: res.statusText, body },
         );
-        if (failure.retryable) {
+        if (failure.retryable || failure.problem !== undefined) {
           /*
            * The SERVICE failed -- a 500 from a database missing a column was
            * the one that found this. It used to be an `other`, which the
            * Studio is told is a bad patch and drops: the field went back to
            * its old value and the status bar said "All changes saved".
+           *
+           * A `problem` is the service explaining the situation to the
+           * person, not a verdict on the patch, so it lands here too, even
+           * when asking again cannot help: the change is kept and the
+           * explanation shown, rather than the change dropped.
            */
           return result.err({
             errorType: "service-error",
             message: failure.message,
             details: failure.details,
+            ...(failure.problem !== undefined
+              ? { problem: failure.problem }
+              : {}),
           });
         }
         const json = parseJsonOrNull(body);
@@ -3041,8 +3043,7 @@ export class ValOpsHttp extends ValOps {
             filePath: string;
             location: "repo";
             commitSha: CommitSha;
-            code?: RepositoryAccess["code"];
-            action?: RepositoryAccess["action"];
+            problem?: Problem;
           }
       )[];
     }>
@@ -3163,22 +3164,15 @@ export class ValOpsHttp extends ValOps {
        */
       const errors = (filesRes.errors ?? []).filter((e) => e.filePath === path);
       /*
-       * The repository itself could not be read: the content service's
-       * sentence is already for a person, and the fix is the same for every
-       * file, so it is passed on as it is.
+       * The content service explained it for a person (the repository
+       * itself cannot be read, say): its sentence and its fix are passed on
+       * as they are, since the fix is the same for every file.
        */
       for (const e of errors) {
-        // A `code`, or a fix with no code (a repository deleted or moved,
-        // reconnected in Val Build): either way the repository is the problem.
-        if (
-          e.location === "repo" &&
-          (e.code !== undefined || e.action !== undefined)
-        ) {
-          const repositoryAccess: RepositoryAccess = {
-            ...(e.code !== undefined ? { code: e.code } : {}),
-            ...(e.action !== undefined ? { action: e.action } : {}),
+        if (e.location === "repo" && e.problem !== undefined) {
+          return {
+            error: { message: e.problem.message, problem: e.problem },
           };
-          return { error: { message: e.message, repositoryAccess } };
         }
       }
       const reasons = errors.map((e) => e.message);

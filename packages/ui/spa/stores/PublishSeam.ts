@@ -1,5 +1,6 @@
 import type { ModuleFilePath, PatchId } from "@valbuild/core";
 import type {
+  Problem,
   PublishRequestStatus,
   PublishTabJob,
 } from "@valbuild/shared/internal";
@@ -152,21 +153,14 @@ export type PublishOutcome =
       errors: Record<PatchId, string>;
     }
   /**
-   * Val Build could not read the project's repository at all -- its GitHub
-   * app has no access -- so nothing can be published until that is fixed on
-   * GitHub. `message` is Val Build's sentence for the person; `action` is
-   * where the fix is.
+   * Val Build explained the failure for the person (`Problem`): it cannot
+   * read the project's repository, say. None of the changes is to blame;
+   * `problem.message` says what is wrong and `problem.action` where it is
+   * fixed.
    */
-  | {
-      status: "repository-access";
-      message: string;
-      action?: RepositoryAccessAction;
-    }
+  | { status: "problem"; problem: Problem }
   | { status: "error"; message: string }
   | { status: "network-error"; message: string };
-
-/** Where the fix for an unreadable repository is: a page on GitHub. */
-export type RepositoryAccessAction = { label: string; url: string };
 
 /** Throw patches away — `DELETE /patches`. */
 export type DiscardPatches = (patchIds: PatchId[]) => Promise<
@@ -302,9 +296,9 @@ export type PublishResult =
       /** Per patch, where the server said which. */
       patchErrors?: Record<PatchId, string>;
       /**
-       * Set when the repository could not be read: no change is to blame,
-       * and the fix is on GitHub, at `action` where Val Build named it.
+       * Set when Val Build explained the failure: no change is to blame, and
+       * the fix is where its `action` says. `message` is its sentence.
        */
-      repositoryAccess?: { action?: RepositoryAccessAction };
+      problem?: Problem;
       retryable: boolean;
     };

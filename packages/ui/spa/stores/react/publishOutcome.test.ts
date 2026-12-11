@@ -32,70 +32,37 @@ async function publish(status: number, json: unknown) {
   );
 }
 
-describe("a publish Val Build could not read the repository for", () => {
-  it("says Val Build's sentence, and where the fix is", async () => {
-    const outcome = await publish(400, {
-      message:
-        "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
-      errorCode: "repository-access",
-      repositoryAccess: {
-        code: "repository-no-access",
-        action: {
-          label: "Give access on GitHub",
-          url: "https://github.com/apps/val-build/installations/1",
-        },
-      },
-    });
-    expect(outcome).toEqual({
-      status: "repository-access",
-      message:
-        "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
-      action: {
-        label: "Give access on GitHub",
-        url: "https://github.com/apps/val-build/installations/1",
-      },
-    });
+describe("a publish Val Build explained the failure of", () => {
+  const problem = {
+    code: "repository-no-access",
+    message:
+      "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
+    action: {
+      label: "Open repository settings",
+      url: "https://admin.val.build/~/acme/site/repository?check=1",
+    },
+    retryable: false,
+  };
+
+  it("passes on Val Build's sentence and where the fix is", async () => {
+    const outcome = await publish(400, { message: problem.message, problem });
+    expect(outcome).toEqual({ status: "problem", problem });
   });
 
-  it("is still said when Val Build names no page to fix it on", async () => {
+  it("is still a problem when Val Build names no page to fix it on", async () => {
+    const bare = {
+      code: "installation-missing",
+      message: "Val's GitHub app is no longer installed on acme.",
+    };
     const outcome = await publish(400, {
-      message: "Val's GitHub app is no longer installed for acme.",
-      errorCode: "repository-access",
-      repositoryAccess: { code: "installation-missing" },
+      message: bare.message,
+      problem: bare,
     });
-    expect(outcome).toEqual({
-      status: "repository-access",
-      message: "Val's GitHub app is no longer installed for acme.",
-    });
-  });
-
-  it("is said with its fix when there is no code: a repository deleted or moved", async () => {
-    const outcome = await publish(400, {
-      message: "acme/site is no longer on GitHub.",
-      errorCode: "repository-access",
-      repositoryAccess: {
-        action: {
-          label: "Connect the repository",
-          url: "https://admin.val.build/new/connect?org=acme&project=site",
-        },
-      },
-    });
-    expect(outcome).toEqual({
-      status: "repository-access",
-      message: "acme/site is no longer on GitHub.",
-      action: {
-        label: "Connect the repository",
-        url: "https://admin.val.build/new/connect?org=acme&project=site",
-      },
-    });
+    expect(outcome).toEqual({ status: "problem", problem: bare });
   });
 
   it("does not blame a change for it", async () => {
-    const outcome = await publish(400, {
-      message: "Val's GitHub app cannot read acme/site.",
-      errorCode: "repository-access",
-      repositoryAccess: { code: "repository-no-access" },
-    });
+    const outcome = await publish(400, { message: problem.message, problem });
     expect(outcome.status).not.toBe("patch-errors");
   });
 });

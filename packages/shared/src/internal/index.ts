@@ -5,6 +5,8 @@ export * from "./ValClient";
 export * from "./demo";
 export * from "./ValUrls";
 export * from "./ApiRoutes";
+// An error the content service wrote for a person: see the file.
+export * from "./problem";
 export * from "./valClientHeader";
 export * from "./schema/compatibility";
 export * from "./newestCommitSha";

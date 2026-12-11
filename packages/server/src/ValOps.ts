@@ -45,6 +45,7 @@ import type { HistoryError } from "./history/HistoryError";
 import type {
   BuildRegistry,
   PlanRefusalErrorT,
+  Problem,
 } from "@valbuild/shared/internal";
 import type {
   AffectedFile,
@@ -2289,8 +2290,8 @@ export abstract class ValOps {
         errors.push({
           message: sourceFileRes.error.message,
           filePath: path,
-          ...(sourceFileRes.error.repositoryAccess !== undefined
-            ? { repositoryAccess: sourceFileRes.error.repositoryAccess }
+          ...(sourceFileRes.error.problem !== undefined
+            ? { problem: sourceFileRes.error.problem }
             : {}),
         });
         return {
@@ -3738,32 +3739,13 @@ export type GenericError = {
   error: {
     message: string;
     /**
-     * Set when the content service could not read the repository at all --
-     * Val's GitHub app has no access to it -- rather than a file in it. The
-     * message is then a sentence for a person, and this says what to do.
+     * What the content service wrote for the person, when the failure was
+     * one it could explain -- Val's GitHub app has no access to the
+     * repository, say. `message` is then the problem's own sentence.
      */
-    repositoryAccess?: RepositoryAccess;
+    problem?: Problem;
   };
 };
-/**
- * Why Val Build could not read a project's repository, as its content service
- * names it, and where the person who can fix it does that.
- *
- * Every publish needs the repository, so this is never about one change: it
- * blocks all of them until someone with access on GitHub fixes it.
- */
-export type RepositoryAccess = {
-  /**
-   * Absent where the content service names the fix without a code: a
-   * repository that was deleted or moved, which is reconnected in Val Build.
-   */
-  code?: RepositoryAccessCode;
-  action?: { label: string; url: string };
-};
-export type RepositoryAccessCode =
-  | "repository-no-access"
-  | "installation-missing"
-  | "installation-suspended";
 export type GenericErrorMessage = {
   message: string;
   details?: unknown;
@@ -3836,6 +3818,8 @@ export type ServiceErrorSavingPatch = {
   message: string;
   /** The status line and the service's own words. */
   details: string;
+  /** What the service wrote for the person, with where it is fixed. */
+  problem?: Problem;
 };
 
 /**
@@ -3890,8 +3874,8 @@ export type PatchSourceError =
   | {
       message: string;
       filePath?: string;
-      /** See {@link GenericError}: the repository, not this file, is unreadable. */
-      repositoryAccess?: RepositoryAccess;
+      /** See {@link GenericError}: the content service's own explanation. */
+      problem?: Problem;
     }
   | PatchError
   | ValSyntaxError

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Problem } from "./problem";
 import {
   type ValidationFix,
   type ModuleFilePath,
@@ -105,22 +106,6 @@ const notFoundResponse = z.object({
   }),
 });
 const GenericError = z.object({ message: z.string() });
-/**
- * Why Val Build could not read a project's repository, and where the person who
- * can fix it does that (`RepositoryAccess` in `@valbuild/server`'s `ValOps`).
- */
-const RepositoryAccess = z.object({
-  // Absent for a repository that was deleted or moved: the action says what
-  // to do, and there is no code for it.
-  code: z
-    .union([
-      z.literal("repository-no-access"),
-      z.literal("installation-missing"),
-      z.literal("installation-suspended"),
-    ])
-    .optional(),
-  action: z.object({ label: z.string(), url: z.string() }).optional(),
-});
 /**
  * Why Val Build refused a write for the project's plan, as data: the `error` of
  * its 403 (`refusalError` in valbuild/home's `billing/projectLimits.ts`).
@@ -1884,6 +1869,8 @@ export const Api = {
             type: z.literal("service-error"),
             message: z.string(),
             details: z.string().optional(),
+            /** The service's own explanation, with where it is fixed. */
+            problem: Problem.optional(),
             newPatchIds: z.array(PatchId),
             parentRef: ParentRef,
             headVersion: z.number().optional(),
@@ -2562,18 +2549,15 @@ export const Api = {
               ]),
             }),
             /*
-             * Val Build could not read the project's repository at all --
-             * its GitHub app has no access -- so nothing can be published
-             * until someone fixes that on GitHub. `message` is a sentence for
-             * the person, from the content service; `repositoryAccess.action`
-             * is where the fix is. `ValClient` validates against this union
-             * but hands on the body as sent, so the bare `{ message }` shape
-             * matching first does not strip `errorCode`.
+             * The content service explained the failure to the person
+             * (`Problem`): Val Build could not read the repository, say.
+             * `message` is the problem's own sentence. `ValClient` validates
+             * against this union but hands on the body as sent, so the bare
+             * `{ message }` shape matching first does not strip `problem`.
              */
             z.object({
               message: z.string(),
-              errorCode: z.literal("repository-access"),
-              repositoryAccess: RepositoryAccess,
+              problem: Problem,
             }),
           ]),
         }),

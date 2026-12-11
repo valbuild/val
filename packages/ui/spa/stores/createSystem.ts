@@ -1749,19 +1749,18 @@ export function createSystem(options: SystemOptions): System {
             retryable: false,
           };
         }
-        if (outcome.status === "repository-access") {
+        if (outcome.status === "problem") {
           /*
-           * Val Build cannot read the repository. Not retried by itself --
-           * nothing changes until someone gives Val's GitHub app access -- and
-           * not recorded against the patches, which are fine: the same publish
-           * works once access is given.
+           * Val Build explained what is wrong -- it cannot read the
+           * repository, say. Not recorded against the patches, which are
+           * fine: the same publish works once the fix is made. Retried only
+           * if the problem says asking again can help.
            */
           return {
             status: "failed",
-            message: outcome.message,
-            repositoryAccess:
-              outcome.action !== undefined ? { action: outcome.action } : {},
-            retryable: false,
+            message: outcome.problem.message,
+            problem: outcome.problem,
+            retryable: outcome.problem.retryable === true,
           };
         }
         if (outcome.status !== "published") {

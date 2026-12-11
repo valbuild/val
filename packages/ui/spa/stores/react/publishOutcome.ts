@@ -33,8 +33,9 @@ export type SaveResponse = Awaited<ReturnType<typeof requestSave>>;
  * 409 is someone else committing first — retry once caught up. A 400 names the
  * patches that cannot be applied, and carrying them per id is the only way a
  * TS-AST-only failure ever reaches an editor: the client applies patches to
- * evaluated JSON and cannot see those at all. A 400 with `repository-access`
- * is none of the changes' fault: Val Build cannot read the repository.
+ * evaluated JSON and cannot see those at all. A 400 with a `problem` is none
+ * of the changes' fault: Val Build explained what is wrong (it cannot read the
+ * repository, say) and where that is fixed.
  */
 export function publishOutcomeOf(res: SaveResponse): PublishOutcome {
   if (res.status === null) {
@@ -74,23 +75,11 @@ export function publishOutcomeOf(res: SaveResponse): PublishOutcome {
     }
     return { status: "not-fast-forward", message: res.json.message };
   }
-  if (
-    res.status === 400 &&
-    "errorCode" in res.json &&
-    res.json.errorCode === "repository-access"
-  ) {
+  if (res.status === 400 && "problem" in res.json) {
     // Not a change's fault, so not `patch-errors`: recording it against
     // the patches would hold every one of them back for good, when what
-    // is needed is access on GitHub and then the same publish again.
-    const action =
-      "repositoryAccess" in res.json
-        ? res.json.repositoryAccess.action
-        : undefined;
-    return {
-      status: "repository-access",
-      message: res.json.message,
-      ...(action !== undefined ? { action } : {}),
-    };
+    // is needed is the fix the problem names and then the same publish.
+    return { status: "problem", problem: res.json.problem };
   }
   if (res.status === 400) {
     const errors: Record<PatchId, string> = {};

@@ -667,6 +667,9 @@ export function createValSystem(
                 ...(res.json.details !== undefined
                   ? { details: res.json.details }
                   : {}),
+                ...(res.json.problem !== undefined
+                  ? { problem: res.json.problem }
+                  : {}),
               };
             }
             if (res.status === 403) {

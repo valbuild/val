@@ -449,9 +449,9 @@ export async function pressForPage(options: {
       };
     }
     case "failed":
-      if (result.repositoryAccess) {
-        // Val Build's own sentence: it names the repository and who can
-        // give its app access, which "Could not publish" would hide.
+      if (result.problem) {
+        // Val Build's own sentence: it names what is wrong and who can fix
+        // it, which "Could not publish" would hide.
         return {
           kind: "not-pressed",
           message: result.message,

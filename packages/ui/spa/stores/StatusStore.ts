@@ -2,6 +2,7 @@ import type { ModuleFilePath, PatchId } from "@valbuild/core";
 import { StoreBus } from "./StoreBus";
 import type { SystemEvent } from "./types";
 import { noopActivity, type ActivitySink } from "./activity";
+import type { Problem } from "@valbuild/shared/internal";
 
 /**
  * One transient, dismissable message to the editor.
@@ -29,13 +30,27 @@ export type TransientError = {
  * - `retry-save`: send a save the content service failed to take again
  *   (`PatchSync.retry`), the same as Try again in the status bar.
  * - `open-url`: a page somewhere else where the fix is, opened in a new tab --
- *   GitHub's settings for Val's app, when Val Build cannot read the
- *   repository. Named by whoever raised the error, so the label says where.
+ *   where a `Problem` from the content service says it is fixed
+ *   ({@link problemAction}). Named by whoever raised the error, so the label
+ *   says where.
  */
 export type TransientErrorAction =
   | "show-held-edits"
   | "retry-save"
   | { kind: "open-url"; label: string; url: string };
+
+/**
+ * A `Problem`'s link as the button a toast draws: the one place a problem
+ * from the content service becomes something a person can press. A problem
+ * with no link has no button; its sentence is the whole of it.
+ */
+export function problemAction(
+  problem: Problem,
+): TransientErrorAction | undefined {
+  return problem.action !== undefined
+    ? { kind: "open-url", label: problem.action.label, url: problem.action.url }
+    : undefined;
+}
 
 /**
  * An edit that stopped fitting its module when the module's code changed: a
