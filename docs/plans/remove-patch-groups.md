@@ -371,7 +371,8 @@ Right after the Val release, not a release later (decision 3).
   Edit `proposals.leaks.test`, `postCommitPhases.test`, `postPatchesHead.test`,
   `patchesMessage.test`, `publishJobs.test`, the billing tests.
 - Comments that assume groups: `dal/patches.ts`, `postPatches`,
-  `getApplicablePatchesAndCommits`, `Api.ts`, `tiers-build-plan.md`.
+  `getApplicablePatchesAndCommits`, `Api.ts`, and home's
+  `docs/tiers-build-plan.md` (since deleted, home `7b6088b`).
 
 ### Phase 4 — Publish selected
 
@@ -623,12 +624,13 @@ Then simplify, in both:
   note pointing here; git keeps them.
 - `architecture/stores.md` (the head paragraph), `architecture/quirks.md`
   (chain head, draft reads).
-- home: `docs/proposals.md` (the patch-groups note, Flow A's Unstage, "closed
-  the way unstage is" → whole patch sets, the staged-group wording, "Later ›
-  Patch groups", P4's exception), `docs/hosted-publishing.md` step 4 (held
-  back → proposal), `docs/app-mode.md` (RECORD's group cleanup, discard
-  `unstagePatchIds`, the open question proposing groups for subset publish),
-  `docs/tiers-build-plan.md`.
+- home: done. Its documentation was rewritten from the code in December
+  2026, and patch groups appear there only as what proposals replaced
+  (`docs/features/proposals.md`). The documents this step named are gone:
+  `docs/proposals.md` and `docs/hosted-publishing.md` are now
+  `docs/plans/proposals.md` and `docs/plans/hosted-publishing.md`, and
+  `docs/app-mode.md` and `docs/tiers-build-plan.md` were folded into its
+  feature and technical documents and deleted (home `b29fc7f`, `7b6088b`).
 
 ---
 

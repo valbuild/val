@@ -91,7 +91,8 @@ the app leaves.
 **How it shows when crossed.** In production: error 1102 to the client, and
 the outcome `exceededMemory` in analytics, Logpush and `wrangler tail`. The
 loader's tail line is `Worker exceeded memory limit`. That is how
-`docs/build-assets.md` in valbuild/home found the Studio's embedded assets
+valbuild/home found the Studio's embedded assets (its
+`docs/technical/publishing.md`, "Build assets")
 costing 84-99 MB: each kill meant a new isolate, about 1.5 s, and a retry.
 
 **Local workerd does NOT enforce it.** Checked on 2026-11-03 with the

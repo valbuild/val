@@ -73,8 +73,10 @@ is `code-mode-auto-build-timing.mjs`, beside this note.
   The cold run's layer did not finish because of this machine, not the
   product: adept had no `ADEPT_LAYER_BUILDER`, and then too small a
   `MEMORY_BUDGET_MB` (the builder needs ~440 MiB). A cold layer on
-  production is "about two minutes nearly every time"
-  (`docs/plans/prepared-upgrades.md` in home), and admin's estimate is 15 s
+  production is "about two minutes nearly every time" (home's
+  `docs/plans/prepared-upgrades.md`, deleted in home `7b6088b`; why a layer
+  is usually cold is now in its `docs/technical/upgrade-lifecycle.md`), and
+  admin's estimate is 15 s
   for the versions plus 75 s for the dependencies (`TYPICAL_MS`).
 
 ## Where the debounce lives, and what "settled" means

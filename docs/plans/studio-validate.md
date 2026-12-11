@@ -2,16 +2,18 @@
 
 > **Status: built.** Every step in Order of work is done. What is left is
 > listed under each step, and in valbuild/home
-> `docs/remote-files-on-platform.md`, whose loader route and uploads are what
-> give step 6 refs to find.
+> `docs/technical/media.md`, whose loader route and uploads are what give
+> step 6 refs to find.
 
 The Studio's errors page, grown so that it can also run the whole of
 `val validate` — sources, local files, remote files and media directories — and
 offer each fix as an ordinary pending change, reached from a button in the top
 bar.
 
-Companion to `valbuild/home` `docs/remote-files-on-platform.md`, which needs
-this to be the way a managed project gets its remote refs fixed.
+Companion to `valbuild/home` `docs/technical/media.md` (the plan it began as,
+`docs/remote-files-on-platform.md`, was folded in and deleted in home
+`b29fc7f`), which needs this to be the way a managed project gets its remote
+refs fixed.
 
 ---
 
