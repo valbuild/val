@@ -3,6 +3,7 @@ import { useState } from "react";
 import { AIChat, type ChatMessage } from "./AIChat";
 import { ToolActivities, type ToolActivity } from "./AIChatToolActivities";
 import type { CodeModeRequest } from "./CodeModeRequestCard";
+import { CodeModeAccessContext } from "./access/codeModeAccess";
 
 /**
  * The assistant asking for code mode (`request_code_mode`), in the chat.
@@ -105,6 +106,20 @@ export const OnTheSite: StoryObj = {
  */
 export const OnTheSiteWithSiteCode: StoryObj = {
   render: () => <Interactive where={{ kind: "site", siteCode: true }} />,
+};
+
+/**
+ * Someone whose access does not include code mode
+ * (`val:assistant:code-mode`): the card still says the request needs code,
+ * names who can give code mode, and has no switch. Not now folds it like
+ * any other card.
+ */
+export const WithoutAccessToCodeMode: StoryObj = {
+  render: () => (
+    <CodeModeAccessContext.Provider value="Erik Nordahl and Cathy Lund can give it to you.">
+      <Interactive where={{ kind: "site" }} />
+    </CodeModeAccessContext.Provider>
+  ),
 };
 
 const still = (state: CodeModeRequest["state"]): StoryObj => ({

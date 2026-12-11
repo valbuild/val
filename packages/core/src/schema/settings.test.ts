@@ -525,3 +525,179 @@ describe("the locales section", () => {
     expect(module).toBeDefined();
   });
 });
+
+describe("the access section", () => {
+  /** The errors for one settings source, as `path -> messages`. */
+  function validate(src: Record<string, unknown>): Record<string, string[]> {
+    const errors = settings()["executeValidate"](
+      "/settings.val.ts" as SourcePath,
+      src,
+    );
+    if (errors === false) {
+      return {};
+    }
+    return Object.fromEntries(
+      Object.entries(errors).map(([path, list]) => [
+        path,
+        list.map((error) => error.message),
+      ]),
+    );
+  }
+
+  const roles = {
+    contributor: ["val:proposal:write", "val:assistant:use"],
+    publisher: ["val:publish", "val:proposal:merge"],
+    admin: ["val:settings:write"],
+    seo: ["seo:edit"],
+  };
+
+  test("a project with no access section says nothing, and is valid", () => {
+    expect(validate({})).toEqual({});
+    expect(validate({ access: {} })).toEqual({});
+    expect(
+      validate({ access: { roles: null, members: null, default: null } }),
+    ).toEqual({});
+  });
+
+  test("a complete section is valid, project permissions included", () => {
+    expect(
+      validate({
+        access: {
+          roles,
+          members: {
+            usr_7f3a91: { roles: ["publisher", "admin"] },
+            "lena@company.com": { roles: ["seo"] },
+            usr_ola: {},
+          },
+          default: ["contributor"],
+        },
+      }),
+    ).toEqual({});
+  });
+
+  test("a member is always an object, so a bare array is reported", () => {
+    const errors = validate({
+      access: {
+        roles,
+        members: { usr_7f3a91: ["admin"] },
+        default: ["contributor", "admin"],
+      },
+    });
+    expect(Object.keys(errors)).toEqual([
+      '/settings.val.ts?p="access"."members"."usr_7f3a91"',
+    ]);
+  });
+
+  test("a member naming a role that does not exist is reported on the name", () => {
+    expect(
+      validate({
+        access: {
+          roles,
+          members: { usr_x: { roles: ["admin", "shipper"] } },
+        },
+      }),
+    ).toEqual({
+      '/settings.val.ts?p="access"."members"."usr_x"."roles".1': [
+        "'shipper' is not a role. Roles: contributor, publisher, admin, seo.",
+      ],
+    });
+  });
+
+  test("default naming a role that does not exist is reported too", () => {
+    expect(
+      validate({
+        access: {
+          roles,
+          members: { usr_x: { roles: ["admin"] } },
+          default: ["contributer"],
+        },
+      }),
+    ).toEqual({
+      '/settings.val.ts?p="access"."default".0': [
+        "'contributer' is not a role. Roles: contributor, publisher, admin, seo.",
+      ],
+    });
+  });
+
+  test("a val: permission Val does not define is an error; a project's is not", () => {
+    const errors = validate({
+      access: {
+        roles: { ...roles, typo: ["val:publsh", "anything:goes"] },
+        members: { usr_x: { roles: ["admin"] } },
+      },
+    });
+    expect(Object.keys(errors)).toEqual([
+      '/settings.val.ts?p="access"."roles"."typo".0',
+    ]);
+    expect(errors['/settings.val.ts?p="access"."roles"."typo".0'][0]).toMatch(
+      /^'val:publsh' is not one of Val's permissions/,
+    );
+  });
+
+  test("nobody left able to change settings is an error on the section", () => {
+    expect(
+      validate({
+        access: {
+          roles,
+          members: { usr_x: { roles: ["publisher"] } },
+          default: ["contributor"],
+        },
+      }),
+    ).toEqual({
+      '/settings.val.ts?p="access"': [
+        "Nobody can change these settings: no role held by anyone grants 'val:settings:write'. Give it to a role someone holds, or to one in default.",
+      ],
+    });
+  });
+
+  test("an email entry counts as someone who can change settings", () => {
+    expect(
+      validate({
+        access: {
+          roles,
+          members: { "erik@company.com": { roles: ["admin"] } },
+        },
+      }),
+    ).toEqual({});
+  });
+
+  test("a level other than read, write or null is reported", () => {
+    const errors = validate({
+      access: {
+        roles,
+        members: {
+          usr_x: { roles: ["admin"] },
+          usr_ola: { locales: { "nb-NO": "edit" } },
+        },
+      },
+    });
+    expect(Object.keys(errors).some((path) => path.includes('"usr_ola"'))).toBe(
+      true,
+    );
+  });
+
+  test("the section survives a hand-written module of the wrong shape", () => {
+    expect(() => validate({ access: { roles: "admin" } })).not.toThrow();
+    expect(() =>
+      validate({ access: { roles: { a: "x" }, members: [1], default: 3 } }),
+    ).not.toThrow();
+    expect(() =>
+      validate({ access: { members: { usr_x: { roles: [1, null] } } } }),
+    ).not.toThrow();
+  });
+
+  test("the rules survive serialization, so the Studio runs them too", () => {
+    const serialized = settings()["executeSerialize"]();
+    expect(serialized).toMatchObject({
+      items: { access: { section: "access" } },
+    });
+    const roundTripped = deserializeSchema(serialized);
+    const errors = roundTripped["executeValidate"](
+      "/settings.val.ts" as SourcePath,
+      {
+        access: { roles, members: { usr_x: { roles: ["shipper"] } } },
+      },
+    );
+    expect(errors).not.toBe(false);
+  });
+});

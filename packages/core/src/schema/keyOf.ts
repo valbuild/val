@@ -18,6 +18,12 @@ import { ItemPreviewInput, PreviewItem } from "../preview";
 import { FieldRender } from "../render";
 import { ObjectSchema } from "./object";
 import { RecordSchema } from "./record";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 export type SerializedKeyOfSchema = {
   type: "keyOf";
@@ -35,6 +41,10 @@ export type SerializedKeyOfSchema = {
   customValidate?: boolean;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 type SerializedRefSchema =
@@ -70,8 +80,8 @@ export class KeyOfSchema<
     private readonly sourcePath?: SourcePath,
     private readonly opt: boolean = false,
     private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly renderInput: FieldRender | null = null,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
@@ -359,7 +369,8 @@ export class KeyOfSchema<
     );
   }
 
-  readonly(isReadonly: boolean = true): KeyOfSchema<Sel, Src> {
+  readonly(flag: AccessFlagInput = true): KeyOfSchema<Sel, Src> {
+    const isReadonly = toAccessFlag(flag);
     return new KeyOfSchema(
       this.schema,
       this.sourcePath,
@@ -373,7 +384,8 @@ export class KeyOfSchema<
     );
   }
 
-  hidden(isHidden: boolean = true): KeyOfSchema<Sel, Src> {
+  hidden(flag: AccessFlagInput = true): KeyOfSchema<Sel, Src> {
+    const isHidden = toAccessFlag(flag);
     return new KeyOfSchema(
       this.schema,
       this.sourcePath,
@@ -505,8 +517,7 @@ export class KeyOfSchema<
       customValidate:
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     } satisfies SerializedKeyOfSchema;
   }

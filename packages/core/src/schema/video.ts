@@ -30,6 +30,12 @@ import {
   validatePoster,
   validateTimes,
 } from "./videoDefaults";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 /**
  * Turn an upload into an HLS stream, in the browser, before it is uploaded.
@@ -113,6 +119,10 @@ export type SerializedVideoSchema = {
   referencedModule?: string;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -135,8 +145,8 @@ export class VideoSchema<
     private readonly opt: boolean = false,
     protected readonly isRemote: boolean = false,
     private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly renderInput: FieldRender | null = null,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
@@ -496,7 +506,8 @@ export class VideoSchema<
     );
   }
 
-  readonly(isReadonly: boolean = true): VideoSchema<Src> {
+  readonly(flag: AccessFlagInput = true): VideoSchema<Src> {
+    const isReadonly = toAccessFlag(flag);
     return new VideoSchema<Src>(
       this.options,
       this.opt,
@@ -511,7 +522,8 @@ export class VideoSchema<
     );
   }
 
-  hidden(isHidden: boolean = true): VideoSchema<Src> {
+  hidden(flag: AccessFlagInput = true): VideoSchema<Src> {
+    const isHidden = toAccessFlag(flag);
     return new VideoSchema<Src>(
       this.options,
       this.opt,
@@ -621,8 +633,7 @@ export class VideoSchema<
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
       referencedModule: this.gallery?.modulePath,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     };
   }

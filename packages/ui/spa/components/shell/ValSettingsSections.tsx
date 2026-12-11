@@ -5,7 +5,7 @@ import {
   useEnvVarsTarget,
 } from "./EnvVars";
 import type { ValBuildAccess } from "./useValBuildAccess";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { Json } from "@valbuild/core";
 import type { JSONValue } from "@valbuild/core/patch";
 import {
@@ -44,7 +44,15 @@ import {
   StudioSettingsFields,
   ThemeSettingsFields,
 } from "./SettingsPanel";
-import { AppWindow, KeyRound, Languages, Sparkles } from "lucide-react";
+import {
+  AppWindow,
+  KeyRound,
+  Languages,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+import { AccessSettingsTab } from "../access/AccessSettingsTab";
+import { readAccessDeepLink } from "../access/requests";
 import { PanelSkeleton } from "./PanelPrimitives";
 
 /**
@@ -231,6 +239,9 @@ function Sections({
   // Before the loading return below: a hook, and the tab it decides is not
   // about the settings module at all.
   const envVars = useEnvVarsTarget(valBuild);
+  const [openedFromAccessLink] = useState(
+    () => readAccessDeepLink(window.location.search) !== null,
+  );
 
   if (settings.status === "loading" || schema.status === "loading") {
     return <PanelSkeleton rows={4} />;
@@ -239,6 +250,8 @@ function Sections({
     schema.status === "success" ? !!schema.data.readonly : undefined;
   return (
     <SettingsTabs
+      // An access request's link opens Access (`requests.ts`).
+      initialTab={openedFromAccessLink ? "access" : undefined}
       tabs={[
         {
           id: "assistant",
@@ -359,6 +372,17 @@ function Sections({
                 });
               }}
               errors={localesErrors}
+              readonly={readonly}
+            />
+          ),
+        },
+        {
+          id: "access",
+          label: "Access",
+          icon: ShieldCheck,
+          content: (
+            <AccessSettingsTab
+              moduleFilePath={moduleFilePath}
               readonly={readonly}
             />
           ),

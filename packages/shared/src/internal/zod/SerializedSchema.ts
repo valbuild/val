@@ -77,6 +77,10 @@ const commonSchemaFields = {
   customValidate: z.boolean().optional(),
   readonly: z.boolean().optional(),
   hidden: z.boolean().optional(),
+  // `.readonly({ unless })` / `.hidden({ unless })`: the permissions that lift
+  // the flag. Beside the booleans rather than in them (`serializeAccessFlags`).
+  readonlyUnless: z.array(z.string()).optional(),
+  hiddenUnless: z.array(z.string()).optional(),
   description: z.string().optional(),
 };
 
@@ -427,6 +431,8 @@ export const SerializedLocaleSchema: z.ZodType<SerializedLocaleSchemaT> =
     customValidate: z.boolean().optional(),
     readonly: z.boolean().optional(),
     hidden: z.boolean().optional(),
+    readonlyUnless: z.array(z.string()).optional(),
+    hiddenUnless: z.array(z.string()).optional(),
     description: z.string().optional(),
   });
 
@@ -488,6 +494,8 @@ export const SerializedValViewSchema = z.object({
   opt: z.literal(false),
   readonly: z.boolean().optional(),
   hidden: z.boolean().optional(),
+  readonlyUnless: z.array(z.string()).optional(),
+  hiddenUnless: z.array(z.string()).optional(),
   description: z.string().optional(),
 });
 

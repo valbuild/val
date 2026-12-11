@@ -67,6 +67,7 @@ import {
   ValConfig,
   ValModules,
   VideoSource,
+  hasPermission,
 } from "@valbuild/core";
 import { deepEqual, Patch, ReadonlyJSONValue } from "@valbuild/core/patch";
 import {
@@ -106,6 +107,20 @@ import { useSchemas } from "./ValFieldProvider";
 import { ValThemeProvider, Themes } from "./ValThemeProvider";
 import { ValErrorProvider } from "./ValErrorProvider";
 import { ProjectLocalesProvider } from "../hooks/ProjectLocalesProvider";
+import { useAccessViewOf } from "../hooks/useAccessViewOf";
+import {
+  AccessAdminsContext,
+  AccessContext,
+  AccessRequestsContext,
+  type AccessRequests,
+} from "../hooks/useAccess";
+import {
+  answerStudioRequest,
+  listStudioRequests,
+  sendStudioRequest,
+} from "./access/requests";
+import { createRequestsStore } from "./access/requestsStore";
+import { adminProfileIds, namesOfAdmins } from "./access/adminNames";
 import { ValPortalProvider } from "./ValPortalProvider";
 import { ValFieldProvider } from "./ValFieldProvider";
 import { ValStoreProvider } from "../stores/react/ValStoreProvider";
@@ -1615,6 +1630,30 @@ export function ValProvider({
       ? profilesData.data
       : NO_PROFILES;
   /*
+   * The signed-in person's email, for an access section that lists them by
+   * email rather than by profile id. Null until the profiles have loaded, and
+   * where the profile has none: they are then matched by id alone.
+   */
+  const currentEmail =
+    statProfileId !== null ? (profiles[statProfileId]?.email ?? null) : null;
+  /*
+   * What this person may do, from the PUBLISHED settings
+   * (`docs/plans/permissions.md`). Provided around everything below, the
+   * assistant's switch included, which is decided right here.
+   */
+  const accessView = useAccessViewOf(system, {
+    mode,
+    profileId: statProfileId,
+    email: currentEmail,
+    where: proposal !== null ? "proposal" : "main",
+  });
+  // Who can give someone access, by name: what every "you can't" names.
+  const accessAdmins = useMemo(
+    () => namesOfAdmins(accessView.settings, profiles),
+    [accessView.settings, profiles],
+  );
+  const mayUseAssistant = hasPermission(accessView.access, "val:assistant:use");
+  /*
    * One object per change to what it holds, not per render of this provider.
    *
    * It was an object literal in the JSX, so every render here -- each `/stat`
@@ -1730,82 +1769,158 @@ export function ValProvider({
     serverHeldBackPatchIds,
   ]);
 
+  /*
+   * Asking someone for access: who can be asked, who is asking, and the
+   * send. Only where Val Build can be reached on this person's behalf --
+   * proxy mode, signed in, in a known project. Elsewhere nothing is offered.
+   */
+  const studioProject = runtimeConfig?.project ?? null;
+  /*
+   * One per project and person, and not rebuilt when the profiles or the
+   * published settings move: a new store starts empty, and the notices it
+   * feeds would blink out until it had asked again.
+   */
+  const requestsStore = useMemo(
+    () =>
+      mode !== "http" || statProfileId === null || studioProject === null
+        ? null
+        : createRequestsStore({
+            list: () => listStudioRequests(studioProject),
+            answer: (id, status) =>
+              answerStudioRequest(studioProject, id, status),
+          }),
+    [mode, statProfileId, studioProject],
+  );
+  const accessRequests = useMemo((): AccessRequests | null => {
+    if (
+      requestsStore === null ||
+      statProfileId === null ||
+      studioProject === null
+    ) {
+      return null;
+    }
+    const store = requestsStore;
+    const me = profiles[statProfileId];
+    return {
+      people: Object.entries(profiles)
+        .filter(([profileId]) => profileId !== statProfileId)
+        .map(([profileId, profile]) => ({
+          profileId,
+          name: profile.fullName || profile.email || profileId,
+          email: profile.email ?? null,
+        })),
+      admins: adminProfileIds(accessView.settings, profiles).filter(
+        (profileId) => profileId !== statProfileId,
+      ),
+      requester: {
+        key: statProfileId,
+        name: me?.fullName || me?.email || "Someone",
+      },
+      send: async (request) => {
+        const outcome = await sendStudioRequest(studioProject, request);
+        // So the one just sent is listed where requests are shown.
+        if (outcome.kind === "sent") void store.refresh();
+        return outcome;
+      },
+      store,
+    };
+  }, [
+    requestsStore,
+    statProfileId,
+    studioProject,
+    profiles,
+    accessView.settings,
+  ]);
+
   return (
     <ValContext.Provider value={contextValue}>
-      <ValHoldsContext.Provider value={holdsStore}>
-        <TooltipProvider>
-          {/*
+      <AccessContext.Provider value={accessView}>
+        <AccessAdminsContext.Provider value={accessAdmins}>
+          <AccessRequestsContext.Provider value={accessRequests}>
+            <ValHoldsContext.Provider value={holdsStore}>
+              <TooltipProvider>
+                {/*
           Configured and connected are two different questions, and the studio
           answers them in two different places: whether to offer an assistant at
           all, and whether an affordance that needs a live conversation can do
           anything yet.
         */}
-          <AIChatActionsProvider
-            /*
-             * Shown unless the project has turned it off. An assistant nobody has
-             * decided about is still offered: the panel is where the offer is
-             * made, so hiding it would leave no way to accept.
-             */
-            isAIChatEnabled={wsEnabled && assistant !== "off"}
-            /*
-             * "Online" is stricter, and deliberately: it is what decides whether
-             * an affordance that needs a LIVE conversation is offered (mentioning
-             * a field, chiefly), and an unconfigured assistant cannot take a
-             * message until someone has said yes.
-             */
-            isAIChatOnline={wsEnabled && isWsConnected && assistant === "on"}
-          >
-            {theme !== undefined && setTheme ? (
-              <ValThemeProvider
-                theme={theme}
-                setTheme={setTheme}
-                config={runtimeConfig}
-                settingsTheme={settingsTheme}
-              >
-                <ValStoreProvider
-                  system={system}
-                  valModules={valModules ?? null}
-                  stat={storeStat}
+                <AIChatActionsProvider
+                  /*
+                   * Shown unless the project has turned it off. An assistant nobody has
+                   * decided about is still offered: the panel is where the offer is
+                   * made, so hiding it would leave no way to accept.
+                   */
+                  isAIChatEnabled={
+                    wsEnabled && assistant !== "off" && mayUseAssistant
+                  }
+                  /*
+                   * "Online" is stricter, and deliberately: it is what decides whether
+                   * an affordance that needs a LIVE conversation is offered (mentioning
+                   * a field, chiefly), and an unconfigured assistant cannot take a
+                   * message until someone has said yes.
+                   */
+                  isAIChatOnline={
+                    wsEnabled &&
+                    isWsConnected &&
+                    assistant === "on" &&
+                    mayUseAssistant
+                  }
                 >
-                  <ValErrorProvider>
-                    <AutoPublishProvider>
-                      <ValPortalProvider>
-                        <ValRemoteProvider remoteFiles={remoteFiles}>
-                          <ValFieldProvider
-                            getDirectFileUploadSettings={
-                              getDirectFileUploadSettings
-                            }
-                            config={runtimeConfig}
-                          >
-                            {/*
+                  {theme !== undefined && setTheme ? (
+                    <ValThemeProvider
+                      theme={theme}
+                      setTheme={setTheme}
+                      config={runtimeConfig}
+                      settingsTheme={settingsTheme}
+                    >
+                      <ValStoreProvider
+                        system={system}
+                        valModules={valModules ?? null}
+                        stat={storeStat}
+                      >
+                        <ValErrorProvider>
+                          <AutoPublishProvider>
+                            <ValPortalProvider>
+                              <ValRemoteProvider remoteFiles={remoteFiles}>
+                                <ValFieldProvider
+                                  getDirectFileUploadSettings={
+                                    getDirectFileUploadSettings
+                                  }
+                                  config={runtimeConfig}
+                                >
+                                  {/*
                           Tell the host page when a module's source moves, so the
                           customer's own components behind the Studio show the
                           edit rather than the committed value.
                         */}
-                            <ValOverlayEmitter
-                              enabled={dispatchValEvents}
-                              pageHolds={pageHolds}
-                              pageHoldsVersions={pageHoldsVersions}
-                            />
-                            <LocalModulesErrorBanner />
-                            <HeldEditsBanner />
-                            <ProjectLocalesProvider>
-                              {children}
-                            </ProjectLocalesProvider>
-                            <StudioOutOfDateGate />
-                          </ValFieldProvider>
-                        </ValRemoteProvider>
-                      </ValPortalProvider>
-                    </AutoPublishProvider>
-                  </ValErrorProvider>
-                </ValStoreProvider>
-              </ValThemeProvider>
-            ) : (
-              children
-            )}
-          </AIChatActionsProvider>
-        </TooltipProvider>
-      </ValHoldsContext.Provider>
+                                  <ValOverlayEmitter
+                                    enabled={dispatchValEvents}
+                                    pageHolds={pageHolds}
+                                    pageHoldsVersions={pageHoldsVersions}
+                                  />
+                                  <LocalModulesErrorBanner />
+                                  <HeldEditsBanner />
+                                  <ProjectLocalesProvider>
+                                    {children}
+                                  </ProjectLocalesProvider>
+                                  <StudioOutOfDateGate />
+                                </ValFieldProvider>
+                              </ValRemoteProvider>
+                            </ValPortalProvider>
+                          </AutoPublishProvider>
+                        </ValErrorProvider>
+                      </ValStoreProvider>
+                    </ValThemeProvider>
+                  ) : (
+                    children
+                  )}
+                </AIChatActionsProvider>
+              </TooltipProvider>
+            </ValHoldsContext.Provider>
+          </AccessRequestsContext.Provider>
+        </AccessAdminsContext.Provider>
+      </AccessContext.Provider>
     </ValContext.Provider>
   );
 }

@@ -102,7 +102,11 @@ export function ReviewView({
    * reason, as `historyEnabled` on the top bar.
    */
   onRestore?: () => void;
-  onDiscard: (rowIds: string[]) => void;
+  /**
+   * Revert the rows given. Absent for someone who may not discard here
+   * (`canDiscard`): the Revert controls are not offered at all.
+   */
+  onDiscard?: (rowIds: string[]) => void;
   /**
    * Revert everything pending.
    *
@@ -252,7 +256,7 @@ export function ReviewView({
         }}
         selected={selected}
         onSelect={setSelected}
-        onDiscard={() => act(onDiscard)}
+        onDiscard={onDiscard === undefined ? undefined : () => act(onDiscard)}
         publishSelected={
           publishSelected === undefined
             ? undefined
@@ -302,7 +306,9 @@ export function ReviewView({
               model={model}
               selected={selected}
               onToggle={toggle}
-              onDiscard={(id) => onDiscard([id])}
+              onDiscard={
+                onDiscard === undefined ? undefined : (id) => onDiscard([id])
+              }
               portalContainer={portalContainer}
             />
           ))
@@ -371,7 +377,7 @@ function SelectionBar({
   onAuthorFilter: (next: string | null) => void;
   selected: ReadonlySet<string>;
   onSelect: (next: ReadonlySet<string>) => void;
-  onDiscard: () => void;
+  onDiscard?: () => void;
   publishSelected?: ReviewPublishSelected;
   portalContainer: HTMLElement | null;
 }) {
@@ -428,14 +434,16 @@ function SelectionBar({
          * Red, and the only red on the page: reverting a pending change throws
          * away work that exists nowhere else.
          */}
-        <Button
-          size="sm"
-          variant="destructive"
-          disabled={count === 0}
-          onClick={onDiscard}
-        >
-          {PENDING.verb}
-        </Button>
+        {onDiscard !== undefined && (
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={count === 0}
+            onClick={onDiscard}
+          >
+            {PENDING.verb}
+          </Button>
+        )}
         {publishSelected !== undefined && (
           <PublishSelected
             model={model}
@@ -693,7 +701,7 @@ function ModuleGroup({
   model: ReviewModel;
   selected: ReadonlySet<string>;
   onToggle: (rowId: string, next: boolean) => void;
-  onDiscard: (rowId: string) => void;
+  onDiscard?: (rowId: string) => void;
   portalContainer: HTMLElement | null;
 }) {
   return (
@@ -731,7 +739,9 @@ function ModuleGroup({
             model={model}
             checked={selected.has(row.id)}
             onToggle={(next) => onToggle(row.id, next)}
-            onDiscard={() => onDiscard(row.id)}
+            onDiscard={
+              onDiscard === undefined ? undefined : () => onDiscard(row.id)
+            }
             portalContainer={portalContainer}
           />
         ))}
@@ -782,7 +792,7 @@ function Row({
   model: ReviewModel;
   checked: boolean;
   onToggle: (next: boolean) => void;
-  onDiscard: () => void;
+  onDiscard?: () => void;
   /** Where the author popover portals to, inside the shadow root. */
   portalContainer: HTMLElement | null;
 }) {
@@ -885,17 +895,19 @@ function Row({
        * promise is "put this back the way it was", and a bin says the work is
        * being thrown in one.
        */}
-      <button
-        onClick={onDiscard}
-        aria-label={`${PENDING.verb} ${row.description.title}`}
-        className={cn(
-          "shrink-0 rounded p-1 text-fg-tertiary transition-opacity",
-          "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100",
-          "hover:bg-bg-primary hover:text-fg-error-primary",
-        )}
-      >
-        <Undo2 size={13} aria-hidden />
-      </button>
+      {onDiscard !== undefined && (
+        <button
+          onClick={onDiscard}
+          aria-label={`${PENDING.verb} ${row.description.title}`}
+          className={cn(
+            "shrink-0 rounded p-1 text-fg-tertiary transition-opacity",
+            "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100",
+            "hover:bg-bg-primary hover:text-fg-error-primary",
+          )}
+        >
+          <Undo2 size={13} aria-hidden />
+        </button>
+      )}
     </div>
   );
 }

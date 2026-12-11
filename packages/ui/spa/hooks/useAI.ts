@@ -204,6 +204,7 @@ import {
   type SessionKeyRemoteNamer,
 } from "./expandSessionKeysInPatch";
 import { useProjectLocales } from "./useProjectLocales";
+import { useAccess } from "./useAccess";
 import {
   stagedCode,
   isCodeTool,
@@ -466,11 +467,16 @@ export function useAI(
    * needs: a tool call answers about the project as it is at that moment, not as
    * it was when the socket handler was created.
    */
+  const { asSeenAll } = useAccess();
   const valReads = useMemo(() => {
     const system = valSystem?.system ?? null;
     return {
+      /**
+       * As this person sees them: the assistant acts for the person at the
+       * keyboard, so a field read-only for them is read-only for it.
+       */
       getAllSchemasSnapshot(): Record<ModuleFilePath, SerializedSchema> {
-        return system?.schemaStore.all() ?? {};
+        return system === null ? {} : asSeenAll(system.schemaStore.all());
       },
       getAllSourcesSnapshot(): Record<ModuleFilePath, Json> {
         return system?.sourceStore.allSources() ?? {};
@@ -623,7 +629,7 @@ export function useAI(
         return patches;
       },
     };
-  }, [valSystem]);
+  }, [valSystem, asSeenAll]);
   /**
    * An AI write, through the store.
    *
