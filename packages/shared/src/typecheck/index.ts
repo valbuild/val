@@ -34,6 +34,21 @@ export {
 } from "./acquireTypes";
 export { adeptSources } from "./adeptSources";
 export {
+  CodeIntel,
+  createCodeIntelSession,
+  MAX_REFERENCES,
+  MAX_DEFINITION_LINES,
+  type CodeIntelSession,
+  type CodeIntelProject,
+  type CodeIntelQuestion,
+  type CodeIntelAnswer,
+  type SymbolQuery,
+  type CodeLocation,
+  type ReferencesAnswer,
+  type DefinitionAnswer,
+  type TypeAnswer,
+} from "./codeIntel";
+export {
   lockedPackages,
   typescriptVersion,
   type Locked,
