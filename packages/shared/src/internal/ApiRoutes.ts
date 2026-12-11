@@ -110,11 +110,15 @@ const GenericError = z.object({ message: z.string() });
  * can fix it does that (`RepositoryAccess` in `@valbuild/server`'s `ValOps`).
  */
 const RepositoryAccess = z.object({
-  code: z.union([
-    z.literal("repository-no-access"),
-    z.literal("installation-missing"),
-    z.literal("installation-suspended"),
-  ]),
+  // Absent for a repository that was deleted or moved: the action says what
+  // to do, and there is no code for it.
+  code: z
+    .union([
+      z.literal("repository-no-access"),
+      z.literal("installation-missing"),
+      z.literal("installation-suspended"),
+    ])
+    .optional(),
   action: z.object({ label: z.string(), url: z.string() }).optional(),
 });
 /**

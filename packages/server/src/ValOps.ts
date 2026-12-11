@@ -3753,7 +3753,11 @@ export type GenericError = {
  * blocks all of them until someone with access on GitHub fixes it.
  */
 export type RepositoryAccess = {
-  code: RepositoryAccessCode;
+  /**
+   * Absent where the content service names the fix without a code: a
+   * repository that was deleted or moved, which is reconnected in Val Build.
+   */
+  code?: RepositoryAccessCode;
   action?: { label: string; url: string };
 };
 export type RepositoryAccessCode =

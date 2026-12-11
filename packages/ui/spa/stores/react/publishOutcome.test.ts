@@ -69,6 +69,27 @@ describe("a publish Val Build could not read the repository for", () => {
     });
   });
 
+  it("is said with its fix when there is no code: a repository deleted or moved", async () => {
+    const outcome = await publish(400, {
+      message: "acme/site is no longer on GitHub.",
+      errorCode: "repository-access",
+      repositoryAccess: {
+        action: {
+          label: "Connect the repository",
+          url: "https://admin.val.build/new/connect?org=acme&project=site",
+        },
+      },
+    });
+    expect(outcome).toEqual({
+      status: "repository-access",
+      message: "acme/site is no longer on GitHub.",
+      action: {
+        label: "Connect the repository",
+        url: "https://admin.val.build/new/connect?org=acme&project=site",
+      },
+    });
+  });
+
   it("does not blame a change for it", async () => {
     const outcome = await publish(400, {
       message: "Val's GitHub app cannot read acme/site.",

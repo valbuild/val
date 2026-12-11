@@ -3168,9 +3168,14 @@ export class ValOpsHttp extends ValOps {
        * file, so it is passed on as it is.
        */
       for (const e of errors) {
-        if (e.location === "repo" && e.code !== undefined) {
+        // A `code`, or a fix with no code (a repository deleted or moved,
+        // reconnected in Val Build): either way the repository is the problem.
+        if (
+          e.location === "repo" &&
+          (e.code !== undefined || e.action !== undefined)
+        ) {
           const repositoryAccess: RepositoryAccess = {
-            code: e.code,
+            ...(e.code !== undefined ? { code: e.code } : {}),
             ...(e.action !== undefined ? { action: e.action } : {}),
           };
           return { error: { message: e.message, repositoryAccess } };

@@ -2079,3 +2079,40 @@ test("an older content service's reason is still passed on, with the commit it r
     restore();
   }
 });
+
+test("a repository deleted or moved has no code, and is still said with its fix", async () => {
+  // `home` names this one with an action alone: the fix is to connect the
+  // repository again in Val Build, and there is no access code for it.
+  const { ops, restore } = opsAnswering({
+    files: [],
+    errors: [
+      {
+        filePath: SOURCE_PATH,
+        location: "repo",
+        commitSha: "commit-sha",
+        root: "/web",
+        message:
+          "acme/site is no longer on GitHub. It may have been deleted, renamed or moved.",
+        action: {
+          label: "Connect the repository",
+          url: "https://admin.val.build/new/connect?org=acme&project=site",
+        },
+      },
+    ],
+  });
+  try {
+    const res = await ops.readProjectFile(SOURCE_PATH);
+    expect(res.error).toEqual({
+      message:
+        "acme/site is no longer on GitHub. It may have been deleted, renamed or moved.",
+      repositoryAccess: {
+        action: {
+          label: "Connect the repository",
+          url: "https://admin.val.build/new/connect?org=acme&project=site",
+        },
+      },
+    });
+  } finally {
+    restore();
+  }
+});
