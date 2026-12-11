@@ -26,6 +26,7 @@ import {
   type Plugin,
 } from "rolldown";
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
@@ -93,10 +94,137 @@ export const chunkNameFor = (specifier: string) =>
  * packages; a package with genuinely no default hands back its namespace, which
  * is laxer than Vite but cannot fail the build.
  */
-const stubSource = (specifier: string) =>
+const stubSource = (specifier: string, commonJsNames: Array<string> = []) =>
   `import * as __ns from ${JSON.stringify(specifier)}\n` +
   `export * from ${JSON.stringify(specifier)}\n` +
-  `export default (__ns.default ?? __ns)\n`;
+  `const __default = __ns.default ?? __ns\n` +
+  `export default __default\n` +
+  commonJsReExports(commonJsNames);
+
+/**
+ * Named exports for a CommonJS package whose names the bundler cannot see.
+ *
+ * `export *` from CommonJS re-exports what rolldown can find statically:
+ * `exports.x =`, `module.exports = { x }` and the shapes transpilers emit. A
+ * webpack UMD bundle has none of those -- its exports are whatever a factory
+ * returns -- so the stub re-exported nothing, and a project's
+ * `import { PopupButton } from '@typeform/embed-react'` failed to LINK when the
+ * isolate started: "does not provide an export named 'PopupButton'", and every
+ * page of blankno-v4's Full update answered 503 (2026-12-08). Vite gets this
+ * right by rewriting the importer; this layer is linked by name, so the names
+ * have to be in the chunk.
+ *
+ * Read off the bundler's namespace object for the module, which copies every
+ * own property of `module.exports` onto itself -- with or without the
+ * `__esModule` mark webpack sets (its `__webpack_require__.r`), where the
+ * DEFAULT is then not `module.exports` and a name read off it would be the
+ * wrong value. That is what Node and Vite hand a named import of CommonJS.
+ * Aliased through locals so a name that is a reserved word (`class`,
+ * `delete`) is still exportable.
+ */
+const commonJsReExports = (names: Array<string>) =>
+  names.length === 0
+    ? ""
+    : `const { ${names.map((name, i) => `${JSON.stringify(name)}: __cjs${i}`).join(", ")} } = __ns\n` +
+      `export { ${names.map((name, i) => `__cjs${i} as ${name}`).join(", ")} }\n`;
+
+/** What a named import of a CommonJS module can ask for, as an export name. */
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/**
+ * Asks Node what a CommonJS file's `module.exports` holds, without loading it
+ * into this process.
+ *
+ * The only way to know a UMD bundle's names is to run its factory, and a
+ * package's top level can do anything: so a child process, a minimal
+ * environment, a deadline, and nothing it does reaches the build. It runs
+ * where the rest of the layer build does -- on Val's builder that is the
+ * layer sandbox, which already runs the project's own Vite plugin and
+ * framework (adept.md, "In a sandbox").
+ *
+ * Null when it cannot be loaded here -- a browser bundle that reads `window`
+ * at its top level -- which leaves the stub as it was: no worse than before,
+ * and never a failed layer. An ES module answers its own export names, which
+ * rolldown already reads, so asking about one changes nothing.
+ */
+const COMMONJS_NAMES_SCRIPT = `
+const file = process.argv[1];
+let names = null;
+try {
+  const exported = require(file);
+  if (
+    exported !== null &&
+    (typeof exported === "object" || typeof exported === "function")
+  ) {
+    names = Object.keys(exported);
+  }
+} catch {}
+// Exit once the answer is written: a package can leave a timer running, and
+// a pipe is not written synchronously everywhere (Windows).
+process.stdout.write(JSON.stringify(names), () => process.exit(0));
+`;
+
+function commonJsNamesOf(file: string): Promise<Array<string> | null> {
+  return new Promise((done) => {
+    execFile(
+      process.execPath,
+      ["-e", COMMONJS_NAMES_SCRIPT, file],
+      {
+        cwd: dirname(file),
+        timeout: 15_000,
+        maxBuffer: 1024 * 1024,
+        // Nothing of the builder's: no secrets, no NODE_OPTIONS.
+        env: { NODE_ENV: "production", PATH: process.env.PATH ?? "" },
+      },
+      (error, stdout) => {
+        if (error) return done(null);
+        try {
+          const parsed: unknown = JSON.parse(stdout);
+          if (!Array.isArray(parsed)) return done(null);
+          done(
+            parsed.filter(
+              (name): name is string =>
+                typeof name === "string" &&
+                IDENTIFIER.test(name) &&
+                name !== "default" &&
+                name !== "__esModule",
+            ),
+          );
+        } catch {
+          done(null);
+        }
+      },
+    );
+  });
+}
+
+/**
+ * Records the file each entry stub's specifier resolves to, under the
+ * target's own conditions.
+ *
+ * First in the plugin list and resolving with `skipSelf`, so what it records
+ * is what every other plugin together decided -- the file rolldown bundles,
+ * which for a package with a `browser` field is not the file Node would pick.
+ */
+function recordEntryResolutions(
+  stubFiles: ReadonlySet<string>,
+  resolved: Map<string, string>,
+): Plugin {
+  return {
+    name: "platform:entry-resolutions",
+    async resolveId(source, importer, extraOptions) {
+      if (!importer || !stubFiles.has(importer)) return null;
+      const result = await this.resolve(source, importer, {
+        ...extraOptions,
+        skipSelf: true,
+      });
+      if (result && !result.external && !result.id.startsWith("\0")) {
+        resolved.set(importer, result.id);
+      }
+      return result;
+    },
+  };
+}
 
 /**
  * Where each target's chunks address the base layer from.
@@ -411,6 +539,8 @@ const firstLine = (message: string) =>
 async function buildTargets(
   names: Array<string> | { worker: Array<string>; browser: Array<string> },
   input: Record<string, string>,
+  /** Entry -> the specifier its stub imports, to write the stub again. */
+  specifiers: Record<string, string>,
   outRoot: string,
   quiet: boolean,
   platform: VendorPlatform,
@@ -432,12 +562,27 @@ async function buildTargets(
   /** Entry -> why it cannot be built at all. */
   const unusable: Record<string, string> = {};
 
+  /**
+   * Entry -> the names its CommonJS `module.exports` has, where the bundler
+   * found none (see `commonJsReExports`). Kept across targets: the worker goes
+   * first, and a browser build whose file cannot be loaded in Node -- it reads
+   * `window` -- takes the worker's names for the same package.
+   */
+  const commonJsNames: Record<string, Array<string>> = {};
+  const stubFiles = new Set(Object.values(input));
+
   for (const target of targetsFor(platform)) {
     let forTarget = (Array.isArray(names) ? names : names[target.name]).filter(
       // The worker goes first: what it cannot bundle, neither side has.
       (name) => !(name in unusable),
     );
     const dir = join(outRoot, target.name);
+    /** This target's entries, which a CommonJS rebuild points at new stubs. */
+    const targetInput: Record<string, string> = { ...input };
+    /** Stub file -> the file its specifier resolved to, for this target. */
+    const resolved = new Map<string, string>();
+    /** Whether the CommonJS pass has run: it runs once, on the final build. */
+    let commonJsChecked = false;
     /**
      * The builtins the first pass stubbed, each with the module that asked for
      * it. Null on the second pass, which stubs nothing.
@@ -472,12 +617,14 @@ async function buildTargets(
       // Node what each builtin exports, which is async, and a plugin's own hooks
       // have to stay synchronous.
       const shims = await nodeShims(target.name === "worker");
+      resolved.clear();
       const result = await build({
         input: Object.fromEntries(
-          forTarget.map((name) => [name, input[name]!]),
+          forTarget.map((name) => [name, targetInput[name]!]),
         ),
         platform: target.platform,
         plugins: [
+          recordEntryResolutions(stubFiles, resolved),
           externaliseBase(target.baseFrom, platform),
           pinPlatformTanstack(platform),
           stubStartEntries(),
@@ -615,6 +762,30 @@ async function buildTargets(
         }
       }
 
+      // CommonJS the bundler could find no names in: built once more, with
+      // the names written into the stub. See `commonJsReExports`.
+      if (!commonJsChecked) {
+        commonJsChecked = true;
+        const rewritten = await withCommonJsNames(
+          result.output,
+          forTarget,
+          input,
+          resolved,
+          commonJsNames,
+        );
+        if (rewritten.length > 0) {
+          for (const name of rewritten) {
+            const file = input[name]!.replace(/\.js$/, `.${target.name}.js`);
+            await writeFile(
+              file,
+              stubSource(specifiers[name]!, commonJsNames[name]),
+            );
+            targetInput[name] = file;
+          }
+          continue;
+        }
+      }
+
       // Before the import audit, which would otherwise report the same skew as
       // a missing export -- true, and one step removed from the cause.
       const pins = platform.base.pins;
@@ -654,6 +825,39 @@ async function buildTargets(
     studioRoot: studio.root,
     rev: digest.digest("hex").slice(0, 16),
   };
+}
+
+/**
+ * The entries whose chunk exports nothing but `default` while the file behind
+ * them is CommonJS with names: each gets its names in `commonJsNames`, and is
+ * returned so its stub can be rewritten.
+ *
+ * Only `default` is the tell. A chunk with any named export is one rolldown
+ * could read. An ES module with only a default gets asked as well, and answers
+ * nothing beyond `default`, so its stub stays as it was.
+ */
+async function withCommonJsNames(
+  output: ReadonlyArray<OutputChunk | OutputAsset>,
+  entries: ReadonlyArray<string>,
+  input: Record<string, string>,
+  resolved: ReadonlyMap<string, string>,
+  commonJsNames: Record<string, Array<string>>,
+): Promise<Array<string>> {
+  const rewritten: Array<string> = [];
+  for (const item of output) {
+    if (item.type !== "chunk" || !item.isEntry) continue;
+    if (!entries.includes(item.name)) continue;
+    if (item.exports.length !== 1 || item.exports[0] !== "default") continue;
+    const file = resolved.get(input[item.name]!);
+    const names =
+      (file ? await commonJsNamesOf(file) : null) ??
+      commonJsNames[item.name] ??
+      [];
+    if (names.length === 0) continue;
+    commonJsNames[item.name] = names;
+    rewritten.push(item.name);
+  }
+  return rewritten;
 }
 
 /**
@@ -1691,6 +1895,10 @@ export async function buildVendorLayer(
     const workerOnly: Array<string> = [];
     /** Why each of those failed its browser build. Reporting only. */
     const workerOnlyReasons: Record<string, string> = {};
+    /** Entry -> the specifier its stub imports. */
+    const specifiers = Object.fromEntries(
+      Object.entries(modules).map(([specifier, name]) => [name, specifier]),
+    );
     const specifierOf = (chunk: string) =>
       Object.entries(modules).find(([, name]) => name === chunk)![0];
 
@@ -1715,6 +1923,7 @@ export async function buildVendorLayer(
     let built = await buildTargets(
       { worker: usable, browser: forBrowser(usable) },
       input,
+      specifiers,
       join(stubs, "out"),
       false,
       platform,
@@ -1748,6 +1957,7 @@ export async function buildVendorLayer(
                 browser: target.name === "browser" ? [name] : [],
               },
               input,
+              specifiers,
               join(stubs, "probe", target.name, name),
               true,
               platform,
@@ -1805,6 +2015,7 @@ export async function buildVendorLayer(
           browser: forBrowser(usable),
         },
         input,
+        specifiers,
         join(stubs, "out"),
         false,
         platform,
