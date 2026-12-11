@@ -124,7 +124,7 @@ of these ways:
    own; the probe is a plain Worker, so if the two limits ever differ, load
    the probe's bundle through the loader as well.
 
-**A rule of thumb from home** (`docs/plans/upgrades-v2.md`): validating
+**A rule of thumb from home**: validating
 content takes about 5× its size in memory, and in an isolate that already
 holds an app, about 15 MB of content crosses 128 MB. Re-derive it before
 relying on it.

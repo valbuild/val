@@ -10,10 +10,8 @@ The Studio's errors page, grown so that it can also run the whole of
 offer each fix as an ordinary pending change, reached from a button in the top
 bar.
 
-Companion to `valbuild/home` `docs/technical/media.md` (the plan it began as,
-`docs/remote-files-on-platform.md`, was folded in and deleted in home
-`b29fc7f`), which needs this to be the way a managed project gets its remote
-refs fixed.
+Companion to `valbuild/home` `docs/technical/media.md`, which needs this to be
+the way a managed project gets its remote refs fixed.
 
 ---
 

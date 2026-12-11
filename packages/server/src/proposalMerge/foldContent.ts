@@ -14,8 +14,7 @@ import {
  * recorded, written into its `.val.ts` (and a `.jsonValues()` record's
  * `.val.json` entries) the way a save writes them.
  *
- * What connecting a project that has history needs (valbuild/home,
- * `docs/plans/connect-with-history.md`, phase 6a). A project Val Build hosts
+ * What connecting a project that has history needs. A project Val Build hosts
  * keeps its content as each module's Source, never as file text: its
  * `.val.ts` files still hold what the project was made with. Before its code
  * can go into a repository, the content has to be in the files.

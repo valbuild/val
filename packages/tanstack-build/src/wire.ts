@@ -242,8 +242,7 @@ const proposal = (() => {
 `;
 /**
  * THE CONTENT VERSION the site serves, when it differs from the one this build
- * bundles (\`VAL_CONTENT\`). See valbuild/home \`docs/hosted-publishing.md\`,
- * step 2. A constant for the same reason as {@link PROPOSAL_BLOCK}, and it
+ * bundles (\`VAL_CONTENT\`). A constant for the same reason as {@link PROPOSAL_BLOCK}, and it
  * arrives in files wired before it the same way: {@link rebakeContent}.
  */
 const CONTENT_BLOCK = `/*

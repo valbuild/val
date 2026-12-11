@@ -87,7 +87,7 @@ export type SketchpadProps = {
   onAttachMedia?: (file: File) => Promise<string>;
   /** See `SketchpadEditorProps.mediaUrl`: where a box's link is loaded from. */
   mediaUrl?: (src: string) => string;
-  /** The proposal's people (Flow H), when the Sketchpad is in one. */
+  /** The proposal's people, when the Sketchpad is in one. */
   people?: SketchpadPerson[];
   /** See `SketchpadEditorProps.plugins`: where working together plugs in. */
   plugins?: Plugin[];
