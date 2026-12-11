@@ -149,45 +149,92 @@ Build these, in order. Each is a small PR with deterministic tests:
 
 Leave E for later, with the `AGENTS.md` rule as the cheaper first step.
 
-## To discuss: scripts the assistant writes and runs in the tab
+## Next: questions about the code's types (`find_references`, `definition`, `type_at`)
 
-Other agents work through bash: a model that can run `grep`, `find` and
-small scripts answers "where is this used, what are its variants" in one
-call, where a fixed set of tools takes several. The Studio's equivalent
-would be a `run_script` tool. The model writes a short JavaScript function,
-and the tab runs it against the project it already holds and returns what
-it returns.
+The user wants these: they are the part of "scripts with TypeScript tools"
+that needs no script.
 
-- **Where it runs.** In a Web Worker with no network (a CSP of
-  `connect-src 'none'` on the worker's blob, no `importScripts`) and a time
-  limit, given a frozen copy of the project's files. The tab already does
-  this for `evaluateTree.worker.ts`. Results are capped like any tool answer
-  (`capToolResult`). It could not write. Writes stay with
-  `edit_file` / `write_files`, so a script never changes the proposal
-  behind the checks.
-- **What it gets.** `files` (path → text), the map, and a few helpers that
-  already exist: `searchProject`, `resolveImport`, `importsOf`, the
-  `filesWritingClasses` lookup. TypeScript's language service
-  (find-references, go-to-definition, a type's members) is the expensive
-  part. The background typecheck already loads `typescript` in a worker
-  (`backgroundTypecheck`), so a "references of X" helper could be served
-  from that worker instead of being added to the sandbox.
-- **What it buys.** Fewer replies on the questions a fixed tool answers
-  badly, like "every component that renders a `LinkButton`, with its
-  variant" or "which files use `--action`". One script replaces a
-  `search_code` and two `read_file` replies.
-- **What it costs.** A new surface that runs model-written code in the
-  person's tab, so the sandbox has to be right before anything else. A
-  model that scripts where a `read_file` would do is slower, not faster.
-  And it is one more tool description in every prompt (cached).
-- **Measuring it.** The same way as here: scripted turns that call
-  `run_script` with a fixed script, checking the answer and that nothing
-  leaves the worker. Whether a real model reaches for it at the right
-  moments is the one thing only a real-model run can show.
+`search_code` finds text, and text is a guess. Whether `LinkButton` in a
+file is the component or a word in a comment, which `Space` a `gap` takes
+-- the answers that make a first change right -- are the compiler's. The
+Studio already has the compiler in the tab: the background typecheck builds
+a TypeScript language service over the proposal's files and the types of
+their dependencies (`typecheckProject`, `packages/shared/src/typecheck`).
 
-Suggested order: build A, B and C first. If first turns are still spending
-replies on "where is X used" questions after that, prototype `run_script`
-with the read-only helpers and without TypeScript.
+Three read-only code tools, answered from that service:
+
+- **`find_references(path, symbol, line?)`**: every use of a symbol, by
+  file and line, with the line's text. "Which sections render a
+  `LinkButton`" without reading them.
+- **`definition(path, symbol, line?)`**: where a symbol is defined, with the
+  lines around it, a dependency's own declarations included.
+- **`type_at(path, symbol, line?)`**: what TypeScript says a name is, and the
+  alias spelled out: `gap?: Space` and `"xs" | "sm" | "md" | "lg"`.
+
+The model names a symbol and a file, not a position: it has names, and a
+column it counted would be wrong as often as not. `line` picks one
+occurrence when a file has several.
+
+How it is put together:
+
+- **One open project, not one check.** `typecheckProject` loads the
+  compiler, fetches the dependencies' types, checks and disposes. Its first
+  half becomes its own step (open the project), shared by the check and by a
+  `CodeIntel` that keeps the language service open and answers questions.
+- **Opened on the first question, kept after.** The first question pays what
+  a background typecheck pays to start (the compiler and the types fetched);
+  every one after it is answered from memory. A staged write updates the
+  files it changed, so an answer is about the code as staged.
+- **In the typecheck's worker**, so the compiler and fetched types are
+  loaded once, and the page's thread never builds a program.
+- **Read-only, and answers as other code tools do**: capped, with `retry`
+  codes when the project cannot be opened.
+
+Tested as the typecheck is: on a small project whose dependencies' types
+come from this repository's installed packages (`installedSources`), with
+scripted turns through `runCodeTool`. No model.
+
+## Later: scripts that call the assistant's tools
+
+From a discussion with the user. Claude Code writes a lot of small scripts
+and is quick for it; could code mode? The user's version: a script that can
+call the assistant's own tools, and nothing else -- `search_code`, then an
+`edit_file` per match, in one go.
+
+That is programmatic tool calling, and the Claude API has it (no beta
+header): the request adds the `code_execution` tool and marks the tools a
+script may call (`allowed_callers`). The model writes a script that runs in
+Anthropic's code execution container; each tool call the script makes
+pauses it and comes back to the client as an ordinary tool call; the result
+goes into the script, not into the model's context. Only the script's output
+reaches the model.
+
+- **No sandbox to build.** The script runs at Anthropic, and every call
+  still lands in the tab: code mode's gating, staging in the proposal, the
+  background typecheck and lint and the page check apply as they do now. A
+  sandbox of our own in the tab (QuickJS in WebAssembly, since a worker would
+  take the customer page's network rules) would work with any provider and
+  save the round trip per call, at the price of building and securing it.
+- **What it saves.** The model reply between calls, which is most of a
+  turn's wait. Bulk and repeated changes gain the most: "rename this in
+  every file", "fix the capitalisation of all 40 product titles"
+  (`search_content`, then `create_patch` per entry). A first one-element
+  change gains little.
+- **What a script may call.** Reads, edits, `format_files`, `get_source`,
+  `create_patch`. Not what asks the person something (`ask_user_question`,
+  `interact_page`, `request_code_mode`), builds or publishes: each of those
+  is a decision the person sees one at a time.
+- **Edits made without reading.** The guardrails are the ones there are:
+  `edit_file` refuses an `old_string` that does not match, everything is
+  staged, and the checks report back.
+- **Limits.** Anthropic's models on the Claude API only, not Bedrock or
+  Vertex, and not OpenAI's; not with MCP tools or `strict` tool schemas.
+
+The smallest experiment: a flag in home's Anthropic provider that adds
+`code_execution` and `allowed_callers` for that subset, then the same
+multi-file and many-entry tasks on a real model with and without it --
+replies, tokens and time to a correct result -- as the persona comparison
+was run.
 
 ## Decided
 
@@ -203,8 +250,8 @@ The user's answers, as given, and what was built from each.
    - Built: **A + A+** (`pickedElementFiles`).
    - Not chosen: B + C (the component catalog and styling conventions in
      the map), D as root recipes, and the real-model run. None was built.
-   - The scripts idea is written up under "To discuss" above. Nothing was
-     built.
+   - The scripts idea was discussed later: see "Later: scripts that call
+     the assistant's tools". Nothing was built.
 2. Asked how to handle home, which this session could not read: **"You can
    attach valbuild/home"**. That is how prompt caching was found to be on
    already (G).
@@ -225,6 +272,15 @@ The user's answers, as given, and what was built from each.
    output to be tailored to an editor (not a developer) ... thinking can be
    technical ... Maybe there are downsides to this (worse reasoning?) then
    we should reconsider." That change is val#1155.
+
+6. On scripts, after discussing them: "I just notice that claude code
+   locally seem to produce a lot of scripts. It is pretty effecient [...]
+   The sandbox run_script should be able to do all mcp calls (but not much
+   else) [...] Maybe this si for later." Then: "Yes. You can write it up. I
+   think we want those find?references, deifnition, type_at toosl though?"
+   - Written up as "Later: scripts that call the assistant's tools".
+   - The three code tools are next: "Next: questions about the code's
+     types".
 
 ## How it is tested
 
