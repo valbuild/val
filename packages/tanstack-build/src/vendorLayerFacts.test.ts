@@ -1,6 +1,7 @@
 import { execFileSync } from "child_process";
 import path from "path";
 import type {
+  CommonJsOutcome,
   Outcome,
   ServerOnlyOutcome,
 } from "./__fixtures__/vendorLayerFactsProbe";
@@ -33,7 +34,7 @@ type Probe = Record<
     | "serverEntryBesideABrokenDependency"
     | "unbuildableServerEntry",
     ServerOnlyOutcome
-  >;
+  > & { commonJs: CommonJsOutcome };
 
 let probe: Probe;
 
@@ -234,4 +235,53 @@ describe("Val's server entry points", () => {
       }),
     );
   });
+});
+
+/*
+ * blankno-v4's Full update, 2026-12-08: `@typeform/embed-react` is a webpack
+ * UMD bundle, rolldown found no named exports in it, and the layer's
+ * `export *` re-exported nothing. The site's `import { PopupButton }` then
+ * failed to link when the isolate started -- "does not provide an export
+ * named 'PopupButton'" -- and every page answered 503. The live site had the
+ * same chunk, and its event pages threw in every browser.
+ */
+describe("CommonJS whose names no static analysis can read", () => {
+  const cases = (["worker", "browser"] as const).flatMap((target) =>
+    (["umd-dep", "webpack-dep"] as const).map(
+      (specifier) => [specifier, target] as const,
+    ),
+  );
+
+  test.each(cases)(
+    "%s: its named exports link, in the %s build",
+    (specifier, target) => {
+      expect(probe.commonJs[target].names[specifier]).toEqual([
+        "PopupButton",
+        "Widget",
+        "default",
+      ]);
+      expect(probe.commonJs[target].calls[specifier]).toEqual({
+        popup: "the-popup",
+        widget: "the-widget",
+      });
+    },
+  );
+
+  test.each(["worker", "browser"] as const)(
+    "its default is still the whole of module.exports, in the %s build",
+    (target) => {
+      expect(probe.commonJs[target].defaultPopup).toBe("the-popup");
+    },
+  );
+
+  test("one that throws when loaded outside a browser is layered all the same", () => {
+    expect(probe.commonJs.skipped).toEqual([]);
+  });
+
+  test.each(["worker", "browser"] as const)(
+    "an ES module with only a default export gains nothing, in the %s build",
+    (target) => {
+      expect(probe.commonJs[target].names["default-only"]).toEqual(["default"]);
+    },
+  );
 });
