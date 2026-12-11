@@ -137,20 +137,74 @@ export function withCodeModeParam(url: string): string {
  */
 export function withConversationOpen(url: string): string {
   const next = new URL(url);
-  if (next.searchParams.get("session") === null) return url;
+  if (
+    next.searchParams.get("session") === null &&
+    next.searchParams.get(SETUP_PARAM) === null
+  ) {
+    return url;
+  }
   next.searchParams.set("panel", "ai");
   return next.href;
 }
 
-/** Whether `url` asks for code mode. */
+/**
+ * The public way to ask for code mode: `?mode=code`, which the setup on
+ * val.build sends a new site's owner to (`docs/plans/onboarding-one-conversation.md`).
+ * It does what `</>` does. At a proposal's address that is the same as
+ * {@link CODE_MODE_PARAM}; on the site it is `useProposalsBar`'s to act on.
+ */
+export const MODE_PARAM = "mode";
+
+/** Whether `url` asks for code mode, by either parameter. */
 export function asksForCodeMode(url: string): boolean {
-  return new URL(url).searchParams.get(CODE_MODE_PARAM) === "on";
+  const params = new URL(url).searchParams;
+  return (
+    params.get(CODE_MODE_PARAM) === "on" || params.get(MODE_PARAM) === "code"
+  );
 }
 
-/** `url` without the parameter, once it has been acted on. */
+/** Whether `url` asks for code mode with the public `?mode=code`. */
+export function asksForModeCode(url: string): boolean {
+  return new URL(url).searchParams.get(MODE_PARAM) === "code";
+}
+
+/** `url` without either parameter, once it has been acted on. */
 export function withoutCodeModeParam(url: string): string {
   const next = new URL(url);
   next.searchParams.delete(CODE_MODE_PARAM);
+  if (next.searchParams.get(MODE_PARAM) === "code") {
+    next.searchParams.delete(MODE_PARAM);
+  }
+  return next.href;
+}
+
+/**
+ * The setup on val.build that made this site (`?setup=<id>`): the assistant
+ * shows its conversation, and on the site `?mode=code` opens the proposal it
+ * built. Kept in the address across to the proposal, and taken out once the
+ * conversation has a session of its own, which finds the setup by itself.
+ */
+export const SETUP_PARAM = "setup";
+
+/** The setup `url` names, or `null`. */
+export function setupIdOf(url: string): string | null {
+  const id = new URL(url).searchParams.get(SETUP_PARAM);
+  return id === null || id.trim() === "" ? null : id;
+}
+
+/** `url` naming setup `id`. */
+export function withSetupParam(url: string, id: string): string {
+  const next = new URL(url);
+  if (next.searchParams.get(SETUP_PARAM) === id) return url;
+  next.searchParams.set(SETUP_PARAM, id);
+  return next.href;
+}
+
+/** `url` without the setup parameter. */
+export function withoutSetupParam(url: string): string {
+  const next = new URL(url);
+  if (!next.searchParams.has(SETUP_PARAM)) return url;
+  next.searchParams.delete(SETUP_PARAM);
   return next.href;
 }
 

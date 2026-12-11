@@ -145,7 +145,10 @@ import {
   readStudioSettings,
 } from "../../hooks/studioSettings";
 import { useAIChatActions } from "../AIChatActionsContext";
-import { GitCommit } from "lucide-react";
+import { AlertTriangle, GitCommit } from "lucide-react";
+import { SetupNotOpenedNotice } from "./SetupNotOpenedNotice";
+import { arriveInCodeMode } from "../../proposals/codeModeArrival";
+import { readThread } from "../../hooks/conversationThread";
 import type { Owner } from "../shell/planLimits/studioAccess";
 import type {
   ProposalCodeState,
@@ -1729,6 +1732,38 @@ export function useProposalsBar({
   }, [client, go, refresh, saveUnsaved]);
   const openSiteCodeRef = useRef(openSiteCode);
   openSiteCodeRef.current = openSiteCode;
+  const openProposalRef = useRef(openProposal);
+  openProposalRef.current = openProposal;
+
+  /*
+   * `?mode=code` on the site (`docs/plans/onboarding-one-conversation.md`):
+   * what `</>` does. With `?setup=<id>` -- the setup on val.build sends a new
+   * site's owner here -- the proposal the setup built is what opens, in code
+   * mode, and the address carries the setup there for the assistant. A
+   * setup that cannot be read is plain `</>`, with nothing said: code mode
+   * is still what the person asked for. Acted on once, and taken out of the
+   * address so a reload does not ask again.
+   */
+  const [setupFailure, setSetupFailure] = useState<{
+    reason: string | null;
+    removing: string[];
+  } | null>(null);
+  const modeCodeAsked = useRef(false);
+  useEffect(() => {
+    if (!onSite || modeCodeAsked.current) return;
+    modeCodeAsked.current = true;
+    void arriveInCodeMode(window.location.href, {
+      siteCodeMode,
+      readThread,
+      replaceAddress: (href) =>
+        window.history.replaceState(window.history.state, "", href),
+      setLeaving,
+      openProposal: (name) => openProposalRef.current(name, true),
+      openSiteCode: () => openSiteCodeRef.current(),
+      openMenu: requestCodeModeMenu,
+      showFailure: setSetupFailure,
+    });
+  }, [onSite, siteCodeMode]);
   // The assistant's `request_code_mode` card opens it the same way.
   useEffect(() => {
     if (!siteCodeMode) return;
@@ -2195,9 +2230,29 @@ export function useProposalsBar({
           ),
         }
       : null;
-  const notices = [commitNotice, restoreNotice, upgrade.notice].filter(
-    (each): each is FloatingNoticeItem => each !== null,
-  );
+  const setupFailureNotice: FloatingNoticeItem | null =
+    setupFailure !== null
+      ? {
+          id: "setup-proposal-failed",
+          label: "Changes not made",
+          icon: <AlertTriangle size={13} />,
+          content: (
+            <SetupNotOpenedNotice
+              reason={setupFailure.reason}
+              removing={setupFailure.removing}
+              owners={owners}
+              projectUrl={projectUrl}
+              onDismiss={() => setSetupFailure(null)}
+            />
+          ),
+        }
+      : null;
+  const notices = [
+    setupFailureNotice,
+    commitNotice,
+    restoreNotice,
+    upgrade.notice,
+  ].filter((each): each is FloatingNoticeItem => each !== null);
 
   return {
     proposals,
