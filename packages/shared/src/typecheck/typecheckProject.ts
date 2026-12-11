@@ -102,7 +102,7 @@ const COMPILER_ROOT = "/typescript";
 const MAX_RESOLUTION_ROUNDS = 8;
 
 /** A tsconfig and the program it describes. */
-type ProjectConfig = {
+export type ProjectConfig = {
   path: string;
   options: TS.CompilerOptions;
   rootNames: string[];
@@ -114,7 +114,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const relative = (path: string) =>
+export const relative = (path: string) =>
   path === PROJECT_ROOT
     ? "."
     : path.startsWith(`${PROJECT_ROOT}/`)
@@ -126,7 +126,7 @@ const relative = (path: string) =>
  * name, in a stable order. A solution-style config (no files of its own,
  * only references) is not a program; the configs it references are.
  */
-function readConfigs(
+export function readConfigs(
   ts: TypeScript,
   fs: LinkedFileSystem,
   projectFiles: string[],
@@ -201,28 +201,43 @@ function readConfigs(
   return configs;
 }
 
+/**
+ * Which version of each file the language service is to read: a file
+ * changed since the service was made is read again. Nothing changes while a
+ * check runs, so a check passes none and every file is at its first version;
+ * an open project (`codeIntel.ts`) counts the writes it is given.
+ */
+export type FileVersions = { versionOf(fileName: string): number };
+
 /** A language service over the in-memory files, for one tsconfig. */
-function languageServiceFor(
+export function languageServiceFor(
   ts: TypeScript,
   fs: LinkedFileSystem,
   config: ProjectConfig,
   registry: TS.DocumentRegistry,
+  versions?: FileVersions,
 ): TS.LanguageService {
-  const snapshots = new Map<string, TS.IScriptSnapshot>();
+  const versionOf = (fileName: string) => versions?.versionOf(fileName) ?? 1;
+  const snapshots = new Map<
+    string,
+    { version: number; snapshot: TS.IScriptSnapshot }
+  >();
   const host: TS.LanguageServiceHost = {
     getCompilationSettings: () => config.options,
     getScriptFileNames: () => config.rootNames,
     getProjectReferences: () => config.projectReferences,
-    // Nothing changes while a check runs: every file is at its first version.
-    getScriptVersion: () => "1",
+    getScriptVersion: (fileName) => String(versionOf(fileName)),
     getScriptSnapshot: (fileName) => {
-      let snapshot = snapshots.get(fileName);
-      if (snapshot === undefined) {
-        const text = fs.readFile(fileName);
-        if (text === undefined) return undefined;
-        snapshot = ts.ScriptSnapshot.fromString(text);
-        snapshots.set(fileName, snapshot);
+      const version = versionOf(fileName);
+      const held = snapshots.get(fileName);
+      if (held !== undefined && held.version === version) return held.snapshot;
+      const text = fs.readFile(fileName);
+      if (text === undefined) {
+        snapshots.delete(fileName);
+        return undefined;
       }
+      const snapshot = ts.ScriptSnapshot.fromString(text);
+      snapshots.set(fileName, { version, snapshot });
       return snapshot;
     },
     getCurrentDirectory: () => PROJECT_ROOT,
@@ -316,11 +331,29 @@ export function layoutOf(input: {
   return { lockfile, layout };
 }
 
-/** Typechecks a project as it would be after `pnpm install`. */
-export async function typecheckProject(
-  input: TypecheckInput,
-): Promise<TypecheckResult> {
-  const started = performance.now();
+/**
+ * A project laid out in memory as `pnpm install` would leave it: the
+ * compiler it locks, its files, the types its imports reach, and its
+ * tsconfigs. What a check builds its programs from (`typecheckProject`), and
+ * what `codeIntel.ts` keeps open to answer questions about the code.
+ */
+export type OpenProject = {
+  ts: TypeScript;
+  fs: LinkedFileSystem;
+  configs: ProjectConfig[];
+  /** The project files the configs were read from: what to read them from again. */
+  projectFiles: string[];
+  registry: TS.DocumentRegistry;
+  typescript: CompilerChoice;
+  bundles: AcquisitionStats & { count: number; rounds: number };
+  missing: MissingTypes[];
+  timings: { layoutMs: number; compilerMs: number; typesMs: number };
+};
+
+/** Lays a project out in memory and fetches the types it needs. */
+export async function openProject(
+  input: Omit<TypecheckInput, "listFiles">,
+): Promise<OpenProject> {
   const progress = input.onProgress ?? (() => {});
 
   progress({ step: "layout" });
@@ -429,6 +462,29 @@ export async function typecheckProject(
   }
   const typesMs = elapsed(typesStarted);
 
+  const { stats } = acquisition;
+  return {
+    ts,
+    fs,
+    configs,
+    projectFiles,
+    registry,
+    typescript: choice,
+    bundles: { ...stats, count: stats.scanned + stats.resolved, rounds },
+    missing: acquisition.missing,
+    timings: { layoutMs, compilerMs, typesMs },
+  };
+}
+
+/** Typechecks a project as it would be after `pnpm install`. */
+export async function typecheckProject(
+  input: TypecheckInput,
+): Promise<TypecheckResult> {
+  const started = performance.now();
+  const progress = input.onProgress ?? (() => {});
+  const project = await openProject(input);
+  const { ts, fs, configs, registry } = project;
+
   const checkStarted = performance.now();
   const errors: TypeErrorEntry[] = [];
   const programs: ProgramSummary[] = [];
@@ -452,17 +508,14 @@ export async function typecheckProject(
   }
   const checkMs = elapsed(checkStarted);
 
-  const { stats } = acquisition;
   return {
     errors,
     programs,
-    typescript: choice,
-    bundles: { ...stats, count: stats.scanned + stats.resolved, rounds },
-    missing: acquisition.missing,
+    typescript: project.typescript,
+    bundles: project.bundles,
+    missing: project.missing,
     timings: {
-      layoutMs,
-      compilerMs,
-      typesMs,
+      ...project.timings,
       checkMs,
       totalMs: elapsed(started),
     },
