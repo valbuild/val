@@ -1,3 +1,4 @@
+import type { ExternalRecords } from "./externalRecords";
 import { ValConfig, ValModules, Internal } from "@valbuild/core";
 import type { ValServerGenericResult } from "@valbuild/shared/internal";
 import { createUIRequestHandler } from "@valbuild/ui/server";
@@ -83,6 +84,14 @@ type ValServerOverrides = Partial<{
    * layers down.
    */
   sourceFiles: Record<string, string>;
+  /**
+   * The project's external-record adapters: what `modules({ ... })` from
+   * `defineExternal` returns. Required by the framework entry points' types
+   * when `val.modules.ts` registers an `.external(label)` module
+   * (`ExternalOptionFor`); checked again at startup for a project the
+   * compiler did not see (`findExternalSetupErrors`).
+   */
+  external: ExternalRecords;
   /**
    * Serve memory mode without authenticating any request. Off by default.
    *

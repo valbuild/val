@@ -1,3 +1,10 @@
+import type {
+  ExternalBinding,
+  ExternalCallOpts,
+  ExternalRegistry,
+} from "./externalRegistry";
+import type { ExternalIssue } from "./externalRecords";
+import { STORE_ONLY } from "./externalReads";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -134,6 +141,8 @@ export type ValServerOptions = {
   apiKey?: string;
   project?: string;
   config: ValConfig;
+  /** The project's external-record adapters; see `externalRegistryOf`. */
+  external?: ExternalRegistry;
   /**
    * The framework binding this server runs under, and its version: shown in
    * the Studio's version list (`/versions`) and nowhere else. Absent where no
@@ -618,6 +627,73 @@ export const ValServer = (
       requiresAuth: serverOps.requiresAuth,
       verifyJwt,
     });
+
+  /**
+   * The session check and the binding every `/external/*` request needs.
+   * Session-checked like `/json`: a store read is a draft read, and a
+   * visitor's page never asks for one over HTTP.
+   */
+  const externalRequest = (
+    cookies: Partial<Record<"val_session", string>>,
+    path: string,
+  ):
+    | { binding: ExternalBinding; opts: ExternalCallOpts }
+    | { response: { status: 401 | 404; json: { message: string } } } => {
+    const auth = getAuth(cookies);
+    if (auth.error) {
+      return { response: { status: 401, json: { message: auth.error } } };
+    }
+    if (isHttpOps(serverOps) && !("id" in auth && auth.id !== null)) {
+      return { response: { status: 401, json: { message: "Unauthorized" } } };
+    }
+    const binding = serverOps.externalBinding(path as ModuleFilePath);
+    if (binding === null) {
+      return {
+        response: {
+          status: 404,
+          json: {
+            message: `'${path}' is not an external record with an adapter.`,
+          },
+        },
+      };
+    }
+    return {
+      binding,
+      opts:
+        "id" in auth && typeof auth.id === "string"
+          ? { author: { id: auth.id } }
+          : {},
+    };
+  };
+
+  /**
+   * An adapter that could not answer, in the editor's terms: it is the app's
+   * own store, so neither Val's outage nor the editor's mistake. Whether
+   * Try again is offered is the adapter's call (`retryable`); the store's own
+   * words go under details.
+   */
+  const externalError = (
+    binding: ExternalBinding,
+    what: "list" | "read" | "count" | "search",
+    issue: ExternalIssue,
+  ) => {
+    const verb =
+      what === "list"
+        ? "list the entries of"
+        : what === "read"
+          ? "read entries of"
+          : what === "count"
+            ? "count the entries of"
+            : "search";
+    return {
+      status: 502 as const,
+      json: {
+        message: `Could not ${verb} '${binding.label}': the app's store for it did not answer.`,
+        retryable: issue.retryable === true,
+        details: issue.message,
+      },
+    };
+  };
 
   const authorize = async (redirectTo: string) => {
     const token = crypto.randomUUID();
@@ -3117,6 +3193,109 @@ export const ValServer = (
     // can lazily load just the entry being opened, and the runtime can read draft
     // edits. With apply_patches (default true) pending patches for the entry are
     // replayed server-side; the Studio passes false and overlays its own.
+    // #region external records
+    // The STORE behind an `.external()` record: see "External records" in
+    // architecture/content-versions.md. The Studio applies its own chain.
+    "/external/keys": {
+      GET: async (req) => {
+        const found = externalRequest(req.cookies, req.query.path);
+        if ("response" in found) return found.response;
+        const { binding, opts } = found;
+        const res = await binding.keys(
+          { cursor: req.query.cursor ?? null, limit: req.query.limit },
+          opts,
+        );
+        if (res.status === "error") {
+          return externalError(binding, "list", res.error);
+        }
+        return {
+          status: 200,
+          json: {
+            path: binding.moduleFilePath,
+            keys: res.value.keys,
+            cursor: res.value.cursor,
+          },
+        };
+      },
+    },
+    "/external/entries": {
+      GET: async (req) => {
+        const found = externalRequest(req.cookies, req.query.path);
+        if ("response" in found) return found.response;
+        const { binding, opts } = found;
+        const res = await binding.get(req.query.keys, opts);
+        if (res.status === "error") {
+          return externalError(binding, "read", res.error);
+        }
+        return {
+          status: 200,
+          json: {
+            path: binding.moduleFilePath,
+            entries: req.query.keys.map((key) => ({
+              key,
+              content: res.value.get(key) ?? null,
+            })),
+          },
+        };
+      },
+    },
+    "/external/count": {
+      GET: async (req) => {
+        const found = externalRequest(req.cookies, req.query.path);
+        if ("response" in found) return found.response;
+        const { binding, opts } = found;
+        const res = await serverOps.externalCounts.read(
+          binding,
+          STORE_ONLY,
+          opts,
+        );
+        if (res.status === "error") {
+          return externalError(binding, "count", res.error);
+        }
+        return {
+          status: 200,
+          json: { path: binding.moduleFilePath, count: res.value },
+        };
+      },
+    },
+    "/external/search": {
+      GET: async (
+        req,
+      ): Promise<z.infer<Api["/external/search"]["GET"]["res"]>> => {
+        const found = externalRequest(req.cookies, req.query.path);
+        if ("response" in found) return found.response;
+        const { binding, opts } = found;
+        const res = await binding.search(
+          {
+            text: req.query.text,
+            cursor: req.query.cursor ?? null,
+            limit: req.query.limit,
+          },
+          opts,
+        );
+        if (res.status === "error") {
+          return externalError(binding, "search", res.error);
+        }
+        const answer = res.value;
+        return {
+          status: 200,
+          json: {
+            path: binding.moduleFilePath,
+            search:
+              answer.status === "delegated"
+                ? {
+                    status: "hits",
+                    hits: answer.page.hits.map((hit) => ({
+                      key: hit.key,
+                      ...(hit.path !== undefined ? { path: hit.path } : {}),
+                    })),
+                    cursor: answer.page.cursor,
+                  }
+                : { status: answer.status },
+          },
+        };
+      },
+    },
     "/json": {
       GET: async (req) => {
         const auth = getAuth(req.cookies);

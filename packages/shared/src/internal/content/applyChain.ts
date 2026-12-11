@@ -136,6 +136,9 @@ export function applyPatchRecord(
   record: PatchRecord,
   schema: SerializedSchema | undefined,
 ): PatchRecordResult {
+  if (schema !== undefined && isExternalRecordSchema(schema)) {
+    return applyExternalPatchRecord(module, record, schema.external);
+  }
   applies++;
   const { patchId } = record;
   const fail = (message: string): PatchRecordResult => ({
@@ -399,6 +402,157 @@ export function applyPatchRecord(
   };
 }
 
+// #region external records
+
+/**
+ * Is this the schema of a module whose root record is `.external()`?
+ *
+ * Only the ROOT: `.external()` is refused anywhere else, as `.jsonValues()` is
+ * (see `RecordSchema.external`).
+ */
+export function isExternalRecordSchema(
+  schema: SerializedSchema,
+): schema is SerializedSchema & { type: "record"; external: string } {
+  return schema.type === "record" && typeof schema.external === "string";
+}
+
+/**
+ * One patch on an external record. See "External records" in
+ * `architecture/content-versions.md`.
+ *
+ * Every op is an op on an entry, as on a root `.jsonValues()` record, except
+ * that the Source is the `c.external()` marker and is never written: there are
+ * no per-key markers, because the key set is the STORE's and Val does not hold
+ * it. So a whole-entry write changes only `entries`, a key the chain never
+ * touched is `waiting` on its own key (`implicitState`), and a write of the
+ * record itself is refused -- expanding it would need every key the store has.
+ *
+ * A remove is not checked against the store either: the publish deletes with
+ * `delete`, which tolerates an absent key, and the key listing only counts a
+ * remove the store has something to remove for.
+ */
+function applyExternalPatchRecord(
+  module: ModuleContent,
+  record: PatchRecord,
+  label: string,
+): PatchRecordResult {
+  applies++;
+  const { patchId } = record;
+  const fail = (message: string): PatchRecordResult => ({
+    status: "failed",
+    patchId,
+    message,
+  });
+  let entries: Map<string, EntryState> | null = null;
+  const stateOf = (key: string): EntryState =>
+    (entries ?? module.entries).get(key) ?? {
+      kind: "waiting",
+      from: key,
+      ops: null,
+    };
+  const setEntry = (key: string, state: EntryState) => {
+    if (entries === null) {
+      clonedBytes += SLOT_BYTES * module.entries.size;
+      entries = new Map(module.entries);
+    }
+    entries.set(key, state);
+  };
+  const settle = (key: string, state: EntryState) => {
+    if (stateOf(key).kind !== "error") setEntry(key, state);
+  };
+  /** Appends an op inside an entry: held while it waits, applied otherwise. */
+  const editInside = (key: string, op: Operation) => {
+    const state = stateOf(key);
+    if (state.kind === "deleted") {
+      setEntry(key, {
+        kind: "error",
+        patchId,
+        message: `Cannot edit entry '${key}' of '${label}': it was removed`,
+      });
+    } else if (state.kind === "waiting") {
+      setEntry(key, {
+        kind: "waiting",
+        from: state.from,
+        ops: { op, patchId, before: state.ops },
+      });
+    } else if (state.kind === "content") {
+      const applied = applyOp(state.content, op);
+      setEntry(
+        key,
+        result.isErr(applied)
+          ? { kind: "error", patchId, message: applied.error.message }
+          : { kind: "content", content: applied.value },
+      );
+    }
+  };
+
+  for (const op of record.patch) {
+    if (op.path.length === 0) {
+      return fail(
+        `'${label}' is an external record: its entries are written one at a time, never as the whole record`,
+      );
+    }
+    const key = op.path[0];
+    if (op.op === "file") {
+      // A file op carries bytes; the entry's content gets the `patch_id`
+      // that serves them from the patch until they are published.
+      if (op.value !== null) {
+        editInside(key, {
+          op: "add",
+          path: op.path.slice(1).concat(op.nestedFilePath ?? [], "patch_id"),
+          value: patchId,
+        });
+      }
+      continue;
+    }
+    if (op.path.length > 1) {
+      if (op.op === "move" || op.op === "copy") {
+        if (op.from.length < 2 || op.from[0] !== key) {
+          return fail(`Cannot '${op.op}' between different entries`);
+        }
+      }
+      const rebased = rebaseContentOp(op, 1);
+      if (result.isErr(rebased)) return fail(rebased.error.message);
+      editInside(key, rebased.value);
+      continue;
+    }
+    if (op.op === "add" || op.op === "replace") {
+      settle(key, { kind: "content", content: op.value });
+    } else if (op.op === "remove") {
+      settle(key, { kind: "deleted" });
+    } else if (op.op === "move" || op.op === "copy") {
+      if (op.from.length !== 1) {
+        return fail(
+          `Cannot '${op.op}' an entry of '${label}' from inside another entry`,
+        );
+      }
+      const fromKey = op.from[0];
+      const fromState = stateOf(fromKey);
+      settle(
+        key,
+        fromState.kind === "deleted"
+          ? {
+              kind: "error",
+              patchId,
+              message: `Cannot ${op.op} entry '${fromKey}' of '${label}': it was removed`,
+            }
+          : fromState,
+      );
+      if (op.op === "move" && fromKey !== key) {
+        settle(fromKey, { kind: "deleted" });
+      }
+    } else {
+      return fail(
+        `Unsupported op '${op.op}' on entry '${key}' of '${label}' (supported: add, remove, replace, move, copy)`,
+      );
+    }
+  }
+  return {
+    status: "applied",
+    module: { source: module.source, entries: entries ?? module.entries },
+  };
+}
+
 /**
  * A module's chain: every patch in order, stopping at the first that does
  * not apply. `applied` is how many did, so the chain the content is AT is
@@ -445,6 +599,11 @@ function implicitState(
   source: ReadonlyJSONValue,
   key: string,
 ): EntryState | undefined {
+  // An external record's Source is its marker, and every key is the store's
+  // to answer: waiting on itself until someone reads it.
+  if (Internal.isExternal(source)) {
+    return { kind: "waiting", from: key, ops: null };
+  }
   return isObjectNode(source) &&
     Object.prototype.hasOwnProperty.call(source, key) &&
     Internal.isJson(source[key])

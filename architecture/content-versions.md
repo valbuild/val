@@ -890,6 +890,111 @@ In Node, a draft read of every module went from 39 ms (valbuild/web) and
 504 ms (21 MB) on every request to 0.4 and 0.08 ms once the head has it, and
 the heap it retains from about 1.8 times the content to what was edited.
 
+## External records
+
+An external record (`s.record(item).external("label")`, source `c.external()`)
+keeps its entries behind an adapter the app registers (`defineExternal`,
+`externalRegistry.ts`). It goes through the same model as everything else,
+with one difference that everything below follows from: **the base of its
+entries is not in the build, and is not versioned.** The store changes on its
+own clock -- another admin screen, a script, the app itself -- so no hash Val
+computes can say what it holds.
+
+### What the model holds
+
+- **The module's Source is the marker**, `{ _type: "external" }`, and nothing
+  ever changes it. Its `base` hash is the marker's, so it does not move when the
+  store does.
+- **The chain is ordinary**: pending patches on the module, ordered and stored
+  like any other, with `chain` folded from their ids.
+- **The engine treats every op as an op on an entry**, exactly as it treats a
+  root `.jsonValues()` record, with three differences:
+  1. A key the chain never touched is implicitly `waiting` on its own key: Val
+     cannot know from the Source whether the store has it.
+  2. A whole-entry `add`, `replace` or `remove` changes the `entries` map and
+     never the Source: there are no per-key markers to write.
+  3. An op on the record itself (`path: []`) is refused, because expanding it
+     needs the store's whole key set. So is a `.readonly()` record's every op:
+     refused when the patch is created (`PUT /patches`), not when it is
+     published.
+- **So a version of an external module names the OVERLAY, not the content.**
+  Equal versions mean "the same pending edits on whatever the store holds now".
+  That is the one place "equal versions are equal content" does not hold, and
+  why nothing below caches a store read by version.
+
+### Reading it: one merge, two callers
+
+What a reader sees is the store's answer with the overlay on top, computed by
+ONE pure function in `@valbuild/shared/internal`, which the server's readers
+(over the head's chain) and the Studio (over its view, local edits included)
+both call:
+
+- **An entry**: `resolveEntry` with the store's `get` as the base content. A
+  `content` state needs no store read; a `waiting` one reads its base key; a
+  `deleted` one is gone.
+- **The keys**: the store's pages, with the overlay merged in.
+  - Each touched key is classified once per listing by asking the store for it
+    (`get` of the touched keys: as many as the chain touched, never the store's
+    size). `content` on a key the store lacks is a PENDING ADD; on a key it has,
+    a replace. `deleted` on a key it has is a PENDING REMOVE; on one it lacks,
+    nothing.
+  - Pending adds are listed on the FIRST page (cursor `null`), ahead of the
+    store's keys, which fills the rest of the limit. Pending removes are
+    filtered out of every page. A store key that is also a pending add (someone
+    added it to the store meanwhile) is listed once.
+  - The cursor is the store's own, untouched, so paging stays the store's.
+- **The count**: the store's count, plus pending adds, minus pending removes,
+  from the same classification as the keys, so the two cannot disagree. `exact`
+  is the store's. Declined (`count: false`) stays declined; a draft does not
+  turn it into a number.
+- **Search**: the store's hits on keys the overlay has not touched, plus the
+  overlay's own matches (touched entries whose CURRENT content matches), and
+  the overlay's matches go on the FIRST page only. A store hit on a touched key
+  is re-checked against the content with the overlay applied, which is why
+  `ExternalSearchHit.value` exists.
+
+### What is cached, and what is not
+
+- A store read is never kept by version, because a version does not name it.
+- The derived count (no `count` on the adapter, so Val pages `keys`) is the one
+  expensive answer. It is kept per binding until the adapter's `version()`
+  token moves, Val's own publish to that binding, or a TTL when the adapter has
+  no `version`. A request for a page of keys does not count; the count is its
+  own request (`/external/count`), asked once per listing rather than once per
+  page.
+- The Studio holds store answers the way it holds `.jsonValues()` entries, and
+  re-reads them on navigation, on a publish, and when the adapter's `version`
+  token moves on the poll that already exists.
+
+### On the wire
+
+The Studio applies its own chain, so its endpoints answer the STORE, the way
+`GET /json?apply_patches=false` answers the base:
+
+| Endpoint                                          | Answers                                          |
+| ------------------------------------------------- | ------------------------------------------------ |
+| `GET /external/keys?path=&cursor=&limit=`         | one page of the store's keys, and its cursor     |
+| `GET /external/entries?path=&keys=…`              | the store's entries, `null` for absent           |
+| `GET /external/count?path=`                       | the store's count, or declined (cached as above) |
+| `GET /external/search?path=&text=&cursor=&limit=` | the store's hits, or declined / derive           |
+
+Each is session-checked like every other draft read, and an adapter error is
+answered as one, in the editor's terms, with whether retrying can help
+(`ExternalIssue.retryable`). The server's own readers do not use them: they
+call the binding in-process and merge over the head.
+
+### Publishing it
+
+A publish resolves each touched key to its FINAL content first (a `waiting`
+entry reads its base and applies its held ops), then writes whole entries:
+`put` for content, `delete` for removes. Writing whole entries is what makes a
+publish safe to repeat -- an op replayed twice is not idempotent, an upsert of
+the same value is -- so a publish that failed after the store accepted it, or a
+retry the adapter asked for, can run again from the top. The store is written
+before the patches are marked published, so a failure leaves them pending and
+the editor's work where it was. `onPublished` is called with the keys written,
+and the derived count of that binding is dropped.
+
 ## How it is tested
 
 The approach: **tests replace the network, the clock and nothing else of

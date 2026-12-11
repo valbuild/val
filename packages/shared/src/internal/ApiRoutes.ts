@@ -106,6 +106,21 @@ const notFoundResponse = z.object({
 });
 const GenericError = z.object({ message: z.string() });
 /**
+ * An external record's adapter could not answer: the app's own store, so not
+ * Val's outage and not the editor's mistake. `message` is for the editor;
+ * `retryable` is the adapter's own word on whether asking again can help
+ * (`ExternalIssue.retryable`), which is what decides whether the Studio offers
+ * Try again; `details` is the store's raw error, for whoever supports the app.
+ */
+const externalErrorResponse = z.object({
+  status: z.literal(502),
+  json: z.object({
+    message: z.string(),
+    retryable: z.boolean(),
+    details: z.string().optional(),
+  }),
+});
+/**
  * Why Val Build refused a write for the project's plan, as data: the `error` of
  * its 403 (`refusalError` in valbuild/home's `billing/projectLimits.ts`).
  *
@@ -378,6 +393,13 @@ const onlyOneIntQueryParam = onlyOneStringQueryParam
  * this. Shared so client and server agree on the limit.
  */
 export const JSON_ENTRIES_BATCH_MAX = 100;
+
+/**
+ * Upper bound on one page of an external record's keys. The server fills a
+ * page with as many adapter calls as the adapter's `maxPageSize` needs, so
+ * this bounds the work one request can ask of a store.
+ */
+export const EXTERNAL_PAGE_MAX = 500;
 
 /**
  * Content analytics, wire format version 1: the beacon the browser script
@@ -2871,6 +2893,148 @@ export const Api = {
           status: z.literal(500),
           json: GenericError,
         }),
+      ]),
+    },
+  },
+  // #region external records
+  //
+  // The STORE behind an `.external()` record, as its adapter answers: the
+  // Studio applies its own chain on top (`externalOverlay.ts`), the way it
+  // does over `GET /json?apply_patches=false`. See "External records" in
+  // architecture/content-versions.md.
+  "/external/keys": {
+    GET: {
+      req: {
+        query: {
+          path: onlyOneStringQueryParam,
+          cursor: onlyOneStringQueryParam.optional(),
+          limit: onlyOneIntQueryParam.refine(
+            (arg) => arg > 0 && arg <= EXTERNAL_PAGE_MAX,
+            `limit must be between 1 and ${EXTERNAL_PAGE_MAX}`,
+          ),
+        },
+        cookies: { [VAL_SESSION_COOKIE]: z.string().optional() },
+      },
+      res: z.union([
+        unauthorizedResponse,
+        notFoundResponse,
+        z.object({
+          status: z.literal(200),
+          json: z.object({
+            path: ModuleFilePath,
+            keys: z.array(z.string()),
+            /** `null` on the last page. */
+            cursor: z.string().nullable(),
+          }),
+        }),
+        externalErrorResponse,
+        z.object({ status: z.literal(400), json: GenericError }),
+      ]),
+    },
+  },
+  "/external/entries": {
+    GET: {
+      req: {
+        query: {
+          path: onlyOneStringQueryParam,
+          keys: z.array(z.string()).min(1).max(JSON_ENTRIES_BATCH_MAX),
+        },
+        cookies: { [VAL_SESSION_COOKIE]: z.string().optional() },
+      },
+      res: z.union([
+        unauthorizedResponse,
+        notFoundResponse,
+        z.object({
+          status: z.literal(200),
+          json: z.object({
+            path: ModuleFilePath,
+            /** Every key asked for: `null` for one the store does not have. */
+            entries: z.array(z.object({ key: z.string(), content: z.any() })),
+          }),
+        }),
+        externalErrorResponse,
+        z.object({ status: z.literal(400), json: GenericError }),
+      ]),
+    },
+  },
+  "/external/count": {
+    GET: {
+      req: {
+        query: { path: onlyOneStringQueryParam },
+        cookies: { [VAL_SESSION_COOKIE]: z.string().optional() },
+      },
+      res: z.union([
+        unauthorizedResponse,
+        notFoundResponse,
+        z.object({
+          status: z.literal(200),
+          json: z.object({
+            path: ModuleFilePath,
+            /**
+             * `declined` is the adapter saying `count: false`: NOT zero.
+             * `exact: false` is "at least": Val stopped counting.
+             */
+            count: z.union([
+              z.object({
+                status: z.literal("counted"),
+                count: z.number(),
+                exact: z.boolean(),
+              }),
+              z.object({ status: z.literal("declined") }),
+            ]),
+          }),
+        }),
+        externalErrorResponse,
+        z.object({ status: z.literal(400), json: GenericError }),
+      ]),
+    },
+  },
+  "/external/search": {
+    GET: {
+      req: {
+        query: {
+          path: onlyOneStringQueryParam,
+          text: onlyOneStringQueryParam,
+          cursor: onlyOneStringQueryParam.optional(),
+          limit: onlyOneIntQueryParam.refine(
+            (arg) => arg > 0 && arg <= EXTERNAL_PAGE_MAX,
+            `limit must be between 1 and ${EXTERNAL_PAGE_MAX}`,
+          ),
+        },
+        cookies: { [VAL_SESSION_COOKIE]: z.string().optional() },
+      },
+      res: z.union([
+        unauthorizedResponse,
+        notFoundResponse,
+        z.object({
+          status: z.literal(200),
+          json: z.object({
+            path: ModuleFilePath,
+            /**
+             * `hits`: the store searched (published content only: the
+             * Studio puts its own edits on top). `declined`: `search: false`,
+             * shown as "search is not available here", never as no matches.
+             * `derive`: the adapter has no `search`, and the Studio searches
+             * what it has loaded.
+             */
+            search: z.union([
+              z.object({
+                status: z.literal("hits"),
+                hits: z.array(
+                  z.object({
+                    key: z.string(),
+                    path: z.array(z.string()).optional(),
+                  }),
+                ),
+                cursor: z.string().nullable(),
+              }),
+              z.object({ status: z.literal("declined") }),
+              z.object({ status: z.literal("derive") }),
+            ]),
+          }),
+        }),
+        externalErrorResponse,
+        z.object({ status: z.literal(400), json: GenericError }),
       ]),
     },
   },

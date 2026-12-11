@@ -99,3 +99,37 @@ export async function foldContent(
   const { foldContent } = await import("../proposalMerge/foldContent");
   return foldContent(...args);
 }
+
+// The external-record adapter contract. Light by construction -- it imports
+// nothing but types -- so a project's `server-only` adapters file can import it
+// through a framework package without pulling the data layer onto every page.
+export { defineExternal, ok, err, isExternalResult } from "../externalRecords";
+export type {
+  AdapterFor,
+  ExternalAuthor,
+  ExternalCtx,
+  ExternalDefinition,
+  ExternalFile,
+  ExternalIssue,
+  ExternalKeyPage,
+  ExternalOptionFor,
+  ExternalRecords,
+  ExternalResult,
+  ExternalSearchHit,
+  ExternalSearchPage,
+  ExternalSort,
+  ItemOfModule,
+  Returns,
+} from "../externalRecords";
+// Reading an external record with a chain on top: what the draft readers
+// call. Light, like the contract: the shared merge and the binding, nothing
+// of the data layer.
+export {
+  draftExternal,
+  readExternalEntries,
+  readExternalKeys,
+  readExternalSearch,
+  STORE_ONLY,
+  type ExternalEntry,
+  type ExternalRead,
+} from "../externalReads";

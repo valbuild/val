@@ -1,4 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import type { ExternalBinding, ExternalRegistry } from "./externalRegistry";
+import { ExternalCounts, externalLabelOf } from "./externalReads";
+import {
+  findExternalSetupErrors,
+  unusedExternalBindings,
+} from "./externalSetup";
 import { printSourceFile } from "./printSourceText";
 import {
   isMediaFilePath,
@@ -221,6 +227,12 @@ export type ValOpsOptions = {
    * without it.
    */
   typescript?: () => Promise<TypeScriptKit>;
+  /**
+   * The project's external-record adapters, or `null` for a project that
+   * passed none. Checked against the schemas at startup
+   * (`findExternalSetupErrors`).
+   */
+  external?: ExternalRegistry | null;
 };
 /**
  * What a save told this instance a `.jsonValues()` entry holds: its content --
@@ -472,6 +484,68 @@ export abstract class ValOps {
       }
   >;
 
+  // #region external
+  /** The project's external-record adapters, or `null` for none. */
+  get external(): ExternalRegistry | null {
+    return this.options?.external ?? null;
+  }
+
+  /** The derived counts kept for this instance's bindings. */
+  readonly externalCounts = new ExternalCounts();
+
+  /**
+   * Why a patch to an external record cannot be taken, or `null`.
+   *
+   * Refused where every patch comes in, so a change that can never be
+   * published is never pending: a `.readonly()` record's entries are the
+   * app's to write, and a write of the whole record would need every key the
+   * store has. Before this, both were accepted and failed at publish, with an
+   * error from the `.val.ts` rewrite that said nothing of why.
+   */
+  private async refuseExternalPatch(
+    path: ModuleFilePath,
+    patch: Patch,
+  ): Promise<string | null> {
+    const schema = (await this.getSchemas())[path];
+    if (schema === undefined) return null;
+    const serialized = schema["executeSerialize"]();
+    const label = externalLabelOf(serialized);
+    if (label === null) return null;
+    if (serialized.readonly === true) {
+      return `'${label}' is read-only: its entries are written by the app, not in Val.`;
+    }
+    if (patch.some((op) => op.path.length === 0)) {
+      return `'${label}' is an external record: change its entries one at a time, not the whole record.`;
+    }
+    return null;
+  }
+
+  /** The adapter that serves `path`, or `null` when none does. */
+  externalBinding(path: ModuleFilePath): ExternalBinding | null {
+    return this.external?.byModule.get(path) ?? null;
+  }
+
+  private externalSetupErrors(schemas: Schemas): ModulesError[] {
+    const serialized = new Map<ModuleFilePath, SerializedSchema>();
+    for (const path of Object.keys(schemas)) {
+      const moduleFilePath = path as ModuleFilePath;
+      const schema = schemas[moduleFilePath];
+      if (!schema) continue;
+      try {
+        serialized.set(moduleFilePath, schema["executeSerialize"]());
+      } catch {
+        // Reported by extractValModules.
+      }
+    }
+    const unused = unusedExternalBindings(serialized, this.external);
+    if (unused.length > 0) {
+      Internal.log.warn(
+        `the \`external\` option binds ${unused.map((label) => `'${label}'`).join(", ")}, but no module in val.modules.ts declares that label, so those adapters are never called. Register the module, or remove the binding.`,
+      );
+    }
+    return findExternalSetupErrors(serialized, this.external);
+  }
+
   // #region initTree
   private async initSources(): Promise<{
     baseSha: BaseSha;
@@ -501,6 +575,7 @@ export abstract class ValOps {
       const staged = await this.readStagedSources(extracted.sources);
       const moduleErrors = extracted.moduleErrors.concat(
         findNestedJsonValuesModuleErrors(extracted.schemas),
+        this.externalSetupErrors(extracted.schemas),
       );
       this.sources = extracted.sources;
       this.schemas = extracted.schemas;
@@ -3188,6 +3263,13 @@ export abstract class ValOps {
           },
         });
       }
+    }
+    const refusedExternal = await this.refuseExternalPatch(path, patch);
+    if (refusedExternal !== null) {
+      return result.err({
+        errorType: "other",
+        error: { message: refusedExternal },
+      });
     }
     const saveRes = await this.saveSourceFilePatch(
       path,

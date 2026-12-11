@@ -129,6 +129,9 @@ function differences(a: ValServerConfig, b: ValServerConfig): string[] {
   };
   check("valContentUrl", a.valContentUrl === b.valContentUrl);
   check("config", sameValue(a.config, b.config));
+  // By identity: a registry holds functions, which compare equal as JSON
+  // whatever they do, so two different sets of adapters would share a runtime.
+  check("external", a.external === b.external);
   if (a.mode === "fs" && b.mode === "fs") {
     check("cwd", a.cwd === b.cwd);
   } else if (a.mode === "memory" && b.mode === "memory") {
