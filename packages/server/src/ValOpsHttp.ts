@@ -3140,9 +3140,21 @@ export class ValOpsHttp extends ValOps {
     }
     const file = filesRes.files.find((f) => f.filePath === path);
     if (!file) {
+      /*
+       * The content service says why it has no file in `errors` -- the commit
+       * is unknown to GitHub, the file is not at it, GitHub refused the app's
+       * token. Without that sentence the log names the file and nothing else,
+       * and the one thing that could be acted on is lost.
+       */
+      const reasons = (filesRes.errors ?? [])
+        .filter((e) => e.filePath === path)
+        .map((e) => e.message);
       return {
         error: {
-          message: `Could not find file ${path} in response`,
+          message:
+            reasons.length > 0
+              ? `Could not read ${path} at commit ${this.git.commit}: ${reasons.join("; ")}`
+              : `Could not find file ${path} in response`,
         },
       };
     }
