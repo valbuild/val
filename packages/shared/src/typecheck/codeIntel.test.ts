@@ -35,6 +35,8 @@ const tsconfig = JSON.stringify({
 });
 
 const BUTTON = `export type ButtonVariant = "primary" | "secondary";
+// As in the Full templates: these sizes are met before \`Space\`'s.
+export type ButtonSize = "md" | "lg";
 
 /** A button: the one thing to do here. */
 export function Button({ variant = "primary" }: { variant?: ButtonVariant }) {
@@ -220,6 +222,56 @@ describe("questions about the code, answered by the compiler", () => {
       gone.status === "ok" && gone.references.map((r) => r.path),
     ).not.toContain("src/sections/Footer.tsx");
   });
+
+  test("a JSX element is one use: not its closing tag, and not its line twice", () => {
+    const answer = intel.references({
+      path: "src/base/Stack.tsx",
+      symbol: "Cluster",
+    });
+    expect(answer).toEqual({
+      status: "ok",
+      references: [
+        {
+          path: "src/base/Stack.tsx",
+          line: 3,
+          text: "export function Cluster({",
+          definition: true,
+        },
+        {
+          path: "src/sections/Hero.tsx",
+          line: 2,
+          text: 'import { Cluster } from "../base/Stack";',
+        },
+        {
+          path: "src/sections/Hero.tsx",
+          line: 11,
+          text: '<Cluster gap="md">',
+        },
+      ],
+      more: 0,
+      inDependencies: 0,
+    });
+  });
+
+  test("an alias's values in the order it declares them, not the order the compiler met them", async () => {
+    // A fresh project, so what was asked before is known: the button's
+    // sizes first, as a question about another file can make happen.
+    const fresh = await CodeIntel.open({
+      files: files(),
+      lockfile,
+      sources: installedSources(REPO, { anyVersion: true }),
+    });
+    fresh.typeAt({ path: "src/atoms/Button.tsx", symbol: "ButtonSize" });
+    const answer = fresh.typeAt({
+      path: "src/base/Stack.tsx",
+      symbol: "gap",
+      line: 7,
+    });
+    fresh.dispose();
+    expect(answer).toMatchObject({
+      expanded: '"xs" | "sm" | "md" | "lg" | undefined',
+    });
+  }, 120_000);
 
   test("what it cannot answer says why, and what to do instead", () => {
     expect(
