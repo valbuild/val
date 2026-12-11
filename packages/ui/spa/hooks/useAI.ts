@@ -263,6 +263,7 @@ import {
   readProjectContext,
   type ProjectContext,
 } from "../proposals/projectContext";
+import { codeIntelFor } from "../proposals/codeIntelForProject";
 import { createDirectoryInstructionsGiven } from "../proposals/directoryInstructions";
 import {
   pickedElementContext,
@@ -2878,6 +2879,9 @@ export function useAI(
           const build = proposalBuildControl(proposalBuildRef.current);
           void runCodeTool(toolName, message.arguments, {
             directoryInstructions: directoryInstructionsOf,
+            // find_references, definition, type_at: TypeScript in a worker,
+            // opened on the first question and kept for this proposal.
+            codeIntel: codeIntelFor(proposalName ?? "site"),
             build:
               proposalName === null
                 ? build

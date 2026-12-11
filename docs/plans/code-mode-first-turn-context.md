@@ -194,6 +194,18 @@ Tested as the typecheck is: on a small project whose dependencies' types
 come from this repository's installed packages (`installedSources`), with
 scripted turns through `runCodeTool`. No model.
 
+**Built.** `CodeIntel` and `createCodeIntelSession`
+(`packages/shared/src/typecheck/codeIntel.ts`), opened by `openProject`,
+which the check now shares; `codeIntel.worker.ts` and `codeIntelClient.ts`
+in the Studio; `codeIntelForProject.ts` picks the lockfile (the proposal's,
+or the site's on record) and the three tools are in `CODE_TOOLS`. A worker
+of its own rather than the typecheck's, which is stopped when a check is
+abandoned; the cost is TypeScript loaded twice when both run. Not covered
+by a browser test, as the background typecheck is not: the mock content
+host serves no adept bundles. A project with no lockfile anywhere (made
+before proposals carried dependencies) is answered "use search_code" rather
+than computing one.
+
 ## Later: scripts that call the assistant's tools
 
 From a discussion with the user. Claude Code writes a lot of small scripts
