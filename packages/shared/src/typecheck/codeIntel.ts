@@ -137,6 +137,37 @@ function identifierAt(
   return found;
 }
 
+/**
+ * The source text of the type aliases `display` names, as declared: what
+ * a union's members are ordered by. An alias imported into the file is
+ * followed to its declaration.
+ */
+function aliasTexts(
+  ts: typeof TS,
+  checker: TS.TypeChecker,
+  at: TS.Node,
+  display: string,
+): string {
+  const names = new Set(display.match(/[A-Za-z_$][\w$]*/g) ?? []);
+  const texts: string[] = [];
+  for (const symbol of checker.getSymbolsInScope(
+    at,
+    ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Alias,
+  )) {
+    if (!names.has(symbol.name)) continue;
+    const target =
+      symbol.flags & ts.SymbolFlags.Alias
+        ? checker.getAliasedSymbol(symbol)
+        : symbol;
+    for (const declaration of target.declarations ?? []) {
+      if (ts.isTypeAliasDeclaration(declaration)) {
+        texts.push(declaration.type.getText());
+      }
+    }
+  }
+  return texts.join("\n");
+}
+
 export class CodeIntel {
   private readonly versions = new Map<string, number>();
   private readonly services = new Map<ProjectConfig, TS.LanguageService>();
@@ -208,6 +239,7 @@ export class CodeIntel {
       ),
     );
     const seen = new Set<string>();
+    const lines = new Set<string>();
     const all: (CodeLocation & { definition?: true })[] = [];
     let inDependencies = 0;
     for (const symbol of referenced) {
@@ -219,12 +251,26 @@ export class CodeIntel {
           inDependencies++;
           continue;
         }
+        // `</LinkButton>` names the same element as `<LinkButton>`: one use.
+        if (
+          this.isClosingTag(
+            at.program,
+            reference.fileName,
+            reference.textSpan.start,
+          )
+        ) {
+          continue;
+        }
         const location = this.locationOf(
           at.program,
           reference.fileName,
           reference.textSpan.start,
         );
         if (location === undefined) continue;
+        // A line is listed once, however many times it names the symbol.
+        const lineKey = `${location.path}:${location.line}`;
+        if (lines.has(lineKey)) continue;
+        lines.add(lineKey);
         all.push(
           declared.has(key) ? { ...location, definition: true } : location,
         );
@@ -302,10 +348,26 @@ export class CodeIntel {
       // orders a union's members by when it made them.
       const last = (member: TS.Type) =>
         member.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined) ? 1 : 0;
+      // The order the aliases it names declare their members in: the
+      // compiler orders a union by when it first met each member, which
+      // depends on what was asked before.
+      const declared = aliasTexts(ts, checker, identifier, type);
+      const declaredAt = (text: string) => {
+        const found = declared.indexOf(text);
+        return found === -1 ? Number.MAX_SAFE_INTEGER : found;
+      };
       const spelled = resolved.isUnion()
-        ? [...resolved.types]
-            .sort((a, b) => last(a) - last(b))
-            .map((member) => checker.typeToString(member, undefined, flags))
+        ? resolved.types
+            .map((member) => ({
+              member,
+              text: checker.typeToString(member, undefined, flags),
+            }))
+            .sort(
+              (a, b) =>
+                last(a.member) - last(b.member) ||
+                declaredAt(a.text) - declaredAt(b.text),
+            )
+            .map(({ text }) => text)
             .join(" | ")
         : checker.typeToString(resolved, undefined, flags);
       if (!type.includes(spelled)) {
@@ -321,6 +383,23 @@ export class CodeIntel {
       ...(expanded !== undefined ? { expanded } : {}),
       ...(documentation !== "" ? { documentation } : {}),
     };
+  }
+
+  /** Whether the name at `position` is a JSX closing tag's: `</LinkButton>`. */
+  private isClosingTag(
+    program: TS.Program,
+    fileName: string,
+    position: number,
+  ): boolean {
+    const ts = this.project.ts;
+    const sourceFile = program.getSourceFile(fileName);
+    if (sourceFile === undefined) return false;
+    let node: TS.Node | undefined = identifierAt(ts, sourceFile, position);
+    // A tag can be `Foo.Bar`: walk up through the access to the tag.
+    while (node !== undefined && ts.isPropertyAccessExpression(node.parent)) {
+      node = node.parent;
+    }
+    return node !== undefined && ts.isJsxClosingElement(node.parent);
   }
 
   /** The service whose program has `fileName`, made when first asked for. */
