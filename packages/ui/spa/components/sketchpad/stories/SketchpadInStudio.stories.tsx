@@ -117,7 +117,7 @@ const PADS: Pad[] = [
 const ADDED_QUOTE = "  [testimonial: Mari, wears the coat her mother bought]";
 
 type Props = {
-  /** In a proposal, with someone else working on it too (Flow H). */
+  /** In a proposal, with someone else working on it too. */
   inProposal: boolean;
   theme: "dark" | "light";
 };

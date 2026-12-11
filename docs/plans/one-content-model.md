@@ -1379,7 +1379,7 @@ Each reason is still true, and the design keeps serving it:
   `PUT /sources/~` for every module and previews and validates all of them on
   every request (`ValServer.ts:2348-2373`). home measured validation at about
   5× the content's size in memory, and about 15 MB of content crosses 128 MB
-  in an isolate (`docs/plans/upgrades-v2.md` in valbuild/home). That path has
+  in an isolate. That path has
   not been measured in an isolate; phase 0 does.
 - **The page refreshes before the server has the edit**, and a safety refresh
   every 10 s catches it (`architecture/quirks.md`). (Fixed in phase 4: the
@@ -2416,8 +2416,7 @@ code are never in two places when code changes.
 **Saves stop being commits in git (connected projects).** Today every save,
 and every staging, queues the proposal's `push` job in a connected project,
 which pushes a commit to `val/p/<name>` in the background (`postProposalSave`
-and `proposalCode.ts` in valbuild/home; home's `docs/proposals.md`, "Saving
-pushes to git"). With a save before every code write, that would be a commit
+and `proposalCode.ts` in valbuild/home). With a save before every code write, that would be a commit
 per write. Instead:
 
 - **Saves and stagings do not push.** They stay commits on the proposal's
@@ -2431,7 +2430,7 @@ per write. Instead:
   - **Publish** commits what is not yet on the branch and merges, as one step.
 
 This reverses home's 2026-10-07 decision ("a save pushes to the proposal's git
-branch"); home's `docs/proposals.md` changes with it.
+branch").
 
 ### Decided (2026-11-01)
 
@@ -2795,8 +2794,7 @@ is no more exposure than building it. The worker in step 2 is for robustness
 (a loop or a throw), not for isolation.
 
 **Where it does not run:** in an isolate. Evaluating every module's content
-grows with the site, which home's rule keeps out of 128 MB
-(`docs/plans/upgrades-v2.md` in valbuild/home). A build that the platform
+grows with the site, which home's rule keeps out of 128 MB. A build that the platform
 makes (adept) can evaluate too, and should report the same versions, so a
 proposal built on the server and one evaluated in the tab agree.
 

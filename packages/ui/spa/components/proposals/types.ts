@@ -20,8 +20,7 @@ export type ProposalPerson = {
 };
 
 /**
- * Someone working on a proposal, or writing in one of its chats. valbuild/home
- * `docs/plans/proposals.md`, "H. Working together in a proposal". The id is a
+ * Someone working on a proposal, or writing in one of its chats. The id is a
  * profile id: two people can share a name, and "You" is decided by it.
  */
 export type ProposalParticipant = ProposalPerson & { id: string };

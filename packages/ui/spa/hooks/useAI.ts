@@ -4493,7 +4493,7 @@ export function useAI(
     takeServerMessages,
   ]);
 
-  /** Everyone in the open chat, and in each listed chat: Flow H's `together`. */
+  /** Everyone in the open chat, and in each listed chat: `together`. */
   const shared = useMemo<SharedChat | null>(() => {
     if (sharedProposalName === null || viewerId === null) return null;
     const ids = new Set<string>([viewerId]);
@@ -4606,7 +4606,7 @@ export function useAI(
     enableCodeMode,
     declineCodeMode,
     guideActions,
-    /** In a proposal: who is in the chat, and whose turn runs. See Flow H. */
+    /** In a proposal: who is in the chat, and whose turn runs. */
     shared,
     /**
      * The model the open chat is held to, or null before it has started. Show

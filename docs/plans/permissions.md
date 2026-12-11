@@ -271,9 +271,9 @@ by Val have proposals, and code mode with them; only a connected project on its
 **own hosting** (Vercel, Netlify) has none, deliberately, because a proposal is
 served at an address only the platform serves (valbuild/home:
 `server-side/src/db/dal/projects.ts`, `proposals AND (source_mode = 'managed' OR
-hosting = 'val')`; `docs/proposals.md`, "Rollout and testing"). On own hosting,
-`val:proposal:write` gives nothing to edit with, and someone who holds only it
-has a read-only Studio. It does not fall back to `val:main:write`: a
+hosting = 'val')`; `docs/features/proposals.md`, "Who gets them"). On own
+hosting, `val:proposal:write` gives nothing to edit with, and someone who
+holds only it has a read-only Studio. It does not fall back to `val:main:write`: a
 permission that means something different depending on the project is one an
 admin cannot reason about.
 

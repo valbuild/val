@@ -16,8 +16,8 @@ import { uploadWhenReady } from "./galleryUpload";
  * Remote is what a hosted project has: the Val app refuses to start without
  * `files: { remote: true }`, so every image there is remote. And it is what
  * survives a proposal: a proposal's address serves its remote files, but not a
- * local file it saved (valbuild/home `docs/proposals.md`, "Not yet: binary files
- * a proposal saves").
+ * local file it saved. valbuild/home keeps those (`val_proposal_binaries`)
+ * only for the commits it writes; nothing reads them to serve the address.
  *
  * The ways in were checked separately, and differently, which is how the
  * assistant's went wrong unnoticed: it stored its images under repo paths

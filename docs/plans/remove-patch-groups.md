@@ -8,9 +8,9 @@
 
 ## Current state / resume here
 
-> **2026-10-17: Phases 1–3 are on main** (val #861 and home #235 for 8.2,
-> then the removal). Built on top, on `claude/proposals-feature-design-ctgmbc`
-> in both repositories: hosted-publishing 8.2 step 2, Publish in a proposal
+> **2026-10-17: Phases 1–3 are on main** (val #861 and home #235 for merging
+> proposals, then the removal). Built on top, on `claude/proposals-feature-design-ctgmbc`
+> in both repositories: merging a proposal like a pull request, Publish in a proposal
 > moving the site's conflicting pending changes into proposals of their own
 > (val `movesAtMerge`; home migration `1793800000`, `mergeMoves.ts`); and
 > Phase 4, Publish selected (see its "Built"; home migration `1793900000`);
@@ -19,13 +19,12 @@
 > keep held back until then), which Phase 6 waits on; Phase 7's docs.
 >
 > **Update, 2026-12-02: connected projects hosted by Val have had proposals
-> since 2026-10-18** (valbuild/home `docs/proposals.md`, "Rollout and
-> testing"; `docs/hosted-publishing.md`, "Connected projects", item 3). The
-> only projects without them are connected projects on their own hosting,
-> deliberately. The notes below that say "connected projects" have no
+> since 2026-10-18** (valbuild/home `docs/features/proposals.md`, "Who gets
+> them"). The only projects without them are connected projects on their own
+> hosting, deliberately. The notes below that say "connected projects" have no
 > proposals were true when written and are kept as history.
 >
-> **2026-10-16, building Phases 1–3.** Landing order, decided: the 8.2 work
+> **2026-10-16, building Phases 1–3.** Landing order, decided: the merge work
 > on `claude/proposals-feature-design-ctgmbc` goes to main first, in its own
 > PRs (with main merged in, `proposal_merge_commits` renumbered to
 > `1793500000`, and `merge-from-site` asking `proposalSaveRefusal`), then this
@@ -46,12 +45,12 @@
 > `pnpm test packages/server/src/proposalMerge` 106 (3 todo),
 > `pnpm test packages/server/src/proposalMode.test.ts` 40, the home loop 256/256.
 > What the removal must keep working is listed under "Proposals: what this
-> must keep working" — read it before every phase. Hosted-publishing 8.2
+> must keep working" — read it before every phase. The proposal merge
 > (merging like a pull request) is built on this plan, and its next step —
 > moving conflicting pending changes when a proposal is published — waits on
 > Phases 1–3.
 >
-> **2026-10-14:** rebased on main after hosted-publishing steps 1–10 (home)
+> **2026-10-14:** rebased on main after home's hosted publishing work
 > landed. Decided:
 >
 > 1. Patch groups go, in both repositories. The site's Publish ships every
@@ -69,7 +68,8 @@
 > 5. **A held-back publish goes to a proposal.** A publish that breaks a page
 >    no longer holds its changes back on the site; they move to a proposal.
 >    This is what makes "published comes first" true on the site's chain, and
->    it reverses `proposals.md` P4 for this one case (see Phase 5).
+>    it reverses "nothing moves between branches unless an editor moved it"
+>    for this one case (see Phase 5).
 
 ---
 
@@ -91,7 +91,7 @@ on one shared, linear chain costs:
   `patchIds` + `withPatchIds`, `unstagePatchIds`) and the races between them
   (`holdGroupChangesFor`, `reconcileScope`, widening toasts) — seven numbered
   invariants in `docs/independent-publish/DESIGN.md`, most of them about races.
-- **A second meaning of "staged".** Since hosted-publishing step 7, staging is
+- **A second meaning of "staged".** Since proposals can hold code, staging is
   what a proposal does with files; patch groups use the same word for patches.
 
 **On hosted projects groups already decide nothing about what is published.**
@@ -103,8 +103,8 @@ button already disagree. The only place a group still decides a publish is
 gives up.
 
 Proposals keep work apart without sharing the chain: a proposal is its own
-branch with its own chain and its own base, and since hosted-publishing step
-8 a content-only merge is a ref update with no build. Restore already moves
+branch with its own chain and its own base, and a content-only merge is a ref
+update with no build. Restore already moves
 pending site changes into a new proposal (`history/restoreDestination.ts` →
 content's `POST /proposals` with `patchIds`).
 
@@ -131,11 +131,11 @@ Four rules replace the patch-group design:
    proposal (Phase 5).
 2. **The unit of selection is the patch set.** Wherever changes are split off
    the site's chain by the client — Publish selected, "New proposal with my
-   changes", Flow A later — whole patch sets move, never part of one. (Patch
+   changes", affected changes later — whole patch sets move, never part of one. (Patch
    sets are the schema-derived groups of patches that can shift each other's
    paths; `PatchSets` in `packages/shared/src/internal/patchSets/`, exported
    from `@valbuild/shared/internal`.) Sets that share a change are one set,
-   because a change is never split. Hosted-publishing 8.2 already applies this
+   because a change is never split. The proposal merge already applies this
    rule on the server: `changesToMove` in
    `packages/server/src/proposalMerge/merge.ts`.
 
@@ -147,7 +147,7 @@ Four rules replace the patch-group design:
    different sets commute, so whatever is left in the same module is fine.
    Computed once, when someone clicks; never maintained.
 
-   Content has no schema, and 8.2 decided it should not need to know about
+   Content has no schema, and the merge decided it should not need to know about
    patch sets: Val computes which ids move, content checks only that they
    are pending. Where content has to decide alone (Phase 5), it moves by
    module, which is coarser and therefore also safe: a module holds whole
@@ -168,15 +168,14 @@ Four rules replace the patch-group design:
   publishes ships everyone's pending changes — how Val worked before groups.
   Review says whose changes are in it (author shown, not filtered).
 - Projects that publish through `/commit` have no partial publish at all.
-- Flow A (milestone 2 in `proposals.md`, not built) loses "Unstage these and
-  keep working". Its choices are "Continue in a proposal" and "Discard"; an
+- Affected changes (not built) lose "Unstage these and keep working". Its choices are "Continue in a proposal" and "Discard"; an
   affected change blocks the site's Publish until someone acts, and anyone
   may.
 
 ### Proposals: what this must keep working
 
-Hosted-publishing 8.2 ("merging like a pull request", valbuild/home
-`docs/hosted-publishing.md`) is built on top of this plan, on the same code.
+Merging a proposal like a pull request is built on top of this plan, on the
+same code.
 Every phase keeps these working; none of them use patch groups.
 
 1. **Patch sets live in shared.** `PatchSets` and `schemaTypesOfPath` are in
@@ -378,7 +377,7 @@ Right after the Val release, not a release later (decision 3).
   Edit `proposals.leaks.test`, `postCommitPhases.test`, `postPatchesHead.test`,
   `patchesMessage.test`, `publishJobs.test`, the billing tests.
 - Comments that assume groups: `dal/patches.ts`, `postPatches`,
-  `getApplicablePatchesAndCommits`, `Api.ts`, `tiers-build-plan.md`.
+  `getApplicablePatchesAndCommits`, `Api.ts`.
 
 ### Phase 4 — Publish selected
 
@@ -397,7 +396,7 @@ With groups gone it is the only selection there is.
   can help.
 
 **What happens.** Publish selected is "New proposal with my changes" and
-then that proposal's Publish, in one press. Since 8.2, a merge is not refused
+then that proposal's Publish, in one press. Since the proposal merge, a merge is not refused
 because of pending site changes: the ones that conflict with it move into a
 proposal of their own, and the rest stay pending. So the unselected changes
 on the same page are not in the way, and no special kind of merge is needed.
@@ -411,7 +410,7 @@ on the same page are not in the way, and no special kind of merge is needed.
    patchIds: closure, requestId }          (re-key) in the same transaction
  prepare + POST /proposals/:n/save   ──▶  commit on val/p/<n>
  POST /proposals/:n/merge            ──▶  content-only: a ref update, no build;
-                                           8.2's moves, if anything conflicts
+                                           the merge's moves, if anything conflicts
  ◀── merged ─────────────────────────────  the site's content version holds it
 ```
 
@@ -423,11 +422,11 @@ reuses it and adds the closure, the save and the merge.
 Why it merges cleanly: the selection is whole patch sets (rule 2), and what
 was left on the site is in other sets, so it commutes with the selection and
 does not conflict at the merge. What CAN conflict is a change written on the
-site after the move, against a view without the selection: 8.2 moves it, as
+site after the move, against a view without the selection: the merge moves it, as
 it moves any conflicting pending change, and its authors are told.
 
-**Needs, from 8.2:** the move at publish wired into content and the Studio
-(8.2's next step, which waits on Phases 1–3). Publish selected comes after
+**Needs, from the merge:** the move at publish wired into content and the Studio
+(the merge's next step, which waits on Phases 1–3). Publish selected comes after
 it.
 
 **home:**
@@ -464,7 +463,7 @@ running site job's are.
 **Rejected:** a site publish job with a selected subset — cheaper per press,
 but it ships a patch while an earlier one stays pending, against rule 1. A
 prefix closure — safe only while patches stay in one chain. A merge check of
-its own for this kind (planned 2026-10-14) — 8.2's moves make it unnecessary.
+its own for this kind (planned 2026-10-14) — the merge's moves make it unnecessary.
 
 **Tests:** `selectionClosure` (an earlier insert by someone else is pulled
 in; an unrelated field of the same module is not; sets that share a change
@@ -494,7 +493,7 @@ there. What it came to:
   head is content's `headCommitSha`, read before the chain, so a publish
   landing in between makes the create refuse ("publish them again") rather
   than revert it. On the site, the merge checks and press of a `publish`
-  proposal are answered with the 8.2 moves (`answersMovesFor`): it changes no
+  proposal are answered with the merge's moves (`answersMovesFor`): it changes no
   code, so the site's schemas are its own.
 - **Content**: the `publish` kind (migration `1793900000`), which names its
   base and carries changes. It keeps its `setup` job: the merge does not need
@@ -507,7 +506,7 @@ site, and the proposal is found in the list. The merge window (open question 2) 
 
 ### Phase 5 — a held-back publish goes to a proposal
 
-Today (hosted-publishing step 4) a publish that fails on its content puts its
+Today a publish that fails on its content puts its
 job in `held_back_job_ids`, and every later publish goes without that job's
 changes and without later changes to the same `.val` file
 (`heldBackPatches`, `jobPlan.ts`). Everything else publishes — so a pending
@@ -540,14 +539,14 @@ proposal.**
   connected projects hosted by Val got proposals on 2026-10-18 and take this
   path; `moveFailed` answers `no-proposals` only where a project has none.)_
 
-**This reverses P4 for one case** ("nothing moves between branches unless an
-editor moved it"), and `proposals.md` has to say so: the editor pressed
+**This reverses a rule for one case** ("nothing moves between branches unless
+an editor moved it"), and home's proposals documentation has to say so: the editor pressed
 Publish, the publish could not land, and a proposal is where its changes can
 be kept, seen and fixed without blocking anyone else. It is not the rejected
 "moving affected changes automatically": an affected change was valid where
 it was made and the site moved away from it; a held-back one broke a page.
 
-The move is the one 8.2 makes, with content deciding alone (no Val server is
+The move is the one the merge makes, with content deciding alone (no Val server is
 in the failed job's loop to compute patch sets), hence by module. The moved
 changes leave the site as pending and are pending in the proposal, so
 `merge-from-site`'s unsaved count sees them there, which is what it should.
@@ -559,8 +558,7 @@ publish is still not discarded), `heldBackSource.ts`. Their model tests in
 `docs/publish-jobs` (`suite.ts` §4) are rewritten for the move.
 
 **Built, for managed projects (2026-10-17).** Decided: connected projects
-get proposals too (later; on GitHub a proposal is a pull request, 8.2
-decision 5), and until then they keep today's held-back behaviour rather than
+get proposals too (later; on GitHub a proposal is a pull request), and until then they keep today's held-back behaviour rather than
 pausing. So rule 1 holds on managed sites now, and on connected ones once
 they have proposals; Phase 6 waits for that.
 
@@ -580,7 +578,7 @@ they have proposals; Phase 6 waits for that.
   a project without proposals and is unchanged; a model of the move is not
   written yet.
 
-Found while building it: step 8.2's press reads `move-inputs` before it
+Found while building it: the merge's press reads `move-inputs` before it
 reaches the merge, so an edit made right after pressing Publish got there
 first and was refused as unsaved. The press now names the save it
 publishes (`MergeBody.save`, from `move-inputs`), and content lets a press
@@ -598,7 +596,7 @@ Enforce rule 1, in home:
   accepts any subset.
 - **Publish jobs**: everything pending at start; a failure on content moves
   (Phase 5) or pauses; a platform failure ships nothing. Assert it.
-- **Flow A**, when built: an affected change blocks the site's Publish rather
+- **Affected changes**, when built: an affected change blocks the site's Publish rather
   than being skipped by it.
 - **RECORD** checks, after marking applied, that no pending site patch
   precedes an applied one. A violation is a bug and fails the publish.
@@ -632,12 +630,9 @@ Then simplify, in both:
   note pointing here; git keeps them.
 - `architecture/stores.md` (the head paragraph), `architecture/quirks.md`
   (chain head, draft reads).
-- home: `docs/proposals.md` (the patch-groups note, Flow A's Unstage, "closed
-  the way unstage is" → whole patch sets, the staged-group wording, "Later ›
-  Patch groups", P4's exception), `docs/hosted-publishing.md` step 4 (held
-  back → proposal), `docs/app-mode.md` (RECORD's group cleanup, discard
-  `unstagePatchIds`, the open question proposing groups for subset publish),
-  `docs/tiers-build-plan.md`.
+- home: done. Its documentation was rewritten from the code in December
+  2026, and patch groups appear there only as what proposals replaced
+  (`docs/features/proposals.md`).
 
 ---
 
