@@ -3486,7 +3486,7 @@ export function usePublishSummary() {
             handoff.cancel(res.message);
             val.system.status.reportError(
               res.message,
-              "Nothing was published, and your changes are kept. Once Val's GitHub app has access, publish again.",
+              "Nothing was published, and your changes are kept. Publish again once that is fixed.",
               action !== undefined
                 ? { kind: "open-url", label: action.label, url: action.url }
                 : undefined,

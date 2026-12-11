@@ -36,7 +36,7 @@ const repositoryAccessError: TransientError = {
   message:
     "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
   details:
-    "Nothing was published, and your changes are kept. Once Val's GitHub app has access, publish again.",
+    "Nothing was published, and your changes are kept. Publish again once that is fixed.",
   timestamp: Date.now(),
   action: {
     kind: "open-url",

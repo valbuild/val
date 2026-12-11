@@ -456,7 +456,7 @@ export async function pressForPage(options: {
           kind: "not-pressed",
           message: result.message,
           details:
-            "Nothing on the live site changed, and your changes are kept. Once Val's GitHub app has access, publish again.",
+            "Nothing on the live site changed, and your changes are kept. Publish again once that is fixed.",
           durable: true,
         };
       }
