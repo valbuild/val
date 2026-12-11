@@ -1051,7 +1051,7 @@ export function useProposalsBar({
           : { state: "up-to-date" };
 
   /*
-   * Publish: merging the proposal into the site (Flow F). The dialog reads
+   * Publish: merging the proposal into the site. The dialog reads
    * the merge checks first; the button saves anything unsaved, then presses
    * the merge -- a publish request like the site's, built and followed to
    * Live by the same tracker (`publishProposal`). This dialog only reads it.
