@@ -5,7 +5,7 @@ import { ValPortalProvider, useValPortal } from "./ValPortalProvider";
 import { Toaster, toast } from "./designSystem/sonner";
 import { TransientErrorsList, TransientError } from "./DraftChanges";
 import { Button } from "./designSystem/button";
-import { namedAction } from "./transientErrorActions";
+import { showTransientErrorToast } from "./showTransientErrorToast";
 
 const sampleErrors: TransientError[] = [
   {
@@ -40,8 +40,8 @@ const repositoryAccessError: TransientError = {
   timestamp: Date.now(),
   action: {
     kind: "open-url",
-    label: "Give access on GitHub",
-    url: "https://github.com/apps/val-build/installations/1",
+    label: "Open repository settings",
+    url: "https://admin.val.build/~/acme/site/repository?check=1",
   },
 };
 
@@ -70,19 +70,13 @@ function Demo({ initialErrors }: { initialErrors: TransientError[] }) {
     toast.error(message, { id, description: details, duration: 6000 });
   };
 
-  // As `TransientErrorToasts` shows it: the button from `namedAction`, and
-  // kept until dismissed, since the fix is on another site.
+  // Through the Studio's own `showTransientErrorToast`, so this is what an
+  // editor sees.
   const addRepositoryAccessError = () => {
     counter.current += 1;
     const error = { ...repositoryAccessError, id: `gen-${counter.current}` };
     setErrors((prev) => [...prev, error]);
-    const action = namedAction(error.action);
-    toast.error(error.message, {
-      id: error.id,
-      description: error.details,
-      duration: Infinity,
-      ...(action !== undefined ? { action } : {}),
-    });
+    showTransientErrorToast(error);
   };
 
   return (

@@ -1,11 +1,8 @@
 import { useEffect, useRef } from "react";
 import type { TransientError } from "../stores/StatusStore";
 import { useGlobalTransientErrors } from "./ValProvider";
-import { toast } from "./designSystem/sonner";
-import { namedAction } from "./transientErrorActions";
 import { useRetrySave } from "./ValFieldProvider";
-
-const TOAST_DURATION = 6000;
+import { showTransientErrorToast } from "./showTransientErrorToast";
 
 /**
  * Bridges the transient-error queue to sonner toasts: every new error pops up
@@ -40,16 +37,9 @@ export function TransientErrorToasts({
       if (shownIds.current.has(error.id)) {
         continue;
       }
-      const action =
-        actionForRef.current?.(error) ??
-        namedAction(error.action, { retrySave: () => retrySaveRef.current() });
-      toast.error(error.message, {
-        id: error.id,
-        description: error.details,
-        // A fix on another site takes longer to read and act on than six
-        // seconds: kept until it is dismissed, so its button is still there.
-        duration: typeof error.action === "object" ? Infinity : TOAST_DURATION,
-        ...(action !== undefined ? { action } : {}),
+      showTransientErrorToast(error, {
+        action: actionForRef.current?.(error),
+        retrySave: () => retrySaveRef.current(),
       });
     }
     // Prune ids that are no longer in the (bounded) queue so this set stays
