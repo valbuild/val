@@ -25,7 +25,9 @@ import { FailureDetails } from "./PublishHandoff";
  * When the service explained the failure itself (a `Problem`), its link goes
  * first, because that is where it is fixed; and Try again is left out when it
  * says asking again cannot help -- Val still tries by itself now and then, so
- * the changes go through once the fix is made.
+ * the changes go through once the fix is made. The sentence under the message
+ * says THAT rather than "Val tries again by itself", which reads as "wait and
+ * it will sort itself out" when someone has to make a fix first.
  */
 export function SaveFailedNotice({
   message,
@@ -62,8 +64,9 @@ export function SaveFailedNotice({
           </p>
           <p className="mt-1 text-xs text-fg-secondary">{message}</p>
           <p className="mt-1 text-xs text-fg-secondary">
-            {changes} kept in this tab, and Val tries again by itself. Keep the
-            tab open until they are saved.
+            {retryable
+              ? `${changes} kept in this tab, and Val tries again by itself. Keep the tab open until ${changeCount === 1 ? "it is" : "they are"} saved.`
+              : `${changes} kept in this tab, and saved once that is fixed. Keep the tab open until then.`}
           </p>
           {details !== undefined && details !== "" && (
             <FailureDetails details={details} />
