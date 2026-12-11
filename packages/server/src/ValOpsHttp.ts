@@ -35,6 +35,7 @@ import {
   OrderedPatches,
   SourcesSha,
   type PublishRefusal,
+  type RepositoryAccess,
   proposalFinishedOf,
 } from "./ValOps";
 import { z } from "zod";
@@ -269,6 +270,11 @@ const GetApplicablePatches = z.object({
    */
   relativeTo: z.union([z.literal("live"), z.literal("caller")]).optional(),
 });
+const RepositoryAccessCode = z.union([
+  z.literal("repository-no-access"),
+  z.literal("installation-missing"),
+  z.literal("installation-suspended"),
+]);
 const FilesResponse = z.object({
   files: z.array(
     z.union([
@@ -302,6 +308,13 @@ const FilesResponse = z.object({
           location: z.literal("repo"),
           commitSha: CommitSha,
           message: z.string(),
+          /*
+           * Set by a content service that knows the repository itself could
+           * not be read (Val's GitHub app has no access), not just this file.
+           * Absent from older ones.
+           */
+          code: RepositoryAccessCode.optional(),
+          action: z.object({ label: z.string(), url: z.string() }).optional(),
         }),
       ]),
     )
@@ -3028,6 +3041,8 @@ export class ValOpsHttp extends ValOps {
             filePath: string;
             location: "repo";
             commitSha: CommitSha;
+            code?: RepositoryAccess["code"];
+            action?: RepositoryAccess["action"];
           }
       )[];
     }>
@@ -3146,9 +3161,22 @@ export class ValOpsHttp extends ValOps {
        * token. Without that sentence the log names the file and nothing else,
        * and the one thing that could be acted on is lost.
        */
-      const reasons = (filesRes.errors ?? [])
-        .filter((e) => e.filePath === path)
-        .map((e) => e.message);
+      const errors = (filesRes.errors ?? []).filter((e) => e.filePath === path);
+      /*
+       * The repository itself could not be read: the content service's
+       * sentence is already for a person, and the fix is the same for every
+       * file, so it is passed on as it is.
+       */
+      for (const e of errors) {
+        if (e.location === "repo" && e.code !== undefined) {
+          const repositoryAccess: RepositoryAccess = {
+            code: e.code,
+            ...(e.action !== undefined ? { action: e.action } : {}),
+          };
+          return { error: { message: e.message, repositoryAccess } };
+        }
+      }
+      const reasons = errors.map((e) => e.message);
       return {
         error: {
           message:

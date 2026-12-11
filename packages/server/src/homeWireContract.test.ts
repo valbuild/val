@@ -2000,3 +2000,82 @@ test("the site's server neither turns a proposal's code mode, commits it, nor ta
     restore();
   }
 });
+
+/**
+ * A REPOSITORY VAL BUILD CANNOT READ, and what reaches the person publishing.
+ *
+ * `PUT /files` answers a `repo` file it could not get with an entry in
+ * `errors` rather than a status: the request as a whole worked. For a long
+ * time `getSourceFile` ignored `errors` and said "Could not find file … in
+ * response", which is how a project whose GitHub app had lost access to its
+ * repository failed every publish for weeks with nothing anyone could act on.
+ *
+ * `home` now names that case with a `code`, a sentence for a person and the
+ * page where an owner fixes it. Copied from `home`'s `putFiles.ts`.
+ */
+const SOURCE_PATH = "/app/page.val.ts";
+
+const HOME_REPO_NO_ACCESS = {
+  files: [],
+  errors: [
+    {
+      filePath: SOURCE_PATH,
+      location: "repo",
+      commitSha: "commit-sha",
+      root: "/web",
+      code: "repository-no-access",
+      message:
+        "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
+      action: {
+        label: "Give access on GitHub",
+        url: "https://github.com/apps/val-build/installations/1",
+      },
+    },
+  ],
+};
+
+test("a repository Val Build cannot read is said in home's words, with the way to fix it", async () => {
+  const { ops, restore } = opsAnswering(HOME_REPO_NO_ACCESS);
+  try {
+    const res = await ops.readProjectFile(SOURCE_PATH);
+    expect(res.error).toEqual({
+      message:
+        "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
+      repositoryAccess: {
+        code: "repository-no-access",
+        action: {
+          label: "Give access on GitHub",
+          url: "https://github.com/apps/val-build/installations/1",
+        },
+      },
+    });
+  } finally {
+    restore();
+  }
+});
+
+test("an older content service's reason is still passed on, with the commit it read at", async () => {
+  // No `code` and no `action`: what every content service answered before.
+  const { ops, restore } = opsAnswering({
+    files: [],
+    errors: [
+      {
+        filePath: SOURCE_PATH,
+        location: "repo",
+        commitSha: "commit-sha",
+        root: "/web",
+        message:
+          "File not found at commit commit-sha: either the commit is unknown to GitHub (not pushed?) or the file does not exist at it",
+      },
+    ],
+  });
+  try {
+    const res = await ops.readProjectFile(SOURCE_PATH);
+    expect(res.error).toEqual({
+      message:
+        "Could not read /app/page.val.ts at commit commit-sha: File not found at commit commit-sha: either the commit is unknown to GitHub (not pushed?) or the file does not exist at it",
+    });
+  } finally {
+    restore();
+  }
+});

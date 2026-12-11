@@ -2289,6 +2289,9 @@ export abstract class ValOps {
         errors.push({
           message: sourceFileRes.error.message,
           filePath: path,
+          ...(sourceFileRes.error.repositoryAccess !== undefined
+            ? { repositoryAccess: sourceFileRes.error.repositoryAccess }
+            : {}),
         });
         return {
           path,
@@ -3734,8 +3737,29 @@ export type WithGenericError<T extends Record<string, unknown>> =
 export type GenericError = {
   error: {
     message: string;
+    /**
+     * Set when the content service could not read the repository at all --
+     * Val's GitHub app has no access to it -- rather than a file in it. The
+     * message is then a sentence for a person, and this says what to do.
+     */
+    repositoryAccess?: RepositoryAccess;
   };
 };
+/**
+ * Why Val Build could not read a project's repository, as its content service
+ * names it, and where the person who can fix it does that.
+ *
+ * Every publish needs the repository, so this is never about one change: it
+ * blocks all of them until someone with access on GitHub fixes it.
+ */
+export type RepositoryAccess = {
+  code: RepositoryAccessCode;
+  action?: { label: string; url: string };
+};
+export type RepositoryAccessCode =
+  | "repository-no-access"
+  | "installation-missing"
+  | "installation-suspended";
 export type GenericErrorMessage = {
   message: string;
   details?: unknown;
@@ -3862,6 +3886,8 @@ export type PatchSourceError =
   | {
       message: string;
       filePath?: string;
+      /** See {@link GenericError}: the repository, not this file, is unreadable. */
+      repositoryAccess?: RepositoryAccess;
     }
   | PatchError
   | ValSyntaxError

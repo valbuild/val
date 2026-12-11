@@ -72,7 +72,9 @@ import {
   SourcesSha,
   ValOps,
   type GenericErrorMessage,
+  type PatchSourceError,
   type PreparedCommit,
+  type RepositoryAccess,
   bufferReader,
 } from "./ValOps";
 import { fromError } from "zod-validation-error";
@@ -938,6 +940,30 @@ export const ValServer = (
       }
     }
     if (preparedCommit.hasErrors) {
+      /*
+       * The repository could not be read at all, so no change can be
+       * published until someone fixes it on GitHub. Said as that, with the
+       * way there, rather than as a list of files that "could not be found":
+       * the files are fine, and the person reading this can do nothing about
+       * any of them.
+       */
+      const repositoryAccess = firstRepositoryAccessError(
+        preparedCommit.sourceFilePatchErrors,
+      );
+      if (repositoryAccess !== null) {
+        Internal.log.error(
+          "Cannot publish: the repository could not be read.",
+          repositoryAccess.message,
+        );
+        return {
+          status: 400,
+          json: {
+            message: repositoryAccess.message,
+            errorCode: "repository-access",
+            repositoryAccess: repositoryAccess.repositoryAccess,
+          },
+        };
+      }
       Internal.log.error(
         "Failed to create commit",
         JSON.stringify(
@@ -5664,4 +5690,30 @@ function sourceFilePatchErrorsOf(json: unknown): string[] {
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The first source error that is about the repository rather than a file in
+ * it, with its sentence. One is enough: they all have the same cause and the
+ * same fix.
+ */
+function firstRepositoryAccessError(
+  sourceFilePatchErrors: Record<string, PatchSourceError[]>,
+): { message: string; repositoryAccess: RepositoryAccess } | null {
+  for (const errors of Object.values(sourceFilePatchErrors)) {
+    for (const error of errors) {
+      if (
+        !Array.isArray(error) &&
+        "message" in error &&
+        "repositoryAccess" in error &&
+        error.repositoryAccess !== undefined
+      ) {
+        return {
+          message: error.message,
+          repositoryAccess: error.repositoryAccess,
+        };
+      }
+    }
+  }
+  return null;
 }

@@ -192,6 +192,35 @@ describe("publish", () => {
     });
     system.dispose();
   });
+  it("says Val Build cannot read the repository, and blames no change", async () => {
+    const { system } = makeSystem({
+      status: "repository-access",
+      message: "Val's GitHub app cannot read acme/site.",
+      action: {
+        label: "Give access on GitHub",
+        url: "https://github.com/apps/val-build/installations/1",
+      },
+    });
+    await edit(system, "published value");
+
+    const res = await system.publish([]);
+
+    expect(res).toEqual({
+      status: "failed",
+      message: "Val's GitHub app cannot read acme/site.",
+      repositoryAccess: {
+        action: {
+          label: "Give access on GitHub",
+          url: "https://github.com/apps/val-build/installations/1",
+        },
+      },
+      // Nothing changes until someone gives the app access: not retried by
+      // itself. The same publish works afterwards, so no change is held back.
+      retryable: false,
+    });
+    expect(system.patchErrors()).toEqual({});
+    system.dispose();
+  });
 });
 
 /**

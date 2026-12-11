@@ -46,7 +46,9 @@ export function TransientErrorToasts({
       toast.error(error.message, {
         id: error.id,
         description: error.details,
-        duration: TOAST_DURATION,
+        // A fix on another site takes longer to read and act on than six
+        // seconds: kept until it is dismissed, so its button is still there.
+        duration: typeof error.action === "object" ? Infinity : TOAST_DURATION,
         ...(action !== undefined ? { action } : {}),
       });
     }

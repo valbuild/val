@@ -5,6 +5,7 @@ import { ValPortalProvider, useValPortal } from "./ValPortalProvider";
 import { Toaster, toast } from "./designSystem/sonner";
 import { TransientErrorsList, TransientError } from "./DraftChanges";
 import { Button } from "./designSystem/button";
+import { namedAction } from "./transientErrorActions";
 
 const sampleErrors: TransientError[] = [
   {
@@ -25,6 +26,24 @@ const sampleErrors: TransientError[] = [
     timestamp: Date.now() - 1000 * 60 * 60,
   },
 ];
+
+/**
+ * A publish Val Build could not make because its GitHub app cannot read the
+ * repository: Val Build's sentence, and a button to where the fix is.
+ */
+const repositoryAccessError: TransientError = {
+  id: "repository-access",
+  message:
+    "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
+  details:
+    "Nothing was published, and your changes are kept. Once Val's GitHub app has access, publish again.",
+  timestamp: Date.now(),
+  action: {
+    kind: "open-url",
+    label: "Give access on GitHub",
+    url: "https://github.com/apps/val-build/installations/1",
+  },
+};
 
 /**
  * Interactive harness: errors live in local state (standing in for the
@@ -51,6 +70,21 @@ function Demo({ initialErrors }: { initialErrors: TransientError[] }) {
     toast.error(message, { id, description: details, duration: 6000 });
   };
 
+  // As `TransientErrorToasts` shows it: the button from `namedAction`, and
+  // kept until dismissed, since the fix is on another site.
+  const addRepositoryAccessError = () => {
+    counter.current += 1;
+    const error = { ...repositoryAccessError, id: `gen-${counter.current}` };
+    setErrors((prev) => [...prev, error]);
+    const action = namedAction(error.action);
+    toast.error(error.message, {
+      id: error.id,
+      description: error.details,
+      duration: Infinity,
+      ...(action !== undefined ? { action } : {}),
+    });
+  };
+
   return (
     <ValThemeProvider theme={theme} setTheme={setTheme} config={undefined}>
       <ValPortalProvider>
@@ -59,6 +93,7 @@ function Demo({ initialErrors }: { initialErrors: TransientError[] }) {
           setTheme={setTheme}
           errors={errors}
           onAdd={addError}
+          onAddRepositoryAccess={addRepositoryAccessError}
           onDismiss={(id) =>
             setErrors((prev) => prev.filter((e) => e.id !== id))
           }
@@ -75,6 +110,7 @@ function DemoInner({
   setTheme,
   errors,
   onAdd,
+  onAddRepositoryAccess,
   onDismiss,
   onClear,
 }: {
@@ -82,6 +118,7 @@ function DemoInner({
   setTheme: (theme: Themes | null) => void;
   errors: TransientError[];
   onAdd: (withDetails: boolean) => void;
+  onAddRepositoryAccess: () => void;
   onDismiss: (id: string) => void;
   onClear: () => void;
 }) {
@@ -91,6 +128,9 @@ function DemoInner({
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => onAdd(false)}>Add error (toast)</Button>
         <Button onClick={() => onAdd(true)}>Add error with details</Button>
+        <Button onClick={onAddRepositoryAccess}>
+          Publish: repository not readable
+        </Button>
         <Button
           variant="outline"
           onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -147,4 +187,9 @@ export const WithErrors: Story = {
 
 export const Empty: Story = {
   args: { initialErrors: [] },
+};
+
+/** Val Build could not read the repository: the publish error, with its fix. */
+export const RepositoryNotReadable: Story = {
+  args: { initialErrors: [repositoryAccessError] },
 };

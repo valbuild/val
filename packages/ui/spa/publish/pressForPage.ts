@@ -449,6 +449,17 @@ export async function pressForPage(options: {
       };
     }
     case "failed":
+      if (result.repositoryAccess) {
+        // Val Build's own sentence: it names the repository and who can
+        // give its app access, which "Could not publish" would hide.
+        return {
+          kind: "not-pressed",
+          message: result.message,
+          details:
+            "Nothing on the live site changed, and your changes are kept. Once Val's GitHub app has access, publish again.",
+          durable: true,
+        };
+      }
       return {
         kind: "not-pressed",
         message: "Could not publish. Nothing on the live site changed.",

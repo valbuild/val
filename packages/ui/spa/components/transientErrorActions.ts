@@ -10,6 +10,15 @@ export function namedAction(
   /** What a button that needs the store calls; absent, it is not offered. */
   handlers: { retrySave?: () => void } = {},
 ): { label: string; onClick: () => void } | undefined {
+  if (typeof action === "object") {
+    const { label, url } = action;
+    return {
+      label,
+      onClick: () => {
+        window.open(url, "_blank", "noopener,noreferrer");
+      },
+    };
+  }
   switch (action) {
     case "show-held-edits":
       return { label: "Show the edits", onClick: showHeldEdits };

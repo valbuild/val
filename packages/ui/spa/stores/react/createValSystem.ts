@@ -12,6 +12,7 @@ import type { PatchRecord } from "../types";
 import type { RequestPublish } from "../PublishSeam";
 import type { SavedPatches } from "../PatchSync";
 import { chunkPatchIds } from "./patchIdChunks";
+import { publishOutcomeOf, requestSave } from "./publishOutcome";
 import { registryOfEntry } from "./loadValModules";
 import {
   registryEntryUrl,
@@ -482,100 +483,8 @@ export function createValSystem(
      * the only way a TS-AST-only failure ever reaches an editor: the client
      * applies patches to evaluated JSON and cannot see those at all.
      */
-    publishPatches: async ({ patchIds, message, expectedHeadCommitSha }) => {
-      const res = await client("/save", "POST", {
-        body: {
-          message,
-          patchIds,
-          // The world this publish was decided against. A 409 comes back when
-          // somebody else has published since.
-          ...(expectedHeadCommitSha !== undefined
-            ? { expectedHeadCommitSha }
-            : {}),
-        },
-      });
-      if (res.status === null) {
-        return {
-          status: "network-error",
-          message: "message" in res.json ? res.json.message : "Network error",
-        };
-      }
-      if (res.status === 200) {
-        // `removed` is what the save threw away to be able to write anything at
-        // all — fs mode only, and empty on the happy path.
-        return {
-          status: "published",
-          commitSha: res.json.commitSha,
-          ...(res.json.sourceFiles !== undefined
-            ? { sourceFiles: res.json.sourceFiles }
-            : {}),
-          ...(res.json.binaryFiles !== undefined
-            ? { binaryFiles: res.json.binaryFiles }
-            : {}),
-          ...(res.json.binaryFilesUnread !== undefined
-            ? { binaryFilesUnread: res.json.binaryFilesUnread }
-            : {}),
-          ...(res.json.branch !== undefined ? { branch: res.json.branch } : {}),
-          removed: res.json.removed,
-          ...(res.json.headVersion !== undefined
-            ? { headVersion: res.json.headVersion }
-            : {}),
-        };
-      }
-      if (res.status === 409) {
-        // Two different refusals share the status. `headMoved` is the server
-        // saying somebody published while this was being decided; the bare one
-        // is git refusing the commit itself.
-        if ("headMoved" in res.json) {
-          return { status: "head-moved", message: res.json.message };
-        }
-        return { status: "not-fast-forward", message: res.json.message };
-      }
-      if (res.status === 400) {
-        const errors: Record<PatchId, string> = {};
-        const details = "details" in res.json ? res.json.details : undefined;
-        if (Array.isArray(details)) {
-          for (const detail of details) {
-            if (
-              typeof detail === "object" &&
-              detail !== null &&
-              "patchId" in detail &&
-              "message" in detail
-            ) {
-              errors[detail.patchId as PatchId] = String(detail.message);
-            }
-          }
-        } else if (
-          typeof details === "object" &&
-          details !== null &&
-          "unappliablePatches" in details &&
-          details.unappliablePatches !== undefined
-        ) {
-          /*
-           * The shape `prepare` actually reports, and the one that was being
-           * dropped on the floor.
-           *
-           * This only read the array form, so every per-patch error from a
-           * refused commit arrived as `{}` — the studio could say "Failed to
-           * publish" and nothing else, and the gate that is supposed to stop
-           * retrying a patch that can never apply never saw one.
-           */
-          for (const [patchId, failure] of Object.entries(
-            details.unappliablePatches,
-          )) {
-            errors[patchId as PatchId] = failure.message;
-          }
-        }
-        return { status: "patch-errors", message: res.json.message, errors };
-      }
-      return {
-        status: "error",
-        message:
-          "message" in res.json
-            ? res.json.message
-            : `POST /save failed with status ${res.status}`,
-      };
-    },
+    publishPatches: async (request) =>
+      publishOutcomeOf(await requestSave(client, request)),
 
     discardPatches: async (patchIds) => {
       if (patchIds.length === 0) {

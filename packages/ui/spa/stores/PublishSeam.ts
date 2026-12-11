@@ -151,8 +151,22 @@ export type PublishOutcome =
       message: string;
       errors: Record<PatchId, string>;
     }
+  /**
+   * Val Build could not read the project's repository at all -- its GitHub
+   * app has no access -- so nothing can be published until that is fixed on
+   * GitHub. `message` is Val Build's sentence for the person; `action` is
+   * where the fix is.
+   */
+  | {
+      status: "repository-access";
+      message: string;
+      action?: RepositoryAccessAction;
+    }
   | { status: "error"; message: string }
   | { status: "network-error"; message: string };
+
+/** Where the fix for an unreadable repository is: a page on GitHub. */
+export type RepositoryAccessAction = { label: string; url: string };
 
 /** Throw patches away — `DELETE /patches`. */
 export type DiscardPatches = (patchIds: PatchId[]) => Promise<
@@ -287,5 +301,10 @@ export type PublishResult =
       message: string;
       /** Per patch, where the server said which. */
       patchErrors?: Record<PatchId, string>;
+      /**
+       * Set when the repository could not be read: no change is to blame,
+       * and the fix is on GitHub, at `action` where Val Build named it.
+       */
+      repositoryAccess?: { action?: RepositoryAccessAction };
       retryable: boolean;
     };

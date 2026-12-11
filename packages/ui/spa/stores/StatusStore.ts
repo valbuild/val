@@ -28,8 +28,14 @@ export type TransientError = {
  *   where they are copied and discarded (`HeldEditsBanner`).
  * - `retry-save`: send a save the content service failed to take again
  *   (`PatchSync.retry`), the same as Try again in the status bar.
+ * - `open-url`: a page somewhere else where the fix is, opened in a new tab --
+ *   GitHub's settings for Val's app, when Val Build cannot read the
+ *   repository. Named by whoever raised the error, so the label says where.
  */
-export type TransientErrorAction = "show-held-edits" | "retry-save";
+export type TransientErrorAction =
+  | "show-held-edits"
+  | "retry-save"
+  | { kind: "open-url"; label: string; url: string };
 
 /**
  * An edit that stopped fitting its module when the module's code changed: a

@@ -3476,6 +3476,21 @@ export function usePublishSummary() {
               said.details,
               said.action,
             );
+          } else if (res.status === "failed" && res.repositoryAccess) {
+            /*
+             * Val Build cannot read the repository. Its sentence says who can
+             * fix it; the button goes where they do. Nothing else is said
+             * about the changes because nothing is wrong with them.
+             */
+            const action = res.repositoryAccess.action;
+            handoff.cancel(res.message);
+            val.system.status.reportError(
+              res.message,
+              "Nothing was published, and your changes are kept. Once Val's GitHub app has access, publish again.",
+              action !== undefined
+                ? { kind: "open-url", label: action.label, url: action.url }
+                : undefined,
+            );
           } else if (res.status === "failed") {
             handoff.cancel("Could not publish");
             val.system.status.reportError(
