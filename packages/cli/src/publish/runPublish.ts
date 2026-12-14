@@ -486,9 +486,11 @@ async function publishDeclaredBuild(args: {
   const verifying = publishId;
   const verified: VerifyResponse | StatusResponse = await timer.step(
     "verify (content builds and renders the canary)",
-    async () => {
+    async (steps) => {
       try {
-        return await client.verify(verifying);
+        const answer = await client.verify(verifying);
+        steps.reported(contentSteps(answer.timings));
+        return answer;
       } catch (err) {
         return recoverWithStatus(err, client, verifying);
       }
@@ -520,9 +522,13 @@ async function publishDeclaredBuild(args: {
   }
 
   const promoting = publishId;
-  const promoted = await timer.step("promote", () =>
-    promote(client, promoting),
-  );
+  const promoted = await timer.step("promote", async (steps) => {
+    const answer = await promote(client, promoting);
+    if (answer.status === "ok") {
+      steps.reported(contentSteps(answer.response.timings));
+    }
+    return answer;
+  });
   if (promoted.status === "superseded") {
     return { status: "superseded", message: promoted.message, ...summary };
   }
@@ -552,6 +558,13 @@ async function publishDeclaredBuild(args: {
     commit: promoted.response.commit,
     ...summary,
   };
+}
+
+/** What content says its own steps took, for `--timings`: none from an older content. */
+function contentSteps(
+  timings: ReadonlyArray<{ step: string; ms: number }> | undefined,
+): Array<{ name: string; ms: number }> {
+  return (timings ?? []).map(({ step, ms }) => ({ name: step, ms }));
 }
 
 type Declared =

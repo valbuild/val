@@ -93,3 +93,21 @@ test("the table says what no step accounts for", async () => {
   expect(lines.at(-2)).toMatch(/^\(between steps\)\s+0\.50 s$/);
   expect(lines.at(-1)).toMatch(/^total\s+1\.50 s$/);
 });
+
+test("steps another program timed are laid out one after another under the step", async () => {
+  let t = 0;
+  const timings = startTimings(() => t);
+  t = 100;
+  await timings.timer.step("verify", async (verifying) => {
+    t = 4100;
+    verifying.reported([
+      { name: "build target", ms: 10 },
+      { name: "render", ms: 3000 },
+    ]);
+  });
+  const [verify] = timings.read().steps;
+  expect(verify!.children).toEqual([
+    { name: "build target", startMs: 100, ms: 10, children: [] },
+    { name: "render", startMs: 110, ms: 3000, children: [] },
+  ]);
+});

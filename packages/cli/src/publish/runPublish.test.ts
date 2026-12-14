@@ -6,6 +6,7 @@ import zlib from "zlib";
 import { startFakeContentService } from "./fakeContent";
 import { APP_MODE_REQUIRES_REMOTE_FILES } from "@valbuild/server";
 import { runPublish } from "./runPublish";
+import { startTimings } from "./timings";
 
 /**
  * `val publish` against a content service that is really there.
@@ -167,6 +168,43 @@ describe("val publish", () => {
       expect(fake.stored.get("chunk/client/app-a1b2c3.js")?.toString()).toBe(
         A_BUILD["chunk/client/app-a1b2c3.js"],
       );
+    } finally {
+      await fake.close();
+    }
+  });
+
+  test("what content says its verify and promote took is shown under each", async () => {
+    const fake = await startFakeContentService({
+      token: TOKEN,
+      timings: {
+        verify: [
+          { step: "build target", ms: 12 },
+          { step: "render", ms: 3010 },
+        ],
+        promote: [
+          { step: "layer upload", ms: 0 },
+          { step: "loader publish", ms: 950 },
+        ],
+      },
+    });
+    const root = makeArtifacts();
+    try {
+      const timings = startTimings();
+      const result = await run(root, fake.url, { timer: timings.timer });
+      expect(result.status).toBe("live");
+      const { steps } = timings.read();
+      const under = (name: string) =>
+        steps
+          .find((step) => step.name === name)
+          ?.children.map(({ name, ms }) => ({ name, ms }));
+      expect(under("verify (content builds and renders the canary)")).toEqual([
+        { name: "build target", ms: 12 },
+        { name: "render", ms: 3010 },
+      ]);
+      expect(under("promote")).toEqual([
+        { name: "layer upload", ms: 0 },
+        { name: "loader publish", ms: 950 },
+      ]);
     } finally {
       await fake.close();
     }

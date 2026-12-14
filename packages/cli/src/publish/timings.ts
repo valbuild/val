@@ -34,6 +34,13 @@ export type Timer = {
   step<T>(name: string, fn: (timer: Timer) => Promise<T>): Promise<T>;
   /** Attach a note to the step this timer belongs to. */
   note(note: string): void;
+  /**
+   * Steps timed by someone else and reported here: content's verify and
+   * promote, which say how long each of their own steps took. Added as
+   * children of this timer's step, one after another from its start, since
+   * only their lengths are known on this side.
+   */
+  reported(steps: ReadonlyArray<{ name: string; ms: number }>): void;
 };
 
 export type PublishTimings = {
@@ -46,6 +53,7 @@ export type PublishTimings = {
 export const NO_TIMER: Timer = {
   step: (_name, fn) => fn(NO_TIMER),
   note: () => {},
+  reported: () => {},
 };
 
 export function startTimings(
@@ -86,6 +94,13 @@ export function startTimings(
     },
     note(note) {
       if (owner !== null) owner.note = note;
+    },
+    reported(reported) {
+      let startMs = owner?.startMs ?? 0;
+      for (const { name, ms } of reported) {
+        children.push({ name, startMs, ms, children: [] });
+        startMs += ms;
+      }
     },
   });
 
