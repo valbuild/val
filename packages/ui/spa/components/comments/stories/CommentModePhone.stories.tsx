@@ -197,21 +197,24 @@ function Field({
   children,
   pins = [],
   selected = false,
+  quiet = false,
 }: {
   label: string;
   children: ReactNode;
   pins?: number[];
   selected?: boolean;
+  /** Mode off: the pin, without the outline. */
+  quiet?: boolean;
 }) {
+  const outlined = !quiet && (pins.length > 0 || selected);
   return (
     <div
       className={cn(
         "-mx-2 flex flex-col gap-2 rounded-lg px-2 py-2",
-        (pins.length > 0 || selected) && "outline outline-2 -outline-offset-1",
+        outlined && "outline outline-2 -outline-offset-1",
       )}
       style={{
-        outlineColor:
-          pins.length > 0 || selected ? "rgba(139,92,246,.7)" : undefined,
+        outlineColor: outlined ? "rgba(139,92,246,.7)" : undefined,
       }}
     >
       <div className="flex items-center gap-2 text-sm">
@@ -245,9 +248,12 @@ function Input({ children }: { children: ReactNode }) {
 function ContentPane({
   selecting = false,
   dimmed = false,
+  off = false,
 }: {
   selecting?: boolean;
   dimmed?: boolean;
+  /** Comment mode off: the drafts' pins stay, nothing else. */
+  off?: boolean;
 }) {
   return (
     <div
@@ -255,7 +261,7 @@ function ContentPane({
         "relative mx-3 my-3 flex flex-1 flex-col gap-3 overflow-hidden rounded-xl border-2 bg-bg-primary px-4 py-4",
         dimmed && "opacity-60",
       )}
-      style={{ borderColor: VIOLET }}
+      style={{ borderColor: off ? "transparent" : VIOLET }}
     >
       <div className="flex items-center gap-2 text-xs text-fg-secondary">
         <span className="rounded bg-bg-secondary px-1.5 py-0.5">DRAFT</span>
@@ -266,21 +272,21 @@ function ContentPane({
         <Pin n={3} />
       </div>
       <p className="-mt-2 text-xs text-fg-secondary">/app/page.val.ts?p="/"</p>
-      <Field label="Title" pins={[1]}>
+      <Field quiet={off} label="Title" pins={[1]}>
         <Input>Build better websites</Input>
       </Field>
-      <Field label="Meta description" selected={selecting}>
+      <Field quiet={off} label="Meta description" selected={selecting}>
         <Input>
           Val is a Git-based CMS for developers. Content lives in your
           repository as TypeScript.
         </Input>
       </Field>
-      <Field label="Hero image" pins={[2]} selected={selecting}>
+      <Field quiet={off} label="Hero image" pins={[2]} selected={selecting}>
         <div className="flex h-24 w-40 items-center justify-center rounded-md border border-border-primary bg-bg-secondary">
           <ImageIcon size={18} className="text-fg-secondary" />
         </div>
       </Field>
-      <Field label="Body">
+      <Field quiet={off} label="Body">
         <Input>Content lives next to your code. Every change is a patch.</Input>
       </Field>
     </div>
@@ -451,46 +457,66 @@ function AssistantPane({ count = 3 }: { count?: number }) {
           Can you tidy up the home page?
         </div>
       </div>
-      <div className="flex flex-col gap-2 p-3">
-        <div className="rounded-lg border border-border-primary">
-          <div className="flex items-center gap-2 border-b border-border-primary px-3 py-2 text-xs text-fg-secondary">
-            <MessageSquarePlus size={14} style={{ color: VIOLET }} />
-            {count} comments
-            <span className="flex-1" />
-            <span>Clear</span>
+      <div className="relative flex flex-col gap-2 p-3">
+        {count === 0 && (
+          <div className="absolute bottom-[58px] left-6 z-10 w-60 rounded-lg border border-border-primary bg-bg-secondary p-3 text-xs shadow-xl">
+            <div className="mb-1 font-medium text-fg-primary">Comment</div>
+            <p className="text-fg-secondary">
+              Comment for the assistant — sent with your next message. Tap
+              things in Content or Preview to say what to change.
+            </p>
           </div>
-          {COMMENTS.slice(0, count).map((c) => (
-            <div
-              key={c.n}
-              className="flex items-center gap-2 border-b border-border-primary px-3 py-2 text-sm last:border-b-0"
-            >
-              <Pin n={c.n} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate">{c.text}</div>
-                <div className="truncate text-xs text-fg-secondary">{c.on}</div>
-              </div>
-              <Pencil size={14} className="text-fg-secondary" />
-              <X size={14} className="text-fg-secondary" />
-              <ChevronRight size={14} className="text-fg-secondary" />
+        )}
+        {count > 0 && (
+          <div className="rounded-lg border border-border-primary">
+            <div className="flex items-center gap-2 border-b border-border-primary px-3 py-2 text-xs text-fg-secondary">
+              <MessageSquarePlus size={14} style={{ color: VIOLET }} />
+              {count} comments
+              <span className="flex-1" />
+              <span>Clear</span>
             </div>
-          ))}
-        </div>
+            {COMMENTS.slice(0, count).map((c) => (
+              <div
+                key={c.n}
+                className="flex items-center gap-2 border-b border-border-primary px-3 py-2 text-sm last:border-b-0"
+              >
+                <Pin n={c.n} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate">{c.text}</div>
+                  <div className="truncate text-xs text-fg-secondary">
+                    {c.on}
+                  </div>
+                </div>
+                <Pencil size={14} className="text-fg-secondary" />
+                <X size={14} className="text-fg-secondary" />
+                <ChevronRight size={14} className="text-fg-secondary" />
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex flex-col rounded-md border border-border-primary">
           <div className="px-3 py-2 text-[15px] text-fg-secondary">
-            Anything that goes for all of them…
+            {count > 0
+              ? "Anything that goes for all of them…"
+              : "Ask something…"}
           </div>
           <div className="flex items-center gap-2 px-2 pb-2">
             <Paperclip size={16} className="text-fg-secondary" />
             <span
               className="flex size-7 items-center justify-center rounded-md"
-              style={{ background: VIOLET, color: "#fff" }}
+              style={
+                count > 0
+                  ? { background: VIOLET, color: "#fff" }
+                  : { color: VIOLET, outline: `2px solid ${VIOLET}` }
+              }
               title="Comment for the assistant — sent with your next message"
             >
               <MessageSquarePlus size={15} />
             </span>
             <span className="flex-1" />
             <span className="flex items-center gap-1 rounded-md bg-fg-primary px-3 py-1.5 text-sm font-medium text-bg-primary">
-              Send {count} comments <ArrowUp size={14} />
+              {count > 0 ? `Send ${count} comments` : "Send"}{" "}
+              <ArrowUp size={14} />
             </span>
           </div>
         </div>
@@ -500,6 +526,22 @@ function AssistantPane({ count = 3 }: { count?: number }) {
 }
 
 const screens = {
+  /** 0. Off: the only way in is the button in the composer. */
+  entry: (
+    <PhoneFrame caption="0 · Off by default. The one way in is the Comment button in the composer, as on a desktop; pressing it goes back to the pane you came from, in comment mode.">
+      <TopBar />
+      <AssistantPane count={0} />
+      <TabBar pane="assistant" />
+    </PhoneFrame>
+  ),
+  /** 0b. Off, with drafts: no bar, no border; pins and the badge stay. */
+  offWithDrafts: (
+    <PhoneFrame caption="0b · Done pressed with 3 drafts: the bar and the border go; the pins and the Assistant badge stay, so the drafts are not forgotten.">
+      <TopBar />
+      <ContentPane off />
+      <TabBar pane="content" badge={3} />
+    </PhoneFrame>
+  ),
   /** 1. Comment mode on, on the Content pane. */
   commenting: (
     <PhoneFrame caption="1 · Comment mode on the Content pane. Pins on what has a comment; the violet bar replaces Esc and the button.">
@@ -576,6 +618,8 @@ export const AllScreens: Story = {
   ),
 };
 
+export const TurningItOn: Story = { render: () => screens.entry };
+export const OffWithDrafts: Story = { render: () => screens.offWithDrafts };
 export const Commenting: Story = { render: () => screens.commenting };
 export const CommentSheetOnAField: Story = { render: () => screens.sheet };
 export const SeveralTargets: Story = { render: () => screens.selecting };
