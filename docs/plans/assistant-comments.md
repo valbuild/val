@@ -53,6 +53,30 @@ The Select becomes one of the ways to make a comment (phase 2).
 | How many                       | **A hard limit of 25 comments per message.** At 25 the comment box does not open; the banner and the tray say "25 comments is the most one message takes. Send these, then go on commenting", with the send button beside it. Sent comments leave the tray, so the person sends a batch, and goes on with the next while the assistant works on the first (the message waits in the queue, or is steered into the running turn).      |
 | Switching chats with drafts    | Drafts belong to the chat they were written in. Switching chats shows that chat's tray; switching back brings the drafts back.                                                                                                                                                                                                                                                                                                        |
 
+### On a phone
+
+The Studio shows one pane at a time on a phone (Content, Preview,
+Assistant), so the comment box cannot sit beside its target and the tray
+is not on screen while commenting. The mockups are the story "Comments /
+Phone layout (design)" (`components/comments/stories/CommentModePhone.stories.tsx`).
+
+- **Off by default.** The way in is the same Comment button in the
+  composer. On a phone, pressing it goes back to the pane the person came
+  from, in comment mode.
+- **Long-press is a shortcut in.** A long-press on a target, in Content or
+  in Preview, turns comment mode on and opens the comment box for that
+  target. The button's tooltip says so, since a long-press cannot be seen.
+- **The mode is a violet bar above the tab bar**, on every pane: Comment /
+  Browse, the count, Send and Done. The tab bar stays, so the person can
+  move between Content and Preview while commenting, and the Assistant
+  tab shows the count.
+- **The comment box is a bottom sheet.** "Add more" stands in for
+  Shift-click: the sheet folds into the bar, taps tick more targets, and
+  "Write comment" brings the sheet back with all of them.
+- **Browse stands in for Alt-click**: taps act normally and the mode stays.
+- **Done** takes the bar and the border away; the pins of drafts and the
+  badge stay.
+
 ## Anchors
 
 A comment points at Val addresses, never at a position on the screen. A
@@ -369,10 +393,6 @@ list are not targets yet; a page is reached through its heading.
 
 ## Open questions
 
-- **Phone.** The comment box needs room beside its target, and on a phone
-  the assistant and the editor are not on screen together. Proposed: on a
-  phone the mode is offered from the editor's pane, and the box is a
-  bottom sheet.
 - **The Pages tree.** A page row is a `SourcePath` and could be a target
   like the heading. Phase 1 or later?
 - **A comment whose target is gone** (the field was removed, the module

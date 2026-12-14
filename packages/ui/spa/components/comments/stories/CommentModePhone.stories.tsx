@@ -462,8 +462,9 @@ function AssistantPane({ count = 3 }: { count?: number }) {
           <div className="absolute bottom-[58px] left-6 z-10 w-60 rounded-lg border border-border-primary bg-bg-secondary p-3 text-xs shadow-xl">
             <div className="mb-1 font-medium text-fg-primary">Comment</div>
             <p className="text-fg-secondary">
-              Comment for the assistant — sent with your next message. Tap
-              things in Content or Preview to say what to change.
+              Comment for the assistant — sent with your next message. Or
+              long-press anything in Content or Preview to comment on it
+              straight away.
             </p>
           </div>
         )}
@@ -528,7 +529,7 @@ function AssistantPane({ count = 3 }: { count?: number }) {
 const screens = {
   /** 0. Off: the only way in is the button in the composer. */
   entry: (
-    <PhoneFrame caption="0 · Off by default. The one way in is the Comment button in the composer, as on a desktop; pressing it goes back to the pane you came from, in comment mode.">
+    <PhoneFrame caption="0 · Off by default. The way in is the Comment button in the composer, as on a desktop; pressing it goes back to the pane you came from, in comment mode. A long-press on a field or on the page is the shortcut.">
       <TopBar />
       <AssistantPane count={0} />
       <TabBar pane="assistant" />
