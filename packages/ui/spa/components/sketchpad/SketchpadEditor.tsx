@@ -83,7 +83,7 @@ export type SketchpadEditorProps = {
   highlights?: SketchHighlight[];
   /**
    * More ProseMirror plugins. This is where working together plugs in: a
-   * proposal's Sketchpad is shared the way its chats are (Flow H), so the
+   * proposal's Sketchpad is shared the way its chats are, so the
    * relay's `prosemirror-collab` plugin and, later, presence decorations go
    * here, with the document -- not the text -- as what is synced.
    */

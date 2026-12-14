@@ -263,6 +263,7 @@ import {
   readProjectContext,
   type ProjectContext,
 } from "../proposals/projectContext";
+import { codeIntelFor } from "../proposals/codeIntelForProject";
 import { createDirectoryInstructionsGiven } from "../proposals/directoryInstructions";
 import {
   pickedElementContext,
@@ -2878,6 +2879,9 @@ export function useAI(
           const build = proposalBuildControl(proposalBuildRef.current);
           void runCodeTool(toolName, message.arguments, {
             directoryInstructions: directoryInstructionsOf,
+            // find_references, definition, type_at: TypeScript in a worker,
+            // opened on the first question and kept for this proposal.
+            codeIntel: codeIntelFor(proposalName ?? "site"),
             build:
               proposalName === null
                 ? build
@@ -4487,7 +4491,7 @@ export function useAI(
     takeServerMessages,
   ]);
 
-  /** Everyone in the open chat, and in each listed chat: Flow H's `together`. */
+  /** Everyone in the open chat, and in each listed chat: `together`. */
   const shared = useMemo<SharedChat | null>(() => {
     if (sharedProposalName === null || viewerId === null) return null;
     const ids = new Set<string>([viewerId]);
@@ -4600,7 +4604,7 @@ export function useAI(
     enableCodeMode,
     declineCodeMode,
     guideActions,
-    /** In a proposal: who is in the chat, and whose turn runs. See Flow H. */
+    /** In a proposal: who is in the chat, and whose turn runs. */
     shared,
     /**
      * The model the open chat is held to, or null before it has started. Show

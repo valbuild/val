@@ -15,6 +15,11 @@ import { proposalProject } from "@valbuild/shared/publish";
 import type { PickedSources } from "./projectMap";
 import type { DirectoryInstruction } from "./directoryInstructions";
 import {
+  SourceError,
+  type CodeIntelAnswer,
+  type CodeIntelQuestion,
+} from "@valbuild/shared/typecheck";
+import {
   CODE_READ_DEADLINE_MS,
   DEFAULT_SEARCH_RESULTS,
   MAX_SEARCH_RESULTS,
@@ -127,6 +132,53 @@ const READ_FILE_TOOL: AITool = {
     },
     required: ["path"],
   },
+};
+
+/** What the three code intelligence tools take: a name, in a file. */
+const SYMBOL_PARAMETERS: AITool["parameters"] = {
+  type: "object",
+  properties: {
+    path: {
+      type: "string",
+      description:
+        "The file the name is in, e.g. 'src/components/sections/HeroSection.tsx'.",
+    },
+    symbol: {
+      type: "string",
+      description:
+        "One name as written in that file: a component, a prop, a type, a function or a variable, e.g. 'LinkButton' or 'gap'.",
+    },
+    line: {
+      type: "number",
+      description:
+        "The line it is on, counting from 1, when the file has the name more than once. Without it, the first one in the file's code.",
+    },
+  },
+  required: ["path", "symbol"],
+};
+
+const FIND_REFERENCES_TOOL: AITool = {
+  name: "find_references",
+  description:
+    "Every place in the project's code that uses a component, prop, type, function or variable, by file and line with the line's text, as TypeScript sees them: comments, strings and other things of the same name are left out. " +
+    'Use it for "where is X used" (which sections render a LinkButton, who passes a variant) instead of search_code.',
+  parameters: SYMBOL_PARAMETERS,
+};
+
+const DEFINITION_TOOL: AITool = {
+  name: "definition",
+  description:
+    "Where a name used in a file is defined, with the whole declaration: the component, the type, a dependency's own declaration. " +
+    "Use it to follow an import or a prop to what it is without reading files to find it.",
+  parameters: SYMBOL_PARAMETERS,
+};
+
+const TYPE_AT_TOOL: AITool = {
+  name: "type_at",
+  description:
+    'What TypeScript says a name in a file is: its type as an editor shows it on hover, the type with its aliases spelled out (what a prop accepts: \'"xs" | "sm" | "md"\'), and its doc comment. ' +
+    "Use it to learn what a prop or variant takes before changing it.",
+  parameters: SYMBOL_PARAMETERS,
 };
 
 const EDIT_FILE_TOOL: AITool = {
@@ -371,6 +423,9 @@ export const CODE_TOOLS: AITool[] = [
   LIST_FILES_TOOL,
   READ_FILE_TOOL,
   SEARCH_CODE_TOOL,
+  FIND_REFERENCES_TOOL,
+  DEFINITION_TOOL,
+  TYPE_AT_TOOL,
   EDIT_FILE_TOOL,
   WRITE_FILES_TOOL,
   FORMAT_FILES_TOOL,
@@ -620,9 +675,10 @@ export function codeToolsPromptSection(where: CodeToolsWhere): string {
   return `
 
 ## The project's code
-Besides content, you can read the project's code (list_files, read_file, search_code) and, in a proposal, change it (edit_file, write_files), format it (format_files) and build it (build_proposal). The Studio checks it for you. Change code only when the person asks for something content cannot do: a new component, a layout, a field the schema does not have yet, or a change to one element where the content that could make it is shared by others (a theme value).
+Besides content, you can read the project's code (list_files, read_file, search_code, find_references, definition, type_at) and, in a proposal, change it (edit_file, write_files), format it (format_files) and build it (build_proposal). The Studio checks it for you. Change code only when the person asks for something content cannot do: a new component, a layout, a field the schema does not have yet, or a change to one element where the content that could make it is shared by others (a theme value).
 - Content is not code: change content with create_patch. Write a .val.ts only to change its schema, and keep the content in it.
 - Find before you read: search_code finds where something is defined or rendered, with its line, then read_file the lines around it (offset, limit) rather than the whole file when the file is long.
+- Ask TypeScript what it knows: find_references (every use of a component or prop, without comments and strings), definition (where a name comes from, with its declaration) and type_at (what a prop or variant accepts, its aliases spelled out). For those questions they are exact where search_code guesses, and they save reading the files to find out. The first of them in a chat can take a while, as TypeScript loads the project's types; the ones after it are quick. Put several in one reply.
 - Change a file that exists with edit_file: old_string is copied exactly from what read_file gave you, with enough lines around it to match once, and only what changes is sent. Make several edit_file calls for several places. Use write_files for a new file, to delete one (null), or when most of a file changes; it takes each file's WHOLE new text. Read a file before you change it.
 - After changing code, call format_files so the files are formatted as the project's are. Then carry on, or end your turn: never wait to check. The Studio typechecks and lints what you staged by itself, beside you, and a page check reads the preview once your turn ends. What they find comes back to you, as below; typecheck_status says where the typecheck is, without waiting. The person can write while the checks run, so end the turn as soon as the change is staged. Tell them it is in the preview, not on the site: the site changes when the proposal is published.
 - The preview: when you finish, or once you have not written for a few seconds, the preview shows what is staged as a quick preview by itself -- components, layout, styles and text, without a build, and one quick preview for the whole change, not one per file. Do not call quick_preview to show the person a change: ending your turn shows it. Call it only when you need to read the page yourself before the turn ends (read_page, interact_page), or when the preview does not show what is staged. A quick preview cannot show what runs on the server (loaders, server functions, API routes, a route's first render and head), routes added, removed or renamed, a .val.ts schema, or a new dependency: those need build_proposal. Build once the change is complete, never after each edit; Publish takes the build. The code you stage runs in the preview, on the real site, without asking the person: interact_page asks before each click and holds what the page sends, but that is interact_page's rule, not your code's -- never stage code that sends, deletes or buys by itself.
@@ -806,6 +862,16 @@ export type CodeToolDeps = {
    * Absent: none are given.
    */
   directoryInstructions?: (paths: string[]) => DirectoryInstruction[];
+  /**
+   * Ask TypeScript about the project as read for this call
+   * (`find_references`, `definition`, `type_at`): `codeIntelClient.ts`,
+   * through the lockfile the Studio has for it. Absent: those tools say
+   * they are not available here.
+   */
+  codeIntel?: (
+    project: Record<string, string>,
+    question: CodeIntelQuestion,
+  ) => Promise<CodeIntelAnswer>;
 };
 
 /**
@@ -914,6 +980,12 @@ function codeToolPolicy(
     case "format_files":
     case "lint":
       return { kind, deadlineMs: CODE_CHECK_DEADLINE_MS };
+    // The first question opens the project: the compiler and the types of
+    // its dependencies, fetched. After that, answers take milliseconds.
+    case "find_references":
+    case "definition":
+    case "type_at":
+      return { kind, deadlineMs: CODE_INTEL_DEADLINE_MS };
     default:
       return {
         kind,
@@ -922,6 +994,37 @@ function codeToolPolicy(
       };
   }
 }
+
+/**
+ * A project TypeScript could not open, as a code tool answers it: signed
+ * out is the person's to fix, a fetch that may work again is tried again,
+ * and anything else sends the model back to the text tools.
+ */
+function codeIntelFailure(
+  error: unknown,
+  fail: (code: FailureCode, error: string) => ToolOutcome,
+): ToolOutcome {
+  const message = error instanceof Error ? error.message : String(error);
+  if (error instanceof SourceError && error.status === 401) {
+    return fail(
+      "signed-out",
+      `TypeScript could not load the project's types: ${message}`,
+    );
+  }
+  if (error instanceof SourceError && error.retryable) {
+    return fail(
+      "network",
+      `TypeScript could not load the project's types: ${message} Try again, or use search_code and read_file.`,
+    );
+  }
+  return fail(
+    "internal",
+    `TypeScript could not open the project: ${message} Use search_code and read_file instead.`,
+  );
+}
+
+/** How long a code intelligence tool may take: its first call opens the project. */
+export const CODE_INTEL_DEADLINE_MS = 120_000;
 
 export function runCodeTool(
   name: string,
@@ -1200,6 +1303,56 @@ async function runCodeToolNow(
       name === "search_code"
     ) {
       return codeReadToolOutcome(name, input, { project, staged });
+    }
+    if (
+      name === "find_references" ||
+      name === "definition" ||
+      name === "type_at"
+    ) {
+      const path = input["path"];
+      const symbol = input["symbol"];
+      const line = input["line"];
+      if (typeof path !== "string" || typeof symbol !== "string") {
+        return fail(
+          "invalid-args",
+          "path must be the file's path and symbol one name in it, both as text.",
+        );
+      }
+      if (
+        line !== undefined &&
+        !(typeof line === "number" && Number.isInteger(line) && line >= 1)
+      ) {
+        return fail("invalid-args", "line must be a line number, from 1.");
+      }
+      if (deps.codeIntel === undefined) {
+        return fail(
+          "internal",
+          "TypeScript is not available here. Use search_code and read_file.",
+        );
+      }
+      const query = {
+        path,
+        symbol,
+        ...(typeof line === "number" ? { line } : {}),
+      };
+      let answer: CodeIntelAnswer;
+      try {
+        answer = await deps.codeIntel(
+          project,
+          name === "find_references"
+            ? { kind: "references", query }
+            : name === "definition"
+              ? { kind: "definition", query }
+              : { kind: "type", query },
+        );
+      } catch (error) {
+        return codeIntelFailure(error, fail);
+      }
+      if (answer.status === "not-found") {
+        return fail("not-found", answer.message);
+      }
+      const { status: _ok, ...found } = answer;
+      return success(found);
     }
     if (name === "format_files") {
       if (deps.proposal === null) {

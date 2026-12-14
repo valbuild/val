@@ -17,13 +17,12 @@ export type WorkTogetherState =
   | { state: "failed"; error: string };
 
 /**
- * "Work together", from a chat on the SITE. valbuild/home
- * `docs/plans/proposals.md`, "H. Working together in a proposal".
+ * "Work together", from a chat on the SITE.
  *
  * Chats on the site are the editor's own, so working together on one means
- * taking it into a proposal: this is Flow G's proposal card, offered by the
- * editor rather than by the AI. The click creates the proposal and moves the
- * chat into it (P10), and the invite menu opens there.
+ * taking it into a proposal: this is the proposal card the assistant offers,
+ * offered by the editor instead. The click creates the proposal and moves the
+ * chat into it, and the invite menu opens there.
  *
  * It says, before the click, that the chat will be readable by the project:
  * moving it is what shares it, and that should not come as a surprise.

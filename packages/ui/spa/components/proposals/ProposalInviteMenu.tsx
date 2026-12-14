@@ -29,9 +29,8 @@ export type InviteRowState =
   | { state: "failed"; error: string };
 
 /**
- * Who may add whom. A developer is the project's admin (valbuild/home
- * `docs/plans/proposals.md`, "H. Working together in a proposal"), so owners
- * and developers add and invite alike. Editors ask them, from the same row.
+ * Who may add whom. A developer is the project's admin, so owners and
+ * developers add and invite alike. Editors ask them, from the same row.
  */
 export type InviteRole = "owner" | "developer" | "editor";
 
@@ -63,8 +62,7 @@ export function looksLikeEmail(query: string): boolean {
 }
 
 /**
- * Invite people to a proposal. valbuild/home `docs/plans/proposals.md`, "H.
- * Working together in a proposal".
+ * Invite people to a proposal.
  *
  * Presentational: the search, the adding and the asking are the caller's. The
  * one thing decided here is what each row offers, from `inviteActionFor`, so
