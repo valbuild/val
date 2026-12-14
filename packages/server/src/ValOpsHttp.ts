@@ -73,6 +73,7 @@ import { result } from "@valbuild/core/fp";
 import {
   getErrorMessageFromUnknownJson,
   newestCommitSha,
+  Problem,
   valModulesEntryPath,
   type BuildRegistry,
 } from "@valbuild/shared/internal";
@@ -302,6 +303,12 @@ const FilesResponse = z.object({
           location: z.literal("repo"),
           commitSha: CommitSha,
           message: z.string(),
+          /*
+           * Set by a content service that knows the repository itself could
+           * not be read (Val's GitHub app has no access), not just this file:
+           * its explanation for the person. Absent from older ones.
+           */
+          problem: Problem.optional(),
         }),
       ]),
     )
@@ -2844,17 +2851,25 @@ export class ValOpsHttp extends ValOps {
           "save your change",
           { status: res.status, statusText: res.statusText, body },
         );
-        if (failure.retryable) {
+        if (failure.retryable || failure.problem !== undefined) {
           /*
            * The SERVICE failed -- a 500 from a database missing a column was
            * the one that found this. It used to be an `other`, which the
            * Studio is told is a bad patch and drops: the field went back to
            * its old value and the status bar said "All changes saved".
+           *
+           * A `problem` is the service explaining the situation to the
+           * person, not a verdict on the patch, so it lands here too, even
+           * when asking again cannot help: the change is kept and the
+           * explanation shown, rather than the change dropped.
            */
           return result.err({
             errorType: "service-error",
             message: failure.message,
             details: failure.details,
+            ...(failure.problem !== undefined
+              ? { problem: failure.problem }
+              : {}),
           });
         }
         const json = parseJsonOrNull(body);
@@ -3028,6 +3043,7 @@ export class ValOpsHttp extends ValOps {
             filePath: string;
             location: "repo";
             commitSha: CommitSha;
+            problem?: Problem;
           }
       )[];
     }>
@@ -3140,9 +3156,32 @@ export class ValOpsHttp extends ValOps {
     }
     const file = filesRes.files.find((f) => f.filePath === path);
     if (!file) {
+      /*
+       * The content service says why it has no file in `errors` -- the commit
+       * is unknown to GitHub, the file is not at it, GitHub refused the app's
+       * token. Without that sentence the log names the file and nothing else,
+       * and the one thing that could be acted on is lost.
+       */
+      const errors = (filesRes.errors ?? []).filter((e) => e.filePath === path);
+      /*
+       * The content service explained it for a person (the repository
+       * itself cannot be read, say): its sentence and its fix are passed on
+       * as they are, since the fix is the same for every file.
+       */
+      for (const e of errors) {
+        if (e.location === "repo" && e.problem !== undefined) {
+          return {
+            error: { message: e.problem.message, problem: e.problem },
+          };
+        }
+      }
+      const reasons = errors.map((e) => e.message);
       return {
         error: {
-          message: `Could not find file ${path} in response`,
+          message:
+            reasons.length > 0
+              ? `Could not read ${path} at commit ${this.git.commit}: ${reasons.join("; ")}`
+              : `Could not find file ${path} in response`,
         },
       };
     }

@@ -120,7 +120,7 @@ import {
   useStoreValue,
   type ValueStore,
 } from "../stores/react/useStoreValue";
-import type { StatusSnapshot } from "../stores/StatusStore";
+import { problemAction, type StatusSnapshot } from "../stores/StatusStore";
 import type { PatchErrorEntry, PatchRecord } from "../stores/types";
 import type { PatchAtPath } from "../stores/PatchStore";
 import {
@@ -3475,6 +3475,18 @@ export function usePublishSummary() {
               said.message,
               said.details,
               said.action,
+            );
+          } else if (res.status === "failed" && res.problem) {
+            /*
+             * Val Build explained what is wrong. Its sentence says who can
+             * fix it; the button goes where they do. Nothing else is said
+             * about the changes because nothing is wrong with them.
+             */
+            handoff.cancel(res.problem.message);
+            val.system.status.reportError(
+              res.problem.message,
+              "Nothing was published, and your changes are kept. Publish again once that is fixed.",
+              problemAction(res.problem),
             );
           } else if (res.status === "failed") {
             handoff.cancel("Could not publish");

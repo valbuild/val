@@ -1,4 +1,4 @@
-import { AlertTriangle, RotateCw } from "lucide-react";
+import { AlertTriangle, ExternalLink, RotateCw } from "lucide-react";
 import { FailureDetails } from "./PublishHandoff";
 
 /**
@@ -21,17 +21,30 @@ import { FailureDetails } from "./PublishHandoff";
  *
  * `details` is the service's status line and words -- what someone reporting
  * this has to paste -- closed by default.
+ *
+ * When the service explained the failure itself (a `Problem`), its link goes
+ * first, because that is where it is fixed; and Try again is left out when it
+ * says asking again cannot help -- Val still tries by itself now and then, so
+ * the changes go through once the fix is made. The sentence under the message
+ * says THAT rather than "Val tries again by itself", which reads as "wait and
+ * it will sort itself out" when someone has to make a fix first.
  */
 export function SaveFailedNotice({
   message,
   details,
   changeCount,
   onRetry,
+  action,
+  retryable = true,
 }: {
   message: string;
   details?: string;
   changeCount: number;
   onRetry: () => void;
+  /** Where the fix is, from the service's `Problem`. */
+  action?: { label: string; url: string };
+  /** False when the service said asking again cannot help. */
+  retryable?: boolean;
 }) {
   const changes =
     changeCount === 1 ? "Your change is" : `Your ${changeCount} changes are`;
@@ -51,20 +64,37 @@ export function SaveFailedNotice({
           </p>
           <p className="mt-1 text-xs text-fg-secondary">{message}</p>
           <p className="mt-1 text-xs text-fg-secondary">
-            {changes} kept in this tab, and Val tries again by itself. Keep the
-            tab open until they are saved.
+            {retryable
+              ? `${changes} kept in this tab, and Val tries again by itself. Keep the tab open until ${changeCount === 1 ? "it is" : "they are"} saved.`
+              : `${changes} kept in this tab, and saved once that is fixed. Keep the tab open until then.`}
           </p>
           {details !== undefined && details !== "" && (
             <FailureDetails details={details} />
           )}
           <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onRetry}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-brand-primary bg-bg-brand-primary px-2.5 text-xs font-medium text-fg-brand-primary hover:bg-bg-brand-primary-hover"
-            >
-              <RotateCw size={12} /> Try again
-            </button>
+            {action !== undefined && (
+              <a
+                href={action.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-brand-primary bg-bg-brand-primary px-2.5 text-xs font-medium text-fg-brand-primary hover:bg-bg-brand-primary-hover"
+              >
+                {action.label} <ExternalLink size={12} />
+              </a>
+            )}
+            {retryable && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className={
+                  action === undefined
+                    ? "inline-flex h-7 items-center gap-1.5 rounded-md border border-border-brand-primary bg-bg-brand-primary px-2.5 text-xs font-medium text-fg-brand-primary hover:bg-bg-brand-primary-hover"
+                    : "inline-flex h-7 items-center gap-1.5 rounded-md border border-border-primary px-2.5 text-xs font-medium text-fg-primary hover:bg-bg-secondary"
+                }
+              >
+                <RotateCw size={12} /> Try again
+              </button>
+            )}
           </div>
         </div>
       </div>

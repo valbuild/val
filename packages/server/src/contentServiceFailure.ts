@@ -1,4 +1,8 @@
-import { getErrorMessageFromUnknownJson } from "@valbuild/shared/internal";
+import {
+  getErrorMessageFromUnknownJson,
+  problemOfBody,
+  type Problem,
+} from "@valbuild/shared/internal";
 
 /**
  * What to tell a person when the content service did not do what was asked.
@@ -23,6 +27,12 @@ import { getErrorMessageFromUnknownJson } from "@valbuild/shared/internal";
  * timeout or a service that could not be reached may well work the next time;
  * a 4xx is the same refusal again, and a button that leads to the same error
  * is worse than none.
+ *
+ * When the service explained the failure itself (`problem` in its body), its
+ * sentence is the message and its `retryable` wins: it knows, for instance,
+ * that a repository it cannot read stays unreadable however often it is
+ * asked. The problem rides along so whatever answers the Studio can pass its
+ * `action` on.
  */
 export type ContentServiceFailure = {
   /** For the person, in their terms. No status codes, no stack traces. */
@@ -30,6 +40,8 @@ export type ContentServiceFailure = {
   /** For support: the status line and the service's own words, capped. */
   details: string;
   retryable: boolean;
+  /** What the service wrote for the person, when it wrote anything. */
+  problem?: Problem;
 };
 
 /** Long enough for a database error, short enough for a dialog. */
@@ -74,9 +86,13 @@ export function contentServiceAnswered(
     response.status === 408 ||
     response.status === 429;
   const Service = capitalize(service);
-  const message = retryable
-    ? `${Service} answered with an error, so Val could not ${what}.`
-    : `${Service} refused to ${what}.`;
+  const problem = problemOfBody(response.body);
+  const message =
+    problem !== null
+      ? problem.message
+      : retryable
+        ? `${Service} answered with an error, so Val could not ${what}.`
+        : `${Service} refused to ${what}.`;
   const statusLine = `HTTP ${response.status}${
     response.statusText ? ` ${response.statusText}` : ""
   } from ${service}`;
@@ -84,7 +100,8 @@ export function contentServiceAnswered(
   return {
     message,
     details: said === null ? statusLine : `${statusLine}: ${said}`,
-    retryable,
+    retryable: problem?.retryable ?? retryable,
+    ...(problem !== null ? { problem } : {}),
   };
 }
 

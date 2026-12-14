@@ -45,6 +45,7 @@ import type { HistoryError } from "./history/HistoryError";
 import type {
   BuildRegistry,
   PlanRefusalErrorT,
+  Problem,
 } from "@valbuild/shared/internal";
 import type {
   AffectedFile,
@@ -2289,6 +2290,9 @@ export abstract class ValOps {
         errors.push({
           message: sourceFileRes.error.message,
           filePath: path,
+          ...(sourceFileRes.error.problem !== undefined
+            ? { problem: sourceFileRes.error.problem }
+            : {}),
         });
         return {
           path,
@@ -3734,6 +3738,12 @@ export type WithGenericError<T extends Record<string, unknown>> =
 export type GenericError = {
   error: {
     message: string;
+    /**
+     * What the content service wrote for the person, when the failure was
+     * one it could explain -- Val's GitHub app has no access to the
+     * repository, say. `message` is then the problem's own sentence.
+     */
+    problem?: Problem;
   };
 };
 export type GenericErrorMessage = {
@@ -3808,6 +3818,8 @@ export type ServiceErrorSavingPatch = {
   message: string;
   /** The status line and the service's own words. */
   details: string;
+  /** What the service wrote for the person, with where it is fixed. */
+  problem?: Problem;
 };
 
 /**
@@ -3862,6 +3874,8 @@ export type PatchSourceError =
   | {
       message: string;
       filePath?: string;
+      /** See {@link GenericError}: the content service's own explanation. */
+      problem?: Problem;
     }
   | PatchError
   | ValSyntaxError
