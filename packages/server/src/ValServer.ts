@@ -1606,6 +1606,9 @@ export const ValServer = (
         schemas: await serverOps.getSchemas(),
         sources,
         fileLastUpdatedByPatchId: analysis.fileLastUpdatedByPatchId,
+        // The same chain `sources` was made from, for `.jsonValues()`
+        // entries: not the newest, which a save since may have moved.
+        chain: patchOps.patches,
       },
     };
   };
