@@ -57,7 +57,8 @@ describe("the deploy feed's rows", () => {
 
 /**
  * A row says when its publish started, and nothing about how it went
- * (valbuild/home `docs/hosted-publishing.md`, step 10, decided 2026-10-11).
+ * (valbuild/home `docs/technical/publishing.md`, "The deploy feed"; decided
+ * 2026-10-11).
  *
  * The rows used to say Building, Built, Published, Live or Build failed each,
  * worked out per row and differently for managed and connected projects, while

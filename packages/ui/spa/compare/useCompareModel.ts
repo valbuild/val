@@ -46,7 +46,7 @@ export function useCompareModel({
   /**
    * Compare against the SITE rather than against what is published here: a
    * proposal, whose own base is its last save (valbuild/home
-   * `docs/proposals.md`, "Compare with the site"). The changes are given as
+   * `docs/features/proposals.md`, "Lifecycle"). The changes are given as
    * trees diffed from Source -- a saved change is no patch the Studio holds --
    * and nothing in them can be undone from here: they are the proposal's.
    */

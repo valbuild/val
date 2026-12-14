@@ -16,8 +16,8 @@ type Reported = {
 };
 
 /*
- * valbuild/home `docs/adept.md`, decision 20: an upgrade is judged by the
- * type errors it ADDS. The proposal's code with its own lockfile is the
+ * valbuild/home `docs/technical/builds.md`, "Typechecks": an upgrade is judged
+ * by the type errors it ADDS. The proposal's code with its own lockfile is the
  * upgrade, the site's code with its lockfile the base, and only what the base
  * does not have is reported. The base is checked only when the upgrade has
  * errors: without any, it adds none.

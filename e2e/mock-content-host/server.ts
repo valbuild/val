@@ -530,9 +530,9 @@ type State = {
   /** The site's address, as home answers it beside the proposals (`production_url`). */
   siteUrl: string | null;
   /**
-   * Code mode on the site (valbuild/home `docs/proposals.md`, "Code mode on
-   * the site"): which proposal `</>` on the site opens, and the address the
-   * platform serves it at. `null` is a project that has it off.
+   * Code mode on the site (valbuild/home `docs/technical/proposals.md`, "Code
+   * mode on the site"): which proposal `</>` on the site opens, and the address
+   * the platform serves it at. `null` is a project that has it off.
    */
   siteCode: { proposal: string; address: string } | null;
   /**
@@ -2759,7 +2759,7 @@ type RunningTurn = {
    * The socket its events and tool calls go to. Null while it is detached:
    * the socket that asked closed (a reload), and the turn goes on, waiting
    * for its author's next Studio to watch the chat with `resume`
-   * (valbuild/home `docs/plans/assistant-turns-across-reloads.md`).
+   * (valbuild/home `docs/technical/assistant.md`, "Reloads").
    */
   socket: WebSocket | null;
   /** Ends a detached turn as `disconnected` if no Studio comes back in time. */
@@ -3347,8 +3347,8 @@ async function playClaimedTurn(
 // #region publish jobs
 
 /**
- * Publishing as a queued job (valbuild/home, docs/app-mode.md, "Publishing is
- * a queued job"), as a CONNECTED project whose build is CI's.
+ * Publishing as a queued job (valbuild/home, docs/technical/publishing.md, "A
+ * publish job"), as a CONNECTED project whose build is CI's.
  *
  * ```
  * POST /v1/{project}/publish-token   the api key, traded for a publish token
@@ -3787,7 +3787,8 @@ async function publishApi(
 // #region proposals
 
 /**
- * A proposal, as `home` keeps one (`docs/proposals.md`): an editor-managed
+ * A proposal, as `home` keeps one (`docs/technical/proposals.md`, "The
+ * tables"): an editor-managed
  * branch of the project's content, `val/p/<name>`, with a chain of patches
  * of its own, saves that are commits on that branch, staged code, and the
  * saved state the platform serves its address from.
@@ -5011,8 +5012,8 @@ async function proposalsRoute(
       json(res, 200, {
         proposals: [...state.proposals.values()].map((p) => proposalJson(p)),
         siteUrl: state.siteUrl,
-        // valbuild/home `docs/proposals.md`, "Code mode on the site". Off
-        // unless a spec turns it on (`site-code`): most drive `</>`'s menu
+        // valbuild/home `docs/technical/proposals.md`, "Code mode on the site".
+        // Off unless a spec turns it on (`site-code`): most drive `</>`'s menu
         // of editor proposals.
         siteCodeMode: state.siteCode !== null,
       });

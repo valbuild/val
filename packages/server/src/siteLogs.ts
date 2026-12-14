@@ -17,7 +17,8 @@ import {
  * sites Val Build hosts; a site served anywhere else answers `not-hosted`.
  * `after` asks for what arrived since an earlier answer's `cursor`, and `live`
  * tells Val Build someone is watching, so it gathers new requests every few
- * seconds instead of once a minute. See `docs/site-errors.md` in valbuild/home.
+ * seconds instead of once a minute. See `docs/technical/logs-and-errors.md`,
+ * "Reading them", in valbuild/home.
  */
 
 const LineSchema = z.object({

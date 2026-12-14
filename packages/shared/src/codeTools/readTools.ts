@@ -20,10 +20,10 @@ import type { FailureCode } from "./failureCode";
 /**
  * The code tools that only read the project -- `list_files`, `read_file`,
  * `search_code` -- in one implementation: the Studio runs it in the tab
- * (`runCodeTool` in `@valbuild/ui`), and content's server runs it while the
- * tab reloads (`runCodeReadTool`; valbuild/home
- * `docs/plans/assistant-turns-across-reloads.md`, step 2). The model gets the
- * same answer from either.
+ * (`runCodeTool` in `@valbuild/ui`), and content's server runs it while the tab
+ * reloads (`runCodeReadTool`; valbuild/home `docs/technical/assistant.md`,
+ * "Studio tools run on the server"). The model gets the same answer from
+ * either.
  */
 export const CODE_READ_TOOLS: readonly string[] = [
   "list_files",

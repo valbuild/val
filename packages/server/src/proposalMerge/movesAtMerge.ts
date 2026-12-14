@@ -13,8 +13,8 @@ import { validateWith } from "./validate";
 
 /**
  * Which of the site's pending changes a merge of a proposal moves into
- * proposals of their own (valbuild/home `docs/hosted-publishing.md`, step 8.2,
- * decision 4), from what content hands over (`GET /proposals/:name/move-inputs`)
+ * proposals of their own (valbuild/home `docs/technical/proposals.md`, "Moves
+ * at merge"), from what content hands over (`GET /proposals/:name/move-inputs`)
  * and this server's schemas.
  *
  * The schemas are the ones this server runs: the proposal's own build at its

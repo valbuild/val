@@ -211,7 +211,8 @@ export type AIMessagesResponse = {
     authorId?: string | null;
     /**
      * On a user message: the tools called in the turn it asked for, as the
-     * content server kept them (valbuild/home `docs/proposals.md`, Flow H).
+     * content server kept them (valbuild/home `docs/technical/proposals.md`,
+     * "Chats in a proposal").
      */
     toolCalls?: {
       toolCallId: string;
@@ -2999,7 +3000,8 @@ export function useStudioIsDeployer(): boolean {
  * Does this Studio build its project's publishes in the tab? A managed one
  * always; a connected one when content runs its publishes as jobs -- the tab's
  * build is the fast way to the site there, and CI's build of the push the
- * fallback (docs/app-mode.md, "Since changed: connected builds in the tab").
+ * fallback (valbuild/home docs/features/publishing-and-hosting.md, "Decisions
+ * and trade-offs").
  * Wider than {@link useStudioIsDeployer}, which is about the deploy feed and
  * the site's own update, and stays managed-only.
  */
@@ -3084,7 +3086,7 @@ export function useStudioDeployState(): UseStudioDeploy {
 /** See {@link ValContextValue.publishRefusal}. */
 /**
  * The proposal this Studio is in -- its name and branch -- or `null` on the
- * site. valbuild/home `docs/proposals.md`.
+ * site. valbuild/home `docs/technical/proposals.md`, "Addresses".
  */
 export function useCurrentProposal(): { name: string; branch: string } | null {
   return useContext(ValContext).proposal;
@@ -3403,7 +3405,7 @@ export function usePublishSummary() {
       /*
        * Where publishes are jobs, a press is a REQUEST: nothing is committed
        * here, and the build (the tab's, or CI's), the check and the seal all
-       * follow it (valbuild/home, docs/app-mode.md, "Publishing is a queued
+       * follow it (valbuild/home, docs/technical/publishing.md, "A publish
        * job"). A connected project on a host of its own commits, and its host
        * picks the commit up.
        */

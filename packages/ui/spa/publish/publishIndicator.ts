@@ -28,7 +28,8 @@ export {
  * It spins until a visitor ANYWHERE gets the change, a few seconds later
  * than "Live". Content moves the site's pointer at the seal, and every
  * Cloudflare location keeps the pointer's head for at most
- * {@link EDGE_CACHE_MS} (valbuild/home, docs/hosted-publishing.md, step 6).
+ * {@link EDGE_CACHE_MS} (valbuild/home, docs/technical/publishing.md, "Reading
+ * the head").
  * Nothing a browser can ask answers for every location -- it reaches one --
  * so the end of that bound is a clock, not a poll. When it stops spinning,
  * every visitor sees the change.

@@ -217,8 +217,8 @@ function ConnectedChat({ className }: { className?: string }) {
       onDeclineCodeMode={declineCodeMode}
       guideActions={guideActions}
       // In a proposal its chats are everyone's on the project (valbuild/home
-      // `docs/proposals.md`, Flow H): names on messages, whose question runs,
-      // and who is in each chat.
+      // `docs/technical/proposals.md`, "Chats in a proposal"): names on
+      // messages, whose question runs, and who is in each chat.
       together={
         shared
           ? {

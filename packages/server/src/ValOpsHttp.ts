@@ -1088,8 +1088,8 @@ export class ValOpsHttp extends ValOps {
    * steps are the publish conversation; `/build-target` is what a build needs
    * to know before it starts; `/project-source` is what it builds. Not
    * `/update-target` any more: a managed project's dependencies are upgraded
-   * in a proposal (valbuild/home `docs/adept.md`, step 7), not by publishing
-   * its template's.
+   * in a proposal (valbuild/home `docs/technical/upgrade-lifecycle.md`, "The
+   * jobs"), not by publishing its template's.
    *
    * `/project-source` is here rather than on a route of its own because it is
    * one of the three things a publish asks for and none of them are useful
@@ -1116,7 +1116,8 @@ export class ValOpsHttp extends ValOps {
       path === "/ci-runs/newest" ||
       // Whether there is anything to upgrade, and the site's lockfile the
       // typecheck of an upgrade compares against (valbuild/home
-      // `docs/adept.md`, step 7). Both read only.
+      // `docs/technical/upgrade-lifecycle.md`, "The check", and
+      // `docs/technical/builds.md`, "The site's lockfile"). Both read only.
       path === "/upgrades" ||
       path === "/dependency-files"
     ) {
@@ -1221,11 +1222,12 @@ export class ValOpsHttp extends ValOps {
    * A write to a proposal's FILES -- or to what decides who may change
    * them: code mode, committing them to git, and taking in somebody's push
    * to its branch -- staging code, computing its lockfile
-   * (valbuild/home `docs/adept.md`, step 6), reporting the typecheck of
-   * them (step 7, decision 20), serving a build of it
-   * (valbuild/home `docs/hosted-publishing.md`, step 7), or moving it onto the
-   * site's code (step 8, "Update from the site"). The proposal it names and
-   * what it does, or `null` when this path is not such a write.
+   * (valbuild/home `docs/technical/builds.md`, "Computing a lockfile"),
+   * reporting the typecheck of them (the same, "Typechecks"), serving a build
+   * of it (valbuild/home `docs/technical/proposals.md`, "Staged files"), or
+   * moving it onto the site's code (the same, "Update from the site"). The
+   * proposal it names and what it does, or `null` when this path is not such
+   * a write.
    *
    * Who may make one is {@link ValOpsHttp.mayWriteFiles}.
    */
@@ -1379,11 +1381,11 @@ export class ValOpsHttp extends ValOps {
 
   /**
    * Update from the site, for a proposal that changes only content
-   * (valbuild/home `docs/hosted-publishing.md`, step 8.2, slice 1a): content
-   * hands over the three versions of every module the proposal saved, this
-   * server merges them under its own build's schemas -- the same on all
-   * three sides, which is what "content only" means -- and content commits
-   * the merge on the proposal's branch.
+   * (valbuild/home `docs/technical/proposals.md`, "Update from the site"):
+   * content hands over the three versions of every module the proposal saved,
+   * this server merges them under its own build's schemas -- the same on all
+   * three sides, which is what "content only" means -- and content commits the
+   * merge on the proposal's branch.
    *
    * Answered here rather than forwarded, at `POST /<name>/update-content`, and
    * only by the proposal's own server: the schemas it merges under are this
@@ -1680,7 +1682,7 @@ export class ValOpsHttp extends ValOps {
 
   /**
    * Update from the site, for a proposal with code (valbuild/home
-   * `docs/hosted-publishing.md`, step 8.2, slice 1b), at
+   * `docs/technical/proposals.md`, "Update from the site"), at
    * `POST /<name>/update-code`. The builder tab has read content's trees
    * (`GET /<name>/merge-trees`, forwarded) and evaluated them; this reads the
    * trees again -- the tab's evaluation is of the trees content has, or it is
@@ -1795,8 +1797,9 @@ export class ValOpsHttp extends ValOps {
 
   /**
    * A publish job's prepare, sent to content: the job's sources, archived
-   * there before the job is built (valbuild/home, docs/app-mode.md, "The
-   * archive, before the seal"). With this server's publish token, as every
+   * there before the job is built (valbuild/home,
+   * docs/features/publishing-and-hosting.md, "Decisions and trade-offs").
+   * With this server's publish token, as every
    * publish call is, and never through `publishApi` -- see the allowlist.
    */
   async prepareJob(

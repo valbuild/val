@@ -2,7 +2,8 @@ import { StudioPublishError, callJson } from "@valbuild/shared/publish";
 
 /*
  * A lockfile or upgrade job on adept, through content's `/adept/*` routes and
- * this deployment's publish proxy (valbuild/home `docs/adept.md`): asked for,
+ * this deployment's publish proxy (valbuild/home `docs/technical/builds.md`,
+ * "Endpoints and who calls them"): asked for,
  * then polled until it is done. The Studio's `/val/adept` page and the
  * Upgrade's typecheck, which computes a site's lockfile when it has none on
  * record, both run them.

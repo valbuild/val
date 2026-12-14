@@ -171,8 +171,9 @@ describe("step 8: what blocks Publish, and what clears it", () => {
 });
 
 /*
- * valbuild/home `docs/adept.md`, step 6: a proposal whose dependencies changed
- * without a lockfile to match waits for one, and Compute lockfile asks for it.
+ * valbuild/home `docs/technical/builds.md`, "Computing a lockfile": a proposal
+ * whose dependencies changed without a lockfile to match waits for one, and
+ * Compute lockfile asks for it.
  */
 describe("a proposal's dependencies", () => {
   test("are read with the proposal, and a state this Studio does not know is the site's", async () => {
@@ -226,9 +227,9 @@ describe("a proposal's dependencies", () => {
 });
 
 /*
- * valbuild/home `docs/adept.md`, step 7: an upgrade is a proposal of its own
- * kind, followed to Publish by what content says of it and the typecheck this
- * Studio reports.
+ * valbuild/home `docs/technical/upgrade-lifecycle.md`, "The jobs": an upgrade
+ * is a proposal of its own kind, followed to Publish by what content says of it
+ * and the typecheck this Studio reports.
  */
 describe("an upgrade proposal", () => {
   test("is created with its kind and what to upgrade", async () => {

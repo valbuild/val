@@ -41,7 +41,7 @@ import { errorsOfSource, validateModule } from "./validate";
 
 /**
  * Publishing a proposal as a pull request is merged: valbuild/home
- * `docs/hosted-publishing.md`, step 8.2.
+ * `docs/technical/proposals.md`, "Update from the site" and "Moves at merge".
  *
  * Val's half: the two answers that need a schema. Content gets them as files
  * and change ids and carries them out, never looking at a field, a list or a

@@ -9,8 +9,8 @@ import { Internal } from "@valbuild/core";
  * `3f9a2c1.valstart.dev`, but every ref that names the old domain points at a
  * host that no longer serves them. This is the question that finds those refs,
  * and `rewriteRefHost` is what the fix (`remote:rewrite-host`) does about it.
- * See valbuild/home `docs/remote-files-on-platform.md`, "Rewriting refs after a
- * domain is removed", and `docs/plans/studio-validate.md`, step 6.
+ * See valbuild/home `docs/technical/media.md`, "When a host stops serving",
+ * and `docs/plans/studio-validate.md`, step 6.
  *
  * Asked of the host itself (`GET <host>/_val/project`), not of content: the
  * host's answer covers DNS, the certificate and the loader's mapping in one,
@@ -240,8 +240,8 @@ export async function movedRemoteHost(
  * Where else a ref's file can be downloaded from: the same file on the
  * project's own `valstart.dev` address, for a platform ref on any other host.
  * `null` when there is nowhere else -- a `remote.val.build` ref, or one already
- * on the fallback. See valbuild/home `docs/remote-files-on-platform.md`,
- * "Tooling: the fallback".
+ * on the fallback. See valbuild/home `docs/technical/media.md`, "When a host
+ * stops serving".
  */
 export function fallbackRefOf(ref: string): string | null {
   const parsed = Internal.remote.splitRemoteRef(ref);

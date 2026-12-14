@@ -37,7 +37,7 @@ import { Spinner } from "../designSystem/spinner";
  * A MANAGED project has no repository and no host watching one. Its publish
  * is a job: built in a Studio tab, then verified and SEALED by content, which
  * records the commit only once its build is live (valbuild/home,
- * docs/app-mode.md, "Publishing is a queued job"). So a managed commit is
+ * docs/technical/publishing.md, "The seal"). So a managed commit is
  * never on its way out -- there is nothing to show as `building`, and a row
  * the site does not serve is one a later publish superseded. The wait before
  * the seal is this tab's own publish, `publishing`, and has no row.
@@ -474,7 +474,8 @@ export function DeploymentRows({
 
 /**
  * One publish: what it was, who made it and when it started -- and nothing
- * about how it went (valbuild/home `docs/hosted-publishing.md`, step 10). The
+ * about how it went (valbuild/home `docs/technical/publishing.md`, "The deploy
+ * feed"). The
  * status bar's one status says where the site is; a row per publish saying it
  * again, each a little differently, was the list arguing with the bar.
  */

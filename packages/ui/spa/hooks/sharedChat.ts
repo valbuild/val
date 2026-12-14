@@ -8,10 +8,10 @@ import { isChecksContent, withoutRideAlong } from "../proposals/checksMessage";
 
 /**
  * Reading a proposal's chat that others write in too (valbuild/home
- * `docs/proposals.md`, Flow H). The content server sends `useAI` every turn
- * of the open chat as it is written (`applyWatchedEvent`); one that does not
- * is read again every few seconds instead (`runningAsker`,
- * `someoneElseAdded`).
+ * `docs/technical/proposals.md`, "Chats in a proposal"). The content server
+ * sends `useAI` every turn of the open chat as it is written
+ * (`applyWatchedEvent`); one that does not is read again every few seconds
+ * instead (`runningAsker`, `someoneElseAdded`).
  */
 
 type ServerMessage = AIMessagesResponse["messages"][number];

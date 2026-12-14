@@ -3,8 +3,9 @@ import type { CheckedUpgrades } from "./upgradesClient";
 
 /*
  * What the Studio's Updates notice says (valbuild/home
- * `docs/plans/upgrades-v2.md`, step 8): the Val release when there is one,
- * then security fixes, then anything else; nothing when there is nothing.
+ * `docs/features/upgrades.md`, "Where people meet it"): the Val release when
+ * there is one, then security fixes, then anything else; nothing when there is
+ * nothing.
  */
 const checked = (over: Partial<CheckedUpgrades> = {}): CheckedUpgrades => ({
   state: "checked",
