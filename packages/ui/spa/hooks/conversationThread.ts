@@ -1,44 +1,186 @@
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
-import type { AITranscriptEntry } from "@valbuild/shared/internal";
 
 /**
  * One conversation on screen, several sessions underneath
  * (`docs/plans/onboarding-one-conversation.md`).
  *
- * A site made on val.build starts with a SETUP: a conversation with a small
- * setup assistant, which picks a site and builds it. The Studio then carries
- * that conversation on, in code mode and later in content, and each of those
- * is its own AI session with its own prompt, tools and model. A THREAD is the
- * setup plus the sessions that carried it on, in order; the chat shows the
- * earlier ones read-only above the one being written in.
+ * A site made on val.build starts with a SETUP: the person writes one
+ * prompt (the BRIEF), optionally with a picture, and a small setup model
+ * picks a pre-made site, a name and a look in the background and builds it.
+ * The Studio opens on the result in code mode and carries on from the
+ * brief: it sends the brief as the first prompt itself, and each phase after
+ * -- code mode, then content -- is its own AI session with its own prompt,
+ * tools and model. A THREAD is the setup plus the sessions that carried it
+ * on, in order; the chat shows the earlier ones above the one being written
+ * in, and the setup's background choices as progress lines under the brief.
  *
- * Each session starts from the setup's spec and short summaries of what came
+ * Each session starts from the setup and short summaries of what came
  * before, which content seeds (`setup` and `continues` on the first prompt):
  * never the old transcript.
  */
 
-/** A part of the conversation: where it happened, and so which model ran it. */
-export type ThreadPhase = "setup" | "code" | "content";
+/** A phase a session in the Studio can be in, and so which model ran it. */
+export type StudioPhase = "code" | "content";
 
-/** A phase a session in the Studio can be in. */
-export type StudioPhase = Exclude<ThreadPhase, "setup">;
+/** A change a progress line offers: words for the person to finish. */
+export type ProgressChange = {
+  /** The button: "Rename", "Change". */
+  label: string;
+  /** What is put in the composer for the person to finish. */
+  say: string;
+};
 
 /**
- * One of the setup's messages, as the chat shows it. Read leniently: the
- * setup assistant may write `text` or `content`, and a message of a shape
- * this Studio does not know is left out rather than failing the thread.
+ * One of the setup's background choices, as the thread shows it under the
+ * brief (valbuild/home `types/src/setup/progress.ts`, "Progress lines" in
+ * `docs/technical/setup-assistant.md`). `text` is in the person's words.
+ * Read line by line and leniently: a kind this Studio does not know is shown
+ * by its words, and a line it cannot read at all is left out.
  */
-const SetupMessage = z
-  .union([
-    z.object({ role: z.enum(["user", "assistant"]), text: z.string() }),
-    z.object({ role: z.enum(["user", "assistant"]), content: z.string() }),
-  ])
-  .transform((message) => ({
-    role: message.role,
-    text: "text" in message ? message.text : message.content,
-  }));
-export type SetupMessage = { role: "user" | "assistant"; text: string };
+export type SetupProgress =
+  | ({ kind: "preset"; preset: { id: string; name: string } } & ProgressBase)
+  | ({
+      kind: "name";
+      name: string;
+      /** The site's address, once it has one. Cannot be renamed. */
+      address: string | null;
+      applied: boolean;
+      reason: string | null;
+    } & ProgressBase)
+  | ({
+      kind: "removed";
+      features: { id: string; label: string }[];
+    } & ProgressBase)
+  | ({
+      kind: "look";
+      /** [background, brand, accent]. */
+      swatches: string[];
+      applied: boolean;
+      reason: string | null;
+    } & ProgressBase)
+  | ({
+      kind: "building";
+      proposal: string | null;
+      status: "building" | "failed";
+      reason: string | null;
+    } & ProgressBase)
+  | ({ kind: "other" } & ProgressBase);
+
+type ProgressBase = { text: string; change: ProgressChange | null };
+
+const ProgressChangeJson = z
+  .object({ label: z.string(), say: z.string() })
+  .nullable()
+  .catch(null);
+const ProgressBaseJson = z.object({
+  text: z.string(),
+  change: ProgressChangeJson.optional().transform((change) => change ?? null),
+});
+
+/** A CSS colour, and nothing that could be more than one. */
+const Swatch = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{3,8}$|^(rgb|hsl|oklch)a?\([^;{}]*\)$/);
+
+const PresetLine = z.object({
+  preset: z.object({ id: z.string(), name: z.string() }),
+});
+const NameLine = z.object({
+  name: z.string(),
+  address: z.string().nullish(),
+  applied: z.boolean().catch(true),
+  reason: z.string().nullish(),
+});
+const RemovedLine = z.object({
+  features: z.array(z.object({ id: z.string(), label: z.string() })),
+});
+const LookLine = z.object({
+  swatches: z
+    .array(z.unknown())
+    .catch([])
+    .transform((swatches) =>
+      swatches.flatMap((swatch) => {
+        const colour = Swatch.safeParse(swatch);
+        return colour.success ? [colour.data] : [];
+      }),
+    ),
+  applied: z.boolean().catch(true),
+  reason: z.string().nullish(),
+});
+const BuildingLine = z.object({
+  proposal: z.string().nullable().catch(null),
+  status: z.enum(["building", "failed"]),
+  reason: z.string().nullish(),
+});
+const LineKind = z.object({ kind: z.string() });
+
+function parseProgress(value: unknown): SetupProgress | null {
+  const base = ProgressBaseJson.safeParse(value);
+  if (!base.success) return null;
+  const { text, change } = base.data;
+  const kind = LineKind.safeParse(value);
+  switch (kind.success ? kind.data.kind : null) {
+    case "preset": {
+      const line = PresetLine.safeParse(value);
+      if (line.success) {
+        return { kind: "preset", preset: line.data.preset, text, change };
+      }
+      break;
+    }
+    case "name": {
+      const line = NameLine.safeParse(value);
+      if (line.success) {
+        return {
+          kind: "name",
+          name: line.data.name,
+          address: line.data.address ?? null,
+          applied: line.data.applied,
+          reason: line.data.reason ?? null,
+          text,
+          change,
+        };
+      }
+      break;
+    }
+    case "removed": {
+      const line = RemovedLine.safeParse(value);
+      if (line.success) {
+        return { kind: "removed", features: line.data.features, text, change };
+      }
+      break;
+    }
+    case "look": {
+      const line = LookLine.safeParse(value);
+      if (line.success) {
+        return {
+          kind: "look",
+          swatches: line.data.swatches,
+          applied: line.data.applied,
+          reason: line.data.reason ?? null,
+          text,
+          change,
+        };
+      }
+      break;
+    }
+    case "building": {
+      const line = BuildingLine.safeParse(value);
+      if (line.success) {
+        return {
+          kind: "building",
+          proposal: line.data.proposal,
+          status: line.data.status,
+          reason: line.data.reason ?? null,
+          text,
+          change,
+        };
+      }
+      break;
+    }
+  }
+  return { kind: "other", text, change };
+}
 
 const SetupProposal = z.object({
   /** The proposal the setup opened; `null` when it could not open one. */
@@ -56,34 +198,47 @@ const SetupProposal = z.object({
   removing: z.array(z.string()).catch([]),
 });
 
+const SetupPicture = z.object({
+  name: z.string(),
+  /** Only a picture: anything else is not shown, nor sent. */
+  dataUrl: z.string().regex(/^data:image\/(png|jpeg|gif|webp|avif);base64,/),
+});
+
 const SetupForStudioJson = z.object({
   id: z.string(),
+  brief: z.string().catch(""),
+  picture: SetupPicture.nullish().catch(null),
   summary: z.string().catch(""),
   features: z.array(z.string()).catch([]),
-  messages: z
+  progress: z
     .array(z.unknown())
     .catch([])
-    .transform((messages) =>
-      messages.flatMap((message) => {
-        const parsed = SetupMessage.safeParse(message);
-        return parsed.success ? [parsed.data] : [];
+    .transform((lines) =>
+      lines.flatMap((line) => {
+        const parsed = parseProgress(line);
+        return parsed === null ? [] : [parsed];
       }),
     ),
   proposal: SetupProposal.nullish().catch(null),
 });
 
 /**
- * The setup as the Studio is told it: content's `GET …/setup`, without the
- * spec, which is for the model and which content seeds.
+ * The setup as the Studio is told it: content's `ai_thread`, which leaves
+ * out what is for the model.
  */
 export type SetupForStudio = {
   id: string;
+  /** What the person wrote on val.build: the thread's first message. */
+  brief: string;
+  /** The picture they gave with it, if any. */
+  picture: { name: string; dataUrl: string } | null;
   summary: string;
   features: string[];
-  messages: SetupMessage[];
+  /** The setup model's background choices, in order. */
+  progress: SetupProgress[];
   /**
-   * The proposal the setup opened and built, left unmerged. `null` when no
-   * build was needed.
+   * The proposal the setup opened, left unmerged. `null` when nothing was
+   * left to build.
    */
   proposal: {
     /** `null` when it could not be opened (`failed`). */
@@ -137,9 +292,11 @@ export function parseConversationThread(
   return {
     setup: {
       id: setup.id,
+      brief: setup.brief,
+      picture: setup.picture ?? null,
       summary: setup.summary,
       features: setup.features,
-      messages: setup.messages,
+      progress: setup.progress,
       proposal:
         proposal === null
           ? null
@@ -387,10 +544,8 @@ export function threadHasSession(
 }
 
 /** The phase line's words, by phase. */
-export function phaseLabel(phase: ThreadPhase): string {
+export function phaseLabel(phase: StudioPhase): string {
   switch (phase) {
-    case "setup":
-      return "Set up on val.build";
     case "code":
       return "Code mode";
     case "content":
@@ -399,139 +554,30 @@ export function phaseLabel(phase: ThreadPhase): string {
 }
 
 /**
- * What the assistant says first in the Studio, when the person arrives from
- * the setup: not a model turn, so it costs nothing and reads the same after
- * a reload. Content tells the model it has greeted them.
+ * What the assistant says when code mode is turned off, before anything is
+ * sent in the content session: not a model turn, so it costs nothing and
+ * reads the same after a reload. The first session needs none: the Studio
+ * sends the brief, and the assistant's own answer is the first thing it says.
  */
-export function threadWelcome(
-  setup: SetupForStudio,
-  phase: StudioPhase,
-): string {
-  if (phase === "content") {
-    return "Code mode is off. Your site's code stays as it is, and I can help with the content now: the words, the pictures, the pages. What would you like to change?";
+export const CONTENT_WELCOME =
+  "Code mode is off. Your site's code stays as it is, and I can help with the content now: the words, the pictures, the pages. What would you like to change?";
+
+/** The address the site is live at, by the setup's name line, if it has one. */
+export function setupSiteAddress(setup: SetupForStudio): string | null {
+  for (const line of setup.progress) {
+    if (line.kind === "name" && line.address !== null) return line.address;
   }
-  if (setup.proposal?.status === "failed") {
-    const why =
-      setup.proposal.reason !== null ? ` ${setup.proposal.reason}` : "";
-    return `Your site is ready, made from the closest pre-made site, but I couldn't put the changes we talked about into a proposal.${why} I can still help with the content: the words, the pictures, the pages.`;
-  }
-  const built =
-    setup.proposal === null
-      ? "Your site is ready."
-      : setup.proposal.status === "building"
-        ? "I'm building the changes we talked about. They are in a proposal, so nothing on your site changes until you publish. The preview updates when the build is done."
-        : "The changes we talked about are built in a proposal, so nothing on your site changes until you publish.";
-  return `${built} Look around in the preview, and tell me anything you'd like done differently: the layout, the colours, a new section. When you're happy, press Publish.`;
+  return null;
 }
 
-/** A message of an earlier session, as the chat shows it: compact. */
-export type CompactMessage = {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  /** How many tools the assistant used in this answer. */
-  tools: number;
-};
-
-/**
- * An earlier session's transcript, compact: what the person wrote, and per
- * turn what the assistant answered and how many tools it used. Thinking and
- * tool results are left out: an earlier phase is read, not inspected.
- */
-export function compactTranscript(
-  entries: AITranscriptEntry[],
-): CompactMessage[] {
-  const messages: CompactMessage[] = [];
-  let answer: CompactMessage | null = null;
-  for (const entry of entries) {
-    if (entry.kind === "user") {
-      answer = null;
-      const text = transcriptContentText(entry.content);
-      if (text.trim() === "") continue;
-      messages.push({
-        id: `user-${entry.seq}`,
-        role: "user",
-        text,
-        tools: 0,
-      });
-      continue;
-    }
-    if (entry.kind !== "text" && entry.kind !== "tool_call") continue;
-    if (answer === null) {
-      answer = {
-        id: `assistant-${entry.seq}`,
-        role: "assistant",
-        text: "",
-        tools: 0,
-      };
-      messages.push(answer);
-    }
-    if (entry.kind === "tool_call") {
-      answer.tools += 1;
-    } else if (entry.text.trim() !== "") {
-      answer.text =
-        answer.text === "" ? entry.text : `${answer.text}\n\n${entry.text}`;
+/** The proposal the setup opened, by its building line or its proposal. */
+export function setupProposalName(setup: SetupForStudio): string | null {
+  for (const line of setup.progress) {
+    if (line.kind === "building" && line.proposal !== null) {
+      return line.proposal;
     }
   }
-  return messages.filter(
-    (message) => message.text.trim() !== "" || message.tools > 0,
-  );
-}
-
-/**
- * An earlier session's messages, compact, as `GET .../messages` has them:
- * what an earlier part shows when its transcript is not whole -- a content
- * service without one, or a chat from before it was kept -- as
- * `chatMessagesOf` falls back for the chat itself. The tools of a turn are
- * kept on the person's message there, and counted on the answer.
- */
-export function compactMessages(
-  messages: {
-    role: string;
-    content: string | { type: string; text?: string }[];
-    toolCalls?: unknown[];
-  }[],
-): CompactMessage[] {
-  const compact: CompactMessage[] = [];
-  let tools = 0;
-  messages.forEach((message, index) => {
-    const text =
-      typeof message.content === "string"
-        ? message.content
-        : message.content
-            .flatMap((block) =>
-              block.type === "text" && block.text !== undefined
-                ? [block.text]
-                : [],
-            )
-            .join("\n");
-    if (message.role === "user") {
-      tools = message.toolCalls?.length ?? 0;
-      if (text.trim() !== "") {
-        compact.push({ id: `message-${index}`, role: "user", text, tools: 0 });
-      }
-    } else if (message.role === "assistant") {
-      if (text.trim() !== "" || tools > 0) {
-        compact.push({
-          id: `message-${index}`,
-          role: "assistant",
-          text,
-          tools,
-        });
-      }
-      tools = 0;
-    }
-  });
-  return compact;
-}
-
-function transcriptContentText(
-  content: Extract<AITranscriptEntry, { kind: "user" }>["content"],
-): string {
-  if (typeof content === "string") return content;
-  return content
-    .flatMap((block) => (block.type === "text" ? [block.text] : []))
-    .join("\n");
+  return setup.proposal?.name ?? null;
 }
 
 /*
@@ -579,4 +625,97 @@ export function noteThreadSessionBorn(
 
 export function useConversationThread(): ConversationThread | null {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+/*
+ * What the top bar knows of the proposals, for the thread: whether the
+ * setup's proposal has its first version built (its building line turns
+ * from a spinner to a tick), and whether it is published (a "Published"
+ * line, with the site's address). Reported by `useProposalsBar`, which reads
+ * them; read where the thread is drawn. Kept by name, and an entry is the
+ * same object while it says the same, so a reader renders only when its
+ * answer moves.
+ */
+export type ProposalFacts = { built: boolean; published: boolean };
+
+let facts: {
+  byName: ReadonlyMap<string, ProposalFacts>;
+  siteUrl: string | null;
+} = { byName: new Map(), siteUrl: null };
+const factListeners = new Set<() => void>();
+
+export function reportProposalFacts(
+  byName: ReadonlyMap<string, ProposalFacts>,
+  siteUrl: string | null,
+): void {
+  let moved = siteUrl !== facts.siteUrl || byName.size !== facts.byName.size;
+  const next = new Map<string, ProposalFacts>();
+  for (const [name, fact] of byName) {
+    const before = facts.byName.get(name);
+    if (
+      before !== undefined &&
+      before.built === fact.built &&
+      before.published === fact.published
+    ) {
+      next.set(name, before);
+    } else {
+      next.set(name, fact);
+      moved = true;
+    }
+  }
+  if (!moved) return;
+  facts = { byName: next, siteUrl };
+  for (const listener of factListeners) listener();
+}
+
+function subscribeFacts(listener: () => void): () => void {
+  factListeners.add(listener);
+  return () => {
+    factListeners.delete(listener);
+  };
+}
+
+/** What is known of proposal `name`, or `null`. */
+export function useProposalFacts(name: string | null): ProposalFacts | null {
+  const read = () => (name === null ? null : (facts.byName.get(name) ?? null));
+  return useSyncExternalStore(subscribeFacts, read, read);
+}
+
+/** The site's address, as the proposals list says it. */
+export function useSiteUrl(): string | null {
+  const read = () => facts.siteUrl;
+  return useSyncExternalStore(subscribeFacts, read, read);
+}
+
+/** The setup's picture as a file, to attach to the brief. */
+export function pictureFile(picture: { name: string; dataUrl: string }): File {
+  const comma = picture.dataUrl.indexOf(",");
+  const mimeType =
+    /^data:([^;,]+)/.exec(picture.dataUrl)?.[1] ?? "application/octet-stream";
+  const binary = atob(picture.dataUrl.slice(comma + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new File([bytes], picture.name, { type: mimeType });
+}
+
+/**
+ * Whether the brief of setup `id` was sent from this tab already: a reload
+ * before content has linked the session must not send it again. Kept for
+ * the tab's life (`sessionStorage`); without it, the thread's own segments
+ * are the guard.
+ */
+export function briefSent(id: string): boolean {
+  try {
+    return sessionStorage.getItem(`val:setup-brief:${id}`) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function markBriefSent(id: string): void {
+  try {
+    sessionStorage.setItem(`val:setup-brief:${id}`, String(Date.now()));
+  } catch {
+    // Storage off: the thread's segments still say it was sent.
+  }
 }

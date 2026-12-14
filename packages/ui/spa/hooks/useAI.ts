@@ -374,6 +374,11 @@ export function useAI(
     },
     [aiGetSessionMessages, aiGetSessionTranscript],
   );
+  const readChatMessages = useCallback(
+    async (sessionId: string): Promise<ChatMessage[]> =>
+      (await readChat(sessionId)).shown,
+    [readChat],
+  );
   const valSystem = useValSystem();
   // For the socket's handlers, which outlive a render: the system as it is now.
   const valSystemRef = useRef(valSystem);
@@ -4626,6 +4631,11 @@ export function useAI(
 
   return {
     sendMessage,
+    /**
+     * A chat as it is shown when opened (`readChat`), without opening it: an
+     * earlier session of a thread, drawn as it was (`useThreadInChat`).
+     */
+    readChatMessages,
     steerMessage,
     captureSendContext,
     uploadAiImage,

@@ -62,8 +62,11 @@ import { CopyableCodeBlock } from "./designSystem/CopyableCodeBlock";
 import { AIChatEditor } from "./AIChatEditor";
 import { AIChatModelPicker } from "./AIChatModelPicker";
 import {
-  ChatThreadHistory,
+  EarlierPartPending,
+  PhaseLine,
+  ProgressLines,
   ThreadWelcome,
+  type ChatThreadItem,
   type ChatThreadView,
 } from "./AIChatThread";
 import {
@@ -447,7 +450,10 @@ export type AIChatHandle = {
    * on whichever model was picked last, without ever showing the choice. It
    * waits above the composer with the model picker until they send it.
    */
-  sendUserMessage: (text: string) => void;
+  sendUserMessage: (
+    text: string,
+    attachments?: ChatMessageAttachment[],
+  ) => void;
   /**
    * Add a finished message to the end of the transcript: someone else's
    * question in a shared chat, as it is asked (see `AIChatTogether`).
@@ -1433,7 +1439,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   // ---- Imperative handle for WebSocket layer ----
 
   // `handleSend` is declared below the handle, which reaches it through this.
-  const handleSendRef = useRef<((suggestion?: string) => void) | null>(null);
+  const handleSendRef = useRef<
+    | ((suggestion?: string, attachments?: ChatMessageAttachment[]) => void)
+    | null
+  >(null);
   /** A first message waiting for the model to be chosen: see `sendUserMessage`. */
   const [staged, setStaged] = useState<string | null>(null);
   /** Whether the next message sent from outside waits for a model. */
@@ -1442,12 +1451,12 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     sendChecksMessage(text: string) {
       return sendChecksRef.current(text);
     },
-    sendUserMessage(text: string) {
-      if (chooseModelFirstRef.current) {
+    sendUserMessage(text: string, attachments?: ChatMessageAttachment[]) {
+      if (chooseModelFirstRef.current && attachments === undefined) {
         setStaged(text);
         return;
       }
-      handleSendRef.current?.(text);
+      handleSendRef.current?.(text, attachments);
     },
     startAssistantMessage(id: string) {
       const now = Date.now();
@@ -1810,6 +1819,46 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   const isStreaming = currentMessage !== null;
   const isUploading = attachedFiles.some((f) => f.status === "uploading");
   const isEmpty = messages.length === 0;
+  /*
+   * A thread's first session starts with the brief the Studio sent for the
+   * person, which is drawn above, with the setup's progress under it: shown
+   * once, not twice.
+   */
+  const shownMessages =
+    thread?.liveStartsWithBrief === true
+      ? withoutBrief(messages, thread.brief)
+      : messages;
+  /** An earlier session of a thread, or the line where the site went live. */
+  const renderThreadItem = (item: ChatThreadItem) => {
+    if (item.kind === "published") {
+      return <PhaseLine key={item.key} label="Published" href={item.address} />;
+    }
+    return (
+      <section
+        key={item.key}
+        aria-label={item.phaseLine ?? "Earlier in this conversation"}
+        className="flex flex-col gap-4"
+      >
+        {item.phaseLine !== null && <PhaseLine label={item.phaseLine} />}
+        {item.messages.kind === "ready" ? (
+          (item.startsWithBrief
+            ? withoutBrief(item.messages.list, thread?.brief ?? null)
+            : item.messages.list
+          ).map((message) => (
+            <MessageBubble
+              key={message.id}
+              message={message}
+              onRetry={() => {}}
+              onSubmitToolAnswers={() => {}}
+              onCancelToolQuestion={() => {}}
+            />
+          ))
+        ) : (
+          <EarlierPartPending state={item.messages} />
+        )}
+      </section>
+    );
+  };
   chooseModelFirstRef.current =
     isEmpty &&
     !modelLocked &&
@@ -1844,6 +1893,18 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   const focusComposer = useCallback(() => {
     editorRef.current?.focus();
   }, [editorRef]);
+  /**
+   * A progress line's change: its words in the composer, for the person to
+   * finish ("Call the site "), with the caret after them.
+   */
+  const draftInComposer = useCallback(
+    (say: string) => {
+      editorRef.current?.setDocument([{ tag: "p", children: [say] }]);
+      setIsEditorEmpty(say.length === 0);
+      requestAnimationFrame(() => editorRef.current?.focus());
+    },
+    [editorRef],
+  );
   // The caret goes back into the composer when the answer lands - see
   // `useComposerFocusRestore` for why it is armed at send time.
   const { armForSend } = useComposerFocusRestore(
@@ -1970,7 +2031,14 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     onSteerMessage !== undefined && ownTurnBusy && queue.length === 0;
 
   const handleSend = useCallback(
-    (suggestion?: string) => {
+    (
+      suggestion?: string,
+      /**
+       * What goes with a message the Studio sends for the person (the
+       * brief's picture), instead of what is attached in the composer.
+       */
+      given?: ChatMessageAttachment[],
+    ) => {
       // Enter, a suggestion or the queue: none of them sends on spent credits.
       if (creditsOutRef.current) return;
       let outgoing: string | ChatDocument;
@@ -1998,10 +2066,13 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         displayText = chatDocumentToPlainText(doc);
       }
 
-      const doneFiles = attachedFiles.filter(
-        (f): f is AttachedFile & { key: string } =>
-          f.status === "done" && f.key !== undefined,
-      );
+      const doneFiles =
+        given !== undefined
+          ? []
+          : attachedFiles.filter(
+              (f): f is AttachedFile & { key: string } =>
+                f.status === "done" && f.key !== undefined,
+            );
 
       // Only spaces: nothing to send, and the composer keeps it.
       if (
@@ -2013,11 +2084,13 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         return;
       }
 
-      attachedFiles.forEach((f) => {
-        if (f.previewUrl && f.status !== "done")
-          URL.revokeObjectURL(f.previewUrl);
-      });
-      setAttachedFiles([]);
+      if (given === undefined) {
+        attachedFiles.forEach((f) => {
+          if (f.previewUrl && f.status !== "done")
+            URL.revokeObjectURL(f.previewUrl);
+        });
+        setAttachedFiles([]);
+      }
 
       if (suggestion === undefined) {
         editorRef.current?.clear();
@@ -2032,16 +2105,18 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         displayText,
         doc: outgoingDoc,
         attachments:
-          doneFiles.length > 0
-            ? doneFiles.map(
-                (f): ChatMessageAttachment => ({
-                  key: f.key,
-                  name: f.file.name,
-                  mimeType: f.file.type || undefined,
-                  previewUrl: f.previewUrl,
-                }),
-              )
-            : undefined,
+          given !== undefined && given.length > 0
+            ? given
+            : doneFiles.length > 0
+              ? doneFiles.map(
+                  (f): ChatMessageAttachment => ({
+                    key: f.key,
+                    name: f.file.name,
+                    mimeType: f.file.type || undefined,
+                    previewUrl: f.previewUrl,
+                  }),
+                )
+              : undefined,
         files: doneFiles,
       };
       // Behind what is already waiting, in the order it was written -- unless
@@ -2560,7 +2635,22 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           className="flex flex-col gap-4 p-4 min-w-0 max-w-full"
         >
           {!authError && thread !== null && (
-            <ChatThreadHistory thread={thread} />
+            <>
+              <MessageBubble
+                message={thread.brief}
+                onRetry={() => {}}
+                onSubmitToolAnswers={() => {}}
+                onCancelToolQuestion={() => {}}
+              />
+              <ProgressLines
+                lines={thread.progress}
+                onChange={draftInComposer}
+              />
+              {thread.earlier.map(renderThreadItem)}
+              {thread.current.phaseLine !== null && (
+                <PhaseLine label={thread.current.phaseLine} current />
+              )}
+            </>
           )}
           {authError ? (
             <AuthPrompt mode={mode} />
@@ -2581,7 +2671,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
               onSelect={(s) => handleSend(s)}
             />
           ) : (
-            messages.map((msg) => (
+            shownMessages.map((msg) => (
               <MessageBubble
                 key={msg.id}
                 message={msg}
@@ -2609,6 +2699,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
               />
             ))
           )}
+          {!authError && thread !== null && thread.after.map(renderThreadItem)}
           {outbox.steers
             .filter((s) => s.sessionId === shownSession && isWaitingSteer(s))
             .map((steer) => (
@@ -2834,7 +2925,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                   "text-fg-primary text-base",
                 )}
               />
-              <div className="flex items-center gap-1 border-t border-border-primary px-2 py-1.5">
+              <div className="flex items-center gap-1 px-2 py-1.5">
                 {onUploadFile && (
                   <Button
                     variant="ghost"
@@ -3246,6 +3337,24 @@ function AuthPrompt({ mode }: { mode: "http" | "fs" | "unknown" }) {
       )}
     </div>
   );
+}
+
+/**
+ * `messages` without its first, when that is the brief: what a thread's
+ * first session starts with, sent by the Studio for the person.
+ */
+function withoutBrief(
+  messages: ChatMessage[],
+  brief: ChatMessage | null,
+): ChatMessage[] {
+  const first = messages[0];
+  if (brief === null || first === undefined || first.role !== "user") {
+    return messages;
+  }
+  return getTextContent(first.content).trim() ===
+    getTextContent(brief.content).trim()
+    ? messages.slice(1)
+    : messages;
 }
 
 function EmptyState({

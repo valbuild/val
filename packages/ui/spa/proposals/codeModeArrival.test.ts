@@ -81,9 +81,11 @@ describe("arriving on the site with ?mode=code", () => {
     return {
       setup: {
         id: "setup-1",
+        brief: "A site for my bakery",
+        picture: null,
         summary: "",
         features: [],
-        messages: [],
+        progress: [],
         proposal,
       },
       segments: [],

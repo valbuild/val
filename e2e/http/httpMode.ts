@@ -441,9 +441,13 @@ export type MockAiState = {
 /** A setup on val.build, for `mock.setup`. */
 export type MockSetupInput = {
   id: string;
+  /** What the person wrote on val.build: the thread's first message. */
+  brief: string;
+  picture: { name: string; dataUrl: string } | null;
   summary: string;
   features: string[];
-  messages: { role: "user" | "assistant"; text: string }[];
+  /** Progress lines, as home sends them (`types/src/setup/progress.ts`). */
+  progress: unknown[];
   /** As D's setup sends it: `name` is `null` when `status` is `failed`. */
   proposal: {
     name: string | null;
@@ -514,6 +518,20 @@ function mockOf(target: HttpTarget) {
     },
 
     /** The site's address, as home answers it beside the proposals: none until a spec sets one. */
+    /**
+     * A proposal's own build on Val Build: asked for and not served yet
+     * (`pending`), and whether it serves one (`built`).
+     */
+    async proposalBuild(
+      name: string,
+      build: { pending: boolean; built: boolean },
+    ): Promise<void> {
+      await control(target, "proposal-build", {
+        method: "POST",
+        body: { name, ...build },
+      });
+    },
+
     async siteUrl(url: string | null): Promise<void> {
       await control(target, "site-url", { method: "POST", body: { url } });
     },

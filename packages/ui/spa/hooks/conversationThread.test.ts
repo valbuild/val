@@ -1,8 +1,10 @@
-import type { AITranscriptEntry } from "@valbuild/shared/internal";
 import {
-  compactMessages,
-  compactTranscript,
+  briefSent,
   conversationThread,
+  markBriefSent,
+  pictureFile,
+  setupProposalName,
+  setupSiteAddress,
   createThreadRequests,
   type AIGetThreadMessage,
   noteThreadSessionBorn,
@@ -14,7 +16,6 @@ import {
   setConversationThread,
   threadPosition,
   threadPromptFields,
-  threadWelcome,
   type ConversationThread,
 } from "./conversationThread";
 
@@ -27,36 +28,76 @@ function thread(
   return {
     setup: {
       id: "setup-1",
+      brief: "A site for my bakery in Bergen",
+      picture: null,
       summary: "A bakery in Bergen, warm colours, no blog.",
       features: ["menu", "contact"],
-      messages: [
-        { role: "user", text: "A site for my bakery" },
-        { role: "assistant", text: "Here is one to start from." },
-      ],
+      progress: [],
       proposal: { name: "p1", status: "building", reason: null, removing: [] },
     },
     segments,
   };
 }
 
+const PNG = "data:image/png;base64,iVBORw0KGgo=";
+
 describe("a thread as content sends it", () => {
-  test("is read, without the spec, which is the model's", () => {
+  test("is read: the brief, its picture, and the setup's progress lines, line by line", () => {
     const parsed = parseConversationThread({
       setup: {
         id: "setup-1",
+        brief: "A site for my bakery in Bergen",
+        picture: { name: "bakery.png", dataUrl: PNG },
         summary: "A bakery",
         spec: { template: "full" },
         features: ["menu"],
-        messages: [
-          { role: "user", text: "A site for my bakery" },
-          { role: "assistant", content: "Here is one." },
-          { role: "tool", text: "left out" },
-          "left out too",
+        progress: [
+          {
+            kind: "preset",
+            text: "Starting from Shop",
+            change: null,
+            preset: { id: "shop", name: "Shop" },
+          },
+          {
+            kind: "name",
+            text: "Calling it Bergen Bakery",
+            change: { label: "Rename", say: "Call the site " },
+            name: "Bergen Bakery",
+            address: "https://abc123.valstart.dev",
+            applied: true,
+          },
+          {
+            kind: "removed",
+            text: "Leaving out the blog",
+            change: null,
+            features: [{ id: "blog", label: "Blog" }],
+          },
+          {
+            kind: "look",
+            text: "Warm colours, from your picture",
+            change: { label: "Change", say: "Change the colours to " },
+            picture: "bakery.png",
+            swatches: ["#fff8f0", "#b5542c", "url(javascript:x)"],
+            mode: "light",
+            corners: "rounded",
+            borders: "thin",
+            applied: false,
+            reason: "The site has no theme to set.",
+          },
+          {
+            kind: "building",
+            text: "Building your site",
+            change: null,
+            proposal: "p1",
+            status: "building",
+          },
+          { kind: "sparkles", text: "Something new", change: null },
+          { kind: "name", change: null },
+          "left out",
         ],
         proposal: {
-          name: null,
-          status: "failed",
-          reason: "Code mode is off for this site.",
+          name: "p1",
+          status: "building",
           removing: ["Blog"],
         },
       },
@@ -65,39 +106,123 @@ describe("a thread as content sends it", () => {
     expect(parsed).toEqual({
       setup: {
         id: "setup-1",
+        brief: "A site for my bakery in Bergen",
+        picture: { name: "bakery.png", dataUrl: PNG },
         summary: "A bakery",
         features: ["menu"],
-        messages: [
-          { role: "user", text: "A site for my bakery" },
-          { role: "assistant", text: "Here is one." },
+        progress: [
+          {
+            kind: "preset",
+            text: "Starting from Shop",
+            change: null,
+            preset: { id: "shop", name: "Shop" },
+          },
+          {
+            kind: "name",
+            text: "Calling it Bergen Bakery",
+            change: { label: "Rename", say: "Call the site " },
+            name: "Bergen Bakery",
+            address: "https://abc123.valstart.dev",
+            applied: true,
+            reason: null,
+          },
+          {
+            kind: "removed",
+            text: "Leaving out the blog",
+            change: null,
+            features: [{ id: "blog", label: "Blog" }],
+          },
+          {
+            kind: "look",
+            text: "Warm colours, from your picture",
+            change: { label: "Change", say: "Change the colours to " },
+            swatches: ["#fff8f0", "#b5542c"],
+            applied: false,
+            reason: "The site has no theme to set.",
+          },
+          {
+            kind: "building",
+            text: "Building your site",
+            change: null,
+            proposal: "p1",
+            status: "building",
+            reason: null,
+          },
+          { kind: "other", text: "Something new", change: null },
         ],
         proposal: {
-          name: null,
-          status: "failed",
-          reason: "Code mode is off for this site.",
+          name: "p1",
+          status: "building",
+          reason: null,
           removing: ["Blog"],
         },
       },
       segments: [{ phase: "code", sessionId: S1 }],
     });
+    if (parsed === null) throw new Error("no thread");
+    expect(setupSiteAddress(parsed.setup)).toBe("https://abc123.valstart.dev");
+    expect(setupProposalName(parsed.setup)).toBe("p1");
   });
 
-  test("a setup that needed no build has no proposal", () => {
+  test("a picture that is not a picture is not shown, nor sent", () => {
     expect(
-      parseConversationThread({ setup: { id: "s" }, segments: [] })?.setup,
-    ).toEqual({
+      parseConversationThread({
+        setup: {
+          id: "s",
+          picture: { name: "x.html", dataUrl: "data:text/html;base64,PGI+" },
+        },
+        segments: [],
+      })?.setup.picture,
+    ).toBe(null);
+  });
+
+  test("nothing left to build: no proposal, and no address before a name", () => {
+    const setup = parseConversationThread({
+      setup: { id: "s" },
+      segments: [],
+    })?.setup;
+    expect(setup).toEqual({
       id: "s",
+      brief: "",
+      picture: null,
       summary: "",
       features: [],
-      messages: [],
+      progress: [],
       proposal: null,
     });
+    if (setup === undefined) throw new Error("no setup");
+    expect(setupSiteAddress(setup)).toBe(null);
+    expect(setupProposalName(setup)).toBe(null);
   });
 
   test("anything else is no thread, never an error", () => {
     expect(parseConversationThread(null)).toBe(null);
     expect(parseConversationThread({ segments: [] })).toBe(null);
     expect(parseConversationThread("thread")).toBe(null);
+  });
+});
+
+describe("the brief, sent for the person", () => {
+  test("its picture becomes a file to attach", async () => {
+    const file = pictureFile({ name: "bakery.png", dataUrl: PNG });
+    expect(file.name).toBe("bakery.png");
+    expect(file.type).toBe("image/png");
+    expect(file.size).toBe(8);
+  });
+
+  test("is remembered as sent, so a reload does not send it again", () => {
+    const store = new Map<string, string>();
+    Object.defineProperty(global, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => store.set(key, value),
+      },
+    });
+    expect(briefSent("setup-9")).toBe(false);
+    markBriefSent("setup-9");
+    expect(briefSent("setup-9")).toBe(true);
+    expect(briefSent("setup-10")).toBe(false);
   });
 });
 
@@ -213,97 +338,6 @@ describe("reading a thread", () => {
   });
 });
 
-describe("what the assistant says first", () => {
-  test("says where the changes are, while they build and once they are built", () => {
-    expect(threadWelcome(thread().setup, "code")).toMatch(
-      /building the changes .* nothing on your site changes until you publish/,
-    );
-    expect(
-      threadWelcome(
-        {
-          ...thread().setup,
-          proposal: { name: "p1", status: "other", reason: null, removing: [] },
-        },
-        "code",
-      ),
-    ).toMatch(/built in a proposal/);
-  });
-
-  test("a proposal that could not be opened: the site is made, and why not the changes", () => {
-    expect(
-      threadWelcome(
-        {
-          ...thread().setup,
-          proposal: {
-            name: null,
-            status: "failed",
-            reason: "Code mode is off for this site.",
-            removing: [],
-          },
-        },
-        "code",
-      ),
-    ).toMatch(
-      /ready, made from the closest pre-made site, but I couldn't put the changes .* Code mode is off for this site\./,
-    );
-  });
-
-  test("content says code mode is off", () => {
-    expect(threadWelcome(thread().setup, "content")).toMatch(
-      /^Code mode is off/,
-    );
-  });
-});
-
-describe("an earlier part, compact", () => {
-  test("keeps what was written and answered, and counts the tools", () => {
-    const entries: AITranscriptEntry[] = [
-      {
-        kind: "user",
-        seq: 1,
-        turnId: "t1",
-        from: "person",
-        messageId: null,
-        content: [{ type: "text", text: "Make the header blue" }],
-        authorId: null,
-      },
-      { kind: "thinking", seq: 2, turnId: "t1", iteration: 0, text: "hm" },
-      {
-        kind: "tool_call",
-        seq: 3,
-        turnId: "t1",
-        iteration: 0,
-        toolCallId: "c1",
-        name: "write_files",
-        arguments: {},
-      },
-      {
-        kind: "text",
-        seq: 4,
-        turnId: "t1",
-        iteration: 1,
-        text: "Done: the header is blue.",
-        partial: false,
-      },
-    ];
-    expect(compactTranscript(entries)).toEqual([
-      { id: "user-1", role: "user", text: "Make the header blue", tools: 0 },
-      {
-        id: "assistant-3",
-        role: "assistant",
-        text: "Done: the header is blue.",
-        tools: 1,
-      },
-    ]);
-  });
-});
-
-/**
- * `ai_get_thread` as the socket speaks it (`useAIWebSocket` holds one of
- * these, sends through it, and hands it every message first). A content
- * service that does not know the message answers with an error, or not at
- * all, and the Studio is a normal one.
- */
 describe("the socket's side of ai_get_thread", () => {
   function socket() {
     const sent: AIGetThreadMessage[] = [];
@@ -335,9 +369,11 @@ describe("the socket's side of ai_get_thread", () => {
     await expect(reading).resolves.toEqual({
       setup: {
         id: "setup-1",
+        brief: "",
+        picture: null,
         summary: "A bakery",
         features: [],
-        messages: [],
+        progress: [],
         proposal: null,
       },
       segments: [{ phase: "code", sessionId: S1 }],
@@ -382,33 +418,6 @@ describe("the socket's side of ai_get_thread", () => {
     await expect(
       requests.request(() => false, { sessionId: S1 }, 5_000),
     ).resolves.toBe(null);
-  });
-});
-
-describe("an earlier part without a whole transcript", () => {
-  test("is drawn from its messages, the turn's tools counted on the answer", () => {
-    expect(
-      compactMessages([
-        {
-          role: "user",
-          content: [{ type: "text", text: "Make the header blue" }],
-          toolCalls: [{}, {}],
-        },
-        { role: "assistant", content: "Done: the header is blue." },
-        { role: "tool", content: "left out" },
-        { role: "user", content: "Thanks" },
-        { role: "assistant", content: "" },
-      ]),
-    ).toEqual([
-      { id: "message-0", role: "user", text: "Make the header blue", tools: 0 },
-      {
-        id: "message-1",
-        role: "assistant",
-        text: "Done: the header is blue.",
-        tools: 2,
-      },
-      { id: "message-3", role: "user", text: "Thanks", tools: 0 },
-    ]);
   });
 });
 

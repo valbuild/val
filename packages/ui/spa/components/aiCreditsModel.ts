@@ -119,9 +119,11 @@ export function aiCreditsLowMessage(credits: AICredits): string {
     1,
     Math.floor(credits.percentLeft / CODE_CHANGE_PERCENT),
   );
-  return `${credits.percentLeft}% of your free AI left — about ${changes} code ${
+  // No percentage: the pill beside the composer shows how much is left, and
+  // the balance is shown once (docs/plans/onboarding-one-conversation.md).
+  return `Your free AI is running low — about ${changes} code ${
     changes === 1 ? "change" : "changes"
-  }.`;
+  } left.`;
 }
 
 /**

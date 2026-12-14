@@ -147,7 +147,15 @@ import { useAIChatActions } from "../AIChatActionsContext";
 import { AlertTriangle, GitCommit } from "lucide-react";
 import { SetupNotOpenedNotice } from "./SetupNotOpenedNotice";
 import { arriveInCodeMode } from "../../proposals/codeModeArrival";
-import { readThread } from "../../hooks/conversationThread";
+import {
+  readThread,
+  reportProposalFacts,
+} from "../../hooks/conversationThread";
+import {
+  contentIsWorkingOn,
+  proposalCodeState,
+  proposalFactsOf,
+} from "../../proposals/proposalCodeState";
 import type { Owner } from "../shell/planLimits/studioAccess";
 import type {
   ProposalCodeState,
@@ -477,37 +485,33 @@ export function useProposalsBar({
     if (codeChanged > 0) void refresh();
   }, [codeChanged, refresh]);
   const dependencies = currentJson?.dependencies;
-  const code: ProposalCodeState | null = proposalBuild.state.building
-    ? { state: "building" }
-    : dependencies?.state === "lockfile"
-      ? {
-          state: "lockfile",
-          computing: dependencies.computing,
-          error: dependencies.error,
-        }
-      : proposalBuild.state.error !== null
-        ? { state: "failed", error: proposalBuild.state.error }
-        : !currentJson?.staged?.buildRequired
-          ? null
-          : dependencies?.state === "pending"
-            ? { state: "dependencies-building" }
-            : dependencies?.state === "failed"
-              ? { state: "dependencies-failed", error: dependencies.error }
-              : { state: "required" };
+  const code: ProposalCodeState | null = proposalCodeState(
+    {
+      building: proposalBuild.state.building,
+      error: proposalBuild.state.error,
+    },
+    currentJson,
+  );
   /*
-   * Content works on the dependencies on its own -- adept computes a
-   * lockfile, then builds the layer -- and nothing tells this tab when it is
-   * done: it asks again while it is.
+   * Content works on the proposal on its own -- Val Build's build, adept
+   * computing a lockfile, then building the layer -- and nothing tells this
+   * tab when it is done: it asks again while it is.
    */
-  const waitingOnDependencies =
-    here !== null &&
-    (dependencies?.state === "pending" ||
-      (dependencies?.state === "lockfile" && dependencies.computing));
+  /*
+   * For the conversation carried on from the setup on val.build: whether the
+   * setup's proposal has its first version, and whether it is published.
+   */
+  const listed = ready?.proposals ?? NO_PROPOSALS;
+  const listedSiteUrl = ready?.siteUrl ?? null;
   useEffect(() => {
-    if (!waitingOnDependencies) return;
+    reportProposalFacts(proposalFactsOf(listed, currentJson), listedSiteUrl);
+  }, [listed, currentJson, listedSiteUrl]);
+  const waitingOnContent = here !== null && contentIsWorkingOn(currentJson);
+  useEffect(() => {
+    if (!waitingOnContent) return;
     const timer = setInterval(() => void refresh(), DEPENDENCIES_POLL_MS);
     return () => clearInterval(timer);
-  }, [waitingOnDependencies, refresh]);
+  }, [waitingOnContent, refresh]);
   const build = proposalBuild.build;
   const needsLockfile =
     code?.state === "lockfile" && !code.computing ? here?.name : undefined;

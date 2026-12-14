@@ -1,10 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { VAL_AI_SESSION_STORAGE_KEY } from "@valbuild/shared/internal";
 import { AIChat, type AIChatHandle } from "./AIChat";
 import { useAI } from "../hooks/useAI";
 import { useAIChatActions } from "./AIChatActionsContext";
 import {
-  useAIContext,
   useAICredits,
   useAIConnectionError,
   useAIModelSelection,
@@ -14,7 +13,13 @@ import {
 } from "./ValProvider";
 import { useSessionParam } from "./ValRouter";
 import { useThreadInChat } from "../hooks/useThreadInChat";
-import { studioPhase } from "../hooks/conversationThread";
+import {
+  pictureFile,
+  studioPhase,
+  type SetupForStudio,
+} from "../hooks/conversationThread";
+import { Internal } from "@valbuild/core";
+import type { ChatMessageAttachment } from "./AIChat";
 import { useCodeModeState } from "../proposals/codeMode";
 import { useAssistantAvailability } from "../hooks/useAssistantAvailability";
 import { EnableAssistantPrompt } from "./EnableAssistantPrompt";
@@ -91,6 +96,7 @@ function ConnectedChat({ className }: { className?: string }) {
   const initialSessionIdRef = useRef(sessionParam);
   const {
     sendMessage,
+    readChatMessages,
     captureSendContext,
     steerMessage,
     uploadAiImage,
@@ -139,17 +145,49 @@ function ConnectedChat({ className }: { className?: string }) {
    * above, and a session of its own per phase underneath. See
    * `useThreadInChat`.
    */
-  const { aiGetSessionTranscript, aiGetSessionMessages } = useAIContext();
   const codeMode = useCodeModeState().proposal;
   const currentProposal = useCurrentProposal();
+  /*
+   * The brief, as the person's first message: content cannot start the
+   * conversation, so the Studio sends it, with the setup's picture attached
+   * when there is one. A picture that cannot be attached does not hold the
+   * brief back.
+   */
+  const sendBrief = useCallback(
+    (setup: SetupForStudio) => {
+      void (async () => {
+        const attachments: ChatMessageAttachment[] = [];
+        if (setup.picture !== null) {
+          try {
+            const file = pictureFile(setup.picture);
+            const { key } = await uploadAiImage(file);
+            attachments.push({
+              key,
+              name: setup.picture.name,
+              mimeType: file.type,
+              previewUrl: setup.picture.dataUrl,
+            });
+          } catch (error) {
+            Internal.log.warn(
+              "The picture from val.build could not be attached to the first message",
+              error,
+            );
+          }
+        }
+        chatRef.current?.sendUserMessage(setup.brief, attachments);
+      })();
+    },
+    [uploadAiImage],
+  );
   const thread = useThreadInChat({
     phase: studioPhase(mode, currentProposal, codeMode),
     currentSessionId,
     busy: turnRunning || isLoadingSession,
     loadSession,
     newSession,
-    readTranscript: aiGetSessionTranscript,
-    readMessages: aiGetSessionMessages,
+    readChat: readChatMessages,
+    canSendBrief: isConnected && !authError && availableModel !== null,
+    sendBrief,
   });
 
   /**

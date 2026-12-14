@@ -12,14 +12,17 @@ import { composer, send } from "../http/assistant";
 import { mock, openHttpStudio, sessionCookie } from "./codeModeStudio";
 
 /**
- * One conversation, three sessions (`docs/plans/onboarding-one-conversation.md`).
+ * One conversation, several sessions (`docs/plans/onboarding-one-conversation.md`).
  *
- * The setup on val.build sends a new site's owner to
+ * The person writes one prompt on val.build, and the setup sends them to
  * `<site>/val?mode=code&setup=<id>`. The Studio opens the proposal the setup
- * built, in code mode, with the setup's conversation in the assistant,
- * read-only. The assistant carries it on: a session for code mode, whose
- * first prompt names the setup, and another once code mode is off, whose
- * first prompt names the code session. A reload shows the same thread.
+ * opened, in code mode, before its first version is built: the prompt is
+ * the person's first message, the setup's choices are progress lines under
+ * it, and the Studio sends the prompt for them, once, naming the setup. The
+ * main button says "Updating…" until the first version is built, and then
+ * Publish. Turning code mode off carries the conversation on in a content
+ * session, whose first prompt names the code session. A reload shows the
+ * same thread, and sends nothing again.
  *
  * The mock content host answers `ai_get_thread` and links the sessions as
  * content does (`mock.setup`); the chat, the address and code mode are the
@@ -33,6 +36,11 @@ test.use({
 // The first test compiles the Studio for this server.
 test.setTimeout(300_000);
 
+const BRIEF =
+  "A site for my bakery in Bergen: our menu, opening hours and how to find us. Warm colours.";
+const FIRST_ANSWER =
+  "Your site is up in the preview: Bergen Bakery, with the menu, the opening hours and a map. Ask me for anything you'd like different, or publish it when you're happy.";
+
 function setup(
   proposal: MockSetupInput["proposal"] = {
     name: MOCK_PROPOSAL,
@@ -42,13 +50,43 @@ function setup(
 ): MockSetupInput {
   return {
     id: "setup-1",
+    brief: BRIEF,
+    picture: null,
     summary: "A bakery in Bergen: menu, opening hours, warm colours.",
     features: ["Menu", "Opening hours"],
-    messages: [
-      { role: "user", text: "A site for my bakery in Bergen" },
+    progress: [
       {
-        role: "assistant",
-        text: "I'll start from the Shop site, in warm colours, without the blog.",
+        kind: "preset",
+        text: "Starting from Shop",
+        change: null,
+        preset: { id: "shop", name: "Shop" },
+      },
+      {
+        kind: "name",
+        text: "Calling it Bergen Bakery",
+        change: { label: "Rename", say: "Call the site " },
+        name: "Bergen Bakery",
+        address: "https://b4k3ry.valstart.dev",
+        applied: true,
+      },
+      {
+        kind: "look",
+        text: "Warm colours, light, soft corners",
+        change: { label: "Change", say: "Change the colours to " },
+        picture: null,
+        swatches: ["#fff8f0", "#b5542c", "#e0a458"],
+        mode: "light",
+        corners: "rounded",
+        borders: "thin",
+        applied: true,
+      },
+      {
+        kind: "building",
+        text: "Building the first version",
+        change: null,
+        proposal: proposal?.name ?? null,
+        status: proposal?.status ?? "building",
+        ...(proposal?.reason !== undefined ? { reason: proposal.reason } : {}),
       },
     ],
     proposal,
@@ -64,60 +102,88 @@ function studioOf(page: Page) {
   return page.locator("#val-shadow-root");
 }
 
+async function chatPrompts() {
+  return (await mock.aiState()).prompts.filter((each) => !each.hidden);
+}
+
 async function lastChatPrompt() {
-  const prompt = (await mock.aiState()).prompts
-    .filter((each) => !each.hidden)
-    .at(-1);
+  const prompt = (await chatPrompts()).at(-1);
   if (prompt === undefined) throw new Error("no prompt was sent");
   return prompt;
 }
 
-test("the setup's conversation, carried on in code mode, then in content, and the same after a reload", async ({
+/** The Studio at the proposal, as the setup leaves the person there. */
+async function arrive(page: Page): Promise<void> {
+  await openHttpStudio(page, "/val?mode=code&setup=setup-1&panel=ai");
+  await expect(
+    studioOf(page).getByRole("button", { name: "Code mode is on" }),
+  ).toBeVisible({ timeout: 120_000 });
+  await composer(page);
+}
+
+test("the brief, sent for the person and answered in code mode; Publish once built; the same after a reload; then content", async ({
   page,
 }) => {
   await mock.setup(setup());
-  await openHttpStudio(page, "/val?mode=code&setup=setup-1&panel=ai");
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({ steps: [], response: FIRST_ANSWER });
+  await arrive(page);
   const studio = studioOf(page);
-
   // `?mode=code` is acted on as `</>` would, and taken out of the address.
-  await expect(
-    studio.getByRole("button", { name: "Code mode is on" }),
-  ).toBeVisible({ timeout: 120_000 });
   expect(new URL(page.url()).searchParams.get("mode")).toBe(null);
 
-  // The setup above its phase line, and a welcome rather than suggestions.
-  await composer(page);
-  const setupPart = studio.getByRole("region", {
-    name: "Earlier: Set up on val.build",
-  });
-  await expect(
-    setupPart.getByText("A site for my bakery in Bergen"),
-  ).toBeVisible({ timeout: 60_000 });
-  await expect(studio.getByTestId("ai-thread-welcome")).toContainText(
-    "building the changes",
-  );
-  await expect(
-    studio.getByRole("separator", { name: "Code mode" }),
-  ).toBeVisible();
-
-  // The first message names the setup; content seeds the session from it.
-  await mock.aiScript({ steps: [], response: "The header is taller now." });
-  await send(page, "Make the header taller");
-  await expect(studio.getByText("The header is taller now.")).toBeVisible({
-    timeout: 60_000,
-  });
+  // The Studio sends the brief, naming the setup, and the answer is the
+  // assistant's own: no welcome.
+  await expect(studio.getByText(FIRST_ANSWER)).toBeVisible({ timeout: 60_000 });
   const first = await lastChatPrompt();
   expect(first).toMatchObject({
     setup: "setup-1",
     continues: null,
     phase: "code",
   });
+  expect(first.text).toContain(BRIEF);
   const codeSession = first.sessionId;
   expect(codeSession).not.toBe(null);
+  await expect(studio.getByTestId("ai-thread-welcome")).toHaveCount(0);
+  // The brief once, the progress under it, still building.
+  await expect(studio.getByText(BRIEF, { exact: true })).toHaveCount(1);
+  const progress = studio.getByRole("list", { name: "What was set up" });
+  await expect(progress.getByText("Calling it Bergen Bakery")).toBeVisible();
+  await expect(progress.locator('[data-state="working"]')).toHaveCount(1);
+  await expect(studio.getByText("Updating…")).toBeVisible();
   // The session names the conversation from now on; the setup comes out.
   await expect
     .poll(() => new URL(page.url()).searchParams.get("setup"))
     .toBe(null);
+
+  // The first version lands: a tick, and Publish.
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await expect(progress.locator('[data-state="working"]')).toHaveCount(0, {
+    timeout: 30_000,
+  });
+  await expect(
+    studio.getByRole("button", { name: /^Publish/ }).first(),
+  ).toBeVisible();
+
+  // A reload: the same thread, and the brief is not sent again.
+  await page.reload();
+  if (new URL(page.url()).searchParams.get("panel") !== "ai") {
+    await studio.getByRole("button", { name: "AI assistant" }).first().click();
+  }
+  await composer(page);
+  await expect(studio.getByText(FIRST_ANSWER)).toBeVisible({
+    timeout: 120_000,
+  });
+  await expect(studio.getByText(BRIEF, { exact: true })).toHaveCount(1);
+  expect(await chatPrompts()).toHaveLength(1);
+
+  // A change puts its words in the composer, for the person to finish.
+  await progress.getByRole("button", { name: "Rename" }).click();
+  await expect(studio.locator(".val-chat-editor-content")).toHaveText(
+    "Call the site ",
+  );
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
 
   // Code mode off: a phase line at once, and the code session above it.
   await studio.getByRole("button", { name: "Code mode is on" }).click();
@@ -125,8 +191,10 @@ test("the setup's conversation, carried on in code mode, then in content, and th
   await expect(studio.getByRole("separator", { name: "Content" })).toBeVisible({
     timeout: 60_000,
   });
-  const codePart = studio.getByRole("region", { name: "Earlier: Code mode" });
-  await expect(codePart.getByText("Make the header taller")).toBeVisible({
+  const codePart = studio.getByRole("region", {
+    name: "Earlier in this conversation",
+  });
+  await expect(codePart.getByText(FIRST_ANSWER)).toBeVisible({
     timeout: 30_000,
   });
 
@@ -147,31 +215,56 @@ test("the setup's conversation, carried on in code mode, then in content, and th
     { phase: "code", sessionId: codeSession },
     { phase: "content", sessionId: second.sessionId },
   ]);
+});
 
-  // A reload: the same thread, found by its session.
-  await page.reload();
-  // The address keeps the assistant open (`?panel=ai`); without it, open it.
-  if (new URL(page.url()).searchParams.get("panel") !== "ai") {
-    await studio.getByRole("button", { name: "AI assistant" }).first().click();
-  }
-  await composer(page);
-  await expect(
-    studio
-      .getByRole("region", { name: "Earlier: Code mode" })
-      .getByText("Make the header taller"),
-  ).toBeVisible({ timeout: 120_000 });
-  await expect(
-    studio
-      .getByRole("region", { name: "Earlier: Set up on val.build" })
-      .getByText("A site for my bakery in Bergen"),
-  ).toBeVisible();
-  await expect(studio.getByText("Sundays now read 10 to 14.")).toBeVisible();
+/*
+ * Pictures of the thread, for a review: while the first version builds and
+ * the assistant works on the brief, and after its first answer. Only when
+ * asked for (`VAL_E2E_SCREENSHOTS=<dir>`).
+ */
+test.describe("pictures of the thread", () => {
+  test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  test.skip(
+    !process.env.VAL_E2E_SCREENSHOTS,
+    "Only when VAL_E2E_SCREENSHOTS names where to put them",
+  );
+
+  test("while building, and after the first answer", async ({ page }) => {
+    const dir = process.env.VAL_E2E_SCREENSHOTS ?? ".";
+    await mock.setup(setup());
+    await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+    await mock.aiScript({
+      steps: [
+        { type: "text", text: "Looking at the site first. " },
+        { type: "pause", ms: 6_000 },
+      ],
+      response: FIRST_ANSWER,
+    });
+    await arrive(page);
+    const studio = studioOf(page);
+    await expect(studio.getByText("Looking at the site first.")).toBeVisible({
+      timeout: 60_000,
+    });
+    await page.screenshot({ path: `${dir}/thread-while-building.png` });
+    await expect(studio.getByText(FIRST_ANSWER)).toBeVisible({
+      timeout: 60_000,
+    });
+    await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+    await expect(
+      studio
+        .getByRole("list", { name: "What was set up" })
+        .locator('[data-state="working"]'),
+    ).toHaveCount(0, { timeout: 30_000 });
+    await page.screenshot({ path: `${dir}/thread-after-first-answer.png` });
+  });
 });
 
 test("on the site, ?mode=code with a setup opens the proposal it built", async ({
   page,
 }) => {
   await mock.setup(setup());
+  // The brief the Studio sends there.
+  await mock.aiScript({ steps: [], response: FIRST_ANSWER });
   await mock.proposalAddress(
     MOCK_PROPOSAL,
     `http://localhost:${PROPOSAL_APP_PORT}`,
@@ -182,14 +275,19 @@ test("on the site, ?mode=code with a setup opens the proposal it built", async (
   );
   await page.waitForURL(
     (url) =>
-      url.port === String(PROPOSAL_APP_PORT) &&
-      url.pathname.startsWith("/val") &&
-      url.searchParams.get("setup") === "setup-1",
+      url.port === String(PROPOSAL_APP_PORT) && url.pathname.startsWith("/val"),
     { timeout: 120_000 },
   );
   await expect(
     studioOf(page).getByRole("button", { name: "Code mode is on" }),
   ).toBeVisible({ timeout: 120_000 });
+  // The setup came along in the address: the brief went out naming it (and
+  // the address then names the session instead).
+  await expect
+    .poll(async () => (await chatPrompts()).map((prompt) => prompt.setup), {
+      timeout: 60_000,
+    })
+    .toEqual(["setup-1"]);
 });
 
 test("on the site, a setup that could not open its proposal keeps the site, and says who can change that", async ({

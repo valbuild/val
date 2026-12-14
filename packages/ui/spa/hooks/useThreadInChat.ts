@@ -1,12 +1,10 @@
 import { Internal } from "@valbuild/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChatMessage } from "../components/AIChat";
 import type {
-  AIMessagesResponse,
-  AITranscriptResponse,
-} from "../components/ValProvider";
-import type {
-  ChatThreadPart,
+  ChatThreadItem,
   ChatThreadView,
+  ProgressLineView,
 } from "../components/AIChatThread";
 import {
   setupIdOf,
@@ -14,17 +12,22 @@ import {
   withoutSetupParam,
 } from "../proposals/codeMode";
 import {
-  compactMessages,
-  compactTranscript,
+  CONTENT_WELCOME,
+  briefSent,
+  markBriefSent,
   phaseLabel,
   readThread,
   setConversationThread,
+  setupProposalName,
+  setupSiteAddress,
   threadHasSession,
   threadPosition,
-  threadWelcome,
   useConversationThread,
-  type CompactMessage,
+  useProposalFacts,
+  useSiteUrl,
   type ConversationThread,
+  type ProposalFacts,
+  type SetupForStudio,
   type StudioPhase,
 } from "./conversationThread";
 
@@ -48,8 +51,9 @@ export function useThreadInChat({
   busy,
   loadSession,
   newSession,
-  readTranscript,
-  readMessages,
+  readChat,
+  canSendBrief,
+  sendBrief,
 }: {
   /**
    * The phase a message sent now would be in, from code mode; `null` while
@@ -67,10 +71,18 @@ export function useThreadInChat({
   busy: boolean;
   loadSession: (sessionId: string) => unknown;
   newSession: () => void;
-  /** An earlier session's transcript; `null` from content without one. */
-  readTranscript: (sessionId: string) => Promise<AITranscriptResponse | null>;
-  /** An earlier session's messages, for a transcript that is not whole. */
-  readMessages: (sessionId: string) => Promise<AIMessagesResponse>;
+  /**
+   * An earlier session, as the chat shows a chat it opens: `useAI`'s own
+   * reader, so an earlier part is drawn exactly as it was when it was live.
+   */
+  readChat: (sessionId: string) => Promise<ChatMessage[]>;
+  /** The assistant can take a message now: connected, with a model. */
+  canSendBrief: boolean;
+  /**
+   * Send the brief, with the setup's picture, as the person's first message:
+   * content cannot start the conversation, so the Studio does, once.
+   */
+  sendBrief: (setup: SetupForStudio) => void;
 }): {
   view: ChatThreadView | null;
   /** New chat: leaves the thread. */
@@ -194,12 +206,31 @@ export function useThreadInChat({
     );
   }, [locatorSetup, thread]);
 
-  const transcripts = useEarlierTranscripts(
-    thread,
-    currentSessionId,
-    readTranscript,
-    readMessages,
+  /*
+   * The brief, sent for the person: once, when the Studio arrives from the
+   * setup in code mode with nothing said yet. A reload does not send it
+   * again -- by then content has linked the session (the thread has a
+   * segment), and until it has, this tab remembers it sent it.
+   */
+  const briefAskedRef = useRef<string | null>(null);
+  const sendBriefRef = useRef(sendBrief);
+  sendBriefRef.current = sendBrief;
+  useEffect(() => {
+    if (thread === null || busy || phase !== "code" || !canSendBrief) return;
+    if (currentSessionId !== null || thread.segments.length > 0) return;
+    const id = thread.setup.id;
+    if (briefAskedRef.current === id || briefSent(id)) return;
+    if (thread.setup.brief.trim() === "") return;
+    briefAskedRef.current = id;
+    markBriefSent(id);
+    sendBriefRef.current(thread.setup);
+  }, [thread, busy, phase, canSendBrief, currentSessionId]);
+
+  const parts = useEarlierParts(thread, currentSessionId, readChat);
+  const proposalFacts = useProposalFacts(
+    thread === null ? null : setupProposalName(thread.setup),
   );
+  const siteUrl = useSiteUrl();
 
   const view = useMemo<ChatThreadView | null>(
     () =>
@@ -208,9 +239,11 @@ export function useThreadInChat({
         : threadView(
             thread,
             phase ?? thread.segments.at(-1)?.phase ?? "code",
-            transcripts.of,
+            parts.of,
+            proposalFacts,
+            siteUrl,
           ),
-    [thread, phase, transcripts],
+    [thread, phase, parts, proposalFacts, siteUrl],
   );
 
   const leave = useCallback(() => {
@@ -242,86 +275,141 @@ function replaceAddress(href: string): void {
 }
 
 /**
- * What the chat shows of `thread` in `phase`: the setup and the sessions
- * before the one shown, each under its phase line, and the welcome while the
- * shown part is a new session. The hook's, and the stories'.
+ * What the chat shows of `thread` in `phase` (see `ChatThreadView`): the
+ * brief and the setup's progress lines first; then the sessions before the
+ * one shown, a phase line wherever the phase changed, and "Published" after
+ * the code session that published the site; and what the assistant says
+ * when code mode was just turned off. The hook's, and the stories'.
  */
 export function threadView(
   thread: ConversationThread,
   phase: StudioPhase,
-  transcriptOf: (sessionId: string) => ChatThreadPart["messages"],
+  partOf: (
+    sessionId: string,
+  ) => Extract<ChatThreadItem, { kind: "part" }>["messages"],
+  proposal: ProposalFacts | null,
+  siteUrl: string | null,
 ): ChatThreadView {
+  const { setup, segments } = thread;
   const position = threadPosition(thread, phase);
   const shownIndex =
     position.kind === "segment"
-      ? thread.segments.findIndex(
+      ? segments.findIndex(
           (segment) => segment.sessionId === position.sessionId,
         )
-      : thread.segments.length;
-  const earlier: ChatThreadPart[] = [
-    {
-      key: `setup:${thread.setup.id}`,
-      phase: "setup",
-      label: phaseLabel("setup"),
-      messages: {
-        kind: "ready",
-        list: thread.setup.messages.map((message, index) => ({
-          id: `setup-${index}`,
-          role: message.role,
-          text: message.text,
-          tools: 0,
-        })),
-      },
-    },
-    ...thread.segments.slice(0, shownIndex).map(
-      (segment): ChatThreadPart => ({
-        key: segment.sessionId,
-        phase: segment.phase,
-        label: phaseLabel(segment.phase),
-        messages: transcriptOf(segment.sessionId),
-      }),
-    ),
-  ];
+      : segments.length;
+  const published: ChatThreadItem | null =
+    proposal?.published === true
+      ? {
+          kind: "published",
+          key: "published",
+          address: setupSiteAddress(setup) ?? siteUrl,
+        }
+      : null;
+  /** The last code session before the shown one: where the site went live. */
+  const lastCode = segments
+    .slice(0, shownIndex + 1)
+    .map((segment) => segment.phase)
+    .lastIndexOf("code");
+  const phaseLineAt = (index: number, at: StudioPhase): string | null =>
+    index === 0 ? null : phaseLabel(at);
+  const earlier: ChatThreadItem[] = [];
+  segments.slice(0, shownIndex).forEach((segment, index) => {
+    earlier.push({
+      kind: "part",
+      key: segment.sessionId,
+      phaseLine: phaseLineAt(index, segment.phase),
+      startsWithBrief: index === 0,
+      messages: partOf(segment.sessionId),
+    });
+    if (published !== null && index === lastCode) earlier.push(published);
+  });
   return {
+    brief: {
+      id: `setup-brief-${setup.id}`,
+      role: "user",
+      content: setup.brief,
+      status: "complete",
+      ...(setup.picture !== null
+        ? {
+            attachments: [
+              {
+                key: `setup-picture-${setup.id}`,
+                name: setup.picture.name,
+                mimeType: /^data:([^;,]+)/.exec(setup.picture.dataUrl)?.[1],
+                previewUrl: setup.picture.dataUrl,
+              },
+            ],
+          }
+        : {}),
+    },
+    progress: progressLines(setup, proposal, segments.length > 0),
     earlier,
-    current: { phase, label: phaseLabel(phase) },
-    // The first part in the Studio is code mode: the setup sends the
-    // person there, and code mode may come on a moment after they arrive.
-    welcome:
-      position.kind === "first"
-        ? threadWelcome(thread.setup, "code")
-        : position.kind === "continue"
-          ? threadWelcome(thread.setup, phase)
-          : null,
+    current: { phase, phaseLine: phaseLineAt(shownIndex, phase) },
+    liveStartsWithBrief: shownIndex === 0,
+    after: published !== null && shownIndex === lastCode ? [published] : [],
+    welcome: position.kind === "continue" ? CONTENT_WELCOME : null,
   };
 }
 
-type TranscriptState = ChatThreadPart["messages"];
+/**
+ * The setup's progress lines as rows. The building line spins until the
+ * proposal's first version is built, which the Studio reads from the
+ * proposal itself; a choice that was not applied says why.
+ */
+export function progressLines(
+  setup: SetupForStudio,
+  proposal: ProposalFacts | null,
+  started: boolean,
+): ProgressLineView[] {
+  return setup.progress.map((line, index): ProgressLineView => {
+    const base = {
+      key: `${line.kind}-${index}`,
+      text: line.text,
+      change: line.change,
+      swatches: line.kind === "look" ? line.swatches : [],
+    };
+    switch (line.kind) {
+      case "name":
+      case "look":
+        return line.applied
+          ? { ...base, state: "done", detail: null }
+          : { ...base, state: "skipped", detail: line.reason };
+      case "building": {
+        if (line.status === "failed") {
+          return { ...base, state: "failed", detail: line.reason };
+        }
+        const built =
+          proposal === null ? started : proposal.built || proposal.published;
+        return { ...base, state: built ? "done" : "working", detail: null };
+      }
+      default:
+        return { ...base, state: "done", detail: null };
+    }
+  });
+}
+
+type PartState = Extract<ChatThreadItem, { kind: "part" }>["messages"];
 
 /**
- * The earlier sessions' transcripts, compact, read once per session and kept
- * for the tab: an earlier part of a thread does not change.
+ * The earlier sessions, read once per session and kept for the tab -- until
+ * one is the chat's session again (code mode turned on again goes back to
+ * it), when it can change, so it is read again the next time it is earlier.
  */
-const transcriptCache = new Map<string, CompactMessage[]>();
+const partCache = new Map<string, ChatMessage[]>();
 
-function useEarlierTranscripts(
+function useEarlierParts(
   thread: ConversationThread | null,
   currentSessionId: string | null,
-  readTranscript: (sessionId: string) => Promise<AITranscriptResponse | null>,
-  readMessages: (sessionId: string) => Promise<AIMessagesResponse>,
-): { of: (sessionId: string) => TranscriptState } {
+  readChat: (sessionId: string) => Promise<ChatMessage[]>,
+): { of: (sessionId: string) => PartState } {
   const [states, setStates] = useState<
     Record<string, "loading" | "failed" | "ready">
   >({});
   const [attempt, setAttempt] = useState(0);
-  /*
-   * The session the chat is in can still change -- code mode turned on
-   * again goes back to it -- so what was kept of it is read again the next
-   * time it is an earlier part.
-   */
   useEffect(() => {
     if (currentSessionId === null) return;
-    transcriptCache.delete(currentSessionId);
+    partCache.delete(currentSessionId);
     setStates((before) => {
       if (before[currentSessionId] === undefined) return before;
       const { [currentSessionId]: _dropped, ...rest } = before;
@@ -338,16 +426,16 @@ function useEarlierTranscripts(
   useEffect(() => {
     let stale = false;
     for (const sessionId of wanted) {
-      if (transcriptCache.has(sessionId)) continue;
+      if (partCache.has(sessionId)) continue;
       setStates((before) =>
         before[sessionId] === "loading"
           ? before
           : { ...before, [sessionId]: "loading" },
       );
-      readEarlierPart(sessionId, readTranscript, readMessages)
-        .then((compact) => {
+      readChat(sessionId)
+        .then((messages) => {
           if (stale) return;
-          transcriptCache.set(sessionId, compact);
+          partCache.set(sessionId, messages);
           setStates((before) => ({ ...before, [sessionId]: "ready" }));
         })
         .catch((error) => {
@@ -359,12 +447,12 @@ function useEarlierTranscripts(
     return () => {
       stale = true;
     };
-  }, [wanted, readTranscript, readMessages, attempt]);
+  }, [wanted, readChat, attempt]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return useMemo(
     () => ({
-      of: (sessionId: string): TranscriptState => {
-        const cached = transcriptCache.get(sessionId);
+      of: (sessionId: string): PartState => {
+        const cached = partCache.get(sessionId);
         if (cached !== undefined) return { kind: "ready", list: cached };
         return states[sessionId] === "failed"
           ? { kind: "failed", onRetry: retry }
@@ -373,25 +461,4 @@ function useEarlierTranscripts(
     }),
     [states, retry],
   );
-}
-
-/**
- * An earlier part, compact: its transcript when content has the whole of
- * it, and otherwise its messages, as the chat itself falls back
- * (`chatMessagesOf`). A transcript that cannot be read is not a part that
- * cannot be: the messages are read instead.
- */
-export async function readEarlierPart(
-  sessionId: string,
-  readTranscript: (sessionId: string) => Promise<AITranscriptResponse | null>,
-  readMessages: (sessionId: string) => Promise<AIMessagesResponse>,
-): Promise<CompactMessage[]> {
-  const transcript = await readTranscript(sessionId).catch((error: unknown) => {
-    Internal.log.debug("Could not read an earlier part's transcript", error);
-    return null;
-  });
-  if (transcript !== null && transcript.complete) {
-    return compactTranscript(transcript.entries);
-  }
-  return compactMessages((await readMessages(sessionId)).messages);
 }

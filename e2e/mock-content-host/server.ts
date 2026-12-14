@@ -436,9 +436,16 @@ type RecordedPrompt = {
  */
 type MockSetup = {
   id: string;
+  /** What the person wrote on val.build. */
+  brief: string;
+  picture: { name: string; dataUrl: string } | null;
   summary: string;
   features: string[];
-  messages: { role: "user" | "assistant"; text: string }[];
+  /**
+   * The setup model's background choices, as home sends them
+   * (`types/src/setup/progress.ts`): passed through as given.
+   */
+  progress: unknown[];
   proposal: {
     name: string | null;
     status: "building" | "failed";
@@ -3872,7 +3879,11 @@ type MockProposal = {
    * Val Build's build of the staged files, when it failed: what content
    * says of it until a build of other files is asked for.
    */
-  serverBuild: { state: "failed"; inputs: string; error: string } | null;
+  serverBuild:
+    | { state: "failed"; inputs: string; error: string }
+    /** Asked for and not served yet: set by a test (`mock.proposalBuild`). */
+    | { state: "pending"; inputs: string; error: null }
+    | null;
   /**
    * Code mode (the code-mode contract, valbuild/home): the proposal's, for
    * everyone in it. Content only stores the flag: the save before turning it
@@ -5828,6 +5839,32 @@ const controlPlane: Handler = async (req, res, url) => {
     }
     state.aiScripts.push(body);
     json(res, 200, { queued: state.aiScripts.length });
+    return;
+  }
+  if (action === "proposal-build" && req.method === "POST") {
+    /*
+     * A proposal's own build, as Val Build left it: a build asked for and
+     * not served (`pending`), the build it serves (`built`), or neither --
+     * how a site made on val.build arrives, its first version building.
+     */
+    const body = await readJsonBody<{
+      name?: string;
+      pending?: boolean;
+      built?: boolean;
+    }>(req);
+    const proposal =
+      typeof body?.name === "string" ? state.proposals.get(body.name) : null;
+    if (!proposal) {
+      json(res, 404, { message: "No such proposal" });
+      return;
+    }
+    proposal.serverBuild =
+      body?.pending === true
+        ? { state: "pending", inputs: "first", error: null }
+        : null;
+    proposal.built =
+      body?.built === true ? { hash: "first-build", inputs: "first" } : null;
+    json(res, 200, { ok: true });
     return;
   }
   if (action === "setup" && req.method === "POST") {

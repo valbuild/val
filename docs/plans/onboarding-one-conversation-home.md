@@ -48,9 +48,16 @@ Content → client, always with the request's `id`:
   thread: null | {
     setup: {
       id: string,
+      brief: string,                      // what the person wrote
+      picture: { name: string, dataUrl: string } | null,
       summary: string,
       features: string[],                 // the kept features, by name
-      messages: { role: "user" | "assistant", text: string }[],
+      // The setup model's background choices, in the person's words, each
+      // { kind, text, change: { label, say } | null } and its kind's fields
+      // (types/src/setup/progress.ts): preset, name (address, applied,
+      // reason), removed (features), look (swatches, mode, corners, borders,
+      // applied, reason), building (proposal, status, reason).
+      progress: SetupProgress[],
       // null: nothing left to build. `failed` (name null): no proposal could
       // be opened, and `reason` says why. As D implemented it (567594a).
       proposal: null | {
@@ -112,11 +119,12 @@ the Studio's own system prompt, not as messages in the session's history:
 
 ```
 You are continuing a conversation the person started earlier.
-Earlier, while setting up their site on val.build: <setup summary>
-The site: <spec, as the setup assistant wrote it>
+What they asked for on val.build is their first message here (the brief).
+While setting their site up, in the background: <setup summary>
+The site: <spec, as the setup model wrote it>
 <for each earlier segment> Then, in <code mode | content>: <its summary>
-The Studio has greeted them in this conversation already; do not greet
-them again. Answer as someone who remembers this.
+Answer as someone who remembers this. In the first session, start by
+saying, in a few lines, what you built.
 ```
 
 - The old transcript is never sent to the model. The session's own
@@ -150,5 +158,5 @@ any other.
   both answered in it.
 - `continues` on the last segment makes seq + 1 with its summary written;
   on an earlier one is ignored; twice reads the stored summary.
-- The model's request for a seeded session has the summaries in its system
-  context and none of the setup's messages.
+- The model's request for a seeded session has the setup and the summaries
+  in its system context, and no earlier session's messages.

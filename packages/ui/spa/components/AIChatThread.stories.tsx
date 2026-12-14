@@ -3,17 +3,21 @@ import { AIChat, type AIChatProps, type ChatMessage } from "./AIChat";
 import { threadView } from "../hooks/useThreadInChat";
 import type {
   ConversationThread,
+  ProposalFacts,
+  SetupForStudio,
   StudioPhase,
 } from "../hooks/conversationThread";
-import type { ChatThreadPart } from "./AIChatThread";
+import type { ChatThreadItem } from "./AIChatThread";
 import { SetupNotOpenedNotice } from "./proposals/SetupNotOpenedNotice";
 
 /**
- * One conversation, three sessions (`docs/plans/onboarding-one-conversation.md`):
- * a site made on val.build arrives in the Studio with the setup's
- * conversation above, read-only, and the assistant carries it on, in code
- * mode first and in content after. Each state as the chat shows it, built by
- * the same `threadView` the chat uses.
+ * One conversation, several sessions (`docs/plans/onboarding-one-conversation.md`):
+ * a site made from one prompt on val.build arrives in the Studio, in code
+ * mode, with that prompt as the person's first message and the setup's
+ * background choices under it as progress lines. The Studio sends the
+ * prompt for them, and the assistant's own answer is the first thing it
+ * says. Each state as the chat shows it, built by the same `threadView` the
+ * chat uses.
  */
 const meta: Meta<typeof AIChat> = {
   title: "Components/AIChat/One conversation",
@@ -21,7 +25,7 @@ const meta: Meta<typeof AIChat> = {
   parameters: { layout: "fullscreen" },
   decorators: [
     (Story) => (
-      <div className="mx-auto h-[640px] w-full max-w-2xl overflow-hidden rounded-lg border border-border-primary">
+      <div className="mx-auto h-[720px] w-full max-w-2xl overflow-hidden rounded-lg border border-border-primary">
         <Story />
       </div>
     ),
@@ -33,83 +37,126 @@ type Story = StoryObj<typeof AIChat>;
 const CODE = "11111111-1111-4111-8111-111111111111";
 const CONTENT = "22222222-2222-4222-8222-222222222222";
 
-function setupThread(
-  status: "building" | "failed" | "other" | null,
-  segments: ConversationThread["segments"] = [],
-): ConversationThread {
+const BRIEF =
+  "A site for my bakery in Bergen: our menu, opening hours and how to find us. Warm colours, like the photo.";
+
+/** A small warm square, as the picture the person gave. */
+const PICTURE =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+
+function setup({
+  failed = false,
+  picture = true,
+  lookApplied = true,
+}: {
+  failed?: boolean;
+  picture?: boolean;
+  lookApplied?: boolean;
+} = {}): SetupForStudio {
   return {
-    setup: {
-      id: "setup-1",
-      summary:
-        "A bakery in Bergen: menu, opening hours and contact, warm colours.",
-      features: ["Menu", "Opening hours", "Contact"],
-      messages: [
-        {
-          role: "user",
-          text: "I run a small bakery in Bergen and want a site with our menu and opening hours.",
-        },
-        {
-          role: "assistant",
-          text: "Lovely. I'd start from the **Shop** site: it has a menu, opening hours and a contact page. Should I leave out the blog?",
-        },
-        { role: "user", text: "Yes, no blog. And warm colours, please." },
-        {
-          role: "assistant",
-          text: "Done: Shop, without the blog, in warm colours. I'm building it now, and you'll land in the Studio when it's ready.",
-        },
-      ],
-      proposal:
-        status === null
+    id: "setup-1",
+    brief: BRIEF,
+    picture: picture ? { name: "bakery.png", dataUrl: PICTURE } : null,
+    summary: "A bakery in Bergen: menu, opening hours, warm colours.",
+    features: ["Menu", "Opening hours", "Contact"],
+    progress: [
+      {
+        kind: "preset",
+        text: "Starting from Shop: a menu, opening hours and a contact page",
+        change: null,
+        preset: { id: "shop", name: "Shop" },
+      },
+      {
+        kind: "name",
+        text: "Calling it Bergen Bakery",
+        change: { label: "Rename", say: "Call the site " },
+        name: "Bergen Bakery",
+        address: "https://b4k3ry.valstart.dev",
+        applied: true,
+        reason: null,
+      },
+      {
+        kind: "removed",
+        text: "Leaving out the blog and the newsletter",
+        change: null,
+        features: [
+          { id: "blog", label: "Blog" },
+          { id: "newsletter", label: "Newsletter" },
+        ],
+      },
+      {
+        kind: "look",
+        text: "Warm colours from your photo, light, soft corners",
+        change: { label: "Change", say: "Change the colours to " },
+        swatches: ["#fff8f0", "#b5542c", "#e0a458"],
+        applied: lookApplied,
+        reason: lookApplied
           ? null
-          : status === "failed"
-            ? {
-                name: null,
-                status,
-                reason:
-                  "Code mode is off for this site, so the changes could not be put in a proposal.",
-                removing: ["Blog", "Newsletter"],
-              }
-            : {
-                name: "a1b2c3d4e5f6a7b8c9d0",
-                status,
-                reason: null,
-                removing: ["Blog"],
-              },
-    },
-    segments,
+          : "This site has no theme to set colours in.",
+      },
+      failed
+        ? {
+            kind: "building",
+            text: "Putting the changes in a proposal",
+            change: null,
+            proposal: null,
+            status: "failed",
+            reason: "Code mode is off for this site.",
+          }
+        : {
+            kind: "building",
+            text: "Building the first version",
+            change: null,
+            proposal: "a1b2c3d4e5f6a7b8c9d0",
+            status: "building",
+            reason: null,
+          },
+    ],
+    proposal: failed
+      ? {
+          name: null,
+          status: "failed",
+          reason: "Code mode is off for this site.",
+          removing: ["Blog", "Newsletter"],
+        }
+      : {
+          name: "a1b2c3d4e5f6a7b8c9d0",
+          status: "building",
+          reason: null,
+          removing: ["Blog", "Newsletter"],
+        },
   };
 }
 
-const codeTranscript: ChatThreadPart["messages"] = {
-  kind: "ready",
-  list: [
-    {
-      id: "user-1",
-      role: "user",
-      text: "Can the header be a bit taller, with the logo centred?",
-      tools: 0,
-    },
-    {
-      id: "assistant-2",
-      role: "assistant",
-      text: "Done: the header is 96px tall and the logo is centred. The preview has it.",
-      tools: 3,
-    },
-  ],
+const briefMessage: ChatMessage = {
+  id: "brief",
+  role: "user",
+  content: BRIEF,
+  status: "complete",
 };
 
-const codeMessages: ChatMessage[] = [
+const firstAnswer: ChatMessage = {
+  id: "first-answer",
+  role: "assistant",
+  content:
+    "Your site is up in the preview: **Bergen Bakery**, from the Shop site, with the menu, the opening hours and a map on the contact page. I took the colours from your photo and left out the blog and the newsletter.\n\nNothing is live yet. Ask me for anything you'd like different, or press **Publish** when you're happy.",
+  status: "complete",
+};
+
+const codeSession: ChatMessage[] = [
+  briefMessage,
+  firstAnswer,
   {
-    id: "c1",
+    id: "c3",
     role: "user",
     content: "Can the header be a bit taller, with the logo centred?",
     status: "complete",
   },
   {
-    id: "c2",
+    id: "c4",
     role: "assistant",
     content:
-      "Done: the header is 96px tall and the logo is centred. The preview has it.",
+      "Done: the header is taller and the logo is centred. The preview has it.",
     status: "complete",
   },
 ];
@@ -132,9 +179,13 @@ const contentMessages: ChatMessage[] = [
 function view(
   thread: ConversationThread,
   phase: StudioPhase,
-  earlier: ChatThreadPart["messages"] = codeTranscript,
+  facts: ProposalFacts | null,
+  earlier: Extract<ChatThreadItem, { kind: "part" }>["messages"] = {
+    kind: "ready",
+    list: codeSession,
+  },
 ) {
-  return threadView(thread, phase, () => earlier);
+  return threadView(thread, phase, () => earlier, facts, null);
 }
 
 const base: Pick<
@@ -147,48 +198,99 @@ const base: Pick<
   onSendMessage: () => true,
 };
 
-/** Arrived from the setup; its proposal still building. */
-export const ArrivedWhileBuilding: Story = {
-  args: { ...base, thread: view(setupThread("building"), "code") },
-};
-
-/** Arrived from the setup; its proposal built. */
-export const ArrivedBuilt: Story = {
-  args: { ...base, thread: view(setupThread("other"), "code") },
-};
-
-/** Arrived from a setup that needed no build: the site's own code mode. */
-export const ArrivedNoBuildNeeded: Story = {
-  args: { ...base, thread: view(setupThread(null), "code") },
-};
+const building: ProposalFacts = { built: false, published: false };
+const built: ProposalFacts = { built: true, published: false };
+const published: ProposalFacts = { built: true, published: true };
 
 /**
- * The setup could not open its proposal: the site opened as it was made,
- * with the notice, and the assistant says the same.
+ * Arrived: the brief, sent for the person, and the first version still
+ * building. The assistant is working on the brief.
  */
-export const ArrivedProposalNotOpened: Story = {
-  args: { ...base, thread: view(setupThread("failed"), "content") },
-};
-
-/** Talking in code mode: the setup above, this session live. */
-export const InCodeMode: Story = {
+export const WhileBuilding: Story = {
   args: {
     ...base,
-    initialMessages: codeMessages,
+    initialMessages: [
+      briefMessage,
+      {
+        id: "working",
+        role: "assistant",
+        content: "",
+        status: "streaming",
+      },
+    ],
     thread: view(
-      setupThread("other", [{ phase: "code", sessionId: CODE }]),
+      { setup: setup(), segments: [{ phase: "code", sessionId: CODE }] },
       "code",
+      building,
     ),
   },
 };
 
-/** Code mode just turned off: the code session above, compact. */
+/** The first version built, and the assistant's own summary of it. */
+export const AfterTheFirstAnswer: Story = {
+  args: {
+    ...base,
+    initialMessages: [briefMessage, firstAnswer],
+    thread: view(
+      { setup: setup(), segments: [{ phase: "code", sessionId: CODE }] },
+      "code",
+      built,
+    ),
+  },
+};
+
+/** No picture with the brief, and a look that could not be applied. */
+export const LookNotApplied: Story = {
+  args: {
+    ...base,
+    initialMessages: [briefMessage, firstAnswer],
+    thread: view(
+      {
+        setup: setup({ picture: false, lookApplied: false }),
+        segments: [{ phase: "code", sessionId: CODE }],
+      },
+      "code",
+      built,
+    ),
+  },
+};
+
+/**
+ * The setup could not open its proposal: the site opened as it was made,
+ * with the notice; the building line says why.
+ */
+export const ProposalNotOpened: Story = {
+  args: {
+    ...base,
+    thread: view(
+      { setup: setup({ failed: true }), segments: [] },
+      "content",
+      null,
+    ),
+  },
+};
+
+/** Published from code mode: the line with the live address. */
+export const Published: Story = {
+  args: {
+    ...base,
+    initialMessages: codeSession,
+    thread: view(
+      { setup: setup(), segments: [{ phase: "code", sessionId: CODE }] },
+      "code",
+      published,
+    ),
+  },
+};
+
+/** Code mode just turned off: the code session above, and Published. */
 export const CodeModeTurnedOff: Story = {
   args: {
     ...base,
     thread: view(
-      setupThread("other", [{ phase: "code", sessionId: CODE }]),
+      { setup: setup(), segments: [{ phase: "code", sessionId: CODE }] },
       "content",
+      published,
     ),
   },
 };
@@ -199,42 +301,54 @@ export const InContent: Story = {
     ...base,
     initialMessages: contentMessages,
     thread: view(
-      setupThread("other", [
-        { phase: "code", sessionId: CODE },
-        { phase: "content", sessionId: CONTENT },
-      ]),
+      {
+        setup: setup(),
+        segments: [
+          { phase: "code", sessionId: CODE },
+          { phase: "content", sessionId: CONTENT },
+        ],
+      },
       "content",
+      published,
     ),
   },
 };
 
-/** The code session's transcript is still being read. */
+/** The code session is still being read. */
 export const EarlierPartLoading: Story = {
   args: {
     ...base,
     initialMessages: contentMessages,
     thread: view(
-      setupThread("other", [
-        { phase: "code", sessionId: CODE },
-        { phase: "content", sessionId: CONTENT },
-      ]),
+      {
+        setup: setup(),
+        segments: [
+          { phase: "code", sessionId: CODE },
+          { phase: "content", sessionId: CONTENT },
+        ],
+      },
       "content",
+      built,
       { kind: "loading" },
     ),
   },
 };
 
-/** The code session's transcript could not be read: Try again. */
+/** The code session could not be read: Try again. */
 export const EarlierPartFailed: Story = {
   args: {
     ...base,
     initialMessages: contentMessages,
     thread: view(
-      setupThread("other", [
-        { phase: "code", sessionId: CODE },
-        { phase: "content", sessionId: CONTENT },
-      ]),
+      {
+        setup: setup(),
+        segments: [
+          { phase: "code", sessionId: CODE },
+          { phase: "content", sessionId: CONTENT },
+        ],
+      },
       "content",
+      built,
       { kind: "failed", onRetry: () => {} },
     ),
   },
@@ -259,7 +373,7 @@ const OWNERS = [
  */
 export const ProposalNotOpenedNotice: StoryObj<typeof SetupNotOpenedNotice> = {
   render: () => {
-    const proposal = setupThread("failed").setup.proposal;
+    const proposal = setup({ failed: true }).proposal;
     return (
       <div className="p-4">
         <SetupNotOpenedNotice

@@ -1,13 +1,16 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, within } from "@testing-library/react";
-import { AIChat } from "./AIChat";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { AIChat, type ChatMessage } from "./AIChat";
 import { TooltipProvider } from "./designSystem/tooltip";
 import { ValPortalProvider } from "./ValPortalProvider";
 import { ValThemeProvider } from "./ValThemeProvider";
 import { threadView } from "../hooks/useThreadInChat";
-import type { ConversationThread } from "../hooks/conversationThread";
+import type {
+  ConversationThread,
+  ProposalFacts,
+} from "../hooks/conversationThread";
 import type { ChatThreadView } from "./AIChatThread";
 
 // ESM-only, which this jest setup does not transform; the markdown is not
@@ -19,9 +22,9 @@ jest.mock("react-markdown", () => ({
 
 /**
  * A conversation carried on from the setup on val.build, in the chat: the
- * setup's messages above, read-only, under a phase line; then each earlier
- * session, compact; then the one being written in, which starts with a
- * welcome rather than the empty state's suggestions.
+ * brief as the person's first message, once; the setup's progress lines
+ * under it, each change a button that puts its words in the composer; the
+ * earlier sessions in the chat's own style; and where the site went live.
  */
 
 beforeEach(() => {
@@ -29,16 +32,46 @@ beforeEach(() => {
 });
 
 const CODE = "11111111-1111-4111-8111-111111111111";
+const CONTENT = "22222222-2222-4222-8222-222222222222";
+const BRIEF = "A site for my bakery in Bergen";
 
 function thread(segments: ConversationThread["segments"]): ConversationThread {
   return {
     setup: {
       id: "setup-1",
+      brief: BRIEF,
+      picture: {
+        name: "bakery.png",
+        dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      },
       summary: "A bakery",
       features: [],
-      messages: [
-        { role: "user", text: "A site for my bakery" },
-        { role: "assistant", text: "Here is one to start from." },
+      progress: [
+        {
+          kind: "name",
+          text: "Calling it Bergen Bakery",
+          change: { label: "Rename", say: "Call the site " },
+          name: "Bergen Bakery",
+          address: "https://abc123.valstart.dev",
+          applied: true,
+          reason: null,
+        },
+        {
+          kind: "look",
+          text: "Warm colours, from your picture",
+          change: { label: "Change", say: "Change the colours to " },
+          swatches: ["#fff8f0", "#b5542c", "#2c6cb5"],
+          applied: true,
+          reason: null,
+        },
+        {
+          kind: "building",
+          text: "Building your site",
+          change: null,
+          proposal: "p1",
+          status: "building",
+          reason: null,
+        },
       ],
       proposal: { name: "p1", status: "building", reason: null, removing: [] },
     },
@@ -46,7 +79,20 @@ function thread(segments: ConversationThread["segments"]): ConversationThread {
   };
 }
 
-function show(view: ChatThreadView | null) {
+const CODE_SESSION: ChatMessage[] = [
+  { id: "u1", role: "user", content: BRIEF, status: "complete" },
+  {
+    id: "a1",
+    role: "assistant",
+    content: "I made it warm, and left out the blog.",
+    status: "complete",
+  },
+];
+
+function show(
+  view: ChatThreadView | null,
+  initialMessages: ChatMessage[] = [],
+) {
   render(
     <ValThemeProvider theme="dark" setTheme={() => {}} config={undefined}>
       <ValPortalProvider>
@@ -57,6 +103,7 @@ function show(view: ChatThreadView | null) {
             mode="http"
             onSendMessage={() => true}
             suggestions={["Fix validation errors"]}
+            initialMessages={initialMessages}
             thread={view}
           />
         </TooltipProvider>
@@ -65,54 +112,86 @@ function show(view: ChatThreadView | null) {
   );
 }
 
-test("arriving: the setup above its phase line, and a welcome instead of suggestions", () => {
-  show(threadView(thread([]), "code", () => ({ kind: "loading" })));
-  const setup = screen.getByRole("region", {
-    name: "Earlier: Set up on val.build",
-  });
-  expect(within(setup).getByText("A site for my bakery")).toBeTruthy();
-  expect(within(setup).getByText("Here is one to start from.")).toBeTruthy();
-  expect(screen.getByRole("separator", { name: "Code mode" })).toBeTruthy();
-  expect(screen.getByTestId("ai-thread-welcome").textContent).toMatch(
-    /building the changes/,
+function view(
+  segments: ConversationThread["segments"],
+  phase: "code" | "content",
+  facts: ProposalFacts | null = { built: false, published: false },
+) {
+  return threadView(
+    thread(segments),
+    phase,
+    () => ({ kind: "ready", list: CODE_SESSION }),
+    facts,
+    null,
   );
+}
+
+test("while building: the brief once, with its picture, and the progress under it", () => {
+  // The live session starts with the brief the Studio sent for the person.
+  show(view([{ phase: "code", sessionId: CODE }], "code"), [CODE_SESSION[0]]);
+  expect(screen.getAllByText(BRIEF)).toHaveLength(1);
+  expect(screen.getByAltText("bakery.png")).toBeTruthy();
+  const progress = screen.getByRole("list", { name: "What was set up" });
+  const rows = within(progress).getAllByRole("listitem");
+  expect(rows.map((row) => row.getAttribute("data-state"))).toEqual([
+    "done",
+    "done",
+    "working",
+  ]);
+  expect(within(rows[2]).getByText("In progress:")).toBeTruthy();
+  // No welcome, and no suggestions: the assistant is answering the brief.
+  expect(screen.queryByTestId("ai-thread-welcome")).toBe(null);
   expect(screen.queryByText("How can I help?")).toBe(null);
-  expect(screen.queryByText("Fix validation errors")).toBe(null);
 });
 
-test("after code mode: the code session above, compact, with the tools it used", () => {
+test("a change puts its words in the composer, for the person to finish", () => {
+  show(view([], "code"));
+  fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+  const composer = document.querySelector(".val-chat-editor-content");
+  expect(composer?.textContent).toBe("Call the site ");
+});
+
+test("after code mode: the code session above, in the same style, and the brief still once", () => {
   show(
-    threadView(thread([{ phase: "code", sessionId: CODE }]), "content", () => ({
-      kind: "ready",
-      list: [
-        { id: "u", role: "user", text: "Make the header blue", tools: 0 },
-        { id: "a", role: "assistant", text: "Done.", tools: 2 },
+    view(
+      [
+        { phase: "code", sessionId: CODE },
+        { phase: "content", sessionId: CONTENT },
       ],
-    })),
+      "content",
+      { built: true, published: true },
+    ),
   );
-  const code = screen.getByRole("region", { name: "Earlier: Code mode" });
-  expect(within(code).getByText("Make the header blue")).toBeTruthy();
-  expect(within(code).getByText("Used 2 tools")).toBeTruthy();
+  expect(screen.getAllByText(BRIEF)).toHaveLength(1);
+  expect(
+    screen.getByText("I made it warm, and left out the blog."),
+  ).toBeTruthy();
+  const published = screen.getByRole("separator", {
+    name: "Published https://abc123.valstart.dev",
+  });
+  expect(within(published).getByRole("link").getAttribute("href")).toBe(
+    "https://abc123.valstart.dev",
+  );
   expect(screen.getByRole("separator", { name: "Content" })).toBeTruthy();
-  expect(screen.getByTestId("ai-thread-welcome").textContent).toMatch(
-    /^Code mode is off/,
-  );
 });
 
 test("an earlier part that could not be read offers Try again", () => {
   const onRetry = jest.fn();
   show(
-    threadView(thread([{ phase: "code", sessionId: CODE }]), "content", () => ({
-      kind: "failed",
-      onRetry,
-    })),
+    threadView(
+      thread([{ phase: "code", sessionId: CODE }]),
+      "content",
+      () => ({ kind: "failed", onRetry }),
+      null,
+      null,
+    ),
   );
-  screen.getByRole("button", { name: "Try again" }).click();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(onRetry).toHaveBeenCalledTimes(1);
 });
 
 test("no thread: the ordinary empty state", () => {
   show(null);
   expect(screen.getByText("How can I help?")).toBeTruthy();
-  expect(screen.queryByTestId("ai-thread-history")).toBe(null);
+  expect(screen.queryByRole("list", { name: "What was set up" })).toBe(null);
 });
