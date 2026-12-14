@@ -386,6 +386,9 @@ export async function buildArtifacts(options: {
     typecheckStopped = true;
     cancelTypecheck();
   };
+  let typechecking: Promise<BuildTypecheck> = Promise.resolve({
+    status: "off",
+  });
 
   try {
     /*
@@ -444,9 +447,6 @@ export async function buildArtifacts(options: {
      * that fails first stops the check instead of waiting for it, and says
      * why it failed. `--no-typecheck` is how to publish one anyway.
      */
-    let typechecking: Promise<BuildTypecheck> = Promise.resolve({
-      status: "off",
-    });
     if (options.typecheck !== false) {
       log("Typechecking");
       // With a route tree that keeps its types: the build's strips them, and
@@ -635,6 +635,9 @@ export async function buildArtifacts(options: {
     };
   } catch (e) {
     stopTypecheck();
+    // Settled before the error goes back, so the timings say how long the
+    // check ran rather than nothing. A stopped worker exits at once.
+    await typechecking.catch(() => undefined);
     if (e instanceof node.PinSkewError) {
       return {
         status: "error",

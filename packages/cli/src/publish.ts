@@ -46,8 +46,13 @@ export async function publish(options: {
     return publishSteps(options, NO_TIMER);
   }
   const timings = startTimings(undefined, { fromProcessStart: true });
+  // A throw is set as the exit code by cli.ts's catch, after this has written.
+  let threw = false;
   try {
     await publishSteps(options, timings.timer);
+  } catch (e) {
+    threw = true;
+    throw e;
   } finally {
     /*
      * Whatever the outcome: a publish that failed at the canary took as long
@@ -61,7 +66,11 @@ export async function publish(options: {
     if (options.timingsFile) {
       fs.writeFileSync(
         options.timingsFile,
-        JSON.stringify({ exitCode: process.exitCode ?? 0, ...read }, null, 2),
+        JSON.stringify(
+          { exitCode: threw ? 1 : (process.exitCode ?? 0), ...read },
+          null,
+          2,
+        ),
       );
     }
   }
