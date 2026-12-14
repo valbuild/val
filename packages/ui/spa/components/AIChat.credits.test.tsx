@@ -112,7 +112,7 @@ describe("free AI in the chat", () => {
     setup(credits({ percentLeft: 12, level: "low" }));
     const notice = screen.getByRole("status");
     expect(notice.textContent).toContain(
-      "12% of your free AI left — about 3 code changes.",
+      "Your free AI is running low — about 3 code changes left.",
     );
     const upgrade = screen.getByRole("link", { name: /Upgrade to Pro/ });
     expect(upgrade.getAttribute("href")).toBe(
@@ -208,7 +208,7 @@ describe("credits as the content service sends them", () => {
       aiCreditsOutMessage(credits({ reason: "setup_budget" })).body,
     ).toContain("Build your site");
     expect(aiCreditsLowMessage(credits({ percentLeft: 3 }))).toBe(
-      "3% of your free AI left — about 1 code change.",
+      "Your free AI is running low — about 1 code change left.",
     );
   });
 });
