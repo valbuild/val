@@ -48,7 +48,7 @@ The Select becomes one of the ways to make a comment (phase 2).
 | Name                           | "Comments" in the UI. The button's tooltip says who reads them and when: "Comment for the assistant — sent with your next message". People may expect a comment to be seen by their team; the tooltip says it is not.                                                                                                                                                                                                                 |
 | Who sees them                  | **A comment not yet sent is private**: it is kept in this browser only (`localStorage`), per chat, and never sent to the server. **A sent comment is part of the message**, with the same visibility as the rest of the chat. Chats are server-side sessions, and a proposal's chat is open to everyone on the project (`ShareChatLink`), so there a sent comment is shared. Sharing drafts later needs no change to the shape below. |
 | Does the mode stay on          | Yes, until Esc or the button. The single sparkle mention on a field stays as it is: it is the one-off way, and comment mode is the batch way.                                                                                                                                                                                                                                                                                         |
-| One message or one per comment | One message for the batch. The assistant keeps track of each comment to an outcome with its task list (see "After sending").                                                                                                                                                                                                                                                                                                          |
+| One message or one per comment | One message for the batch. The assistant decides what to do with it: comments are not todos, and it makes todos only where the work needs them. It records each comment's outcome (see "After sending").                                                                                                                                                                                                                              |
 | Screenshots                    | None, and nothing in this design may depend on `screenshot_page`, which does not work reliably. A comment carries enough text (address, excerpt, the picked element's tag, text and selector) to be found without a picture.                                                                                                                                                                                                          |
 | How many                       | **A hard limit of 25 comments per message.** At 25 the comment box does not open; the banner and the tray say "25 comments is the most one message takes. Send these, then go on commenting", with the send button beside it. Sent comments leave the tray, so the person sends a batch, and goes on with the next while the assistant works on the first (the message waits in the queue, or is steered into the running turn).      |
 | Switching chats with drafts    | Drafts belong to the chat they were written in. Switching chats shows that chat's tray; switching back brings the drafts back.                                                                                                                                                                                                                                                                                                        |
@@ -102,8 +102,8 @@ type AssistantComment = {
 };
 ```
 
-A comment's outcome is not on the comment: it comes from the assistant's
-task list, after the message is sent (below).
+A comment's outcome is not on the comment: the assistant records it after
+the message is sent (below).
 
 The comments go with a message in `SendContext`, as `pointedAt` does now,
 taken when the message is written. A message that waits in the queue
@@ -123,9 +123,11 @@ The message text gets a block after what the person wrote, in the style of
 ```
 
 A comment with several targets has one child line per target. The system
-prompt (`assistantSystemPrompt.ts`) says what the block is, that each
-comment is answered by its number, and that a comment's address is read
-with `get_source`, not searched for.
+prompt (`assistantSystemPrompt.ts`) says what the block is, that a
+comment's address is read with `get_source`, not searched for, and that
+the batch is the assistant's to plan: comments are what the person
+pointed at, not a list of steps, so it groups, splits or answers them as
+the work needs, and refers to them by number.
 
 The block is also what is stored: the transcript keeps the message text,
 so after a reload the Studio parses the block back out
@@ -134,29 +136,51 @@ to show the sent comments under the message rather than the raw tags.
 
 ## After sending
 
-The assistant keeps track of each comment to one of three outcomes:
+**Comments are not todos.** Once the message is sent, the assistant
+decides what to do with the batch. Three comments on three images may be
+one step ("write alt text for these"); one comment on a module may be
+five ("add a role field, fill it in for every author, …"); a question
+("is this one still needed?") may be answered with no step at all. Where
+the work needs a plan, the assistant makes one with its task list, as it
+would for a request typed in one message. Nothing makes a step per
+comment.
 
-- **done**: the pin turns green and the comment leaves the tray;
+What the Studio needs is separate from that plan: the **outcome of each
+comment**, which the assistant records by number:
+
+- **open**: nothing recorded yet. The pin is grey.
+- **done**: the pin turns green and the comment leaves the tray.
 - **question**: the pin turns violet and the comment stays, with the
-  question under it;
+  question under it.
 - **needs code**: the pin turns amber, with the code-mode request card the
   assistant already has (`request_code_mode`, `CodeModeRequestCard`), not a
   second button.
 
-Comments still open after the answer go into the next message, without
-being written again. Each answer line links to the changes made for that
-comment.
+A comment can be done without any step, and one step can finish several
+comments, so the outcome is kept by comment number, not read off the
+steps. A step may still name the comments it is for, so the plan can show
+them, but a pin's colour never depends on that.
 
-How the assistant keeps that list is being planned separately, in
-valbuild/home, as `docs/plans/assistant-task-list.md`. The assistant
-already has a task list, `update_task` (`content/src/ai/taskState.ts`):
-steps marked todo, doing or done, kept with the chat and kept whole when
-a long chat is summarised. Today it is handled on the server alone, and
-the Studio never sees it. The plan there decides how a step is tied to a
-comment number, how the Studio learns the state during a turn and after a
-reload, and whether a separate `resolve_comment` tool is needed at all. It
-also has to fit 25 comments next to the assistant's own steps
-(`MAX_ITEMS` is 40). Phase 4 below waits for it.
+The person can also close a comment themselves, from its pin or its row in
+the tray. The next message says which comments were closed, and the
+assistant stops tracking them.
+
+Comments still open, or answered with a question, go into the next
+message, without the person writing them again. Each answer line links to
+the changes made for that comment.
+
+Where this is kept is planned in valbuild/home, in
+`docs/plans/assistant-task-list.md` (branch `claude/assistant-task-list`).
+It extends the assistant's existing task list, `update_task`
+(`content/src/ai/taskState.ts`), rather than adding a `resolve_comment`
+tool: steps marked todo, doing or done, kept with the chat and kept whole
+when a long chat is summarised. Today the server alone handles it, and
+the Studio never sees it. That plan adds what the Studio needs: the
+comment outcomes in the same record, a server message (`ai_task_state`)
+that sends the record to the Studio as it changes, and the record with the
+transcript after a reload. Its first draft seeded one step per comment on
+the server. That is dropped, for the reason above: the assistant plans,
+and records outcomes by number. Phase 4 below waits for it.
 
 ## Build order
 
@@ -169,8 +193,9 @@ also has to fit 25 comments next to the assistant's own steps
    The Assistant's Select becomes a comment with an empty text.
 3. **Media tiles**, with Shift-click and multi-select in `MediaGallery`,
    and **sketch blocks**.
-4. **Outcomes**: pin colours from the task list, open comments carried
-   into the next message, and links from each answer line to its changes.
+4. **Outcomes**: pin colours from the outcomes the assistant records,
+   closing a comment from its pin, open comments carried into the next
+   message, and links from each answer line to its changes.
 
 ## Phase 1 in detail
 
@@ -330,8 +355,8 @@ back from the transcript, not from storage.
 ### Not in phase 1
 
 Preview elements, media files, sketch blocks, Shift-selection across
-kinds of target, pin colours and anything that reads the assistant's task
-list. A folder in the Explorer, a page in the Pages tree and a row in a
+kinds of target, pin colours, closing a sent comment, and anything that
+reads the assistant's task record. A folder in the Explorer, a page in the Pages tree and a row in a
 list are not targets yet; a page is reached through its heading.
 
 ## Open questions
