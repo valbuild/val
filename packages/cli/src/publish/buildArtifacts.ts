@@ -4,13 +4,11 @@ import path from "path";
 import zlib from "zlib";
 import type { BuildTarget, PublishArtifact } from "@valbuild/tanstack-build";
 import type { VendorLayer } from "@valbuild/tanstack-build/node";
-import {
-  typecheckInstalled,
-  type InstalledTypecheck,
-} from "@valbuild/shared/typecheck/node";
+import type { InstalledTypecheck } from "@valbuild/shared/typecheck/node";
 import { installCommand } from "./installCheck";
 import { NO_TIMER, type Timer } from "./timings";
 import { pinSkewAdvice } from "./pinSkewAdvice";
+import { typecheckOffThread } from "./typecheckOffThread";
 
 /**
  * `val publish`'s build: the site, built from the checkout, as the artifacts
@@ -367,7 +365,8 @@ export async function buildArtifacts(options: {
   /**
    * Typecheck the project too, on the install the layer is built from, so
    * the declarations are read from disk rather than fetched again. Runs
-   * before anything is built, and a type error stops the build. On by default.
+   * while the layer and the site are built, and a type error stops the
+   * publish before anything is declared. On by default.
    */
   typecheck?: boolean;
   /** Times each step, for `val publish --timings`. */
@@ -380,6 +379,13 @@ export async function buildArtifacts(options: {
   const { build: builder, node } = loaded;
   const { root, target } = options;
   const warnings: string[] = [];
+  /** The typecheck, while it runs: stopped when the build fails first. */
+  let typecheckStopped = false;
+  let cancelTypecheck = () => {};
+  const stopTypecheck = () => {
+    typecheckStopped = true;
+    cancelTypecheck();
+  };
 
   try {
     /*
@@ -423,47 +429,46 @@ export async function buildArtifacts(options: {
       : sources;
 
     /*
-     * The typecheck, first: the one `typecheckProject` the Studio and the
-     * upgrade page run, reading the declarations from the install on disk
-     * instead of fetching them. Of the files this build builds -- wired, and
-     * with the generated route tree a checkout may not have -- since there is
-     * no site to compare with here, and an import of a file only the build
-     * makes is not an error in the project.
+     * The typecheck: the one `typecheckProject` the Studio and the upgrade
+     * page run, reading the declarations from the install on disk instead of
+     * fetching them. Of the files this build builds -- wired, and with the
+     * generated route tree a checkout may not have -- since there is no site
+     * to compare with here, and an import of a file only the build makes is
+     * not an error in the project.
      *
-     * Before the layer and the site are built, and a type error stops the
-     * publish: a project that does not typecheck is not one to spend minutes
-     * building, and finding that out at the end of the run is finding it out
-     * too late. `--no-typecheck` is how to publish one anyway.
+     * On a worker thread, WHILE the layer and the site are built: the two
+     * took about as long as each other, one after the other, and neither
+     * needs the other's answer. A type error still stops the publish before
+     * content hears of it -- the answer is awaited before this returns -- so
+     * what changes is only that the build no longer waits for it. A build
+     * that fails first stops the check instead of waiting for it, and says
+     * why it failed. `--no-typecheck` is how to publish one anyway.
      */
-    let typecheck: BuildTypecheck = { status: "off" };
+    let typechecking: Promise<BuildTypecheck> = Promise.resolve({
+      status: "off",
+    });
     if (options.typecheck !== false) {
       log("Typechecking");
       // With a route tree that keeps its types: the build's strips them, and
       // without them every `createFileRoute` is a type error.
-      typecheck = await timer.step("typecheck", async (checking) => {
+      typechecking = timer.step("typecheck", async (checking) => {
         const checked = fileBased
           ? await checking.step("route tree, with types", () =>
               node.generateRouteTree(root, sources, { types: true }),
             )
           : sources;
-        return checking.step("typescript", () =>
-          typecheckInstalled({ root, files: checked }),
-        );
+        return checking.step("typescript", async () => {
+          // The build failed while the route tree was generated: no worker.
+          if (typecheckStopped) {
+            return { status: "failed", message: "The typecheck was stopped." };
+          }
+          const running = typecheckOffThread({ root, files: checked });
+          cancelTypecheck = running.cancel;
+          return running.result;
+        });
       });
-      for (const line of typecheckReport(typecheck)) log(line);
-      if (
-        typecheck.status === "checked" &&
-        typecheck.result.errors.length > 0
-      ) {
-        const count = typecheck.result.errors.length;
-        return {
-          status: "error",
-          message:
-            `Not published: ${count} type error${count === 1 ? "" : "s"}. ` +
-            `Fix ${count === 1 ? "it" : "them"} and publish again, or publish ` +
-            `without the check with --no-typecheck.`,
-        };
-      }
+      // Read below, or not at all when the build fails first.
+      typechecking.catch(() => {});
     }
 
     // The dependency layer: from what the project imports, of what it declares.
@@ -579,6 +584,23 @@ export async function buildArtifacts(options: {
       () => builder.publishArtifacts(built, { projectSource }),
     );
 
+    // Built; now the typecheck's answer, which may still be coming.
+    const typecheck = await timer.step(
+      "wait for typecheck",
+      () => typechecking,
+    );
+    for (const line of typecheckReport(typecheck)) log(line);
+    if (typecheck.status === "checked" && typecheck.result.errors.length > 0) {
+      const count = typecheck.result.errors.length;
+      return {
+        status: "error",
+        message:
+          `Not published: ${count} type error${count === 1 ? "" : "s"}. ` +
+          `Fix ${count === 1 ? "it" : "them"} and publish again, or publish ` +
+          `without the check with --no-typecheck.`,
+      };
+    }
+
     const dir =
       options.outDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "val-publish-"));
     await timer.step("write artifacts", async (writing) => {
@@ -612,6 +634,7 @@ export async function buildArtifacts(options: {
       typecheck,
     };
   } catch (e) {
+    stopTypecheck();
     if (e instanceof node.PinSkewError) {
       return {
         status: "error",
