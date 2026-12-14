@@ -14,7 +14,7 @@
     "tanstack-router",
     "react"
   ],
-  "version": "0.159.13",
+  "version": "0.159.14",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "jest"
