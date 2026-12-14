@@ -266,6 +266,12 @@ export type PublishResult =
        * says what failed, where "check the connection" would be a guess.
        */
       saveFailure?: string;
+      /**
+       * What the content service wrote for the person about that failure,
+       * when it explained it: its link replaces Save again, unless it says
+       * asking again can help.
+       */
+      saveProblem?: Problem;
     }
   /**
    * An edit landed while the gate was validating, so what was checked is not

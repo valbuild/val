@@ -1,5 +1,5 @@
 import type { PatchId } from "@valbuild/core";
-import type { ValClient } from "@valbuild/shared/internal";
+import { problemOfBody, type ValClient } from "@valbuild/shared/internal";
 import type { PublishOutcome, PublishPatches } from "../PublishSeam";
 
 /**
@@ -75,11 +75,16 @@ export function publishOutcomeOf(res: SaveResponse): PublishOutcome {
     }
     return { status: "not-fast-forward", message: res.json.message };
   }
-  if (res.status === 400 && "problem" in res.json) {
+  // Parsed here rather than trusted from the union: `ValClient` validates
+  // the body against the whole union and hands it on as sent, so a body
+  // with a malformed `problem` (`null`, say) passes as the bare
+  // `{ message }` arm with the bad field still on it.
+  const problem = res.status === 400 ? problemOfBody(res.json) : null;
+  if (problem !== null) {
     // Not a change's fault, so not `patch-errors`: recording it against
     // the patches would hold every one of them back for good, when what
     // is needed is the fix the problem names and then the same publish.
-    return { status: "problem", problem: res.json.problem };
+    return { status: "problem", problem };
   }
   if (res.status === 400) {
     const errors: Record<PatchId, string> = {};

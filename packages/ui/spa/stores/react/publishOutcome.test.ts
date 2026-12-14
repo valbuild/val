@@ -61,6 +61,17 @@ describe("a publish Val Build explained the failure of", () => {
     expect(outcome).toEqual({ status: "problem", problem: bare });
   });
 
+  it("is not a problem when the problem it names is malformed", async () => {
+    // Passes the route's schema as the bare `{ message }` arm, with the bad
+    // field still on it: the client hands the body on as sent.
+    const outcome = await publish(400, { message: "Failed", problem: null });
+    expect(outcome).toEqual({
+      status: "patch-errors",
+      message: "Failed",
+      errors: {},
+    });
+  });
+
   it("does not blame a change for it", async () => {
     const outcome = await publish(400, { message: problem.message, problem });
     expect(outcome.status).not.toBe("patch-errors");

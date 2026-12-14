@@ -1561,6 +1561,9 @@ export function createSystem(options: SystemOptions): System {
             ...(syncState.status === "failed"
               ? { saveFailure: syncState.message }
               : {}),
+            ...(syncState.status === "failed" && syncState.problem !== undefined
+              ? { saveProblem: syncState.problem }
+              : {}),
           };
         }
 
