@@ -179,6 +179,16 @@ A check file is any `*.check.ts` (or `.tsx`, `.js`, …) in the project, outside
 in a `checks/` directory. It may import other files by relative path and
 packages; `tsconfig` path aliases are not followed.
 
+**In TanStack Start**, a check beside a route file has to be kept out of the
+route generator, as a `*.val.ts` is: add `check` to `routeFileIgnorePattern`,
+in `vite.config.ts` and in `tsr.config.json`:
+
+```ts
+tanstackStart({
+  router: { routeFileIgnorePattern: "\\.(val|check)\\.[tj]sx?$" },
+});
+```
+
 `val check` keeps the last run in `.val/checks/latest.json`, with screenshots of
 failures beside it. The local Studio and Val's MCP tools read it from there.
 

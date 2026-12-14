@@ -86,6 +86,17 @@ export const VAL_ADEPT_ROUTE = "/val/adept";
  */
 export const VAL_COMPONENTS_ROUTE = "/val/components";
 
+/**
+ * The project's checks (`*.check.ts`, and `checks.pages` in `val.config`), and
+ * Run now. Local development only in this release: the checks run on the
+ * developer's machine, in their own Playwright. See `ChecksView`.
+ */
+export const VAL_CHECKS_ROUTE = "/val/checks";
+
+function isChecksPath(pathname: string): boolean {
+  return pathname === VAL_CHECKS_ROUTE || pathname === VAL_CHECKS_ROUTE + "/";
+}
+
 function isComponentsPath(pathname: string): boolean {
   return (
     pathname === VAL_COMPONENTS_ROUTE || pathname === VAL_COMPONENTS_ROUTE + "/"
@@ -107,7 +118,8 @@ type ValStandaloneRoute =
   | typeof VAL_HISTORY_ROUTE
   | typeof VAL_REVIEW_ROUTE
   | typeof VAL_CHANGES_ROUTE
-  | typeof VAL_COMPONENTS_ROUTE;
+  | typeof VAL_COMPONENTS_ROUTE
+  | typeof VAL_CHECKS_ROUTE;
 
 type NavigateParams = {
   scrollToPath?: SourcePath | ModuleFilePath;
@@ -161,6 +173,7 @@ type ValRouterContextValue = {
   isChangesView: boolean;
   isAdeptView: boolean;
   isComponentsView: boolean;
+  isChecksView: boolean;
   errorFields: SourcePath[];
   /**
    * The history view's state, parsed from the query.
@@ -342,6 +355,7 @@ export function ValRouter({
   const [isChangesView, setIsChangesView] = useState(false);
   const [isAdeptView, setIsAdeptView] = useState(false);
   const [isComponentsView, setIsComponentsView] = useState(false);
+  const [isChecksView, setIsChecksView] = useState(false);
   const [errorFields, setErrorFields] = useState<SourcePath[]>([]);
   // Read `?session=` synchronously on the first render: consumers capture this
   // value once on mount (see initialSessionIdRef in AIChatSurface), so populating
@@ -378,6 +392,7 @@ export function ValRouter({
           location.pathname === VAL_ADEPT_ROUTE + "/",
       );
       setIsComponentsView(isComponentsPath(location.pathname));
+      setIsChecksView(isChecksPath(location.pathname));
       setSessionParamState(new URLSearchParams(location.search).get("session"));
       setHistoryState(parseHistoryParams(location.search));
       setReviewCompareState(
@@ -436,7 +451,8 @@ export function ValRouter({
       if (
         location.pathname === VAL_ADEPT_ROUTE ||
         location.pathname === VAL_ADEPT_ROUTE + "/" ||
-        isComponentsPath(location.pathname)
+        isComponentsPath(location.pathname) ||
+        isChecksPath(location.pathname)
       ) {
         setIsCompareView(false);
         setIsErrorsView(false);
@@ -552,6 +568,7 @@ export function ValRouter({
       const isChanges = path === VAL_CHANGES_ROUTE;
       const isHome = path === VAL_HOME_ROUTE;
       const isComponents = path === VAL_COMPONENTS_ROUTE;
+      const isChecks = path === VAL_CHECKS_ROUTE;
       /** A whole view, so there is no module path to append. */
       const isStandalone =
         isCompare ||
@@ -560,7 +577,8 @@ export function ValRouter({
         isReview ||
         isChanges ||
         isHome ||
-        isComponents;
+        isComponents ||
+        isChecks;
       const errorFieldsQuery =
         isErrors && params?.errorFields && params.errorFields.length > 0
           ? "?" +
@@ -582,7 +600,9 @@ export function ValRouter({
                   ? VAL_HOME_ROUTE
                   : isComponents
                     ? VAL_COMPONENTS_ROUTE
-                    : `${VAL_CONTENT_VIEW_ROUTE}${path}`;
+                    : isChecks
+                      ? VAL_CHECKS_ROUTE
+                      : `${VAL_CONTENT_VIEW_ROUTE}${path}`;
       /**
        * Carry the studio's own state across the navigation.
        *
@@ -657,6 +677,7 @@ export function ValRouter({
       const isChanges = path === VAL_CHANGES_ROUTE;
       const isHome = path === VAL_HOME_ROUTE;
       const isComponents = path === VAL_COMPONENTS_ROUTE;
+      const isChecks = path === VAL_CHECKS_ROUTE;
       const isStandalone =
         isCompare ||
         isErrors ||
@@ -664,7 +685,8 @@ export function ValRouter({
         isReview ||
         isChanges ||
         isHome ||
-        isComponents;
+        isComponents ||
+        isChecks;
       const finalTo = hrefOf(path, params);
       const focused =
         !isStandalone && params?.scrollToPath !== path
@@ -677,6 +699,7 @@ export function ValRouter({
       setIsChangesView(isChanges);
       setIsAdeptView(false);
       setIsComponentsView(isComponents);
+      setIsChecksView(isChecks);
       setErrorFields(isErrors ? (params?.errorFields ?? []) : []);
       setReviewCompareState(reviewCompareOf(isReview, params));
       setSourcePath(isStandalone ? ("" as SourcePath) : (path as SourcePath));
@@ -792,6 +815,7 @@ export function ValRouter({
         isChangesView,
         isAdeptView,
         isComponentsView,
+        isChecksView,
         errorFields,
         history,
         setHistory,
@@ -820,6 +844,7 @@ export function useNavigation() {
     isChangesView,
     isAdeptView,
     isComponentsView,
+    isChecksView,
     errorFields,
   } = useContext(ValRouterContext);
   return {
@@ -835,6 +860,7 @@ export function useNavigation() {
     isChangesView,
     isAdeptView,
     isComponentsView,
+    isChecksView,
     errorFields,
   };
 }

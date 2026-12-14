@@ -665,7 +665,13 @@ inside a component and a single linked object, all rendered by
 Studio's canvas (`e2e/tanstack/componentEditor.spec.ts`), with a preview
 route of their own in `src/routes/val-preview.tsx`, which the Studio's
 Components view (`/val/components`, `e2e/tanstack/componentsView.spec.ts`)
-renders them through, one of them named with `.component(load, { name })`. What it does NOT cover, and why: `.remote()` on media (and
+renders them through, one of them named with `.component(load, { name })`; and
+checks (`@valbuild/checks`): `*.check.ts` files beside their routes (the route
+generator's `routeFileIgnorePattern` skips `.check.ts` as it does `.val.ts`),
+a `failOnConsole` one, a signed-in one against `_site.dashboard.tsx` through a
+named `signIn` reading `.env.checks`, and `checks.pages` in `val.config.ts`,
+all run by `val check` from `e2e/tanstack/checks.spec.ts`, which also drives
+the local Studio's Checks view (`/val/checks`). What it does NOT cover, and why: `.remote()` on media (and
 `files: { remote: true }` in `val.config.ts`, which turns it on for every media
 schema) and `.external()` on a record, because both need credentials or an
 adapter a plain `pnpm dev` does not have — `examples/next` gates the remote one behind

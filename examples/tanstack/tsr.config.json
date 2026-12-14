@@ -1,4 +1,4 @@
 {
   "target": "react",
-  "routeFileIgnorePattern": "\\.val\\.[tj]sx?$"
+  "routeFileIgnorePattern": "\\.(val|check)\\.[tj]sx?$"
 }
