@@ -20,7 +20,23 @@ export type Comments = {
   store: CommentStore;
   /** Comment mode: on until Esc, Done or the button. */
   mode: ValueStore<boolean>;
+  /**
+   * Set by the phone's comment bar, whose Send is not beside the composer:
+   * the assistant sends the drafts when it sees this, then clears it. The
+   * shell brings the assistant to the front for it, which mounts it if it
+   * was not open.
+   */
+  sendRequested: ValueStore<boolean>;
 };
+
+/** A fresh `Comments`, over a store. */
+export function createComments(store: CommentStore): Comments {
+  return {
+    store,
+    mode: createValueStore(false),
+    sendRequested: createValueStore(false),
+  };
+}
 
 const CommentsContext = createContext<Comments | null>(null);
 
@@ -33,11 +49,7 @@ export function CommentsProvider({
   value?: Comments;
 }) {
   const comments = useMemo<Comments>(
-    () =>
-      value ?? {
-        store: createCommentStore(browserStorage()),
-        mode: createValueStore(false),
-      },
+    () => value ?? createComments(createCommentStore(browserStorage())),
     [value],
   );
   return (

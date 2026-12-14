@@ -8,7 +8,7 @@ import {
   type SourcePath,
 } from "@valbuild/core";
 import type { ValClient } from "@valbuild/shared/internal";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AIChat } from "../../AIChat";
 import { Module } from "../../Module";
 import { ValProvider } from "../../ValProvider";
@@ -16,9 +16,15 @@ import { ValRouter } from "../../ValRouter";
 import type { Themes } from "../../ValThemeProvider";
 import { createStorySystem } from "../../../stores/react/storySystem";
 import { ValSystemProvider } from "../../../stores/react/SystemContext";
-import { createValueStore } from "../../../stores/react/useStoreValue";
+import { PhonePaneBar } from "../../shell/workspace/PhonePaneBar";
+import type { CommentTarget } from "../assistantComments";
 import { CommentMode } from "../CommentMode";
-import { CommentsProvider, type Comments } from "../CommentsContext";
+import { CommentCountBadge } from "../CommentTray";
+import {
+  CommentsProvider,
+  createComments,
+  type Comments,
+} from "../CommentsContext";
 import { createCommentStore } from "../commentStore";
 
 /**
@@ -80,8 +86,12 @@ function createMockClient(): ValClient {
     })) as unknown as ValClient;
 }
 
-const field = (path: string, label: string, excerpt: string) => ({
-  kind: "field" as const,
+const field = (
+  path: string,
+  label: string,
+  excerpt: string,
+): CommentTarget => ({
+  kind: "field",
   path: Internal.joinModuleFilePathAndModulePath(
     MODULE,
     Internal.patchPathToModulePath(path.split(".")),
@@ -90,7 +100,17 @@ const field = (path: string, label: string, excerpt: string) => ({
   excerpt,
 });
 
-function Harness({ mode, drafts }: { mode: boolean; drafts: boolean }) {
+function Harness({
+  mode,
+  drafts,
+  phone,
+}: {
+  mode: boolean;
+  drafts: boolean;
+  /** One pane at a time, with the phone's pane bar, as the shell does it. */
+  phone: boolean;
+}) {
+  const [pane, setPane] = useState<"content" | "chat">("content");
   const system = useMemo(() => createStorySystem(storeData()), []);
   const client = useMemo(() => createMockClient(), []);
   const [theme, setTheme] = useState<Themes | null>("dark");
@@ -105,8 +125,18 @@ function Harness({ mode, drafts }: { mode: boolean; drafts: boolean }) {
         field("hero.cta", "Cta", "Get started"),
       ]);
     }
-    return { store, mode: createValueStore(mode) };
+    const comments = createComments(store);
+    comments.mode.set(mode);
+    return comments;
   }, [mode, drafts]);
+  // As the shell does: turning the mode on from the composer goes back.
+  useEffect(
+    () =>
+      comments.mode.subscribe(() => {
+        if (comments.mode.get()) setPane("content");
+      }),
+    [comments],
+  );
   const root: SourcePath = Internal.joinModuleFilePathAndModulePath(
     MODULE,
     Internal.patchPathToModulePath([]),
@@ -122,14 +152,33 @@ function Harness({ mode, drafts }: { mode: boolean; drafts: boolean }) {
           setTheme={setTheme}
         >
           <CommentsProvider value={comments}>
-            <CommentMode />
+            <CommentMode
+              phone={phone}
+              onOpenAssistant={() => setPane("chat")}
+            />
             <div className="flex h-screen bg-bg-canvas text-fg-primary">
-              <div className="min-w-0 flex-1 overflow-y-auto p-6">
+              <div
+                className={
+                  phone
+                    ? pane === "content"
+                      ? "min-w-0 flex-1 overflow-y-auto p-3 pb-40"
+                      : "hidden"
+                    : "min-w-0 flex-1 overflow-y-auto p-6"
+                }
+              >
                 <ValSystemProvider system={system}>
                   <Module path={root} showModuleGalleryChild={null} />
                 </ValSystemProvider>
               </div>
-              <div className="w-[400px] shrink-0 border-l border-border-primary">
+              <div
+                className={
+                  phone
+                    ? pane === "chat"
+                      ? "min-w-0 flex-1 pb-20"
+                      : "hidden"
+                    : "w-[400px] shrink-0 border-l border-border-primary"
+                }
+              >
                 <AIChat
                   className="h-full"
                   isConnected
@@ -145,6 +194,21 @@ function Harness({ mode, drafts }: { mode: boolean; drafts: boolean }) {
                 />
               </div>
             </div>
+            {phone && (
+              <PhonePaneBar
+                panes={[
+                  { pane: "content", onShow: () => setPane("content") },
+                  {
+                    pane: "chat",
+                    onShow: () => setPane("chat"),
+                    badge: <CommentCountBadge />,
+                  },
+                ]}
+                shown={pane}
+                fullScreen={false}
+                onFullScreenChange={() => undefined}
+              />
+            )}
           </CommentsProvider>
         </ValProvider>
       </ValRouter>
@@ -156,7 +220,7 @@ const meta: Meta<typeof Harness> = {
   title: "Comments/In the editor",
   component: Harness,
   parameters: { layout: "fullscreen" },
-  args: { mode: true, drafts: true },
+  args: { mode: true, drafts: true, phone: false },
 };
 export default meta;
 type Story = StoryObj<typeof Harness>;
@@ -169,3 +233,15 @@ export const OffWithDrafts: Story = { args: { mode: false } };
 
 /** Nothing yet: press the comment button beside the paperclip. */
 export const NothingYet: Story = { args: { mode: false, drafts: false } };
+
+/** A phone: the violet bar above the pane bar, the box as a sheet. */
+export const Phone: Story = {
+  args: { phone: true },
+  parameters: { viewport: { defaultViewport: "mobile1" } },
+};
+
+/** A phone, mode off: long-press a field's label to start. */
+export const PhoneOff: Story = {
+  args: { phone: true, mode: false },
+  parameters: { viewport: { defaultViewport: "mobile1" } },
+};

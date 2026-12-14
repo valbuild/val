@@ -19,6 +19,7 @@ import {
   useComments,
 } from "./CommentsContext";
 import { COMMENT_VIOLET } from "./CommentPin";
+import { commentBarBottom } from "../shell/workspace/phoneTrack";
 
 /**
  * Comment mode, mounted once by the shell. Nothing that can take a comment
@@ -33,12 +34,161 @@ import { COMMENT_VIOLET } from "./CommentPin";
  *   written, so one comment covers several things;
  * - Esc closes the box, or ends the mode, before anything else hears it.
  */
-export function CommentMode({ phone = false }: { phone?: boolean }) {
+export function CommentMode({
+  phone = false,
+  phoneFullScreen = false,
+  onOpenAssistant,
+}: {
+  phone?: boolean;
+  /** The phone's pane bar is smaller in full screen, so the bar sits lower. */
+  phoneFullScreen?: boolean;
+  /**
+   * Bring the assistant to the front. On a phone the bar's Send asks the
+   * assistant to send and goes there, since the composer is on another
+   * pane.
+   */
+  onOpenAssistant?: () => void;
+}) {
   const comments = useComments();
   const on = useCommentModeOn();
   const portal = useValPortal();
-  if (comments === null || !on || portal === null) return null;
-  return createPortal(<CommentModeOn phone={phone} />, portal);
+  /*
+   * The comment being written. Here rather than in the mode, so a
+   * long-press can turn the mode on with its box already open.
+   */
+  const [draft, setDraft] = useState<Draft | null>(null);
+  useEffect(() => {
+    if (!on) setDraft(null);
+  }, [on]);
+  if (comments === null || portal === null) return null;
+  if (!on) {
+    return phone ? (
+      <LongPressToComment
+        onLongPress={(target, element) => {
+          comments.mode.set(true);
+          setDraft({
+            targets: [{ target, element }],
+            anchor: element.getBoundingClientRect(),
+            text: "",
+            picking: false,
+          });
+        }}
+      />
+    ) : null;
+  }
+  return createPortal(
+    <CommentModeOn
+      phone={phone}
+      phoneFullScreen={phoneFullScreen}
+      draft={draft}
+      setDraft={setDraft}
+      onOpenAssistant={onOpenAssistant}
+    />,
+    portal,
+  );
+}
+
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_SLOP = 10;
+
+/** Where a long-press keeps its usual meaning: selecting and pasting text. */
+function isEditable(event: Event): boolean {
+  for (const node of event.composedPath()) {
+    if (!(node instanceof HTMLElement)) continue;
+    if (node.hasAttribute("data-val-comment-target")) return false;
+    if (
+      node instanceof HTMLInputElement ||
+      node instanceof HTMLTextAreaElement ||
+      node.isContentEditable
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * A phone's shortcut into comment mode: a long-press on something that can
+ * take a comment turns the mode on with the box open for it. Not inside a
+ * text input, where a long-press selects and pastes; on the field's label
+ * and frame it works.
+ */
+function LongPressToComment({
+  onLongPress,
+}: {
+  onLongPress: (target: CommentTarget, element: HTMLElement) => void;
+}) {
+  const onLongPressRef = useRef(onLongPress);
+  onLongPressRef.current = onLongPress;
+  useEffect(() => {
+    let pending: {
+      timer: number;
+      x: number;
+      y: number;
+    } | null = null;
+    const cancel = () => {
+      if (pending !== null) window.clearTimeout(pending.timer);
+      pending = null;
+    };
+    /** The press that turned the mode on must not also act as a tap. */
+    const swallowOnce = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const onDown = (event: PointerEvent) => {
+      cancel();
+      if (event.pointerType === "mouse" || isEditable(event)) return;
+      const element = targetOf(event);
+      if (element === null) return;
+      const target = readTarget(element);
+      if (target === null) return;
+      pending = {
+        x: event.clientX,
+        y: event.clientY,
+        timer: window.setTimeout(() => {
+          pending = null;
+          window.addEventListener("click", swallowOnce, {
+            capture: true,
+            once: true,
+          });
+          // A click may never come (the finger moved off): do not keep
+          // the swallow for the next, unrelated tap.
+          window.setTimeout(
+            () => window.removeEventListener("click", swallowOnce, true),
+            800,
+          );
+          navigator.vibrate?.(10);
+          onLongPressRef.current(target, element);
+        }, LONG_PRESS_MS),
+      };
+    };
+    const onMove = (event: PointerEvent) => {
+      if (pending === null) return;
+      const dx = event.clientX - pending.x;
+      const dy = event.clientY - pending.y;
+      if (dx * dx + dy * dy > LONG_PRESS_SLOP * LONG_PRESS_SLOP) cancel();
+    };
+    /** The long-press menu of a link or an image, on a target. */
+    const onContextMenu = (event: Event) => {
+      if (targetOf(event) !== null && !isEditable(event)) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", cancel, true);
+    window.addEventListener("pointercancel", cancel, true);
+    window.addEventListener("contextmenu", onContextMenu, true);
+    return () => {
+      cancel();
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", cancel, true);
+      window.removeEventListener("pointercancel", cancel, true);
+      window.removeEventListener("contextmenu", onContextMenu, true);
+    };
+  }, []);
+  return null;
 }
 
 /** The element a press landed on, through the shadow root. */
@@ -101,7 +251,14 @@ export function flashCommentTarget(root: Node, key: string) {
 
 const STYLE = `
 [data-val-comment-target] { cursor: crosshair; }
-[data-val-comment-target]:hover,
+[data-val-comment-target]:hover {
+  outline: 2px solid ${COMMENT_VIOLET};
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+`;
+
+const SELECTED_STYLE = `
 [data-val-comment-selected] {
   outline: 2px solid ${COMMENT_VIOLET};
   outline-offset: 2px;
@@ -112,16 +269,38 @@ const STYLE = `
 type Draft = {
   targets: { target: CommentTarget; element: HTMLElement }[];
   anchor: DOMRect;
+  /** What was written before "Add more" folded the sheet away. */
+  text: string;
+  /**
+   * On a phone, after "Add more": the sheet is folded into the bar and a
+   * tap adds or removes a target, as Shift-click does on a desktop.
+   */
+  picking: boolean;
 };
 
-function CommentModeOn({ phone }: { phone: boolean }) {
+function CommentModeOn({
+  phone,
+  phoneFullScreen,
+  draft,
+  setDraft,
+  onOpenAssistant,
+}: {
+  phone: boolean;
+  phoneFullScreen: boolean;
+  draft: Draft | null;
+  setDraft: (draft: Draft | null) => void;
+  onOpenAssistant?: () => void;
+}) {
   const comments = useComments();
   const system = useValSystem();
   const drafts = useCommentDrafts();
   const full = drafts.length >= MAX_COMMENTS;
-  const [draft, setDraft] = useState<Draft | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  /** On a phone, Browse stands in for Alt: taps act as they normally do. */
+  const [browsing, setBrowsing] = useState(false);
+  const browsingRef = useRef(browsing);
+  browsingRef.current = browsing;
 
   const stop = useCallback(() => comments?.mode.set(false), [comments]);
 
@@ -146,13 +325,14 @@ function CommentModeOn({ phone }: { phone: boolean }) {
 
   useEffect(() => {
     const swallow = (event: Event) => {
+      if (browsingRef.current) return;
       if (event instanceof MouseEvent && event.altKey) return;
       if (targetOf(event) === null) return;
       event.preventDefault();
       event.stopPropagation();
     };
     const onClick = (event: MouseEvent) => {
-      if (event.altKey) return;
+      if (event.altKey || browsingRef.current) return;
       const element = targetOf(event);
       if (element === null) return;
       event.preventDefault();
@@ -160,7 +340,7 @@ function CommentModeOn({ phone }: { phone: boolean }) {
       const target = readTarget(element);
       if (target === null) return;
       const current = draftRef.current;
-      if (event.shiftKey && current !== null) {
+      if (current !== null && (event.shiftKey || current.picking)) {
         const without = current.targets.filter((t) => t.element !== element);
         const targets =
           without.length < current.targets.length
@@ -172,6 +352,8 @@ function CommentModeOn({ phone }: { phone: boolean }) {
       setDraft({
         targets: [{ target, element }],
         anchor: element.getBoundingClientRect(),
+        text: "",
+        picking: false,
       });
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -191,7 +373,7 @@ function CommentModeOn({ phone }: { phone: boolean }) {
       window.removeEventListener("click", onClick, true);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [stop]);
+  }, [stop, setDraft]);
 
   const save = useCallback(
     (text: string) => {
@@ -203,12 +385,18 @@ function CommentModeOn({ phone }: { phone: boolean }) {
       comments.store.add(text, targets);
       setDraft(null);
     },
-    [comments, draft, system],
+    [comments, draft, system, setDraft],
   );
+
+  const send = useCallback(() => {
+    if (comments === null) return;
+    comments.sendRequested.set(true);
+    onOpenAssistant?.();
+  }, [comments, onOpenAssistant]);
 
   return (
     <>
-      <style>{STYLE}</style>
+      <style>{browsing ? SELECTED_STYLE : STYLE + SELECTED_STYLE}</style>
       <div
         aria-hidden
         className="pointer-events-none fixed inset-0 z-[60]"
@@ -236,7 +424,25 @@ function CommentModeOn({ phone }: { phone: boolean }) {
           </button>
         </div>
       )}
-      {draft !== null && (
+      {phone && (
+        <PhoneCommentBar
+          bottom={commentBarBottom(phoneFullScreen)}
+          count={drafts.length}
+          full={full}
+          browsing={browsing}
+          onBrowsingChange={(next) => {
+            setBrowsing(next);
+            if (next) setDraft(null);
+          }}
+          picking={draft?.picking === true ? draft.targets.length : null}
+          onWrite={() => {
+            if (draft !== null) setDraft({ ...draft, picking: false });
+          }}
+          onSend={onOpenAssistant ? send : undefined}
+          onDone={stop}
+        />
+      )}
+      {draft !== null && !draft.picking && (
         <CommentBox
           key={draft.anchor.top + ":" + draft.anchor.left}
           draft={draft}
@@ -244,9 +450,131 @@ function CommentModeOn({ phone }: { phone: boolean }) {
           phone={phone}
           onSave={save}
           onCancel={() => setDraft(null)}
+          onAddMore={(text) => setDraft({ ...draft, text, picking: true })}
         />
       )}
     </>
+  );
+}
+
+/**
+ * A phone's comment mode: a violet bar above the tab bar, on every pane, so
+ * the person can move between Content and the Preview while commenting.
+ * Comment / Browse, how many are waiting, Send and Done. After "Add more"
+ * it says how many are ticked and brings the sheet back.
+ */
+function PhoneCommentBar({
+  bottom,
+  count,
+  full,
+  browsing,
+  onBrowsingChange,
+  picking,
+  onWrite,
+  onSend,
+  onDone,
+}: {
+  /** Just above the pane bar. */
+  bottom: string;
+  count: number;
+  full: boolean;
+  browsing: boolean;
+  onBrowsingChange: (browsing: boolean) => void;
+  /** How many targets are ticked after "Add more", or null when not. */
+  picking: number | null;
+  onWrite: () => void;
+  /** Absent where there is no assistant to send to. */
+  onSend?: () => void;
+  onDone: () => void;
+}) {
+  const segment = (active: boolean) => ({
+    background: active ? "#fff" : "transparent",
+    color: active ? COMMENT_VIOLET : "#fff",
+  });
+  return (
+    <div
+      data-val-comment-ui=""
+      role="toolbar"
+      aria-label="Comment mode"
+      className="fixed inset-x-3 z-[61] flex items-center gap-2 rounded-xl px-2 py-1.5 text-sm shadow-lg"
+      style={{
+        background: COMMENT_VIOLET,
+        color: "#fff",
+        bottom,
+      }}
+    >
+      {picking !== null ? (
+        <>
+          <span className="flex-1 px-1">
+            {picking === 1 ? "1 picked" : `${picking} picked`} — tap more
+          </span>
+          <button
+            type="button"
+            onClick={onWrite}
+            className="rounded-lg px-3 py-1.5 font-medium"
+            style={segment(true)}
+          >
+            Write comment
+          </button>
+        </>
+      ) : (
+        <>
+          <div
+            className="flex shrink-0 rounded-lg p-0.5"
+            style={{ background: "rgba(0,0,0,.2)" }}
+          >
+            <button
+              type="button"
+              aria-pressed={!browsing}
+              onClick={() => onBrowsingChange(false)}
+              className="rounded-md px-2 py-1 text-xs font-medium"
+              style={segment(!browsing)}
+            >
+              Comment
+            </button>
+            <button
+              type="button"
+              aria-pressed={browsing}
+              onClick={() => onBrowsingChange(true)}
+              className="rounded-md px-2 py-1 text-xs font-medium"
+              style={segment(browsing)}
+            >
+              Browse
+            </button>
+          </div>
+          <span className="min-w-0 flex-1 truncate text-xs" role="status">
+            {full
+              ? `${MAX_COMMENTS} is the most. Send these first.`
+              : count === 0
+                ? browsing
+                  ? "Taps act normally"
+                  : "Tap what to change"
+                : count === 1
+                  ? "1 comment"
+                  : `${count} comments`}
+          </span>
+          {onSend && (
+            <button
+              type="button"
+              onClick={onSend}
+              disabled={count === 0}
+              className="rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-50"
+              style={segment(true)}
+            >
+              Send
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDone}
+            className="rounded-lg px-2.5 py-1 text-xs font-medium"
+            style={{ background: "rgba(0,0,0,.25)" }}
+          >
+            Done
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -256,14 +584,17 @@ function CommentBox({
   phone,
   onSave,
   onCancel,
+  onAddMore,
 }: {
   draft: Draft;
   full: boolean;
   phone: boolean;
   onSave: (text: string) => void;
   onCancel: () => void;
+  /** A phone's Shift-click: fold the sheet away and tap more targets. */
+  onAddMore: (text: string) => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(draft.text);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => ref.current?.focus(), []);
   const width = 320;
@@ -344,6 +675,11 @@ function CommentBox({
             ? "Sent with your next message. Only you see it until then."
             : "Shift-click to add more. Sent with your next message."}
         </span>
+        {phone && !full && draft.targets.length < MAX_TARGETS && (
+          <Button size="sm" variant="ghost" onClick={() => onAddMore(text)}>
+            Add more
+          </Button>
+        )}
         {!full && (
           <Button size="sm" onClick={submit} disabled={text.trim() === ""}>
             Comment

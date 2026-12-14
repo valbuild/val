@@ -404,13 +404,28 @@ Built on this branch: the store, the wire block and its parser, the
 mode with its box, pins on fields, module headings and Explorer files,
 the tray, the composer button, sending (prompt and steer), the chip
 under a sent message, reading comments back from the transcript, and the
-system prompt section. Tested: the store, the wire round trip, steering
-with comments and the transcript read-back. Seen working in Storybook,
-"Comments/In the editor".
+system prompt section. On a phone: the bar above the pane bar (Comment /
+Browse, the count, Send, Done), the box as a sheet with "Add more", the
+long-press shortcut, the count on the Assistant tab, and the composer's
+button going back to the page. While the mode is on, the phone's panes
+end above the bar (`phoneInsets`).
 
-Not done yet: the render-count test (one pin renders, not the fields),
-the mode tests (click opens the box, Alt-click passes, Esc ends), and
-retrying a failed message does not send its comments again.
+The bar's Send is not beside the composer, so it sets `sendRequested` on
+the comments and brings the Assistant to the front; the chat sends the
+drafts when it sees that (mounting it first if it was not open).
+
+A long-press inside a text input keeps its own meaning (select, paste),
+so on a field it starts from the label or the frame.
+
+Tested: the store, the wire round trip, steering with comments, the
+transcript read-back, the mode (click, Alt, Shift, Esc; Add more, Browse,
+the bar's Send, long-press), a comment rendering its own pin and no
+other, turning the mode on rendering no pin, and the chat sending what
+the bar asked for. Seen working in Storybook: "Comments/In the editor"
+(desktop and phone) and "Shell/Shell", "Commenting On Mobile".
+
+Not done yet: retrying a failed message does not send its comments
+again.
 
 ### Not in phase 1
 

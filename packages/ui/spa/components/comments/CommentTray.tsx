@@ -48,7 +48,7 @@ export function CommentModeButton({
       title={
         on
           ? "Stop commenting (Esc)"
-          : "Comment for the assistant — sent with your next message. Click what you want changed."
+          : "Comment for the assistant — sent with your next message. Click what you want changed. On a phone, a long-press on it starts this too."
       }
       onClick={() => {
         comments.mode.set(!on);
@@ -254,5 +254,25 @@ export function SentComments({
         </ul>
       )}
     </div>
+  );
+}
+
+/**
+ * How many comments wait to be sent, for the phone's Assistant tab: there
+ * while comment mode is on or off, so drafts left behind are not forgotten.
+ */
+export function CommentCountBadge() {
+  const count = useCommentDrafts().length;
+  if (count === 0) return null;
+  return (
+    <span
+      aria-label={
+        count === 1 ? "1 comment waiting" : `${count} comments waiting`
+      }
+      className="absolute right-2 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[0.625rem] font-semibold leading-none"
+      style={{ background: COMMENT_VIOLET, color: "#fff" }}
+    >
+      {count}
+    </span>
   );
 }

@@ -1,4 +1,6 @@
 import { CommentMode } from "../comments/CommentMode";
+import { CommentCountBadge } from "../comments/CommentTray";
+import { useCommentModeOn, useComments } from "../comments/CommentsContext";
 import {
   CSSProperties,
   Fragment,
@@ -1055,6 +1057,26 @@ const ShellFrame = memo(function ShellFrame({
       }),
     [],
   );
+  /** The phone's Assistant pane in front, opening the assistant if need be. */
+  const openAssistantPane = useCallback(() => {
+    setChatOpen(true);
+    setPhonePane("chat");
+  }, [setPhonePane]);
+  /*
+   * Comment mode turned on from the composer, on a phone: the things to
+   * comment on are on the page, so go back to the pane the person came
+   * from. Read from the store, so the shell does not render for the mode.
+   */
+  const comments = useComments();
+  /** Renders the shell when the mode turns on or off, for the phone's room. */
+  const commenting = useCommentModeOn();
+  useEffect(() => {
+    if (comments === null) return;
+    return comments.mode.subscribe(() => {
+      if (!comments.mode.get() || breakpointRef.current !== "mobile") return;
+      setPhonePane((pane) => (pane === "chat" ? pagePaneRef.current : pane));
+    });
+  }, [comments, setPhonePane]);
   /**
    * `setOpenPanel`, with the assistant routed to its pane, so every place
    * that opens it -- the top bar, the pane bar, a field's mention, a
@@ -2271,10 +2293,8 @@ const ShellFrame = memo(function ShellFrame({
   if (aiEnabled) {
     phonePanes.push({
       pane: "chat",
-      onShow: () => {
-        setChatOpen(true);
-        setPhonePane("chat");
-      },
+      onShow: openAssistantPane,
+      badge: <CommentCountBadge />,
     });
   }
   // While a Sketchpad is open it is a pane whether or not there is a way to
@@ -2374,10 +2394,16 @@ const ShellFrame = memo(function ShellFrame({
             height: "100svh",
             ...themeStyle,
             // Where the phone's panes start and end: see `PHONE_TOP`.
-            ...(breakpoint === "mobile" ? phoneInsets(phoneFullScreen) : {}),
+            ...(breakpoint === "mobile"
+              ? phoneInsets(phoneFullScreen, commenting)
+              : {}),
           }}
         >
-          <CommentMode phone={breakpoint === "mobile"} />
+          <CommentMode
+            phone={breakpoint === "mobile"}
+            phoneFullScreen={phoneFullScreen}
+            onOpenAssistant={aiEnabled ? openAssistantPane : undefined}
+          />
           {/*
            * Everything the editor works in, which a docked assistant moves out
            * from under it rather than covering: the editor column, the canvas,

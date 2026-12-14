@@ -2132,6 +2132,22 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     ],
   );
   handleSendRef.current = handleSend;
+  /*
+   * The phone's comment bar asks for its drafts to be sent from here: the
+   * shell has brought the assistant to the front (and mounted it, if it was
+   * not open), and this sends them once it can.
+   */
+  useEffect(() => {
+    if (comments === null || !isConnected) return;
+    const { sendRequested } = comments;
+    const sendIfAsked = () => {
+      if (!sendRequested.get()) return;
+      sendRequested.set(false);
+      if (commentDraftsRef.current.length > 0) handleSendRef.current?.();
+    };
+    sendIfAsked();
+    return sendRequested.subscribe(sendIfAsked);
+  }, [comments, isConnected]);
   const sendChecksRef = useRef<(text: string) => boolean>(() => false);
   sendChecksRef.current = (text: string) => {
     if (
