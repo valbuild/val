@@ -24,7 +24,7 @@ export class MissingSecretError extends Error {
   constructor(secret: string, secrets: CheckSecrets) {
     super(
       secrets.source === null
-        ? `It needs the secret ${secret}, and no secrets were given. Put ${secret}=… in a file and pass it with --env-file <file>. (Fetching check secrets from Val comes in a later release.)`
+        ? `It needs the secret ${secret}, and no secrets were given. Put ${secret}=… in a file and name it with \`val check --env-file <file>\`, or with VAL_CHECK_ENV_FILE for the Studio and MCP. (Fetching check secrets from Val comes in a later release.)`
         : `It needs the secret ${secret}, and ${secrets.source} does not set it. Add ${secret}=… to it.`,
     );
     this.name = "MissingSecretError";

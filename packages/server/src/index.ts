@@ -175,6 +175,12 @@ export type {
   ValFormatter,
 } from "./createPrettierFormatter";
 export { checksPagesConfig, pageRouterKeys } from "./checksPages";
+export { localChecks } from "./checks/loadLocalChecks";
+export type {
+  LocalCheckSummary,
+  LocalChecksProject,
+  LocalChecksState,
+} from "./checks/localChecks";
 export type { ChecksPagesConfig } from "./checksPages";
 export {
   evalValConfigFile,

@@ -49,6 +49,7 @@
     "prettier": "~3.8.5"
   },
   "dependencies": {
+    "@valbuild/checks": "workspace:*",
     "@valbuild/core": "workspace:*",
     "@valbuild/shared": "workspace:*",
     "@valbuild/ui": "workspace:*",

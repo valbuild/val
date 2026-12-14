@@ -26,7 +26,7 @@ import {
   SelectorSource,
   hasRemoteFileSchema,
 } from "@valbuild/core";
-import { ReifiedPreview } from "@valbuild/core";
+import { ReifiedPreview, extractValModules } from "@valbuild/core";
 import { ProposalCodeModeRead } from "./proposalCodeMode";
 import {
   Api,
@@ -80,6 +80,7 @@ import type { StudioCheckInput } from "./studioValidation";
 import type { ValOpsHttp } from "./ValOpsHttp";
 import type { ValPatchStore } from "./ValOpsMemory";
 import { isFsOps, isHttpOps, isMemoryOps } from "./opsKind";
+import { pageRouterKeys } from "./checksPages";
 import type { ValServerPlatform } from "./platform";
 import {
   IntegratedServerJwtPayload,
@@ -327,6 +328,47 @@ const studioValidationUnavailable: {
   },
 };
 
+const checksUnavailable: { status: 501; json: { message: string } } = {
+  status: 501,
+  json: {
+    message:
+      "Checks run in local development (fs mode), on your own machine: run `npx val check`, or open the Studio of `pnpm dev`. Running them on Val's platform comes in a later release.",
+  },
+};
+
+const checksNeedStudioHeader: { status: 403; json: { message: string } } = {
+  status: 403,
+  json: { message: `Running checks needs the ${VAL_STUDIO_HEADER} header.` },
+};
+
+/**
+ * The site's own address, from the request that asked for a run: checks run
+ * against the app that serves this Studio. A request whose `Origin` is not
+ * this host is refused (null): a page elsewhere must not point a browser on
+ * this machine at an address of its choosing.
+ */
+export function checksSiteUrl(headers: {
+  host?: string;
+  origin?: string;
+  "x-forwarded-proto"?: string;
+}): string | null {
+  const host = headers.host;
+  if (!host) return null;
+  if (headers.origin !== undefined) {
+    try {
+      const origin = new URL(headers.origin);
+      return origin.host === host ? origin.origin : null;
+    } catch {
+      return null;
+    }
+  }
+  const proto =
+    headers["x-forwarded-proto"]?.split(",")[0]?.trim() === "https"
+      ? "https"
+      : "http";
+  return `${proto}://${host}`;
+}
+
 export const ValServer = (
   valModules: ValModules,
   options: ValServerConfig,
@@ -365,6 +407,11 @@ export const ValServer = (
     ),
   });
   const serverOps = platform.createOps(valModules, options);
+  /** For `checks.pages`: the page routers' keys, from the modules. */
+  const checksPageRouters = async () => {
+    const extracted = await extractValModules(valModules);
+    return pageRouterKeys(extracted.serializedSchemas, extracted.sources);
+  };
   /**
    * A read of the chain, with the project version it was read at: the
    * store's own `seq` taken BEFORE the read (fs, memory), so the answer is
@@ -2454,6 +2501,52 @@ export const ValServer = (
             patchId,
           },
         };
+      },
+    },
+    "/checks": {
+      GET: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        if (options.mode !== "fs" || !isFsOps(serverOps) || !platform.checks) {
+          return checksUnavailable;
+        }
+        const checks = await platform.checks();
+        const state = await checks.describeLocalChecks({
+          root: options.cwd,
+          config: options.config,
+          routers: checksPageRouters,
+        });
+        return { status: 200, json: state };
+      },
+    },
+    "/checks/run": {
+      POST: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        if (options.mode !== "fs" || !isFsOps(serverOps) || !platform.checks) {
+          return checksUnavailable;
+        }
+        const url = checksSiteUrl(req.headers);
+        if (url === null) {
+          return {
+            status: 400,
+            json: {
+              message:
+                "Checks run against the app that serves this Studio, and this request did not come from it.",
+            },
+          };
+        }
+        const checks = await platform.checks();
+        const outcome = await checks.runLocalChecks({
+          root: options.cwd,
+          config: options.config,
+          routers: checksPageRouters,
+          url,
+          names: req.body.names,
+        });
+        return { status: 200, json: outcome };
       },
     },
     "/validate": {

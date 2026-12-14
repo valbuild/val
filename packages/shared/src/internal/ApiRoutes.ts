@@ -14,6 +14,7 @@ import { SourcePath } from "./zod/SourcePath";
 import { SerializedSchema } from "./zod/SerializedSchema";
 import { ValCommit } from "./zod/ValCommit";
 import { ValDeployment } from "./zod/ValDeployment";
+import { CheckRunJson, LocalChecksStateJson } from "./zod/CheckRun";
 import { ModuleVersionSchema, ProjectVersionSchema } from "./content/version";
 
 /** An `EntryVersion` on the wire. */
@@ -2066,6 +2067,69 @@ export const Api = {
    * schema and its local files against their bytes, on the content the caller
    * is looking at. See `docs/plans/studio-validate.md`.
    */
+  /**
+   * The project's checks, and their last run, for the Studio's Checks view.
+   * Answered by a local (fs mode) server only: checks run on the developer's
+   * machine, in their own Playwright. 501 anywhere else.
+   */
+  "/checks": {
+    GET: {
+      req: {
+        headers: { [VAL_STUDIO_HEADER]: z.string().optional() },
+      },
+      res: z.union([
+        z.object({ status: z.literal(200), json: LocalChecksStateJson }),
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+      ]),
+    },
+  },
+  /**
+   * Run Now: run the checks (all, or `names`) against this very app, and
+   * answer when they are done. The address is the request's own origin.
+   */
+  "/checks/run": {
+    POST: {
+      req: {
+        body: z.object({ names: z.array(z.string()).optional() }),
+        headers: {
+          [VAL_STUDIO_HEADER]: z.string().optional(),
+          host: z.string().optional(),
+          origin: z.string().optional(),
+          "x-forwarded-proto": z.string().optional(),
+        },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.union([
+            z.object({ status: z.literal("ran"), run: CheckRunJson }),
+            z.object({
+              status: z.literal("invalid"),
+              problems: z.array(z.string()),
+            }),
+            z.object({
+              status: z.literal("unknown-names"),
+              message: z.string(),
+              available: z.array(z.string()),
+            }),
+            z.object({
+              status: z.enum(["no-checks", "unreachable", "busy"]),
+              message: z.string(),
+            }),
+            z.object({
+              status: z.literal("no-playwright"),
+              message: z.string(),
+              installCommand: z.string(),
+            }),
+          ]),
+        }),
+        z.object({ status: z.literal(400), json: GenericError }),
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+      ]),
+    },
+  },
   "/validate": {
     POST: {
       req: {

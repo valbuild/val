@@ -483,6 +483,9 @@ importers:
       '@types/jest':
         specifier: ^30.0.0
         version: 30.0.0
+      '@valbuild/checks':
+        specifier: workspace:*
+        version: link:../checks
       prettier:
         specifier: ~3.8.5
         version: 3.8.5
@@ -590,6 +593,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@valbuild/checks':
+        specifier: workspace:*
+        version: link:../checks
       '@valbuild/core':
         specifier: workspace:*
         version: link:../core

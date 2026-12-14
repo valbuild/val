@@ -6,6 +6,7 @@ import type { SerializedSchema, ModuleFilePath } from "@valbuild/core";
 import type { ValToolDeps, ValToolImpl, ValToolState } from "./defineTool";
 import { readTools } from "./readTools";
 import { writeTools } from "./writeTools";
+import { checksTools } from "./checks";
 import {
   VAL_SCOPE_READ,
   VAL_SCOPE_WRITE,
@@ -50,7 +51,12 @@ export function createValTools(
    * not rebuilt per call.
    */
   const ops: ValOps = valRuntime(valModules, options).ops;
-  const tools = [...readTools(), ...writeTools(), ...extraTools];
+  const tools = [
+    ...readTools(),
+    ...writeTools(),
+    ...checksTools(),
+    ...extraTools,
+  ];
   const byName = new Map<string, ValToolImpl>();
   for (const tool of tools) {
     if (byName.has(tool.name)) {
