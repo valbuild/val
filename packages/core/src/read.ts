@@ -24,6 +24,7 @@ import type {
 import type { RichTextOptions, RichTextSource } from "./source/richtext";
 import type { IsValComponentSource, ValComponent } from "./source/component";
 import type { ValViewSource } from "./source/view";
+import type { ExternalRecordSrc } from "./source/external";
 
 declare const brand: unique symbol;
 
@@ -279,27 +280,35 @@ export type StegaOfSource<T extends Source> = Json extends T
             // names what is behind it and exposes no properties.
             T extends ValViewSource<string, infer Target>
             ? ValView<Target>
-            : T extends SourceObject
-              ? // An object linked to a component (`.component()`) reads as
-                // its fields AND as a `ValComponent`: the slot is optional on
-                // the source, where it is only a mark, and required here,
-                // where `ValComponentEditor` asks for it.
-                IsValComponentSource<T> extends true
-                ? {
-                    [key in keyof T]: StegaOfSource<T[key]>;
-                  } & ValComponent
-                : {
-                    [key in keyof T]: StegaOfSource<T[key]>;
-                  }
-              : T extends SourceArray
-                ? StegaOfSource<T[number]>[]
-                : T extends RawString
-                  ? string
-                  : string extends T
-                    ? ValEncodedString
-                    : T extends JsonPrimitive
-                      ? T
-                      : never;
+            : // An external record reads as what a record always reads as: its
+              // entries by key. The marker is the module's Source; the entries
+              // are the store's, and `fetchVal` reads every one of them.
+              T extends ExternalRecordSrc<infer Item, string, boolean>
+              ? Record<
+                  string,
+                  Item extends Source ? StegaOfSource<Item> : never
+                >
+              : T extends SourceObject
+                ? // An object linked to a component (`.component()`) reads as
+                  // its fields AND as a `ValComponent`: the slot is optional on
+                  // the source, where it is only a mark, and required here,
+                  // where `ValComponentEditor` asks for it.
+                  IsValComponentSource<T> extends true
+                  ? {
+                      [key in keyof T]: StegaOfSource<T[key]>;
+                    } & ValComponent
+                  : {
+                      [key in keyof T]: StegaOfSource<T[key]>;
+                    }
+                : T extends SourceArray
+                  ? StegaOfSource<T[number]>[]
+                  : T extends RawString
+                    ? string
+                    : string extends T
+                      ? ValEncodedString
+                      : T extends JsonPrimitive
+                        ? T
+                        : never;
 
 /**
  * What a reader gives back for a schema's source type `T`: `T` as a selector,

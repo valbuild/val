@@ -3,6 +3,7 @@ import { Internal, ValConfig, ValModules } from "@valbuild/core";
 import type {
   CommitContext,
   CommitResult,
+  ExternalOptionFor,
   ValPatchStore,
   ValContentVersion,
   ValProposal,
@@ -292,11 +293,16 @@ const initValApiHandler = (
   };
 };
 
-export function initValServer(
-  valModules: ValModules,
+/**
+ * `external` is required here when `val.modules.ts` registers a
+ * `.external(label)` module, and has to bind every such label: see
+ * `ExternalOptionFor`. A project with none is asked for nothing.
+ */
+export function initValServer<Modules extends ValModules>(
+  valModules: Modules,
   config: ValConfig & {
     disableCache?: boolean;
-  },
+  } & ExternalOptionFor<Modules>,
   opts?: {
     formatter?: (code: string, filePath: string) => Promise<string> | string;
     /**

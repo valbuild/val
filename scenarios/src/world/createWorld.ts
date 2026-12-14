@@ -6,6 +6,7 @@ import {
   type SelectorSource,
   type SourcePath,
   type ValConfig,
+  type ValExternalModule,
   type ValModule,
   type ValModules,
 } from "@valbuild/core";
@@ -40,7 +41,14 @@ import {
   type ValContentVersion,
   type ValProposal,
 } from "@valbuild/server";
-import { headWork } from "@valbuild/server/internal";
+import {
+  draftExternal,
+  headWork,
+  readExternalEntries,
+  readExternalKeys,
+  readExternalSearch,
+  type ExternalRecords,
+} from "@valbuild/server/internal";
 import {
   InMemoryPatchStore,
   initValContent,
@@ -288,6 +296,44 @@ export type World = {
     keys: string[],
     opts?: { applyPatches?: boolean },
   ): Promise<{ status: number | null; json: unknown }>;
+  /**
+   * An external record's STORE, as the Studio asks for it
+   * (`/external/keys`, `/external/entries`, `/external/count`), through the
+   * network.
+   */
+  externalStore: {
+    keys(
+      module: AnyModule,
+      args: { cursor: string | null; limit: number },
+    ): Promise<{ status: number | null; json: unknown }>;
+    entries(
+      module: AnyModule,
+      keys: string[],
+    ): Promise<{ status: number | null; json: unknown }>;
+    count(module: AnyModule): Promise<{ status: number | null; json: unknown }>;
+  };
+  /**
+   * An external record as a draft shows it: the server's head over the store
+   * (`draftExternal`, what the draft readers call), every page of keys, each
+   * entry, and the count.
+   */
+  /**
+   * Search an external record as a draft shows it (`readExternalSearch`),
+   * every page: the keys hit, in order, and whether the answer is partial.
+   */
+  externalDraftSearch(
+    module: AnyModule,
+    text: string,
+    opts?: { pageSize?: number },
+  ): Promise<{ keys: string[]; partial: boolean } | "declined">;
+  externalDraft(
+    module: AnyModule,
+    opts?: { pageSize?: number },
+  ): Promise<{
+    keys: string[];
+    entries: Record<string, unknown>;
+    count: unknown;
+  }>;
   /**
    * Where the world's counted work stands now, for {@link expectWork}: work
    * done by Val's own code outside the Studios (the server and the readers),
@@ -688,13 +734,31 @@ export type LoadedPage = {
 export type PageReaders = {
   /** The real `fetchVal` of `@valbuild/tanstack/server`, with edit tags removed. */
   fetchVal<T extends Resolvable>(module: T): Promise<DecodeVal<ResolvedVal<T>>>;
-  /** The real `fetchValKey`: one `.jsonValues()` entry. Edit tags removed. */
-  fetchValKey(module: ResolvableModule, key: string): Promise<unknown>;
+  /**
+   * The real `fetchValKey`: one `.jsonValues()` entry, or one entry of an
+   * external record. Edit tags removed.
+   */
+  fetchValKey(
+    module: ResolvableModule | ValExternalModule,
+    key: string,
+  ): Promise<unknown>;
   /** The real `fetchValRoute`: a router's entry for these params. Edit tags removed. */
   fetchValRoute(
     module: ResolvableModule,
     params: Record<string, string>,
   ): Promise<unknown>;
+  /** The real `fetchValKeys`: a page of an external record's keys. */
+  fetchValKeys(
+    module: ValExternalModule,
+    opts?: { cursor?: string | null; limit?: number },
+  ): Promise<{ keys: string[]; cursor: string | null }>;
+  /** The real `fetchValEntries`, as a plain object. Edit tags removed. */
+  fetchValEntries(
+    module: ValExternalModule,
+    keys: string[],
+  ): Promise<Record<string, unknown>>;
+  /** The real `fetchValCount`. */
+  fetchValCount(module: ValExternalModule): Promise<unknown>;
 };
 
 type AnyModule = ValModule<SelectorSource>;
@@ -702,6 +766,12 @@ type AnyModule = ValModule<SelectorSource>;
 export type WorldOptions = {
   config: ValConfig;
   modules: AnyModule[];
+  /**
+   * The app's external-record adapters (`modules({ ... })` from
+   * `defineExternal`), passed to `initValServer` and `initValContent` in the
+   * config, as an app passes them.
+   */
+  external?: ExternalRecords;
   /**
    * Where pending edits live, as an app's server decides it:
    * - `memory`: the host holds the source and the patches (`sourceFiles`, a
@@ -1062,7 +1132,10 @@ export async function createWorld(options: WorldOptions): Promise<World> {
   // One place for pending edits, shared by the API and the readers -- as an
   // app passes the same options to `initValServer` and `initValContent`.
   const host = await hostFor(options, options.sourceText ?? {});
-  const serverConfig = hostConfig(host, options.config);
+  const serverConfig = {
+    ...hostConfig(host, options.config),
+    ...(options.external !== undefined ? { external: options.external } : {}),
+  };
   const apiDraftMode = { on: true };
   if (host.mode === "http" && host.http.proposal !== undefined) {
     // A proposal handed over whole exists on content already, with its saves.
@@ -2402,6 +2475,23 @@ export async function createWorld(options: WorldOptions): Promise<World> {
             await content.fetchValRouteStega(currentModule(module), params),
           );
         },
+        async fetchValKeys(module, opts) {
+          return content.fetchValKeys(module, opts);
+        },
+        async fetchValEntries(module, keys) {
+          const entries = await content.fetchValEntries(module, keys);
+          const out: Record<string, unknown> = {};
+          for (const [key, value] of entries) {
+            Object.defineProperty(out, key, {
+              value: raw(value),
+              enumerable: true,
+            });
+          }
+          return out;
+        },
+        async fetchValCount(module) {
+          return content.fetchValCount(module);
+        },
       };
       return {
         route,
@@ -2464,6 +2554,104 @@ export async function createWorld(options: WorldOptions): Promise<World> {
         },
       });
       return { status: res.status, json: "json" in res ? res.json : null };
+    },
+    externalStore: {
+      async keys(module, { cursor, limit }) {
+        await reportingLive;
+        const client = createValClient("/api/val", null, {
+          fetch: withSession(host, network.fetchFor("world:external")),
+        });
+        const res = await client("/external/keys", "GET", {
+          query: {
+            path: moduleFilePathOf(currentModule(module)),
+            cursor: cursor ?? undefined,
+            limit,
+          },
+        });
+        return { status: res.status, json: "json" in res ? res.json : null };
+      },
+      async entries(module, keys) {
+        await reportingLive;
+        const client = createValClient("/api/val", null, {
+          fetch: withSession(host, network.fetchFor("world:external")),
+        });
+        const res = await client("/external/entries", "GET", {
+          query: { path: moduleFilePathOf(currentModule(module)), keys },
+        });
+        return { status: res.status, json: "json" in res ? res.json : null };
+      },
+      async count(module) {
+        await reportingLive;
+        const client = createValClient("/api/val", null, {
+          fetch: withSession(host, network.fetchFor("world:external")),
+        });
+        const res = await client("/external/count", "GET", {
+          query: { path: moduleFilePathOf(currentModule(module)) },
+        });
+        return { status: res.status, json: "json" in res ? res.json : null };
+      },
+    },
+    async externalDraftSearch(module, text, opts = {}) {
+      const runtime = runtimeOfReaders(readersFor({ on: true }).fetchValStega);
+      if (runtime === null) throw new Error("the readers have no runtime");
+      const { ops } = await runtime();
+      const path = moduleFilePathOf(currentModule(module));
+      const draft = await draftExternal(ops, path);
+      if (draft.status !== "success") {
+        throw new Error(`no external draft for ${path}: ${draft.status}`);
+      }
+      const keys: string[] = [];
+      let partial = false;
+      let cursor: string | null = null;
+      do {
+        const page = await readExternalSearch(draft.binding, draft.module, {
+          text,
+          cursor,
+          limit: opts.pageSize ?? 100,
+        });
+        if (page.status === "error") throw new Error(page.error.message);
+        if (page.value.kind === "declined") return "declined";
+        keys.push(...page.value.hits.map((hit) => hit.key));
+        partial = partial || page.value.partial;
+        cursor = page.value.cursor;
+      } while (cursor !== null);
+      return { keys, partial };
+    },
+    async externalDraft(module, opts = {}) {
+      const runtime = runtimeOfReaders(readersFor({ on: true }).fetchValStega);
+      if (runtime === null) throw new Error("the readers have no runtime");
+      const { ops } = await runtime();
+      const path = moduleFilePathOf(currentModule(module));
+      const draft = await draftExternal(ops, path);
+      if (draft.status !== "success") {
+        throw new Error(`no external draft for ${path}: ${draft.status}`);
+      }
+      const keys: string[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await readExternalKeys(draft.binding, draft.module, {
+          cursor,
+          limit: opts.pageSize ?? 100,
+        });
+        if (page.status === "error") throw new Error(page.error.message);
+        keys.push(...page.value.keys);
+        cursor = page.value.cursor;
+      } while (cursor !== null);
+      const read = await readExternalEntries(draft.binding, draft.module, keys);
+      if (read.status === "error") throw new Error(read.error.message);
+      const entries: Record<string, unknown> = {};
+      for (const [key, entry] of read.value) {
+        Object.defineProperty(entries, key, {
+          value: entry.kind === "content" ? entry.content : entry,
+          enumerable: true,
+        });
+      }
+      const count = await ops.externalCounts.read(draft.binding, draft.module);
+      return {
+        keys,
+        entries,
+        count: count.status === "success" ? count.value : count,
+      };
     },
     async head() {
       const runtime = runtimeOfReaders(readersFor({ on: true }).fetchValStega);

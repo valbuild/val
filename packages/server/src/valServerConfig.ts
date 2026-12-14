@@ -10,6 +10,7 @@ import { ValOpsFS } from "./ValOpsFS";
 import { ValOpsHttp } from "./ValOpsHttp";
 import { ValOpsMemory } from "./ValOpsMemory";
 import { loadTypeScriptKit } from "./patch/ts/loadTypeScriptKit";
+import { externalRegistryOf } from "./externalRegistry";
 import { DEFAULT_ANALYTICS_INGEST_URL } from "./analyticsForward";
 import { namedMode, selectsHttpMode } from "./serverMode";
 import {
@@ -65,6 +66,17 @@ export const APP_MODE_REQUIRES_REMOTE_FILES =
  * var alone.
  */
 export async function initHandlerOptions(
+  route: string,
+  opts: ValApiOptions,
+  config: ValConfig,
+): Promise<ValServerConfig> {
+  const resolved = await resolveHandlerOptions(route, opts, config);
+  // The same for every mode: adapters are the app's, not the content host's.
+  const external = externalRegistryOf(opts.external);
+  return external === null ? resolved : { ...resolved, external };
+}
+
+async function resolveHandlerOptions(
   route: string,
   opts: ValApiOptions,
   config: ValConfig,
@@ -393,6 +405,7 @@ export function createValOps(
     return new ValOpsFS(options.valContentUrl, options.cwd, valModules, {
       formatter: options.formatter,
       config: options.config,
+      external: options.external ?? null,
     });
   }
   if (options.mode === "http") {
@@ -406,6 +419,7 @@ export function createValOps(
         formatter: options.formatter,
         root: options.root,
         config: options.config,
+        external: options.external ?? null,
         ...(options.projectSource !== undefined
           ? { projectSource: options.projectSource }
           : {}),
@@ -442,6 +456,7 @@ export function createValOps(
     return new ValOpsMemory(valModules, {
       formatter: options.formatter,
       config: options.config,
+      external: options.external ?? null,
       // On Node, a memory-mode server publishes (the hosted Val app). The
       // browser's platform builds its own and leaves this out.
       typescript: loadTypeScriptKit,
