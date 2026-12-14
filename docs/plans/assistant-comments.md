@@ -162,8 +162,16 @@ steps. A step may still name the comments it is for, so the plan can show
 them, but a pin's colour never depends on that.
 
 The person can also close a comment themselves, from its pin or its row in
-the tray. The next message says which comments were closed, and the
-assistant stops tracking them.
+the tray. The next message says which comments were closed, inside its
+comments block, so the model reads it too: `<closed-comments n="3 5"/>`.
+The server then stops tracking them. A message can carry that line with no
+new comments.
+
+The server reads comment numbers from the block in the message text, not
+from a field of its own, because a batch can also be steered into a
+running turn and a steer carries only text. So the block must reach the
+server unchanged by both routes, which `promptContentBlocks` already
+gives.
 
 Comments still open, or answered with a question, go into the next
 message, without the person writing them again. Each answer line links to
