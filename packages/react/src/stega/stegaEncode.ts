@@ -30,6 +30,7 @@ import {
   type SourcePath,
 } from "@valbuild/core";
 import type {
+  ExternalRecordSrc,
   GenericSelector,
   JsonSource,
   SelectorOf,
@@ -104,11 +105,16 @@ type SourceOfResolvable<T> = [T] extends [ValView<infer Target>]
  * {@link ResolvedVal} lives here.
  */
 export type JsonEntryContentOf<T> =
-  SourceOfResolvable<T> extends Record<string, infer V>
-    ? V extends JsonSource<infer C>
-      ? C
+  SourceOfResolvable<T> extends ExternalRecordSrc<infer Item, string, boolean>
+    ? // An external record's entry is its item, read from the store.
+      Item extends Source
+      ? StegaOfSource<Item>
       : never
-    : never;
+    : SourceOfResolvable<T> extends Record<string, infer V>
+      ? V extends JsonSource<infer C>
+        ? C
+        : never
+      : never;
 
 /** What a route reader gives back for the entry the params matched. */
 export type RouteValueOf<T> =

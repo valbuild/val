@@ -983,6 +983,43 @@ answered as one, in the editor's terms, with whether retrying can help
 (`ExternalIssue.retryable`). The server's own readers do not use them: they
 call the binding in-process and merge over the head.
 
+### Reading it in a page
+
+The server-side readers of both frameworks (`initValContent` in
+`@valbuild/tanstack/server`, `initValRsc` in `@valbuild/next/rsc`) read an
+external record through the app's adapter, with the editor's draft on top in
+draft mode:
+
+| Reader                                      | Reads                                                    |
+| ------------------------------------------- | -------------------------------------------------------- |
+| `fetchVal(postsVal)`                        | every entry, by key, in the store's order                |
+| `fetchValKeys(postsVal, { cursor, limit })` | one page of keys, and the cursor of the next             |
+| `fetchValEntries(postsVal, keys)`           | those entries, as a `Map`; one the store lacks is absent |
+| `fetchValKey(postsVal, key)`                | one entry, or `undefined`                                |
+| `fetchValCount(postsVal)`                   | `{ count, exact }`, or `"unavailable"` (`count: false`)  |
+
+`fetchVal` is allowed to read the whole store, deliberately: a page should not
+have to change when its content moves into a store, and for a small table
+reading everything is the right call. It is not free -- every entry, every
+render, nothing cached for a visitor -- so in development it says so once per
+module past 1,000 entries, naming the paging readers.
+
+Two things keep the visitor's path light. The registry comes from the app's
+config (`externalRegistryOf`), so a visitor's read never starts Val's runtime;
+only an editor in draft mode, with a session the runtime accepts
+(`externalReadContext`), does. And the reading is `createExternalReaders` in
+`@valbuild/server/internal`, the encoding `externalReaders` in
+`@valbuild/react/internal`: one implementation for both frameworks, each of
+which only supplies where draft mode and the cookies come from.
+
+Entries are edit-tagged one by one at `<module>?p="<key>"`, as a
+`.jsonValues()` entry is, into a null-prototype object: `stegaEncode` builds a
+record with `res[key] = ...`, where a store's `__proto__` key would set the
+prototype.
+
+Not decided yet: the client hooks (`useVal`, `useValKey`). The adapter is
+server-only, so a hook in the browser has nothing to call.
+
 ### Publishing it
 
 A publish resolves each touched key to its FINAL content first (a `waiting`

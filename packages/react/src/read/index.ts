@@ -62,6 +62,17 @@ export {
 } from "./readers";
 export {
   bundledJsonEntryImport,
+  encodeExternalEntry,
+  encodeExternalRecord,
   getJsonEntryStegaRoot,
+  isExternalModule,
   isJsonValuesRecordSchema,
 } from "./jsonValues";
+export {
+  externalModulePath,
+  externalReaders,
+  type ExternalCount,
+  type ExternalKeysPage,
+  type ExternalReaderFunctions,
+  type ExternalSource,
+} from "./external";

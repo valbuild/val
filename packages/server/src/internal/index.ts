@@ -133,3 +133,12 @@ export {
   type ExternalEntry,
   type ExternalRead,
 } from "../externalReads";
+export {
+  createExternalReaders,
+  externalReadContext,
+  ExternalReadError,
+  type ExternalCount,
+  type ExternalKeysPage,
+  type ExternalReaders,
+} from "../externalReaders";
+export { externalRegistryOf } from "../externalRegistry";

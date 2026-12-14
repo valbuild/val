@@ -6,6 +6,7 @@ import {
   type SelectorSource,
   type SourcePath,
   type ValConfig,
+  type ValExternalModule,
   type ValModule,
   type ValModules,
 } from "@valbuild/core";
@@ -733,13 +734,31 @@ export type LoadedPage = {
 export type PageReaders = {
   /** The real `fetchVal` of `@valbuild/tanstack/server`, with edit tags removed. */
   fetchVal<T extends Resolvable>(module: T): Promise<DecodeVal<ResolvedVal<T>>>;
-  /** The real `fetchValKey`: one `.jsonValues()` entry. Edit tags removed. */
-  fetchValKey(module: ResolvableModule, key: string): Promise<unknown>;
+  /**
+   * The real `fetchValKey`: one `.jsonValues()` entry, or one entry of an
+   * external record. Edit tags removed.
+   */
+  fetchValKey(
+    module: ResolvableModule | ValExternalModule,
+    key: string,
+  ): Promise<unknown>;
   /** The real `fetchValRoute`: a router's entry for these params. Edit tags removed. */
   fetchValRoute(
     module: ResolvableModule,
     params: Record<string, string>,
   ): Promise<unknown>;
+  /** The real `fetchValKeys`: a page of an external record's keys. */
+  fetchValKeys(
+    module: ValExternalModule,
+    opts?: { cursor?: string | null; limit?: number },
+  ): Promise<{ keys: string[]; cursor: string | null }>;
+  /** The real `fetchValEntries`, as a plain object. Edit tags removed. */
+  fetchValEntries(
+    module: ValExternalModule,
+    keys: string[],
+  ): Promise<Record<string, unknown>>;
+  /** The real `fetchValCount`. */
+  fetchValCount(module: ValExternalModule): Promise<unknown>;
 };
 
 type AnyModule = ValModule<SelectorSource>;
@@ -2455,6 +2474,23 @@ export async function createWorld(options: WorldOptions): Promise<World> {
           return raw(
             await content.fetchValRouteStega(currentModule(module), params),
           );
+        },
+        async fetchValKeys(module, opts) {
+          return content.fetchValKeys(module, opts);
+        },
+        async fetchValEntries(module, keys) {
+          const entries = await content.fetchValEntries(module, keys);
+          const out: Record<string, unknown> = {};
+          for (const [key, value] of entries) {
+            Object.defineProperty(out, key, {
+              value: raw(value),
+              enumerable: true,
+            });
+          }
+          return out;
+        },
+        async fetchValCount(module) {
+          return content.fetchValCount(module);
         },
       };
       return {
