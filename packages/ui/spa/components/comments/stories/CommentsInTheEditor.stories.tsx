@@ -1,0 +1,171 @@
+import type { Meta, StoryObj } from "@storybook/react";
+import {
+  initVal,
+  Internal,
+  type Json,
+  type ModuleFilePath,
+  type SerializedSchema,
+  type SourcePath,
+} from "@valbuild/core";
+import type { ValClient } from "@valbuild/shared/internal";
+import { useMemo, useState } from "react";
+import { AIChat } from "../../AIChat";
+import { Module } from "../../Module";
+import { ValProvider } from "../../ValProvider";
+import { ValRouter } from "../../ValRouter";
+import type { Themes } from "../../ValThemeProvider";
+import { createStorySystem } from "../../../stores/react/storySystem";
+import { ValSystemProvider } from "../../../stores/react/SystemContext";
+import { createValueStore } from "../../../stores/react/useStoreValue";
+import { CommentMode } from "../CommentMode";
+import { CommentsProvider, type Comments } from "../CommentsContext";
+import { createCommentStore } from "../commentStore";
+
+/**
+ * Comment mode in the real editor and the real chat: `Module` renders the
+ * fields and the heading as the Studio does, `CommentMode` is the one the
+ * shell mounts, and the composer is `AIChat`. Click a field or the heading
+ * to comment on it; Alt-click to use it; Shift-click to add more to the
+ * comment you are writing; Esc to stop. See `docs/plans/assistant-comments.md`.
+ *
+ * Nothing is sent anywhere: "Send" logs what the assistant would get.
+ */
+
+const { s, c } = initVal();
+const MODULE = "/app/page.val.ts" as ModuleFilePath;
+
+const pageModule = c.define(
+  MODULE,
+  s.object({
+    title: s.string(),
+    description: s.string().describe("Shown in search results"),
+    hero: s.object({
+      heading: s.string(),
+      cta: s.string(),
+    }),
+  }),
+  {
+    title: "Build better websites",
+    description:
+      "Val is a Git-based CMS for developers. Content lives in your repository as TypeScript.",
+    hero: { heading: "Content next to your code", cta: "Get started" },
+  },
+);
+
+function storeData() {
+  const schema = Internal.getSchema(pageModule);
+  const source = Internal.getSource(pageModule);
+  const schemas: Record<ModuleFilePath, SerializedSchema> = {};
+  const sources: Record<ModuleFilePath, Json> = {};
+  if (schema && source !== undefined) {
+    schemas[MODULE] = schema["executeSerialize"]();
+    sources[MODULE] = source;
+  }
+  return { schemas, sources };
+}
+
+function createMockClient(): ValClient {
+  return (() =>
+    Promise.resolve({
+      status: 200,
+      json: {
+        schemas: {},
+        sources: {},
+        profiles: [],
+        patches: [],
+        commits: [],
+        deployments: [],
+        config: { project: "storybook-comments" },
+      },
+    })) as unknown as ValClient;
+}
+
+const field = (path: string, label: string, excerpt: string) => ({
+  kind: "field" as const,
+  path: Internal.joinModuleFilePathAndModulePath(
+    MODULE,
+    Internal.patchPathToModulePath(path.split(".")),
+  ),
+  label,
+  excerpt,
+});
+
+function Harness({ mode, drafts }: { mode: boolean; drafts: boolean }) {
+  const system = useMemo(() => createStorySystem(storeData()), []);
+  const client = useMemo(() => createMockClient(), []);
+  const [theme, setTheme] = useState<Themes | null>("dark");
+  const comments = useMemo<Comments>(() => {
+    const store = createCommentStore(null, "story");
+    if (drafts) {
+      store.add("Shorter, and say what we do", [
+        field("title", "Title", "Build better websites"),
+      ]);
+      store.add("Make these two sound like one voice", [
+        field("hero.heading", "Heading", "Content next to your code"),
+        field("hero.cta", "Cta", "Get started"),
+      ]);
+    }
+    return { store, mode: createValueStore(mode) };
+  }, [mode, drafts]);
+  const root: SourcePath = Internal.joinModuleFilePathAndModulePath(
+    MODULE,
+    Internal.patchPathToModulePath([]),
+  );
+  return (
+    <ValSystemProvider system={system}>
+      <ValRouter>
+        <ValProvider
+          client={client}
+          config={null}
+          dispatchValEvents={false}
+          theme={theme}
+          setTheme={setTheme}
+        >
+          <CommentsProvider value={comments}>
+            <CommentMode />
+            <div className="flex h-screen bg-bg-canvas text-fg-primary">
+              <div className="min-w-0 flex-1 overflow-y-auto p-6">
+                <ValSystemProvider system={system}>
+                  <Module path={root} showModuleGalleryChild={null} />
+                </ValSystemProvider>
+              </div>
+              <div className="w-[400px] shrink-0 border-l border-border-primary">
+                <AIChat
+                  className="h-full"
+                  isConnected
+                  authError={false}
+                  mode="http"
+                  onSendMessage={(content, attachments, context) => {
+                    console.log("sent", {
+                      content,
+                      comments: context?.comments ?? comments.store.take(),
+                    });
+                    return true;
+                  }}
+                />
+              </div>
+            </div>
+          </CommentsProvider>
+        </ValProvider>
+      </ValRouter>
+    </ValSystemProvider>
+  );
+}
+
+const meta: Meta<typeof Harness> = {
+  title: "Comments/In the editor",
+  component: Harness,
+  parameters: { layout: "fullscreen" },
+  args: { mode: true, drafts: true },
+};
+export default meta;
+type Story = StoryObj<typeof Harness>;
+
+/** Comment mode on, two comments in the tray. */
+export const Commenting: Story = {};
+
+/** Mode off: the pins of the drafts stay, the tray stays. */
+export const OffWithDrafts: Story = { args: { mode: false } };
+
+/** Nothing yet: press the comment button beside the paperclip. */
+export const NothingYet: Story = { args: { mode: false, drafts: false } };

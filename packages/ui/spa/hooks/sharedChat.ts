@@ -5,6 +5,10 @@ import type { AIMessagesResponse } from "../components/ValProvider";
 import type { AIMessageContentBlock, AIWatchedMessage } from "./useAIWebSocket";
 import { AskUserQuestionArgs, AskUserQuestionResult } from "./askUserQuestion";
 import { isChecksContent, withoutRideAlong } from "../proposals/checksMessage";
+import {
+  withoutComments,
+  type AssistantComment,
+} from "../components/comments/assistantComments";
 
 /**
  * Reading a proposal's chat that others write in too (valbuild/home
@@ -266,7 +270,7 @@ export function toChatMessages(
       chat.push({
         id: userId,
         role: "user",
-        content: withoutRideAlong(m.content),
+        ...sharedUserContent(m.content),
         status: "complete",
         // The Studio's message for its background checks, as it was shown.
         ...(isChecksContent(m.content)
@@ -287,4 +291,14 @@ export function toChatMessages(
     toolActivities = [];
   }
   return chat;
+}
+
+/** A person's message as the chat shows it: no ride-along, comments apart. */
+function sharedUserContent<B extends { type: string; text?: string }>(
+  content: string | B[],
+): { content: string | B[]; comments?: AssistantComment[] } {
+  const { content: text, comments } = withoutComments(
+    withoutRideAlong(content),
+  );
+  return comments.length > 0 ? { content: text, comments } : { content: text };
 }

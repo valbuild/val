@@ -1,3 +1,4 @@
+import { CommentsProvider } from "../comments/CommentsContext";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ValBuildAccess } from "./useValBuildAccess";
@@ -2118,334 +2119,340 @@ const ValShellBody = memo(function ValShellBody({
 
   return sketchpads.wrap(
     <AssistantPageContext.Provider value={assistantPage}>
-      <ContentAnalyticsProvider>
-        <LocaleFilterProvider
-          locale={locale}
-          location={navigation.currentSourcePath || null}
-        >
-          <OpenInComponentsContext.Provider
-            value={hasComponents ? openInComponents : null}
+      <CommentsProvider>
+        <ContentAnalyticsProvider>
+          <LocaleFilterProvider
+            locale={locale}
+            location={navigation.currentSourcePath || null}
           >
-            <ValShellLive
-              sketchpad={sketchpads.sketchpad}
-              onSketchPage={sketchpads.onSketchPage}
-              /*
-               * The Sketchpad when it is open. Code mode no longer replaces the
-               * workspace: the canvas is the same in every mode, and code mode's
-               * view is the code changes in the editor's column, beside it.
-               */
-              sketchPane={sketchpads.sketchPane}
-              /*
-               * Code mode's view is the code changes beside the page: the canvas
-               * is held open, and the assistant that changes the page is docked
-               * beside it rather than over it.
-               */
-              // Held open while code mode is on, and while a sketchpad is: the
-              // sketch is about a page, and the preview is where it is shown.
-              canvasPinned={inCodeMode || sketchpads.sketchPane !== undefined}
-              revealPreview={revealPreview}
-              assistantSelect={
-                isAIChatEnabled
-                  ? {
-                      pressed: assistantSelecting,
-                      onPressedChange: setAssistantSelecting,
-                      codeMode: assistantPick.codeMode,
-                      // As Content's: a page that has not reported is one
-                      // whose picker is not listening yet. In code mode any
-                      // element can be picked, so a page with no Val fields
-                      // on it -- a new route being built -- is enough once it
-                      // answers.
-                      ...((
-                        assistantPick.codeMode
-                          ? !canvasLive
-                          : canvasPaths.length === 0
-                      )
-                        ? {
-                            unavailable:
-                              "Nothing on the page can be selected until the preview has loaded it",
-                          }
-                        : {}),
-                    }
-                  : undefined
-              }
-              previewStatus={
-                codeChanges !== null ? (
-                  <CodeModeStatus
-                    build={withQuickPreviewState(
-                      codeChanges.build,
-                      quickPreview,
-                    )}
-                    onReload={() => setCodeReloads((count) => count + 1)}
-                  />
-                ) : undefined
-              }
-              renderHistory={renderHistory}
-              history={historyParts}
-              logsPage={logsPage}
-              onOpenLogs={logsTarget !== null ? openLogs : undefined}
-              data={data}
-              theme={resolvedTheme}
-              themeStyle={themeStyle}
-              onThemeChange={setTheme}
-              mode={mode}
-              selectionId={overrideEditor ? null : selectionId}
-              onSelectionChange={onSelectionChange}
-              renderEditor={renderEditor}
-              renderSettings={renderSettings}
-              renderExternalPages={renderExternalPages}
-              tourEnabled={demo !== null || isTourOffered(studioSettings)}
-              buildTourSteps={buildDemoTourSteps}
-              autoStartTour={demoTourPending}
-              tourLook={demo !== null ? "ring" : undefined}
-              onTourHighlightPage={setTourPagePath}
-              onTourWrite={demo !== null ? writeForTour : undefined}
-              // Everywhere, not only in the demo: the assistant's guide
-              // (`show_guide`) can wait for a page to be added, and its "Do
-              // it for me" adds it as the New page form would.
-              onTourAddPage={addPageForTour}
-              onTourClose={demo !== null ? writeDemoTourSeen : undefined}
-              renderDemoBanner={
-                demo !== null
-                  ? (startTour) => (
-                      <DemoBanner
-                        script={demoScript}
-                        onStartTour={(tourId) => {
-                          const run =
-                            tourId === undefined ? null : demoTourRun(tourId);
-                          startTour(run ?? undefined);
-                        }}
-                        // The demo's edits live in this page's memory, so a reload
-                        // is a reset: there is nothing stored to clear.
-                        onReset={() => window.location.reload()}
-                      />
-                    )
-                  : undefined
-              }
-              editorOverride={overrideEditor}
-              stage={
-                navigation.isComponentsView ? (
-                  <ComponentsCodeContext.Provider value={componentsCode}>
-                    <ComponentsStage />
-                  </ComponentsCodeContext.Provider>
-                ) : undefined
-              }
-              previewSource={
-                hasComponents
-                  ? {
-                      current: navigation.isComponentsView
-                        ? "components"
-                        : "page",
-                      onChange: (source) =>
-                        source === "components"
-                          ? navigation.navigate(VAL_COMPONENTS_ROUTE)
-                          : navigation.navigate(
-                              lastPagePath.current ?? VAL_HOME_ROUTE,
-                            ),
-                    }
-                  : undefined
-              }
-              components={
-                hasComponents
-                  ? {
-                      active: navigation.isComponentsView,
-                      onOpen: () => navigation.navigate(VAL_COMPONENTS_ROUTE),
-                    }
-                  : undefined
-              }
-              notice={editorNotice}
-              floatingNotices={floatingNotices}
-              renderPlanStatus={planStatus}
-              statusNotice={remoteFilesStatusNotice}
-              publishSlot={
-                demo !== null ? <DemoPublishButton /> : <PublishButton />
-              }
-              publishState={publishState}
-              publishIndicator={publishIndicatorState}
-              autoSave={autoPublish}
-              onAutoSaveChange={demo !== null ? undefined : setAutoPublish}
-              selectMode={selectMode}
-              onSelectModeChange={setSelectMode}
-              /*
-               * In a proposal, Review counts what Publish would change on the
-               * site. Outside one it is the pending changes, which move with
-               * every field write: `ValShellLive` counts those.
-               */
-              proposalReviewCount={
-                inProposal
-                  ? siteChanges.status === "ready"
-                    ? siteChanges.changeCount
-                    : 0
-                  : undefined
-              }
-              portalContainer={portalContainer}
-              isLoading={state.status === "loading"}
-              loadError={state.status === "error" ? state.error : undefined}
-              renderCanvas={renderCanvas}
-              canvasPaths={canvasPaths}
-              onSelectCanvasPath={openPath}
-              selectedCanvasPath={focusedPath}
-              editingCanvasPath={inlineEditingPath}
-              canvasRoute={canvasUrl}
-              onCanvasRouteChange={onCanvasRouteChange}
-              onCanvasRouteFollowed={onCanvasRouteFollowed}
-              canvasRoutes={canvasRoutes}
-              initialPanel={urlState.initial.panel}
-              locales={projectLocales}
-              locale={locale}
-              onLocaleChange={changeLocale}
-              initialCanvasOpen={urlState.initial.canvasOpen}
-              initialCanvasView={urlState.initial.canvasView}
-              restoreViewState={restoreViewState}
-              initialCanvasTransform={urlState.initial.canvasTransform}
-              onViewStateChange={setViewState}
-              onNewPage={addPage}
-              onDuplicatePage={duplicatePage}
-              onRenamePage={renamePage}
-              // Where the demo cannot relay uploads (see `ValDemoRuntime.uploads`).
-              onUploadMedia={
-                demo !== null && !demo.uploads ? undefined : uploadInto
-              }
-              onPreview={openPreviewTab}
-              // Also as an href, so the menu item is a link that can be copied. The URL
-              // enables preview and redirects, so it is worth sending to someone.
-              previewHref={previewHref}
-              onSelectValidationError={onSelectValidationError}
-              onCompare={inProposal ? openSiteCompare : showReview}
-              // Recent activity rows did nothing: the panel listed them and no handler
-              // was passed. They carry a real source path, so opening one is the same
-              // act as opening a search hit.
-              onSelectActivity={(entry) =>
-                openPath(entry.sourcePath as SourcePath)
-              }
-              getMediaFileUrl={getMediaFileUrl}
-              searchContentResults={contentSearch.results}
-              isSearchingContent={contentSearch.isSearching}
-              searchContentLoad={contentSearch.load}
-              onSearchQueryChange={setSearchQuery}
-              // A content hit is a path inside a module, so it is opened directly.
-              onOpenSearchResult={(result) => openPath(result.id as SourcePath)}
-              onSignOut={onSignOut}
-              accountError={
-                profilesError
-                  ? {
-                      message: profilesError.message,
-                      onRetry: profilesError.retry,
-                    }
-                  : undefined
-              }
-              aiEnabled={isAIChatEnabled}
-              /*
-               * The real assistant, not a stand-in.
-               *
-               * Mounted only while the panel is open — same as the on-page overlay.
-               * The socket is not: it belongs to `ValProvider`, so closing the panel
-               * does not disconnect, and the conversation comes back because
-               * `AIChatSurface` seeds itself from the session id in the URL.
-               */
-              aiSlot={
-                isAIChatEnabled ? (
-                  <AIChatSurface className="h-full" />
-                ) : undefined
-              }
-              /*
-               * Whether to offer History at all.
-               *
-               * False in FS mode: local dev has git rather than a commit archive, so
-               * there is no published history to list and `/history/commits` answers
-               * `not-supported-in-fs-mode`. The button is hidden rather than leading
-               * to a page whose only content is an apology.
-               *
-               * And false without a resolved branch, for the same reason rather than
-               * a second one: history is listed PER BRANCH, so `HistoryView` has no
-               * request to make and says so. The server names the branch it lists
-               * -- a proposal's, a git mirror's or a managed project's -- so this
-               * is the deployment that has none. Offering the button there is the
-               * dead affordance this comment exists to forbid.
-               */
-              historyEnabled={historyEnabledFor({
-                mode,
-                historyBranch: shellHistoryBranch,
-              })}
-              historyActive={navigation.isHistoryView}
-              onOpenHistory={() => navigation.navigate(VAL_HISTORY_ROUTE)}
-              // In the demo the page has only the Studio's own errors to show (its
-              // server has no full check), so the button is there while it has some.
-              onOpenValidate={
-                demo === null || validateCount > 0 || navigation.isErrorsView
-                  ? () => navigation.navigate(VAL_ERRORS_ROUTE)
-                  : undefined
-              }
-              {...(upgrade !== null ? { upgrade } : {})}
-              versions={versions}
-              installTarget={installTarget}
-              validateActive={navigation.isErrorsView}
-              validateCount={validateCount}
-              onMentionField={(sourcePath) =>
-                insertFieldRef(sourcePath as SourcePath)
-              }
-              // Held until the first load's patches are in — see `PendingChangesGate`.
-              pendingChangesLoaded={pendingChangesLoaded}
-              pendingChangesProgress={pendingChangesProgress}
-              pendingChangesError={pendingChangesError}
-              proposals={proposals}
-            />
-          </OpenInComponentsContext.Provider>
-          {proposalDialogs}
-          {/*
-           * What floats by a text being typed in on the page: its
-           * validation errors, and the formatting controls of a richtext.
-           * The Studio's own, over the preview where the text is. In the
-           * portal, outside the preview's zoom.
-           */}
-          {inlineEdit.editingPath !== null &&
-            portalContainer !== null &&
-            portalContainer !== undefined &&
-            createPortal(
-              <CanvasInlineEditFloat
-                key={inlineEdit.editingPath}
-                path={inlineEdit.editingPath}
-                locate={locateInlineEdit}
-                toolbar={
-                  inlineEdit.richText !== null ? (
-                    <CanvasInlineRichTextToolbar
-                      key={inlineEdit.richText.path}
-                      path={inlineEdit.richText.path}
-                      value={inlineEdit.richText.value}
-                      selection={inlineEdit.richText.selection}
-                      onApply={inlineEdit.apply}
-                      onMarks={inlineEdit.mark}
-                      onRefocus={refocusInlineEdit}
+            <OpenInComponentsContext.Provider
+              value={hasComponents ? openInComponents : null}
+            >
+              <ValShellLive
+                sketchpad={sketchpads.sketchpad}
+                onSketchPage={sketchpads.onSketchPage}
+                /*
+                 * The Sketchpad when it is open. Code mode no longer replaces the
+                 * workspace: the canvas is the same in every mode, and code mode's
+                 * view is the code changes in the editor's column, beside it.
+                 */
+                sketchPane={sketchpads.sketchPane}
+                /*
+                 * Code mode's view is the code changes beside the page: the canvas
+                 * is held open, and the assistant that changes the page is docked
+                 * beside it rather than over it.
+                 */
+                // Held open while code mode is on, and while a sketchpad is: the
+                // sketch is about a page, and the preview is where it is shown.
+                canvasPinned={inCodeMode || sketchpads.sketchPane !== undefined}
+                revealPreview={revealPreview}
+                assistantSelect={
+                  isAIChatEnabled
+                    ? {
+                        pressed: assistantSelecting,
+                        onPressedChange: setAssistantSelecting,
+                        codeMode: assistantPick.codeMode,
+                        // As Content's: a page that has not reported is one
+                        // whose picker is not listening yet. In code mode any
+                        // element can be picked, so a page with no Val fields
+                        // on it -- a new route being built -- is enough once it
+                        // answers.
+                        ...((
+                          assistantPick.codeMode
+                            ? !canvasLive
+                            : canvasPaths.length === 0
+                        )
+                          ? {
+                              unavailable:
+                                "Nothing on the page can be selected until the preview has loaded it",
+                            }
+                          : {}),
+                      }
+                    : undefined
+                }
+                previewStatus={
+                  codeChanges !== null ? (
+                    <CodeModeStatus
+                      build={withQuickPreviewState(
+                        codeChanges.build,
+                        quickPreview,
+                      )}
+                      onReload={() => setCodeReloads((count) => count + 1)}
                     />
-                  ) : null
+                  ) : undefined
                 }
-              />,
-              portalContainer,
-            )}
-          {handoff.state !== null && handoffCardInStudio(handoff.state) && (
-            /*
-             * A publish this Studio handed to a builder tab, because it cannot
-             * build here -- only when something needs doing about it: the tab was
-             * blocked, or it failed. While it builds, the status bar's indicator
-             * says so, with the tab's step; once it is content's, this Studio's
-             * own indicator and toast follow it. See `handoffCardInStudio`.
-             */
-            <div className={cn("fixed right-4 z-window", CLEAR_OF_BOTTOM_BARS)}>
-              <PublishHandoffCard
-                state={handoff.state}
-                onReload={() => window.location.reload()}
-                onOpenStudio={handoff.openStudio}
-                onDismiss={
-                  handoff.state.kind === "opening" ||
-                  handoff.state.kind === "running"
-                    ? undefined
-                    : handoff.dismiss
+                renderHistory={renderHistory}
+                history={historyParts}
+                logsPage={logsPage}
+                onOpenLogs={logsTarget !== null ? openLogs : undefined}
+                data={data}
+                theme={resolvedTheme}
+                themeStyle={themeStyle}
+                onThemeChange={setTheme}
+                mode={mode}
+                selectionId={overrideEditor ? null : selectionId}
+                onSelectionChange={onSelectionChange}
+                renderEditor={renderEditor}
+                renderSettings={renderSettings}
+                renderExternalPages={renderExternalPages}
+                tourEnabled={demo !== null || isTourOffered(studioSettings)}
+                buildTourSteps={buildDemoTourSteps}
+                autoStartTour={demoTourPending}
+                tourLook={demo !== null ? "ring" : undefined}
+                onTourHighlightPage={setTourPagePath}
+                onTourWrite={demo !== null ? writeForTour : undefined}
+                // Everywhere, not only in the demo: the assistant's guide
+                // (`show_guide`) can wait for a page to be added, and its "Do
+                // it for me" adds it as the New page form would.
+                onTourAddPage={addPageForTour}
+                onTourClose={demo !== null ? writeDemoTourSeen : undefined}
+                renderDemoBanner={
+                  demo !== null
+                    ? (startTour) => (
+                        <DemoBanner
+                          script={demoScript}
+                          onStartTour={(tourId) => {
+                            const run =
+                              tourId === undefined ? null : demoTourRun(tourId);
+                            startTour(run ?? undefined);
+                          }}
+                          // The demo's edits live in this page's memory, so a reload
+                          // is a reset: there is nothing stored to clear.
+                          onReset={() => window.location.reload()}
+                        />
+                      )
+                    : undefined
                 }
+                editorOverride={overrideEditor}
+                stage={
+                  navigation.isComponentsView ? (
+                    <ComponentsCodeContext.Provider value={componentsCode}>
+                      <ComponentsStage />
+                    </ComponentsCodeContext.Provider>
+                  ) : undefined
+                }
+                previewSource={
+                  hasComponents
+                    ? {
+                        current: navigation.isComponentsView
+                          ? "components"
+                          : "page",
+                        onChange: (source) =>
+                          source === "components"
+                            ? navigation.navigate(VAL_COMPONENTS_ROUTE)
+                            : navigation.navigate(
+                                lastPagePath.current ?? VAL_HOME_ROUTE,
+                              ),
+                      }
+                    : undefined
+                }
+                components={
+                  hasComponents
+                    ? {
+                        active: navigation.isComponentsView,
+                        onOpen: () => navigation.navigate(VAL_COMPONENTS_ROUTE),
+                      }
+                    : undefined
+                }
+                notice={editorNotice}
+                floatingNotices={floatingNotices}
+                renderPlanStatus={planStatus}
+                statusNotice={remoteFilesStatusNotice}
+                publishSlot={
+                  demo !== null ? <DemoPublishButton /> : <PublishButton />
+                }
+                publishState={publishState}
+                publishIndicator={publishIndicatorState}
+                autoSave={autoPublish}
+                onAutoSaveChange={demo !== null ? undefined : setAutoPublish}
+                selectMode={selectMode}
+                onSelectModeChange={setSelectMode}
+                /*
+                 * In a proposal, Review counts what Publish would change on the
+                 * site. Outside one it is the pending changes, which move with
+                 * every field write: `ValShellLive` counts those.
+                 */
+                proposalReviewCount={
+                  inProposal
+                    ? siteChanges.status === "ready"
+                      ? siteChanges.changeCount
+                      : 0
+                    : undefined
+                }
+                portalContainer={portalContainer}
+                isLoading={state.status === "loading"}
+                loadError={state.status === "error" ? state.error : undefined}
+                renderCanvas={renderCanvas}
+                canvasPaths={canvasPaths}
+                onSelectCanvasPath={openPath}
+                selectedCanvasPath={focusedPath}
+                editingCanvasPath={inlineEditingPath}
+                canvasRoute={canvasUrl}
+                onCanvasRouteChange={onCanvasRouteChange}
+                onCanvasRouteFollowed={onCanvasRouteFollowed}
+                canvasRoutes={canvasRoutes}
+                initialPanel={urlState.initial.panel}
+                locales={projectLocales}
+                locale={locale}
+                onLocaleChange={changeLocale}
+                initialCanvasOpen={urlState.initial.canvasOpen}
+                initialCanvasView={urlState.initial.canvasView}
+                restoreViewState={restoreViewState}
+                initialCanvasTransform={urlState.initial.canvasTransform}
+                onViewStateChange={setViewState}
+                onNewPage={addPage}
+                onDuplicatePage={duplicatePage}
+                onRenamePage={renamePage}
+                // Where the demo cannot relay uploads (see `ValDemoRuntime.uploads`).
+                onUploadMedia={
+                  demo !== null && !demo.uploads ? undefined : uploadInto
+                }
+                onPreview={openPreviewTab}
+                // Also as an href, so the menu item is a link that can be copied. The URL
+                // enables preview and redirects, so it is worth sending to someone.
+                previewHref={previewHref}
+                onSelectValidationError={onSelectValidationError}
+                onCompare={inProposal ? openSiteCompare : showReview}
+                // Recent activity rows did nothing: the panel listed them and no handler
+                // was passed. They carry a real source path, so opening one is the same
+                // act as opening a search hit.
+                onSelectActivity={(entry) =>
+                  openPath(entry.sourcePath as SourcePath)
+                }
+                getMediaFileUrl={getMediaFileUrl}
+                searchContentResults={contentSearch.results}
+                isSearchingContent={contentSearch.isSearching}
+                searchContentLoad={contentSearch.load}
+                onSearchQueryChange={setSearchQuery}
+                // A content hit is a path inside a module, so it is opened directly.
+                onOpenSearchResult={(result) =>
+                  openPath(result.id as SourcePath)
+                }
+                onSignOut={onSignOut}
+                accountError={
+                  profilesError
+                    ? {
+                        message: profilesError.message,
+                        onRetry: profilesError.retry,
+                      }
+                    : undefined
+                }
+                aiEnabled={isAIChatEnabled}
+                /*
+                 * The real assistant, not a stand-in.
+                 *
+                 * Mounted only while the panel is open — same as the on-page overlay.
+                 * The socket is not: it belongs to `ValProvider`, so closing the panel
+                 * does not disconnect, and the conversation comes back because
+                 * `AIChatSurface` seeds itself from the session id in the URL.
+                 */
+                aiSlot={
+                  isAIChatEnabled ? (
+                    <AIChatSurface className="h-full" />
+                  ) : undefined
+                }
+                /*
+                 * Whether to offer History at all.
+                 *
+                 * False in FS mode: local dev has git rather than a commit archive, so
+                 * there is no published history to list and `/history/commits` answers
+                 * `not-supported-in-fs-mode`. The button is hidden rather than leading
+                 * to a page whose only content is an apology.
+                 *
+                 * And false without a resolved branch, for the same reason rather than
+                 * a second one: history is listed PER BRANCH, so `HistoryView` has no
+                 * request to make and says so. The server names the branch it lists
+                 * -- a proposal's, a git mirror's or a managed project's -- so this
+                 * is the deployment that has none. Offering the button there is the
+                 * dead affordance this comment exists to forbid.
+                 */
+                historyEnabled={historyEnabledFor({
+                  mode,
+                  historyBranch: shellHistoryBranch,
+                })}
+                historyActive={navigation.isHistoryView}
+                onOpenHistory={() => navigation.navigate(VAL_HISTORY_ROUTE)}
+                // In the demo the page has only the Studio's own errors to show (its
+                // server has no full check), so the button is there while it has some.
+                onOpenValidate={
+                  demo === null || validateCount > 0 || navigation.isErrorsView
+                    ? () => navigation.navigate(VAL_ERRORS_ROUTE)
+                    : undefined
+                }
+                {...(upgrade !== null ? { upgrade } : {})}
+                versions={versions}
+                installTarget={installTarget}
+                validateActive={navigation.isErrorsView}
+                validateCount={validateCount}
+                onMentionField={(sourcePath) =>
+                  insertFieldRef(sourcePath as SourcePath)
+                }
+                // Held until the first load's patches are in — see `PendingChangesGate`.
+                pendingChangesLoaded={pendingChangesLoaded}
+                pendingChangesProgress={pendingChangesProgress}
+                pendingChangesError={pendingChangesError}
+                proposals={proposals}
               />
-            </div>
-          )}
-          {componentEditDialog}
-        </LocaleFilterProvider>
-      </ContentAnalyticsProvider>
+            </OpenInComponentsContext.Provider>
+            {proposalDialogs}
+            {/*
+             * What floats by a text being typed in on the page: its
+             * validation errors, and the formatting controls of a richtext.
+             * The Studio's own, over the preview where the text is. In the
+             * portal, outside the preview's zoom.
+             */}
+            {inlineEdit.editingPath !== null &&
+              portalContainer !== null &&
+              portalContainer !== undefined &&
+              createPortal(
+                <CanvasInlineEditFloat
+                  key={inlineEdit.editingPath}
+                  path={inlineEdit.editingPath}
+                  locate={locateInlineEdit}
+                  toolbar={
+                    inlineEdit.richText !== null ? (
+                      <CanvasInlineRichTextToolbar
+                        key={inlineEdit.richText.path}
+                        path={inlineEdit.richText.path}
+                        value={inlineEdit.richText.value}
+                        selection={inlineEdit.richText.selection}
+                        onApply={inlineEdit.apply}
+                        onMarks={inlineEdit.mark}
+                        onRefocus={refocusInlineEdit}
+                      />
+                    ) : null
+                  }
+                />,
+                portalContainer,
+              )}
+            {handoff.state !== null && handoffCardInStudio(handoff.state) && (
+              /*
+               * A publish this Studio handed to a builder tab, because it cannot
+               * build here -- only when something needs doing about it: the tab was
+               * blocked, or it failed. While it builds, the status bar's indicator
+               * says so, with the tab's step; once it is content's, this Studio's
+               * own indicator and toast follow it. See `handoffCardInStudio`.
+               */
+              <div
+                className={cn("fixed right-4 z-window", CLEAR_OF_BOTTOM_BARS)}
+              >
+                <PublishHandoffCard
+                  state={handoff.state}
+                  onReload={() => window.location.reload()}
+                  onOpenStudio={handoff.openStudio}
+                  onDismiss={
+                    handoff.state.kind === "opening" ||
+                    handoff.state.kind === "running"
+                      ? undefined
+                      : handoff.dismiss
+                  }
+                />
+              </div>
+            )}
+            {componentEditDialog}
+          </LocaleFilterProvider>
+        </ContentAnalyticsProvider>
+      </CommentsProvider>
     </AssistantPageContext.Provider>,
   );
 });

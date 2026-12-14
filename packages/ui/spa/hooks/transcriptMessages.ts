@@ -1,3 +1,4 @@
+import { withoutComments } from "../components/comments/assistantComments";
 import { z } from "zod";
 import type { ChatMessage } from "../components/AIChat";
 import type { ToolActivity } from "../components/AIChatToolActivities";
@@ -101,7 +102,11 @@ export function transcriptToChatMessages(
   for (const entry of entries) {
     switch (entry.kind) {
       case "user": {
-        const content = withoutRideAlong<QuestionBlock>(entry.content);
+        // The comments it carried are shown under it, not as their tags.
+        const { content, comments } = withoutComments<QuestionBlock>(
+          withoutRideAlong<QuestionBlock>(entry.content),
+        );
+        const withComments = comments.length > 0 ? { comments } : {};
         const author =
           isChecksContent(entry.content) || entry.authorId === null
             ? {}
@@ -122,6 +127,7 @@ export function transcriptToChatMessages(
             content,
             status: "complete",
             steered: true,
+            ...withComments,
             ...author,
           });
           continue;
@@ -133,6 +139,7 @@ export function transcriptToChatMessages(
           role: "user",
           content,
           status: "complete",
+          ...withComments,
           ...(isChecksContent(entry.content) ? { fromChecks: true } : author),
         });
         continue;

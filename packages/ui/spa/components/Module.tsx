@@ -1,3 +1,5 @@
+import { CommentPin, commentTargetAttributes } from "./comments/CommentPin";
+import type { CommentTarget } from "./comments/assistantComments";
 import {
   Internal,
   isPageRouter,
@@ -177,9 +179,17 @@ export function Module({
    * `KeySelector`. See the rule at the top of `core/src/preview.ts`.
    */
 
+  /** A comment on the heading is on what is open: see `assistant-comments.md`. */
+  const headingTarget: CommentTarget = {
+    kind: "heading",
+    path,
+    title: description.title,
+  };
+
   /** The record tools, beside the title. */
   const tools = !isMediaGallery && (
     <div className="shrink-0 flex gap-2 items-center">
+      <CommentPin target={headingTarget} />
       {headingTools}
       <ShowInComponentsButton path={path} schema={schema} />
       {hasPendingPatches && (
@@ -244,6 +254,7 @@ export function Module({
     >
       <div className="flex flex-col gap-2 text-left overflow-hidden">
         <div
+          {...commentTargetAttributes(headingTarget)}
           className={cn({
             "border rounded-lg border-bg-warning-secondary p-4":
               keyErrors.length > 0,

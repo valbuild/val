@@ -1,3 +1,7 @@
+import {
+  takeComments,
+  type CommentStore,
+} from "../components/comments/commentStore";
 import { finishedHere } from "../proposals/finishedProposal";
 import React, {
   useCallback,
@@ -154,6 +158,7 @@ import {
   promptContentBlocks,
   routeSteerStatus,
   steerContentBlocks,
+  withComments,
   createSteerLedger,
 } from "./steerWire";
 import {
@@ -293,6 +298,11 @@ export type UseAIOptions = {
    * Absent outside the Studio.
    */
   page?: AssistantPage | null;
+  /**
+   * The comments for the assistant, written around the Studio: the tray's
+   * go with the next message. Absent outside the Studio.
+   */
+  comments?: CommentStore | null;
 };
 
 /**
@@ -423,6 +433,8 @@ export function useAI(
   const sessionFilesRef = useRef(new Map<string, File>());
   const pageRef = useRef(opts?.page ?? null);
   pageRef.current = opts?.page ?? null;
+  const commentStoreRef = useRef(opts?.comments ?? null);
+  commentStoreRef.current = opts?.comments ?? null;
   /**
    * The element the last message carried. The pick is cleared once it is
    * sent, and the turn that message starts is when `read_page`'s `picked` is
@@ -433,6 +445,7 @@ export function useAI(
   const captureSendContext = useCallback(
     (): SendContext => ({
       pointedAt: takePointedAt(undefined, pageRef.current),
+      comments: takeComments(undefined, commentStoreRef.current),
     }),
     [],
   );
@@ -3700,11 +3713,14 @@ export function useAI(
           ? followUp.rideAlong(checksProposal)
           : null;
       const contentBlocks = withRideAlong(
-        promptContentBlocks(
-          content,
-          attachments,
-          pointedAt,
-          pickedSourcesOf(pointedAt),
+        withComments(
+          promptContentBlocks(
+            content,
+            attachments,
+            pointedAt,
+            pickedSourcesOf(pointedAt),
+          ),
+          takeComments(context, commentStoreRef.current),
         ),
         rideAlong?.text ?? null,
       );
@@ -3830,11 +3846,14 @@ export function useAI(
       if (promptId === null || sessionId === null) return false;
       const steeredAt = takePointedAt(context, pageRef.current);
       const blocks = steerContentBlocks(
-        promptContentBlocks(
-          content,
-          attachments,
-          steeredAt,
-          pickedSourcesOf(steeredAt),
+        withComments(
+          promptContentBlocks(
+            content,
+            attachments,
+            steeredAt,
+            pickedSourcesOf(steeredAt),
+          ),
+          takeComments(context, commentStoreRef.current),
         ),
       );
       // Nothing to say: the server refuses an empty steer.

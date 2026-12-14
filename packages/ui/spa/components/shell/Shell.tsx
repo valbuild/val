@@ -1,3 +1,4 @@
+import { CommentMode } from "../comments/CommentMode";
 import {
   CSSProperties,
   Fragment,
@@ -2376,6 +2377,7 @@ const ShellFrame = memo(function ShellFrame({
             ...(breakpoint === "mobile" ? phoneInsets(phoneFullScreen) : {}),
           }}
         >
+          <CommentMode phone={breakpoint === "mobile"} />
           {/*
            * Everything the editor works in, which a docked assistant moves out
            * from under it rather than covering: the editor column, the canvas,

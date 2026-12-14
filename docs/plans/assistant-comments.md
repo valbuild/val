@@ -140,13 +140,26 @@ The message text gets a block after what the person wrote, in the style of
 
 ```
 <comments>
-<comment n="1" field="/content/home.val.ts?p=hero.title" label="Title" excerpt="Welcome to Ferd">Shorter, and say what we do</comment>
-<comment n="2" heading="/app/blogs/[blog]/page.val.ts?p=&quot;/blogs/blog2&quot;" title="Blog 2">Is this one still needed?</comment>
-<comment n="3" module="/content/authors.val.ts">Add a role to every author</comment>
+<comment n="1">
+<on field="/content/home.val.ts?p=hero.title" label="Title" excerpt="Welcome to Ferd"/>
+Shorter, and say what we do
+</comment>
+<comment n="2">
+<on heading="/app/blogs/[blog]/page.val.ts?p=&quot;/blogs/blog2&quot;" title="Blog 2"/>
+Is this one still needed?
+</comment>
+<comment n="3">
+<on module="/content/authors.val.ts"/>
+Add a role to every author
+</comment>
 </comments>
 ```
 
-A comment with several targets has one child line per target. The system
+The block is its own text block after the person's text (it replaces an
+empty one, since the providers refuse an empty text block), so a message
+of comments and nothing else is still a valid message.
+
+A comment with several targets has one `<on/>` line per target. The system
 prompt (`assistantSystemPrompt.ts`) says what the block is, that a
 comment's address is read with `get_source`, not searched for, and that
 the batch is the assistant's to plan: comments are what the person
@@ -354,15 +367,16 @@ with an empty composer too. Sending:
    Steering uses the same function, so a batch sent into a running turn
    arrives the same way.
 3. The sent message shows a "3 comments" chip under it, which opens to the
-   list. The pins of sent comments stay on their targets, grey, until
-   phase 4 colours them.
+   list. Sending takes the drafts out of the tray, so their pins go with
+   them; phase 4 brings the pins of sent comments back, coloured by
+   outcome.
 
 ### After a reload
 
 `transcriptMessages.ts` parses the `<comments>` block out of a user
 message's text and puts the comments on the message, so the chip shows as
-it did when it was sent, and the pins of the chat's sent comments come
-back from the transcript, not from storage.
+it did when it was sent. (The pins of sent comments coming back from the
+transcript is phase 4.)
 
 ### Tests
 
@@ -372,7 +386,7 @@ back from the transcript, not from storage.
   over the same storage, and stay apart per chat.
 - The wire: the block written for every kind of target in phase 1 is
   parsed back to the same comments (one function each, used by the
-  product: `commentsBlock` and `commentsOfText`). Text with `<`, `"` and
+  product: `commentsBlock` and `commentsOfBlock`). Text with `<`, `"` and
   `&` round-trips.
 - Rendering: with three fields on screen, adding a comment to one renders
   that field's pin and not the other fields (the way
@@ -383,6 +397,20 @@ back from the transcript, not from storage.
   Alongside `canvas/assistantSelect.test.tsx`.
 - Sending: the message carries the block; the tray is empty after; a
   queued message keeps its comments when more are added before it goes.
+
+### Status of phase 1
+
+Built on this branch: the store, the wire block and its parser, the
+mode with its box, pins on fields, module headings and Explorer files,
+the tray, the composer button, sending (prompt and steer), the chip
+under a sent message, reading comments back from the transcript, and the
+system prompt section. Tested: the store, the wire round trip, steering
+with comments and the transcript read-back. Seen working in Storybook,
+"Comments/In the editor".
+
+Not done yet: the render-count test (one pin renders, not the fields),
+the mode tests (click opens the box, Alt-click passes, Esc ends), and
+retrying a failed message does not send its comments again.
 
 ### Not in phase 1
 

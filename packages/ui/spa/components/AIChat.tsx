@@ -1,3 +1,13 @@
+import type {
+  AssistantComment,
+  CommentTarget,
+} from "./comments/assistantComments";
+import {
+  CommentModeButton,
+  CommentTray,
+  SentComments,
+} from "./comments/CommentTray";
+import { useCommentDrafts, useComments } from "./comments/CommentsContext";
 import { thinkingTail } from "./aiThinking";
 import { Internal } from "@valbuild/core";
 import React, {
@@ -165,6 +175,8 @@ export type ChatMessage = {
    * (which would lose `previewUrl`s for image nodes).
    */
   userDoc?: ChatDocument;
+  /** A user message's comments for the assistant, shown under it. */
+  comments?: AssistantComment[];
   /**
    * The timer and output tokens shown under an assistant reply. Only on turns
    * this chat watched happen: a restored session's messages have none, and
@@ -277,6 +289,11 @@ type QueuedMessage = {
    * element picked then, not whatever is picked when it is sent.
    */
   context?: SendContext;
+  /**
+   * The comments that go with it, to show on its bubble. Taken from the
+   * tray when it is sent (`useAI`), or with `context` when it waits.
+   */
+  comments?: AssistantComment[];
   /** The Studio's, for its background checks: see `sendChecksMessage`. */
   fromChecks?: true;
 };
@@ -288,6 +305,11 @@ type QueuedMessage = {
  */
 export type SendContext = {
   pointedAt: PickedElement | null;
+  /**
+   * The comments for the assistant written for it: taken off the tray when
+   * the message is written, as the pick is. See `assistant-comments.md`.
+   */
+  comments?: AssistantComment[];
   /**
    * Sent by the Studio for its background checks, not written by the person
    * (`checksFollowUp.ts`): it does not count as the person writing.
@@ -513,6 +535,13 @@ export type AIChatProps = {
    * sent, not with whichever message is sent next.
    */
   onCaptureSendContext?: () => SendContext;
+  /**
+   * Go to what a comment in the tray is on, before it is flashed: a module
+   * or a field may need navigating to.
+   */
+  onGoToCommentTarget?: (target: CommentTarget) => void;
+  /** Comment mode was turned on from the composer. */
+  onCommentModeOn?: () => void;
   /**
    * What the next message is about: picked on the page with the Assistant's
    * Select. Shown above the composer, and goes with the next message.
@@ -1028,6 +1057,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     onSendMessage,
     onSteerMessage,
     onCaptureSendContext,
+    onGoToCommentTarget,
+    onCommentModeOn,
     pointedAt,
     onClearPointedAt,
     onUploadFile,
@@ -1088,6 +1119,13 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   const fileInputRef = useRef<HTMLInputElement>(null);
   const internalEditorRef = useRef<ChatEditorRef | null>(null);
   const editorRef = chatEditorRefProp ?? internalEditorRef;
+  /** Comments for the assistant, where the shell provides them. */
+  const comments = useComments();
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
+  const commentDrafts = useCommentDrafts();
+  const commentDraftsRef = useRef(commentDrafts);
+  commentDraftsRef.current = commentDrafts;
   const bottomRef = useRef<HTMLDivElement>(null);
   const [showSessions, setShowSessions] = useState(initialShowSessions);
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(
@@ -1326,6 +1364,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       status: "complete",
       attachments: message.attachments,
       userDoc: message.doc,
+      ...(message.comments !== undefined && message.comments.length > 0
+        ? { comments: message.comments }
+        : {}),
       ...(message.fromChecks
         ? { fromChecks: true }
         : viewerRef.current
@@ -1346,6 +1387,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       );
       setIsEditorEmpty(false);
       setAttachedFiles((prev) => [...message.files, ...prev]);
+      if (message.context?.comments !== undefined) {
+        commentsRef.current?.store.restore(message.context.comments);
+      }
       requestAnimationFrame(() => editorRef.current?.focus());
     },
     [editorRef],
@@ -1921,6 +1965,20 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    */
   const busy = isStreaming || othersTurn || awaitingSince !== null;
 
+  /**
+   * Comment numbers never come back in a chat: after a reload, the next
+   * draft is numbered above every comment the chat has sent.
+   */
+  useEffect(() => {
+    let used = 0;
+    for (const message of messages) {
+      for (const comment of message.comments ?? []) {
+        used = Math.max(used, comment.n);
+      }
+    }
+    if (used > 0) commentsRef.current?.store.noteUsed(used);
+  }, [messages]);
+
   /** The turn before ended in an error: the queue waits for the person. */
   const lastMessage = messages[messages.length - 1];
   const lastFailed =
@@ -1951,8 +2009,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         displayText = trimmed;
       } else {
         const editor = editorRef.current;
-        if (!editor || editor.isEmpty()) return;
-        const doc = editor.getDocument();
+        if (!editor) return;
+        if (editor.isEmpty() && commentDraftsRef.current.length === 0) return;
+        const doc = editor.isEmpty() ? [] : editor.getDocument();
         if (
           collectImageKeysFromDoc(doc).some((k) => k.startsWith("pending:"))
         ) {
@@ -1972,8 +2031,11 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       );
 
       // Only spaces: nothing to send, and the composer keeps it.
+      const comments =
+        suggestion === undefined ? [...commentDraftsRef.current] : [];
       if (
         displayText.trim() === "" &&
+        comments.length === 0 &&
         doneFiles.length === 0 &&
         (outgoingDoc === undefined ||
           collectImageKeysFromDoc(outgoingDoc).length === 0)
@@ -2011,6 +2073,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
               )
             : undefined,
         files: doneFiles,
+        ...(comments.length > 0 ? { comments } : {}),
       };
       // Behind what is already waiting, in the order it was written -- unless
       // the queue is paused: then what is written now is what the person
@@ -2687,6 +2750,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                 onRemove={onClearPointedAt}
               />
             )}
+            <CommentTray onGoTo={onGoToCommentTarget} />
             {/* Attached file previews */}
             {attachedFiles.length > 0 && (
               <div className="flex flex-wrap gap-2 mb-2">
@@ -2777,6 +2841,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                     <Paperclip className="h-4 w-4" />
                   </Button>
                 )}
+                <CommentModeButton
+                  disabled={!isConnected || authError}
+                  onTurnOn={onCommentModeOn}
+                />
                 {/*
                   Beside the composer rather than in a settings panel: which
                   model answers is a per-message decision — a cheap one for a
@@ -2799,13 +2867,16 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                   {(!ownTurnRunning || !isEditorEmpty) && (
                     <Button
                       variant="ghost"
-                      size="icon-sm"
+                      size={commentDrafts.length > 0 ? "xs" : "icon-sm"}
+                      className={
+                        commentDrafts.length > 0 ? "gap-1.5" : undefined
+                      }
                       disabled={
                         !isConnected ||
                         isUploading ||
                         hasPendingInlineImage ||
                         authError ||
-                        isEditorEmpty
+                        (isEditorEmpty && commentDrafts.length === 0)
                       }
                       onClick={() => handleSend()}
                       aria-label={
@@ -2827,6 +2898,13 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                         <Clock className="h-4 w-4" />
                       ) : (
                         <Send className="h-4 w-4" />
+                      )}
+                      {commentDrafts.length > 0 && (
+                        <span className="whitespace-nowrap text-xs">
+                          {commentDrafts.length === 1
+                            ? "Send 1 comment"
+                            : `Send ${commentDrafts.length} comments`}
+                        </span>
                       )}
                     </Button>
                   )}
@@ -3265,7 +3343,9 @@ function MessageBubble({
     isUser,
     isError,
     isStreaming: isStreamingMsg,
-    hasText: textContent.length > 0,
+    hasText:
+      textContent.length > 0 ||
+      (isUser && message.comments !== undefined && message.comments.length > 0),
     hasFiles: fileUrls.length > 0,
     hasRunningTool,
     hasPendingQuestion,
@@ -3381,6 +3461,10 @@ function MessageBubble({
                 ) : (
                   textContent && renderUserMessageText(textContent)
                 )}
+                {message.comments !== undefined &&
+                  message.comments.length > 0 && (
+                    <SentComments comments={message.comments} />
+                  )}
               </>
             ) : (
               <div
