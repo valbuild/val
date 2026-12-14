@@ -79,6 +79,21 @@ Options:
                            before anything is built, and a type error stops the
                            publish`,
 
+  check: `Description: run this project's checks (*.check.ts, and checks.pages in val.config)
+  in a real browser against a running app, and say which pass. Runs on this machine, in
+  your own Playwright (a dev dependency of the project), and is never counted. Against a
+  local app it enters Val's draft mode first, so checks see unpublished changes.
+  Usage: val check [names...] [options]  (names: only the checks with these names)
+Options:
+  --root [root], -r [root] Set project root directory (default process.cwd())
+  --url [url]              The running app (default VAL_CHECK_URL, else http://localhost:3000)
+  --env-file [file]        Read check secrets (a sign-in's credentials) from this file of
+                           NAME=value lines. Nothing else is read for them
+  --headed                 Show the browser, and run one check at a time
+  --trace                  Record a Playwright trace of each check (npx playwright show-trace)
+  --watch, -w              Run again when a check file or val.config changes
+  --remote                 Run in Val's browsers instead (coming in a later release)`,
+
   "check-build-tools": `Description: load what "val publish" builds with, and build a one-line module with
   it: whether this install could publish, without asking content anything. Val Build
   runs it on an upgrade's install before a connected project can publish the upgrade.
@@ -160,6 +175,9 @@ const COMMAND_ALIASES: ReadonlyMap<string, CommandName> = new Map([
   ["idate", "validate"],
 ]);
 
+/** The commands that take arguments after their name: `val check <names...>`. */
+const COMMANDS_WITH_ARGUMENTS: ReadonlySet<CommandName> = new Set(["check"]);
+
 function isCommandName(name: string): name is CommandName {
   return Object.prototype.hasOwnProperty.call(COMMAND_HELP, name);
 }
@@ -214,7 +232,11 @@ ${COMMAND_HELP[command]}`,
 export type CliAction =
   | { type: "help"; text: string; exitCode: number; error?: string }
   | { type: "version" }
-  | { type: "run"; command: CommandName }
+  /**
+   * `args` only for a command that takes arguments after its name
+   * (`val check front-page dashboard`); the rest take none.
+   */
+  | { type: "run"; command: CommandName; args?: string[] }
   | { type: "unknown-command"; input: string[] };
 
 /**
@@ -240,7 +262,11 @@ export function decideCliAction(
     // Nothing asked for: show what there is, but it is not a success.
     return { type: "help", text: fullHelp(), exitCode: 2 };
   }
-  const command = input.length === 1 ? resolveCommandName(input[0]) : undefined;
+  const named = resolveCommandName(input[0]);
+  if (named && COMMANDS_WITH_ARGUMENTS.has(named)) {
+    return { type: "run", command: named, args: input.slice(1) };
+  }
+  const command = input.length === 1 ? named : undefined;
   if (!command) {
     return { type: "unknown-command", input };
   }
@@ -251,7 +277,11 @@ function helpFor(input: string[]): CliAction {
   if (input.length === 0) {
     return { type: "help", text: fullHelp(), exitCode: 0 };
   }
-  const command = input.length === 1 ? resolveCommandName(input[0]) : undefined;
+  const named = resolveCommandName(input[0]);
+  const command =
+    input.length === 1 || (named && COMMANDS_WITH_ARGUMENTS.has(named))
+      ? named
+      : undefined;
   if (!command) {
     return {
       type: "help",

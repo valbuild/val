@@ -32,6 +32,27 @@ describe("decideCliAction", () => {
     });
   });
 
+  test("`val check` takes the names of checks after it", () => {
+    expect(decideCliAction(["check", "front page", "dashboard"], {})).toEqual({
+      type: "run",
+      command: "check",
+      args: ["front page", "dashboard"],
+    });
+    expect(decideCliAction(["check"], {})).toEqual({
+      type: "run",
+      command: "check",
+      args: [],
+    });
+    expect(decideCliAction(["check", "front page"], { help: true })).toEqual(
+      helpFor("check"),
+    );
+    // Other commands still take nothing after their name.
+    expect(decideCliAction(["validate", "x"], {})).toEqual({
+      type: "unknown-command",
+      input: ["validate", "x"],
+    });
+  });
+
   test("a help flag on its own shows every command", () => {
     expect(decideCliAction([], { help: true })).toEqual({
       type: "help",

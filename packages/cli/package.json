@@ -22,6 +22,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@valbuild/checks": "workspace:*",
     "@valbuild/core": "workspace:*",
     "@valbuild/eslint-plugin": "workspace:*",
     "@valbuild/language-server": "workspace:*",

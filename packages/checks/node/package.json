@@ -1,0 +1,4 @@
+{
+  "main": "dist/valbuild-checks-node.cjs.js",
+  "module": "dist/valbuild-checks-node.esm.js"
+}

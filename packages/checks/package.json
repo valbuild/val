@@ -1,0 +1,66 @@
+{
+  "name": "@valbuild/checks",
+  "private": false,
+  "version": "0.159.13",
+  "description": "Val checks: short browser scripts that say whether your site still basically works",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/valbuild/val.git"
+  },
+  "main": "dist/valbuild-checks.cjs.js",
+  "module": "dist/valbuild-checks.esm.js",
+  "exports": {
+    ".": {
+      "module": "./dist/valbuild-checks.esm.js",
+      "default": "./dist/valbuild-checks.cjs.js"
+    },
+    "./node": {
+      "module": "./node/dist/valbuild-checks-node.esm.js",
+      "default": "./node/dist/valbuild-checks-node.cjs.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "dist/valbuild-checks.cjs.d.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "jest"
+  },
+  "preconstruct": {
+    "entrypoints": [
+      "./index.ts",
+      "./node/index.ts"
+    ],
+    "exports": true
+  },
+  "dependencies": {
+    "sucrase": "^3.35.1"
+  },
+  "peerDependencies": {
+    "playwright": ">=1.50.0"
+  },
+  "peerDependenciesMeta": {
+    "playwright": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "playwright": "1.62.1"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22"
+  },
+  "keywords": [
+    "val",
+    "valbuild",
+    "checks",
+    "playwright"
+  ],
+  "files": [
+    "CHANGELOG.md",
+    "README.md",
+    "dist",
+    "node/dist",
+    "node/package.json"
+  ]
+}
