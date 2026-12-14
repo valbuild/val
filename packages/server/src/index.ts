@@ -174,6 +174,8 @@ export type {
   PrettierLoader,
   ValFormatter,
 } from "./createPrettierFormatter";
+export { checksPagesConfig, pageRouterKeys } from "./checksPages";
+export type { ChecksPagesConfig } from "./checksPages";
 export {
   evalValConfigFile,
   findAndEvalValConfigFile,

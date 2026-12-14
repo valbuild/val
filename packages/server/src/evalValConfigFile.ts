@@ -22,6 +22,27 @@ const ValConfigSchema = z.object({
   gitCommit: z.string().optional(),
   gitBranch: z.string().optional(),
   defaultTheme: z.union([z.literal("light"), z.literal("dark")]).optional(),
+  checks: z
+    .object({
+      pages: z.array(z.string()).optional(),
+      failOnConsole: z
+        .union([
+          z.boolean(),
+          z.object({
+            allow: z.array(
+              // Not `z.instanceof(RegExp)`: the config is evaluated in a vm
+              // context, whose RegExp is not this realm's.
+              z.custom<RegExp>(
+                (value) =>
+                  Object.prototype.toString.call(value) === "[object RegExp]",
+                { message: "failOnConsole.allow is a list of /patterns/" },
+              ),
+            ),
+          }),
+        ])
+        .optional(),
+    })
+    .optional(),
   ai: z
     .object({
       commitMessages: z

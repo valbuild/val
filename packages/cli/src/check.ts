@@ -11,6 +11,13 @@ import {
   type CheckSecrets,
   type ChecksPagesInput,
 } from "@valbuild/checks/node";
+import { extractValModules } from "@valbuild/core";
+import {
+  checksPagesConfig,
+  findAndEvalValConfigFile,
+  loadValModules,
+  pageRouterKeys,
+} from "@valbuild/server";
 import { error, info } from "./logger";
 
 /**
@@ -88,13 +95,25 @@ export async function check(options: CheckCommandOptions): Promise<void> {
 }
 
 /**
- * What `val.config.ts` asks of checks. Filled in by `checks.pages`; null when
- * the project has none, or no config at all (any app can run checks).
+ * `checks.pages` from `val.config.ts`, with the page routers a `/blog/*`
+ * resolves against. Null when the project lists no pages, or has no config at
+ * all: any app can run checks.
  */
 export async function loadChecksPages(
-  _root: string,
+  root: string,
 ): Promise<ChecksPagesInput | null> {
-  return null;
+  const config = await findAndEvalValConfigFile(root);
+  return checksPagesConfig(config, async () => {
+    let valModules;
+    try {
+      valModules = loadValModules(root);
+    } catch {
+      // No val.modules: no routers, and the pattern says it matched nothing.
+      return [];
+    }
+    const extracted = await extractValModules(valModules);
+    return pageRouterKeys(extracted.serializedSchemas, extracted.sources);
+  });
 }
 
 /** One run, printed as it goes. Answers the exit code. */
