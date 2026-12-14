@@ -1588,8 +1588,9 @@ export const ValServer = (
         schemas: await serverOps.getSchemas(),
         sources,
         fileLastUpdatedByPatchId: analysis.fileLastUpdatedByPatchId,
-        // Base was asked for when no patch was: the entries' files are base.
-        ...(patchOps.patches.length > 0 ? { jsonEntries: "pending" } : {}),
+        // The same chain `sources` was made from, for `.jsonValues()`
+        // entries: not the newest, which a save since may have moved.
+        chain: patchOps.patches,
       },
     };
   };

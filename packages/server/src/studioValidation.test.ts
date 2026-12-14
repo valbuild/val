@@ -8,7 +8,12 @@ import {
   ValModules,
 } from "@valbuild/core";
 import { ValOpsFS } from "./ValOpsFS";
-import { checkModuleForStudio, fixForStudio } from "./studioValidation";
+import type { PatchId } from "@valbuild/core";
+import {
+  checkModuleForStudio,
+  fixForStudio,
+  jsonEntriesAt,
+} from "./studioValidation";
 
 // A 1×1 PNG.
 const PNG = Buffer.from(
@@ -431,6 +436,77 @@ describe("the full check on a .jsonValues() record", () => {
     const paths = Object.keys(res.errors);
     expect(paths.some((p) => p.includes('"/a"'))).toBe(false);
     expect(paths.some((p) => p.includes('"/b"'))).toBe(true);
+  });
+
+  /** A record of two entries, "/a" and "/b", each `{ title }`. */
+  function postsOps() {
+    const valModules: ValModules = {
+      config,
+      modules: [
+        {
+          def: () =>
+            Promise.resolve({
+              default: c.define(
+                POSTS,
+                s.record(s.object({ title: s.string() })).jsonValues(),
+                {
+                  "/a": c.json(() =>
+                    Promise.resolve({ default: { title: "A" } }),
+                  ),
+                  "/b": c.json(() =>
+                    Promise.resolve({ default: { title: "B" } }),
+                  ),
+                },
+              ),
+            }),
+        },
+      ],
+    };
+    return new ValOpsFS("http://localhost:4000", root, valModules, {
+      config,
+    });
+  }
+
+  test("entries are read at the chain the check is at, not the newest", async () => {
+    const ops = postsOps();
+    // Another editor's save, after the check's chain was read.
+    const saved = await ops.createPatch(
+      POSTS,
+      [{ op: "replace", path: ["/a", "title"], value: "Newer" }],
+      crypto.randomUUID() as PatchId,
+      { type: "head", headBaseSha: await ops.getBaseSha() },
+      null,
+      null,
+    );
+    expect("error" in saved).toBe(false);
+    const schemas = await ops.getSchemas();
+    expect(await jsonEntriesAt(ops, schemas, POSTS, [])).toEqual({
+      "/a": { title: "A" },
+      "/b": { title: "B" },
+    });
+    expect(
+      await jsonEntriesAt(ops, schemas, POSTS, [
+        {
+          path: POSTS,
+          patchId: "p1" as PatchId,
+          patch: [{ op: "replace", path: ["/b", "title"], value: "Chain" }],
+        },
+      ]),
+    ).toEqual({ "/a": { title: "A" }, "/b": { title: "Chain" } });
+  });
+
+  test("an entry the chain set to null is checked as null", async () => {
+    const chain = [
+      {
+        path: POSTS,
+        patchId: "p1" as PatchId,
+        patch: [{ op: "replace" as const, path: ["/a"], value: null }],
+      },
+    ];
+    const ops = postsOps();
+    expect(
+      await jsonEntriesAt(ops, await ops.getSchemas(), POSTS, chain),
+    ).toEqual({ "/a": null, "/b": { title: "B" } });
   });
 
   test("a remote image in an entry is not a row the Studio cannot fix", async () => {

@@ -10,11 +10,16 @@ import {
   ValidationError,
   ValidationFix,
 } from "@valbuild/core";
-import type { Patch } from "@valbuild/core/patch";
+import type { Patch, ReadonlyJSONValue } from "@valbuild/core/patch";
 import {
+  applyChain,
+  baseModuleContent,
+  entryState,
   isStudioFix,
+  resolveEntry,
   richTextImageSchema,
   traverseSchemaSource,
+  type PatchRecord,
 } from "@valbuild/shared/internal";
 import {
   createFixPatch,
@@ -60,52 +65,69 @@ export type StudioCheckInput = {
   /** How remote hosts are asked about refs. Tests replace it. */
   network?: RemoteNetwork;
   /**
-   * Where a `.jsonValues()` record's entries are read from. `"pending"`: as
-   * the pending changes leave them ({@link pendingJsonEntriesOf}), which is
-   * what `/validate` asks for whenever it applied any. Otherwise each entry's
-   * own file -- base. The module's source holds markers either way, and a
-   * marker names the entry's FILE, which an edit inside the entry does not
-   * change.
+   * The pending changes the check is AT, in chain order (`draftOverlay`):
+   * what `sources` was made from. A `.jsonValues()` record's entries are
+   * resolved from this same chain ({@link jsonEntriesAt}) -- not from the
+   * newest one, which another editor's save may have moved past `sources`.
+   * Absent: base.
    */
-  jsonEntries?: "pending";
+  chain?: readonly ChainPatch[];
 };
 
+/** One patch of the chain a check is at: `OrderedPatches["patches"]`. */
+type ChainPatch = PatchRecord & { readonly path: ModuleFilePath };
+
 /**
- * A `.jsonValues()` record's entries as the pending changes leave them: what
- * `/json` serves the Studio, read through the same head. `undefined` for any
- * other module, or when the entries could not be read -- then the check reads
- * each entry's file, as it always did.
+ * A `.jsonValues()` record's entries as `chain` leaves them, through the
+ * engine the head uses (`applyChain`, `resolveEntry`), so `/validate` sees
+ * an entry as `/json` serves it to the Studio. Base content for an entry the
+ * chain did not touch, so a check reads what is IN every entry, not its
+ * marker. An entry set to `null` is kept: `null` is its content.
+ *
+ * `undefined` for any other module. An entry that cannot be read is left
+ * out, and the check reads its file, as it always did.
  */
-export async function pendingJsonEntriesOf(
+export async function jsonEntriesAt(
   ops: ValOps,
   schemas: Schemas,
-  sources: Sources,
   moduleFilePath: ModuleFilePath,
+  chain: readonly ChainPatch[] = [],
 ): Promise<Record<string, Json> | undefined> {
   const serialized = schemas[moduleFilePath]?.["executeSerialize"]();
   if (serialized?.type !== "record" || serialized.jsonValues !== true) {
     return undefined;
   }
-  const source = sources[moduleFilePath];
-  if (source === null || typeof source !== "object" || Array.isArray(source)) {
+  const base = await ops.baseModule(moduleFilePath);
+  if (base === null || !isEntries(base.source)) {
     return undefined;
   }
-  const keys = Object.keys(source);
-  if (keys.length === 0) {
-    return undefined;
-  }
-  const res = await ops.getJsonEntries(
-    moduleFilePath,
-    { keys },
-    { applyPatches: true },
+  const baseRecord: Record<string, unknown> = base.source;
+  const { module } = applyChain(
+    baseModuleContent(base.source),
+    chain.filter((patch) => patch.path === moduleFilePath),
+    serialized,
   );
-  if (res.status !== "success") {
+  if (!isEntries(module.source)) {
     return undefined;
   }
   const entries: Record<string, Json> = {};
-  for (const { key, content } of res.entries) {
-    if (content !== null) {
-      entries[key] = content as Json;
+  for (const key of Object.keys(module.source)) {
+    const state = entryState(module, key);
+    let baseContent: ReadonlyJSONValue | undefined;
+    if (state?.kind === "waiting") {
+      const read = await ops.baseJsonEntry(
+        moduleFilePath,
+        baseRecord,
+        state.from,
+      );
+      if ("message" in read) {
+        continue;
+      }
+      baseContent = read.content;
+    }
+    const read = resolveEntry(key, state, () => baseContent);
+    if (read.kind === "content") {
+      entries[key] = read.content as Json;
     }
   }
   return entries;
@@ -159,10 +181,12 @@ export async function checkModuleForStudio(
   if (!schemas[moduleFilePath]) {
     return { status: "unknown-module" };
   }
-  const jsonEntries =
-    input.jsonEntries === "pending"
-      ? await pendingJsonEntriesOf(ops, schemas, sources, moduleFilePath)
-      : undefined;
+  const jsonEntries = await jsonEntriesAt(
+    ops,
+    schemas,
+    moduleFilePath,
+    input.chain,
+  );
   const validation = await ops.validateSources(
     schemas,
     sources,
@@ -224,10 +248,25 @@ export async function checkModuleForStudio(
   for (const [sourcePath, found] of Object.entries(mediaDir.errors)) {
     add(sourcePath as SourcePath, found);
   }
-  for (const [sourcePath, error] of galleryPicksGone(input, errors)) {
+  // What is IN each `.jsonValues()` entry, rather than its marker, which
+  // `traverseSchemaSource` skips: a video or a gallery pick in an entry is
+  // checked like one in the module's own source.
+  const withContent: StudioCheckInput = jsonEntries
+    ? {
+        ...input,
+        sources: {
+          ...sources,
+          [moduleFilePath]: withJsonEntries(
+            sources[moduleFilePath],
+            jsonEntries,
+          ),
+        },
+      }
+    : input;
+  for (const [sourcePath, error] of galleryPicksGone(withContent, errors)) {
     add(sourcePath, [error]);
   }
-  const videos = await checkVideoFiles(ops, input);
+  const videos = await checkVideoFiles(ops, withContent);
   for (const [sourcePath, found] of Object.entries(videos.errors)) {
     add(sourcePath as SourcePath, found);
   }
@@ -618,7 +657,7 @@ type VideoFile = {
   /** Where in the video the path is: `["poster", "path"]`. */
   at: string[];
   path: string;
-  /** "video", "poster", "caption track nb". */
+  /** "video", "poster", "subtitle track nb". */
   noun: string;
 };
 
@@ -686,9 +725,32 @@ async function checkVideoFiles(
     // validation says so, and there are no videos to read.
     return { errors, hosts: [] };
   }
+  // A video directory's entries are objects to the walk above, and their
+  // posters and captions are the DEFAULTS every field picked from them
+  // shows. The entry's own file is `checkMediaDirEntries`'s.
+  const mediaDir = mediaDirOf(input);
+  if (mediaDir?.type === "videos") {
+    for (const [key, entry] of Object.entries(mediaDir.entries)) {
+      const entryPath = Internal.createValPathOfItem(input.moduleFilePath, key);
+      if (entryPath && isEntries(entry)) {
+        videos.push({
+          sourcePath: entryPath,
+          fromSet: true,
+          value: { ...entry, path: key },
+        });
+      }
+    }
+  }
   const files = opsFixFiles(ops, input.fileLastUpdatedByPatchId);
-  /** Remote refs, one set per kind of file: `checkRemoteFiles` takes one per path. */
-  const remoteByNoun = new Map<string, Record<SourcePath, MediaSource>>();
+  /**
+   * Remote refs, one set per place in a video (`poster.path`,
+   * `captions.1.path`): `checkRemoteFiles` takes one ref per source path,
+   * and two tracks in one language are still two files.
+   */
+  const remoteByPlace = new Map<
+    string,
+    { noun: string; refs: Record<SourcePath, MediaSource> }
+  >();
   for (const { sourcePath, fromSet, value } of videos) {
     for (const file of videoFilesOf(value)) {
       if (file.at[0] === "path" && (fromSet || !hasVideoMetadata(value))) {
@@ -698,9 +760,10 @@ async function checkVideoFiles(
         continue;
       }
       if (Internal.isRemoteMediaPath(file.path)) {
-        const refs = remoteByNoun.get(file.noun) ?? {};
-        refs[sourcePath] = { path: file.path };
-        remoteByNoun.set(file.noun, refs);
+        const place = file.at.join(".");
+        const group = remoteByPlace.get(place) ?? { noun: file.noun, refs: {} };
+        group.refs[sourcePath] = { path: file.path };
+        remoteByPlace.set(place, group);
         continue;
       }
       if (!file.path.startsWith("/public/")) {
@@ -728,7 +791,18 @@ async function checkVideoFiles(
       if (!isEntries(poster)) {
         continue;
       }
-      const actual = await extractImageMetadata(file.path, buffer);
+      let actual: Awaited<ReturnType<typeof extractImageMetadata>>;
+      try {
+        actual = await extractImageMetadata(file.path, buffer);
+      } catch {
+        // Not an image at all: said for this poster, and the rest of the
+        // module is still checked.
+        add(sourcePath, {
+          message: `The poster ${file.path} could not be read as an image. Take the poster again.`,
+          value,
+        });
+        continue;
+      }
       const mismatches = (["width", "height", "mimeType"] as const).filter(
         (field) =>
           poster[field] !== undefined &&
@@ -749,7 +823,7 @@ async function checkVideoFiles(
       }
     }
   }
-  if (remoteByNoun.size === 0) {
+  if (remoteByPlace.size === 0) {
     return { errors, hosts: [] };
   }
 
@@ -757,7 +831,7 @@ async function checkVideoFiles(
   const published = sampleByHost
     ? (await ops.getSources()).sources[input.moduleFilePath]
     : undefined;
-  const publishedRef = (sourcePath: SourcePath, noun: string) => {
+  const publishedRef = (sourcePath: SourcePath, place: string) => {
     if (published === undefined) {
       return undefined;
     }
@@ -765,19 +839,20 @@ async function checkVideoFiles(
       const [, modulePath] =
         Internal.splitModuleFilePathAndModulePath(sourcePath);
       const video = Internal.resolvePath(modulePath, published, schema).source;
-      return videoFilesOf(video).find((file) => file.noun === noun)?.path;
+      return videoFilesOf(video).find((file) => file.at.join(".") === place)
+        ?.path;
     } catch {
       return undefined;
     }
   };
   const hosts: RemoteHostProblem[] = [];
-  for (const [noun, remoteFiles] of remoteByNoun) {
+  for (const [place, { noun, refs }] of remoteByPlace) {
     const checked = await checkRemoteFiles({
-      remoteFiles,
+      remoteFiles: refs,
       existenceOnly: true,
       existence: { noun, cannotMove: `a ${noun}` },
       schemaAt: () => undefined,
-      isPublished: (sourcePath, ref) => publishedRef(sourcePath, noun) === ref,
+      isPublished: (sourcePath, ref) => publishedRef(sourcePath, place) === ref,
       pendingBytes: ops.pendingBytesOf(input.fileLastUpdatedByPatchId),
       sampleByHost,
       ...input.network,
@@ -808,7 +883,10 @@ function videoFilesOf(video: unknown): VideoFile[] {
       isEntries(track) && typeof track.srclang === "string"
         ? track.srclang
         : at[1];
-    return { at, path, noun: `caption track ${lang}` };
+    // `subtitles` unless it says otherwise, as `validateCaptions` reads it.
+    const kind =
+      isEntries(track) && track.kind === "captions" ? "caption" : "subtitle";
+    return { at, path, noun: `${kind} track ${lang}` };
   });
 }
 
@@ -864,10 +942,12 @@ export async function fixForStudio(
   if (!schema) {
     return { status: "unknown-module" };
   }
-  const jsonEntries =
-    input.jsonEntries === "pending"
-      ? await pendingJsonEntriesOf(ops, schemas, sources, moduleFilePath)
-      : undefined;
+  const jsonEntries = await jsonEntriesAt(
+    ops,
+    schemas,
+    moduleFilePath,
+    input.chain,
+  );
   const validation = await ops.validateSources(
     schemas,
     sources,

@@ -904,7 +904,7 @@ describe("local development: a video whose files are gone, or whose poster is no
       {
         location: "Outro",
         message:
-          "The caption track nb /public/val/outro-nb.vtt is not in the project. Choose it again, or remove the track.",
+          "The subtitle track nb /public/val/outro-nb.vtt is not in the project. Choose it again, or remove the track.",
         action: "open",
       },
     ]);
@@ -1106,6 +1106,147 @@ describe("local development: fields picking an entry that Fix removed from its d
           "The gallery does not have a file at '/public/val/fonts/gone.woff2'. Choose another file.",
         action: "open",
       },
+    ]);
+  });
+});
+
+describe("local development: video files inside a `.jsonValues()` entry", () => {
+  test("are checked like the same video in a module's own source", async () => {
+    const { s, c, config } = initVal({});
+    const postsVal = c.define(
+      "/src/content/posts.val.ts",
+      s.record(s.object({ intro: s.video() })).jsonValues(),
+      {
+        first: c.json(() =>
+          Promise.resolve({
+            default: {
+              intro: {
+                path: "/public/val/intro.mp4",
+                ...VIDEO_META,
+                captions: [{ path: "/public/val/gone.vtt", srclang: "en" }],
+              },
+            },
+          }),
+        ),
+      },
+    );
+    world = await createWorld({
+      config,
+      modules: [postsVal] as ValModule<never>[],
+      server: "fs",
+      publicFiles: { "/public/val/intro.mp4": MP4 },
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(
+      said(studio).map(({ message, action }) => ({ message, action })),
+    ).toEqual([
+      {
+        message:
+          "The subtitle track en /public/val/gone.vtt is not in the project. Choose it again, or remove the track.",
+        action: "open",
+      },
+    ]);
+  });
+});
+
+describe("local development: a video directory's default poster and captions, and a poster that is not an image", () => {
+  test("are listed, and one bad file does not stop the check", async () => {
+    const { s, c, config } = initVal({});
+    const videosVal = c.define(
+      "/src/media/videos.val.ts",
+      s.videodir("/public/val/videos", { accept: "video/*" }),
+      {
+        "/public/val/videos/dusk.mp4": {
+          ...VIDEO_META,
+          alt: null,
+          poster: {
+            path: "/public/val/videos/gone-poster.png",
+            ...PNG_META,
+          },
+          captions: [{ path: "/public/val/videos/gone.vtt", srclang: "en" }],
+        },
+      },
+    );
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({ outro: s.video() }),
+      {
+        outro: {
+          path: "/public/val/outro.mp4",
+          ...VIDEO_META,
+          poster: { path: "/public/val/broken.png", ...PNG_META },
+        },
+      },
+    );
+    world = await createWorld({
+      config,
+      modules: [videosVal, pageVal] as ValModule<never>[],
+      server: "fs",
+      publicFiles: {
+        "/public/val/videos/dusk.mp4": MP4,
+        "/public/val/outro.mp4": MP4,
+        "/public/val/broken.png": new TextEncoder().encode("not an image"),
+      },
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(
+      said(studio).map(({ message, action }) => ({ message, action })),
+    ).toEqual([
+      {
+        message:
+          "The poster /public/val/videos/gone-poster.png is not in the project. Take the poster again.",
+        action: "open",
+      },
+      {
+        message:
+          "The subtitle track en /public/val/videos/gone.vtt is not in the project. Choose it again, or remove the track.",
+        action: "open",
+      },
+      {
+        message:
+          "The poster /public/val/broken.png could not be read as an image. Take the poster again.",
+        action: "open",
+      },
+    ]);
+  });
+});
+
+describe("hosted (connected repository): remote subtitles and captions in the same language", () => {
+  test("are each asked of the host", async () => {
+    const { s, c, config } = initVal({ files: { remote: true } });
+    const ref = (file: string) =>
+      `https://remote.val.build/file/p/proj/b/01/v/0.0.1/h/0000000000/f/111111111111/p/public/val/${file}`;
+    const pageVal = c.define(
+      "/src/routes/_site.index.val.ts",
+      s.object({ intro: s.video() }),
+      {
+        intro: {
+          path: ref("intro.mp4"),
+          ...VIDEO_META,
+          captions: [
+            { path: ref("intro-en.vtt"), srclang: "en" },
+            { path: ref("intro-en-cc.vtt"), srclang: "en", kind: "captions" },
+          ],
+        },
+      },
+    );
+    world = await createWorld({
+      config,
+      modules: [pageVal] as ValModule<never>[],
+      server: "http",
+      repository: "connected",
+    });
+    const studio = await world.studio("editor");
+    await studio.validate.checkEverything();
+    expect(runStatus(studio)).toBe("done");
+    expect(said(studio).map((row) => row.message)).toEqual([
+      "The video is not at its address: remote.val.build answered 404.",
+      "The subtitle track en is not at its address: remote.val.build answered 404.",
+      "The caption track en is not at its address: remote.val.build answered 404.",
     ]);
   });
 });
