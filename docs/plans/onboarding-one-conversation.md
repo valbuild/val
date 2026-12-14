@@ -130,6 +130,11 @@ the thread, and what the top bar knows of the proposals (built, published,
 the site's address). Read in `AIChatSurface`'s `ConnectedChat` and `useAI`;
 never in `ValShell` or `useShellData`.
 
+Pictures, from `e2e/proposal/oneConversation.spec.ts` ("pictures of the
+thread", run with `VAL_E2E_SCREENSHOTS=<dir>`), at 1440x900, scale 2:
+[while building](../screenshots/onboarding-one-conversation/thread-while-building.png)
+and [after the first answer](../screenshots/onboarding-one-conversation/thread-after-first-answer.png).
+
 ## 3. What crosses the wire
 
 The Studio reaches the setup over the **AI WebSocket**, not
