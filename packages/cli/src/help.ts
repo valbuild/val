@@ -76,8 +76,10 @@ Options:
                            default, and an error stops the publish
   --strict                 Let a validation warning stop the publish too
   --no-typecheck           Build without typechecking the project. It runs by default,
-                           before anything is built, and a type error stops the
+                           while the site is built, and a type error stops the
                            publish
+  --rebuild-layer          Build the dependency layer even when Val Build holds one
+                           built from the same lockfile and dependencies
   --timings                Print how long each step took when the publish ends
   --timings-file [path]    Write each step's start and length to this file, as JSON`,
 

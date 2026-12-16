@@ -33,6 +33,7 @@ export {
   REEXPORT,
   SHIM_PREFIX,
 } from "./nodeShims";
+export { layerInputKey } from "./layerInputKey";
 export { cssModuleLoader } from "./cssModules";
 export { routeSplitter } from "./routeSplitter";
 export { generateRouteTree, isFileBased } from "./routes";
