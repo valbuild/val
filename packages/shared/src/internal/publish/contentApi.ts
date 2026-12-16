@@ -90,6 +90,18 @@ export type ContentPublishApi = {
          */
         baseRev?: string | null;
         /**
+         * What the layer `layerRev` names was built from: `layerInputKey` in
+         * @valbuild/tanstack-build, a hash of the lockfile, the dependencies,
+         * their stylesheets, the base layer and the builder.
+         *
+         * Content keeps it beside the layer and hands it back with the build
+         * target (`project.inputKey`), so the next publish whose inputs are
+         * the same names the layer rather than building it again. Left out
+         * when it is not known: a build made elsewhere, a layer named with
+         * `--layer-rev`, or a project whose inputs cannot all be read.
+         */
+        layerInputKey?: string | null;
+        /**
          * Whether the app links its own CSS.
          *
          * Build metadata the loader needs and no artifact carries, so it has to
