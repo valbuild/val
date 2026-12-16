@@ -127,6 +127,55 @@ const key = (
       pnpmLayout: await key(pnpmLayout),
       workspaceLockfile: await key(project({}, "apps/site")),
       noDependencies: await key(plain, { deps: [], css: {} }),
+      // npm reads the shrinkwrap and ignores package-lock.json beside it.
+      shrinkwrap: await key(
+        project({
+          "pnpm-lock.yaml": null,
+          "package-lock.json": '{"lockfileVersion":3}',
+          "npm-shrinkwrap.json": '{"lockfileVersion":3,"packages":{"a":1}}',
+        }),
+      ),
+      shrinkwrapMoved: await key(
+        project({
+          "pnpm-lock.yaml": null,
+          "package-lock.json": '{"lockfileVersion":3}',
+          "npm-shrinkwrap.json": '{"lockfileVersion":3,"packages":{"a":2}}',
+        }),
+      ),
+      packageLockMovedBesideShrinkwrap: await key(
+        project({
+          "pnpm-lock.yaml": null,
+          "package-lock.json": '{"lockfileVersion":3,"packages":{"b":1}}',
+          "npm-shrinkwrap.json": '{"lockfileVersion":3,"packages":{"a":1}}',
+        }),
+      ),
+      // Resolved from a local directory, anywhere in the tree.
+      pnpmFileDependency: await key(
+        project({
+          "pnpm-lock.yaml":
+            "lockfileVersion: '9.0'\npackages:\n  local@file:../local:\n    resolution: {directory: ../local, type: directory}\n",
+        }),
+      ),
+      pnpmInjected: await key(
+        project({
+          "pnpm-lock.yaml":
+            "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependenciesMeta:\n      ui:\n        injected: true\n",
+        }),
+      ),
+      npmFileDependency: await key(
+        project({
+          "pnpm-lock.yaml": null,
+          "package-lock.json":
+            '{"packages":{"node_modules/local":{"resolved":"file:../local"}}}',
+        }),
+      ),
+      // Packages NAMED like a protocol are not one.
+      lookAlikeNames: await key(
+        project({
+          "pnpm-lock.yaml":
+            "lockfileVersion: '9.0'\npackages:\n  get-caller-file@2.0.5: {}\n  require-directory@2.1.1: {}\nsnapshots:\n  x:\n    dependencies:\n      get-caller-file: 2.0.5\n      require-directory: 2.1.1\n",
+        }),
+      ),
     };
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } finally {

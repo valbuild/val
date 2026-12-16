@@ -25,7 +25,14 @@ type Probe = Record<
   | "linked"
   | "pnpmLayout"
   | "workspaceLockfile"
-  | "noDependencies",
+  | "noDependencies"
+  | "shrinkwrap"
+  | "shrinkwrapMoved"
+  | "packageLockMovedBesideShrinkwrap"
+  | "pnpmFileDependency"
+  | "pnpmInjected"
+  | "npmFileDependency"
+  | "lookAlikeNames",
   string | null
 >;
 
@@ -69,4 +76,22 @@ test("no key when an input cannot be known: nothing is skipped then", () => {
 test("pnpm's links into its store, and a workspace root's lockfile, are installs", () => {
   expect(probe.pnpmLayout).toMatch(/^l1-/);
   expect(probe.workspaceLockfile).toMatch(/^l1-/);
+});
+
+test("npm's shrinkwrap is the lockfile when both are there, as npm reads it", () => {
+  expect(probe.shrinkwrap).toMatch(/^l1-/);
+  expect(probe.shrinkwrapMoved).not.toBe(probe.shrinkwrap);
+  // package-lock.json is ignored beside it, by npm and by this.
+  expect(probe.packageLockMovedBesideShrinkwrap).toBe(probe.shrinkwrap);
+});
+
+test("no key when the lockfile resolves anything from a local directory", () => {
+  // pnpm copies these into node_modules, so the link check cannot see them.
+  expect(probe.pnpmFileDependency).toBeNull();
+  expect(probe.pnpmInjected).toBeNull();
+  expect(probe.npmFileDependency).toBeNull();
+});
+
+test("a package named like a protocol is not a local one", () => {
+  expect(probe.lookAlikeNames).toMatch(/^l1-/);
 });
