@@ -1,5 +1,22 @@
 # @valbuild/shared
 
+## 0.159.14
+
+### Patch Changes
+
+- [#1194](https://github.com/valbuild/val/pull/1194) [`4d20221`](https://github.com/valbuild/val/commit/4d202212e75479ea618da89bd487a6162a26852c) Thanks [@freekh](https://github.com/freekh)! - **Code mode's TypeScript answers read better.** When the assistant asks where a component is used, each place is listed once: a closing tag such as `</LinkButton>` is no longer counted as a separate use, and a line that names the component twice appears once. When it asks what a prop accepts, the values come in the order they were declared (`"xs" | "sm" | "md" | "lg"`) instead of the order TypeScript happened to meet them.
+
+- [#1196](https://github.com/valbuild/val/pull/1196) [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d) Thanks [@freekh](https://github.com/freekh)! - Val Build can now explain an error in its own words, with a link to where it is fixed, and the Studio shows that explanation instead of "Could not publish".
+
+  The first error explained this way is a GitHub repository Val Build cannot read. This happens when Val's GitHub app has lost access to the repository, for example after the repository was removed from the app's list of repositories on GitHub. Every publish fails until access is restored. The Studio now shows what is wrong and who can fix it, in a message that stays until you close it, with a button to the project's repository settings in Val Build. That page checks access straight away and links to the place on GitHub where it is restored. Your changes are kept, so you can publish again once that is fixed.
+
+  When saving a change fails for a reason Val Build explains, the notice shows the same button, and offers "Try again" only when trying again can help.
+
+  The server log now also says why a `.val.ts` file could not be read and at which commit. Before, it only said `Could not find file … in response`.
+
+- Updated dependencies [[`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb)]:
+  - @valbuild/core@0.159.14
+
 ## 0.159.13
 
 ### Patch Changes
