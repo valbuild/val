@@ -64,7 +64,7 @@ export const platformSuite: PlatformSuiteJson = {
   results: [],
 };
 
-export const platformChecks: PlatformChecksJson = {
+export const platformChecks: Extract<PlatformChecksJson, { hosted: true }> = {
   hosted: true,
   canRun: true,
   canManageSecrets: false,
