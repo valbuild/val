@@ -71,7 +71,6 @@ function setup({
         text: "Calling it Bergen Bakery",
         change: { label: "Rename", say: "Call the site " },
         name: "Bergen Bakery",
-        address: "https://b4k3ry.valstart.dev",
         applied: true,
         reason: null,
       },
@@ -185,7 +184,10 @@ function view(
     list: codeSession,
   },
 ) {
-  return threadView(thread, phase, () => earlier, facts, null);
+  return threadView(thread, phase, () => earlier, facts, {
+    url: "https://f3a9c21.valstart.dev",
+    domainsUrl: "https://admin.val.build/~/acme/bakery/domains",
+  });
 }
 
 const base: Pick<

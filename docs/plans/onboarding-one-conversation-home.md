@@ -54,7 +54,7 @@ Content → client, always with the request's `id`:
       features: string[],                 // the kept features, by name
       // The setup model's background choices, in the person's words, each
       // { kind, text, change: { label, say } | null } and its kind's fields
-      // (types/src/setup/progress.ts): preset, name (address, applied,
+      // (types/src/setup/progress.ts): preset, name (applied,
       // reason), removed (features), look (swatches, mode, corners, borders,
       // applied, reason), building (proposal, status, reason).
       progress: SetupProgress[],

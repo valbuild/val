@@ -566,6 +566,21 @@ export function toAdminLinks(
 }
 
 /**
+ * The project's domain setting in Val Build: `/~/<org>/<project>/domains`, a
+ * section of the project's page, where a domain of its own is connected.
+ * For the same projects `toAdminLinks` has links for, and none other.
+ */
+export function toDomainsHref(
+  config: { project?: string; appHost?: string } | undefined,
+): string | undefined {
+  const at = adminProjectOf(config);
+  if (at === undefined) {
+    return undefined;
+  }
+  return `${at.host}/~/${encodeURIComponent(at.org)}/${encodeURIComponent(at.project)}/domains`;
+}
+
+/**
  * The project's variables and secrets in Val Build: `/manage-env/<org>/<project>`,
  * which the admin app keeps for this and redirects to the project's Variables
  * section -- the same arrangement as `/manage-ai`. For the same projects

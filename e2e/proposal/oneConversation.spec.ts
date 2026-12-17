@@ -66,7 +66,6 @@ function setup(
         text: "Calling it Bergen Bakery",
         change: { label: "Rename", say: "Call the site " },
         name: "Bergen Bakery",
-        address: "https://b4k3ry.valstart.dev",
         applied: true,
       },
       {

@@ -52,7 +52,6 @@ function thread(segments: ConversationThread["segments"]): ConversationThread {
           text: "Calling it Bergen Bakery",
           change: { label: "Rename", say: "Call the site " },
           name: "Bergen Bakery",
-          address: "https://abc123.valstart.dev",
           applied: true,
           reason: null,
         },
@@ -122,7 +121,10 @@ function view(
     phase,
     () => ({ kind: "ready", list: CODE_SESSION }),
     facts,
-    null,
+    {
+      url: "https://f3a9c21.valstart.dev",
+      domainsUrl: "https://admin.val.build/~/acme/bakery/domains",
+    },
   );
 }
 
@@ -166,12 +168,20 @@ test("after code mode: the code session above, in the same style, and the brief 
   expect(
     screen.getByText("I made it warm, and left out the blog."),
   ).toBeTruthy();
-  const published = screen.getByRole("separator", {
-    name: "Published https://abc123.valstart.dev",
-  });
-  expect(within(published).getByRole("link").getAttribute("href")).toBe(
-    "https://abc123.valstart.dev",
-  );
+  // Published, once: where the site is served, and the way to a domain of
+  // its own -- the project's domain setting, not the settings page.
+  const published = screen.getByTestId("ai-thread-published");
+  expect(
+    within(published)
+      .getByRole("link", { name: "f3a9c21.valstart.dev" })
+      .getAttribute("href"),
+  ).toBe("https://f3a9c21.valstart.dev");
+  expect(
+    within(published)
+      .getByRole("link", { name: "Connect your own domain" })
+      .getAttribute("href"),
+  ).toBe("https://admin.val.build/~/acme/bakery/domains");
+  expect(screen.getAllByTestId("ai-thread-published")).toHaveLength(1);
   expect(screen.getByRole("separator", { name: "Content" })).toBeTruthy();
 });
 
@@ -183,7 +193,7 @@ test("an earlier part that could not be read offers Try again", () => {
       "content",
       () => ({ kind: "failed", onRetry }),
       null,
-      null,
+      { url: null, domainsUrl: null },
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));

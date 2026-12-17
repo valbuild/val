@@ -4,7 +4,6 @@ import {
   markBriefSent,
   pictureFile,
   setupProposalName,
-  setupSiteAddress,
   createThreadRequests,
   type AIGetThreadMessage,
   noteThreadSessionBorn,
@@ -122,7 +121,6 @@ describe("a thread as content sends it", () => {
             text: "Calling it Bergen Bakery",
             change: { label: "Rename", say: "Call the site " },
             name: "Bergen Bakery",
-            address: "https://abc123.valstart.dev",
             applied: true,
             reason: null,
           },
@@ -160,7 +158,6 @@ describe("a thread as content sends it", () => {
       segments: [{ phase: "code", sessionId: S1 }],
     });
     if (parsed === null) throw new Error("no thread");
-    expect(setupSiteAddress(parsed.setup)).toBe("https://abc123.valstart.dev");
     expect(setupProposalName(parsed.setup)).toBe("p1");
   });
 
@@ -176,7 +173,7 @@ describe("a thread as content sends it", () => {
     ).toBe(null);
   });
 
-  test("nothing left to build: no proposal, and no address before a name", () => {
+  test("nothing left to build: no proposal", () => {
     const setup = parseConversationThread({
       setup: { id: "s" },
       segments: [],
@@ -191,7 +188,6 @@ describe("a thread as content sends it", () => {
       proposal: null,
     });
     if (setup === undefined) throw new Error("no setup");
-    expect(setupSiteAddress(setup)).toBe(null);
     expect(setupProposalName(setup)).toBe(null);
   });
 

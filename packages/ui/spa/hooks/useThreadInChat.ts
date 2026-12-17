@@ -19,15 +19,15 @@ import {
   readThread,
   setConversationThread,
   setupProposalName,
-  setupSiteAddress,
   threadHasSession,
   threadPosition,
   useConversationThread,
   useProposalFacts,
-  useSiteUrl,
+  useSiteLinks,
   type ConversationThread,
   type ProposalFacts,
   type SetupForStudio,
+  type SiteLinks,
   type StudioPhase,
 } from "./conversationThread";
 
@@ -230,7 +230,7 @@ export function useThreadInChat({
   const proposalFacts = useProposalFacts(
     thread === null ? null : setupProposalName(thread.setup),
   );
-  const siteUrl = useSiteUrl();
+  const site = useSiteLinks();
 
   const view = useMemo<ChatThreadView | null>(
     () =>
@@ -241,9 +241,9 @@ export function useThreadInChat({
             phase ?? thread.segments.at(-1)?.phase ?? "code",
             parts.of,
             proposalFacts,
-            siteUrl,
+            site,
           ),
-    [thread, phase, parts, proposalFacts, siteUrl],
+    [thread, phase, parts, proposalFacts, site],
   );
 
   const leave = useCallback(() => {
@@ -278,7 +278,8 @@ function replaceAddress(href: string): void {
  * What the chat shows of `thread` in `phase` (see `ChatThreadView`): the
  * brief and the setup's progress lines first; then the sessions before the
  * one shown, a phase line wherever the phase changed, and "Published" after
- * the code session that published the site; and what the assistant says
+ * the code session that published the site -- with its address and the way
+ * to a domain of its own, shown there once; and what the assistant says
  * when code mode was just turned off. The hook's, and the stories'.
  */
 export function threadView(
@@ -288,7 +289,7 @@ export function threadView(
     sessionId: string,
   ) => Extract<ChatThreadItem, { kind: "part" }>["messages"],
   proposal: ProposalFacts | null,
-  siteUrl: string | null,
+  site: SiteLinks,
 ): ChatThreadView {
   const { setup, segments } = thread;
   const position = threadPosition(thread, phase);
@@ -303,7 +304,8 @@ export function threadView(
       ? {
           kind: "published",
           key: "published",
-          address: setupSiteAddress(setup) ?? siteUrl,
+          address: site.url,
+          domainsUrl: site.domainsUrl,
         }
       : null;
   /** The last code session before the shown one: where the site went live. */

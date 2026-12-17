@@ -79,7 +79,7 @@ import { studioCodeUpdateDeps } from "../../proposals/studioCodeUpdate";
 import { mergeNeedsBuild } from "../../proposals/mergeNeedsBuild";
 import { randomUUID } from "../../utils/randomUUID";
 import { withContinuation } from "../../proposals/continueHandoff";
-import { toAdminLinks } from "../shell/shellDataMapping";
+import { toAdminLinks, toDomainsHref } from "../shell/shellDataMapping";
 import { useSaveUnsaved, useValConfig } from "../ValFieldProvider";
 import {
   restoreCodeOf,
@@ -503,9 +503,13 @@ export function useProposalsBar({
    */
   const listed = ready?.proposals ?? NO_PROPOSALS;
   const listedSiteUrl = ready?.siteUrl ?? null;
+  const domainsUrl = toDomainsHref(config) ?? null;
   useEffect(() => {
-    reportProposalFacts(proposalFactsOf(listed, currentJson), listedSiteUrl);
-  }, [listed, currentJson, listedSiteUrl]);
+    reportProposalFacts(proposalFactsOf(listed, currentJson), {
+      url: listedSiteUrl,
+      domainsUrl,
+    });
+  }, [listed, currentJson, listedSiteUrl, domainsUrl]);
   const waitingOnContent = here !== null && contentIsWorkingOn(currentJson);
   useEffect(() => {
     if (!waitingOnContent) return;

@@ -42,9 +42,8 @@ export type SetupProgress =
   | ({ kind: "preset"; preset: { id: string; name: string } } & ProgressBase)
   | ({
       kind: "name";
+      /** The site's name: content, which Rename changes. */
       name: string;
-      /** The site's address, once it has one. Cannot be renamed. */
-      address: string | null;
       applied: boolean;
       reason: string | null;
     } & ProgressBase)
@@ -88,7 +87,6 @@ const PresetLine = z.object({
 });
 const NameLine = z.object({
   name: z.string(),
-  address: z.string().nullish(),
   applied: z.boolean().catch(true),
   reason: z.string().nullish(),
 });
@@ -134,7 +132,6 @@ function parseProgress(value: unknown): SetupProgress | null {
         return {
           kind: "name",
           name: line.data.name,
-          address: line.data.address ?? null,
           applied: line.data.applied,
           reason: line.data.reason ?? null,
           text,
@@ -562,14 +559,6 @@ export function phaseLabel(phase: StudioPhase): string {
 export const CONTENT_WELCOME =
   "Code mode is off. Your site's code stays as it is, and I can help with the content now: the words, the pictures, the pages. What would you like to change?";
 
-/** The address the site is live at, by the setup's name line, if it has one. */
-export function setupSiteAddress(setup: SetupForStudio): string | null {
-  for (const line of setup.progress) {
-    if (line.kind === "name" && line.address !== null) return line.address;
-  }
-  return null;
-}
-
 /** The proposal the setup opened, by its building line or its proposal. */
 export function setupProposalName(setup: SetupForStudio): string | null {
   for (const line of setup.progress) {
@@ -638,17 +627,28 @@ export function useConversationThread(): ConversationThread | null {
  */
 export type ProposalFacts = { built: boolean; published: boolean };
 
+/**
+ * The site's links, shown once, where it is published: its address (the
+ * generated one Val Build serves), and the project's domain setting in Val
+ * Build, to put a domain of its own on it.
+ */
+export type SiteLinks = { url: string | null; domainsUrl: string | null };
+
+const NO_SITE_LINKS: SiteLinks = { url: null, domainsUrl: null };
+
 let facts: {
   byName: ReadonlyMap<string, ProposalFacts>;
-  siteUrl: string | null;
-} = { byName: new Map(), siteUrl: null };
+  site: SiteLinks;
+} = { byName: new Map(), site: NO_SITE_LINKS };
 const factListeners = new Set<() => void>();
 
 export function reportProposalFacts(
   byName: ReadonlyMap<string, ProposalFacts>,
-  siteUrl: string | null,
+  site: SiteLinks,
 ): void {
-  let moved = siteUrl !== facts.siteUrl || byName.size !== facts.byName.size;
+  const siteMoved =
+    site.url !== facts.site.url || site.domainsUrl !== facts.site.domainsUrl;
+  let moved = siteMoved || byName.size !== facts.byName.size;
   const next = new Map<string, ProposalFacts>();
   for (const [name, fact] of byName) {
     const before = facts.byName.get(name);
@@ -664,7 +664,7 @@ export function reportProposalFacts(
     }
   }
   if (!moved) return;
-  facts = { byName: next, siteUrl };
+  facts = { byName: next, site: siteMoved ? site : facts.site };
   for (const listener of factListeners) listener();
 }
 
@@ -681,9 +681,9 @@ export function useProposalFacts(name: string | null): ProposalFacts | null {
   return useSyncExternalStore(subscribeFacts, read, read);
 }
 
-/** The site's address, as the proposals list says it. */
-export function useSiteUrl(): string | null {
-  const read = () => facts.siteUrl;
+/** The site's address and its domain setting, as the top bar knows them. */
+export function useSiteLinks(): SiteLinks {
+  const read = () => facts.site;
   return useSyncExternalStore(subscribeFacts, read, read);
 }
 

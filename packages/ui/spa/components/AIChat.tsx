@@ -65,6 +65,7 @@ import {
   EarlierPartPending,
   PhaseLine,
   ProgressLines,
+  PublishedLine,
   ThreadWelcome,
   type ChatThreadItem,
   type ChatThreadView,
@@ -1831,7 +1832,13 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   /** An earlier session of a thread, or the line where the site went live. */
   const renderThreadItem = (item: ChatThreadItem) => {
     if (item.kind === "published") {
-      return <PhaseLine key={item.key} label="Published" href={item.address} />;
+      return (
+        <PublishedLine
+          key={item.key}
+          address={item.address}
+          domainsUrl={item.domainsUrl}
+        />
+      );
     }
     return (
       <section

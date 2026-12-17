@@ -88,8 +88,14 @@ What the chat shows, top to bottom, in ONE message style:
 3. **Each earlier session**, drawn by the chat's own `MessageBubble` from
    what `useAI` reads of a chat it opens (`readChat`: the transcript, or the
    messages when it is not whole), with a phase line where the phase
-   changed ("Content", "Code mode") and **"Published"**, with the live
-   address, after the code session that published the site.
+   changed ("Content", "Code mode") and **"Published"** after the code
+   session that published the site: the one place the site's generated
+   address (`https://<7 hex>.valstart.dev`, the proposals list's `siteUrl`)
+   is shown, with "Connect your own domain", a link to the project's exact
+   domain setting in Val Build (`/~/<org>/<project>/domains`,
+   `toDomainsHref`). There is no readable `<name>.valstart.dev` alias, and
+   the name line carries no address: Rename changes the site's name, which
+   is content.
 4. **The current session**, live. The first session starts with the brief,
    which is drawn once, above. When code mode was just turned off and the
    content session is still empty, a short canned line says code mode is

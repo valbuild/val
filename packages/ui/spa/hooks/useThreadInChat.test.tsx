@@ -51,7 +51,6 @@ function setup(over: Partial<SetupForStudio> = {}): SetupForStudio {
         text: "Calling it Bergen Bakery",
         change: { label: "Rename", say: "Call the site " },
         name: "Bergen Bakery",
-        address: "https://abc123.valstart.dev",
         applied: true,
         reason: null,
       },
@@ -143,7 +142,7 @@ beforeEach(() => {
 afterEach(() => {
   registerThreadRequester(null);
   setConversationThread(null);
-  reportProposalFacts(new Map(), null);
+  reportProposalFacts(new Map(), { url: null, domainsUrl: null });
   at("/val");
 });
 
@@ -469,22 +468,22 @@ test("the building line turns to a tick when the proposal's first version is bui
   content(() => null);
   const { result } = chat({ phase: "code", currentSessionId: S1, busy: false });
   act(() =>
-    reportProposalFacts(
-      new Map([["p1", { built: false, published: false }]]),
-      null,
-    ),
+    reportProposalFacts(new Map([["p1", { built: false, published: false }]]), {
+      url: null,
+      domainsUrl: null,
+    }),
   );
   expect(result.current.view?.progress[2].state).toBe("working");
   act(() =>
-    reportProposalFacts(
-      new Map([["p1", { built: true, published: false }]]),
-      null,
-    ),
+    reportProposalFacts(new Map([["p1", { built: true, published: false }]]), {
+      url: null,
+      domainsUrl: null,
+    }),
   );
   expect(result.current.view?.progress[2].state).toBe("done");
 });
 
-test("published: a line with the live address, after the code session that published it", async () => {
+test("published: a line with the site's address and the way to a domain of its own, after the code session that published it", async () => {
   setConversationThread(
     thread([
       { phase: "code", sessionId: CODE },
@@ -500,16 +499,17 @@ test("published: a line with the live address, after the code session that publi
   // Still in the code session: after its messages.
   setConversationThread(thread([{ phase: "code", sessionId: CODE }]));
   act(() =>
-    reportProposalFacts(
-      new Map([["p1", { built: true, published: true }]]),
-      "https://site.example.com",
-    ),
+    reportProposalFacts(new Map([["p1", { built: true, published: true }]]), {
+      url: "https://f3a9c21.valstart.dev",
+      domainsUrl: "https://admin.val.build/~/acme/bakery/domains",
+    }),
   );
   expect(result.current.view?.after).toEqual([
     {
       kind: "published",
       key: "published",
-      address: "https://abc123.valstart.dev",
+      address: "https://f3a9c21.valstart.dev",
+      domainsUrl: "https://admin.val.build/~/acme/bakery/domains",
     },
   ]);
   // Then in content: between the code session and the content line.

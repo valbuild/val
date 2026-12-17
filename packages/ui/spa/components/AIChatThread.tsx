@@ -51,8 +51,10 @@ export type ChatThreadItem =
   | {
       kind: "published";
       key: string;
-      /** Where the site is live, when that is known. */
+      /** Where the site is live: the address Val Build serves it at. */
       address: string | null;
+      /** The project's domain setting in Val Build, for a domain of its own. */
+      domainsUrl: string | null;
     };
 
 /** One of the setup's background choices, as a row. */
@@ -105,6 +107,38 @@ export function PhaseLine({
         </a>
       )}
       <span className="h-px flex-1 bg-border-primary" />
+    </div>
+  );
+}
+
+/**
+ * Where the site went live, once, at the point in the conversation it
+ * happened: the address it is served at, and "Connect your own domain",
+ * which goes to the project's domain setting in Val Build.
+ */
+export function PublishedLine({
+  address,
+  domainsUrl,
+}: {
+  address: string | null;
+  domainsUrl: string | null;
+}) {
+  return (
+    <div
+      className="flex flex-col items-center gap-1"
+      data-testid="ai-thread-published"
+    >
+      <PhaseLine label="Published" href={address} />
+      {domainsUrl !== null && (
+        <a
+          href={domainsUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="text-[0.6875rem] text-fg-secondary hover:text-fg-primary hover:underline"
+        >
+          Connect your own domain
+        </a>
+      )}
     </div>
   );
 }
