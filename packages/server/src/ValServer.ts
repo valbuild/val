@@ -120,6 +120,13 @@ import { VAL_CLIENT_HEADERS } from "./valClient";
 import { fetchFresh } from "./crossRequest";
 import { moduleFilePathOfRoute } from "./routePath";
 import { isLastingAnswer } from "./head";
+import {
+  readPlatformChecks,
+  readPlatformScreenshot,
+  readPlatformSuite,
+  startPlatformChecks,
+  type PlatformCredential,
+} from "./platformChecks";
 
 export type ValServerOptions = {
   route: string;
@@ -412,6 +419,46 @@ export const ValServer = (
   });
   const serverOps = platform.createOps(valModules, options);
   /** For `checks.pages`: the page routers' keys, from the modules. */
+  /**
+   * Val's platform, as a hosted app's Studio reaches it for checks: the app's
+   * key, with the signed-in editor named. Null outside proxy mode, or for
+   * someone not signed in (the reason, for a 401).
+   */
+  const checksPlatform = (
+    cookies: Partial<Record<"val_session", string>>,
+  ):
+    | {
+        status: "ok";
+        contentUrl: string;
+        project: string;
+        credential: PlatformCredential;
+        target: { kind: "site" } | { kind: "proposal"; name: string };
+      }
+    | { status: 401 | 501; message: string } => {
+    if (options.mode !== "http") {
+      return {
+        status: 501,
+        message:
+          "Checks run on Val's platform for a hosted app. Here they run on this machine: the Checks view's local runs.",
+      };
+    }
+    const auth = getAuth(cookies);
+    if (auth.error || !("id" in auth) || auth.id === null) {
+      return {
+        status: 401,
+        message: auth.error ?? "Sign in to run the site's checks.",
+      };
+    }
+    return {
+      status: "ok",
+      contentUrl: options.valContentUrl,
+      project: options.project,
+      credential: { apiKey: options.apiKey, profileId: auth.id },
+      target: options.proposal
+        ? { kind: "proposal", name: options.proposal.name }
+        : { kind: "site" },
+    };
+  };
   const checksPageRouters = async () => {
     const extracted = await extractValModules(valModules);
     return pageRouterKeys(extracted.serializedSchemas, extracted.sources);
@@ -2523,6 +2570,106 @@ export const ValServer = (
             filePath,
             patchId,
           },
+        };
+      },
+    },
+    "/checks/platform": {
+      GET: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        const platform = checksPlatform(req.cookies);
+        if (platform.status !== "ok") {
+          return {
+            status: platform.status,
+            json: { message: platform.message },
+          };
+        }
+        const read = await readPlatformChecks({
+          ...platform,
+          proposal:
+            platform.target.kind === "proposal" ? platform.target.name : null,
+        });
+        if (read.status === "error") {
+          return { status: 502, json: { message: read.message } };
+        }
+        return {
+          status: 200,
+          json: { target: platform.target, checks: read.checks },
+        };
+      },
+    },
+    "/checks/platform/run": {
+      POST: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        const platform = checksPlatform(req.cookies);
+        if (platform.status !== "ok") {
+          return {
+            status: platform.status,
+            json: { message: platform.message },
+          };
+        }
+        const started = await startPlatformChecks({
+          ...platform,
+          trigger: req.body.again ? "run-again" : "run-now",
+          ...(req.body.names ? { names: req.body.names } : {}),
+        });
+        if (started.status === "error") {
+          return { status: 502, json: { message: started.message } };
+        }
+        return { status: 200, json: { suite: started.suite } };
+      },
+    },
+    "/checks/platform/suite": {
+      GET: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        const platform = checksPlatform(req.cookies);
+        if (platform.status !== "ok") {
+          return {
+            status: platform.status,
+            json: { message: platform.message },
+          };
+        }
+        const read = await readPlatformSuite({
+          ...platform,
+          suite: req.query.id,
+        });
+        if (read.status === "error") {
+          return { status: 502, json: { message: read.message } };
+        }
+        return { status: 200, json: { suite: read.suite } };
+      },
+    },
+    "/checks/platform/screenshot": {
+      GET: async (req) => {
+        const platform = checksPlatform(req.cookies);
+        if (platform.status !== "ok") {
+          return {
+            status: platform.status,
+            json: { message: platform.message },
+          };
+        }
+        const shot = await readPlatformScreenshot({
+          ...platform,
+          run: req.query.run,
+        });
+        if (shot.status === "gone") {
+          return { status: 410, json: { message: shot.message } };
+        }
+        if (shot.status === "error") {
+          return { status: 502, json: { message: shot.message } };
+        }
+        return {
+          status: 200,
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": "private, max-age=3600",
+          },
+          body: bufferToReadableStream(shot.bytes),
         };
       },
     },

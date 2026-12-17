@@ -313,3 +313,53 @@ export async function waitForPlatformSuite(input: {
     await sleep(input.intervalMs ?? 1_500);
   }
 }
+
+/** A failure's screenshot, while Val keeps it (a day in free mode). */
+export async function readPlatformScreenshot(input: {
+  contentUrl: string;
+  project: string;
+  credential: PlatformCredential;
+  run: string;
+  fetchImpl?: typeof fetch;
+}): Promise<
+  | { status: "ok"; bytes: Uint8Array }
+  | { status: "gone"; message: string }
+  | PlatformFailure
+> {
+  const url = urlOf(
+    input,
+    `v1/${projectPath(input.project)}/checks/screenshots/${encodeURIComponent(input.run)}`,
+  );
+  try {
+    const res = await (input.fetchImpl ?? fetch)(url, {
+      headers: headersOf(input.credential),
+      redirect: "manual",
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (res.status === 200) {
+      return { status: "ok", bytes: new Uint8Array(await res.arrayBuffer()) };
+    }
+    const body: unknown = await res.json().catch(() => null);
+    if (res.status === 410 || res.status === 404) {
+      return {
+        status: "gone",
+        message:
+          messageOf(body) ??
+          "This screenshot is no longer kept. Run the check again for a new one.",
+      };
+    }
+    return failure(
+      { status: res.status, body },
+      input,
+      input.credential,
+      "the screenshot was not read",
+    );
+  } catch (err) {
+    return failure(
+      { status: 0, error: err instanceof Error ? err.message : String(err) },
+      input,
+      input.credential,
+      "the screenshot was not read",
+    );
+  }
+}

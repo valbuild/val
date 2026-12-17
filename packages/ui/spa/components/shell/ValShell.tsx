@@ -2031,7 +2031,8 @@ const ValShellBody = memo(function ValShellBody({
     // Unlinked: see VAL_ADEPT_ROUTE.
     <AdeptView />
   ) : navigation.isChecksView ? (
-    // The project's checks, run on this machine: see VAL_CHECKS_ROUTE.
+    // The project's checks: run on this machine in local development, on
+    // Val's platform for a hosted app. See VAL_CHECKS_ROUTE.
     <ChecksView />
   ) : navigation.isComponentsView ? (
     // EXPERIMENTAL: see VAL_COMPONENTS_ROUTE. The components themselves are
@@ -2379,12 +2380,12 @@ const ValShellBody = memo(function ValShellBody({
               historyActive={navigation.isHistoryView}
               onOpenHistory={() => navigation.navigate(VAL_HISTORY_ROUTE)}
               /*
-               * Checks run on the developer's machine in this release, so the
-               * button is offered where they can: local development, and not
-               * the demo, whose server runs in the tab.
+               * Checks run on the developer's machine in local development,
+               * and on Val's platform for a hosted app. Not in the demo, whose
+               * server runs in the tab.
                */
               checks={
-                mode === "fs" && demo === null
+                (mode === "fs" || mode === "http") && demo === null
                   ? {
                       active: navigation.isChecksView,
                       onOpen: () => navigation.navigate(VAL_CHECKS_ROUTE),

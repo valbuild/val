@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { VAL_STUDIO_HEADER } from "@valbuild/shared/internal";
-import { useClient } from "../ValProvider";
+import { useClient, useValMode } from "../ValProvider";
+import { PlatformChecksView } from "./PlatformChecksView";
 import {
   ChecksViewSurface,
   type ChecksRunning,
@@ -17,11 +18,17 @@ import {
  * the ones in the Checks UX stories (view-local, view-local-no-playwright,
  * view-empty, failure-detail).
  *
- * Offered only in fs mode (`ValShell` decides): on a deployed Studio the
- * checks will run on Val's platform, which is a later release.
+ * On a hosted app (proxy mode) the checks run on Val's platform instead:
+ * `PlatformChecksView`.
  */
 
 export function ChecksView() {
+  const mode = useValMode();
+  if (mode === "http") return <PlatformChecksView />;
+  return <LocalChecksView />;
+}
+
+function LocalChecksView() {
   const client = useClient();
   const [view, setView] = useState<ChecksViewState>({ status: "loading" });
   const [running, setRunning] = useState<ChecksRunning>(null);

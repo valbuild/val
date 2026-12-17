@@ -1,0 +1,325 @@
+import { ListChecks, Play, RotateCw } from "lucide-react";
+import type {
+  PlatformCheckResultJson,
+  PlatformChecksJson,
+  PlatformSuiteJson,
+} from "@valbuild/shared/internal";
+import { Button } from "../designSystem/button";
+import { Spinner } from "../designSystem/spinner";
+import { FailureDetail, Notice, StatusChip } from "./ChecksViewSurface";
+
+/**
+ * The Checks view of a hosted app's Studio: the checks run on Val's platform,
+ * in Val's browsers (phase 2 of the checks plan in valbuild/home). Each check
+ * with its latest result here (the proposal this Studio is in, or the site)
+ * and on the site, Run now for all and Run again for one, the latest runs,
+ * and what a run that could not run says. No fetching: `PlatformChecksView`
+ * is the connected one.
+ */
+
+export type PlatformTarget =
+  | { kind: "site" }
+  | { kind: "proposal"; name: string };
+
+export type PlatformChecksState =
+  | { status: "loading" }
+  | { status: "failed"; message: string }
+  | {
+      status: "loaded";
+      target: PlatformTarget;
+      checks: PlatformChecksJson;
+    };
+
+/** The run started from this view, while it runs, and what it came to. */
+export type PlatformRun =
+  | { status: "idle" }
+  | { status: "starting"; names: string[] | null }
+  | { status: "running"; names: string[] | null; suite: PlatformSuiteJson }
+  | { status: "could-not-start"; message: string; names: string[] | null };
+
+export function PlatformChecksSurface({
+  state,
+  run,
+  screenshotUrl,
+  onRun,
+  onRetryLoad,
+}: {
+  state: PlatformChecksState;
+  run: PlatformRun;
+  /** Where a run's screenshot is, through this app's Val server. */
+  screenshotUrl: (runId: string) => string;
+  /** Run these checks, or all (null). `again`: a person's Run again. */
+  onRun: (names: string[] | null, again: boolean) => void;
+  onRetryLoad: () => void;
+}) {
+  const busy = run.status === "starting" || run.status === "running";
+  /** All of them (null), or these, while a run started here runs. */
+  const runningAll = busy && run.names === null;
+  const loaded = state.status === "loaded" ? state : null;
+  const hosted = loaded !== null && loaded.checks.hosted ? loaded.checks : null;
+  return (
+    <div
+      className="flex flex-col gap-4 p-6 text-sm"
+      data-testid="platform-checks-view"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <ListChecks size={18} aria-hidden />
+        <h1 className="text-xl font-semibold">Checks</h1>
+        <span className="rounded-full bg-bg-secondary px-2 py-0.5 text-xs font-semibold text-fg-secondary">
+          Val's browsers · counted
+        </span>
+        {hosted !== null && (
+          <Button
+            className="ml-auto"
+            size="sm"
+            disabled={busy}
+            onClick={() => onRun(null, false)}
+          >
+            {runningAll ? (
+              <Spinner className="mr-1 h-3 w-3" />
+            ) : (
+              <Play size={13} className="mr-1" aria-hidden />
+            )}
+            {runningAll ? "Running…" : "Run now"}
+          </Button>
+        )}
+      </div>
+
+      {state.status === "loading" && (
+        <div className="flex items-center gap-2 text-fg-secondary">
+          <Spinner className="h-4 w-4" /> Reading the checks' results…
+        </div>
+      )}
+      {state.status === "failed" && (
+        <Notice tone="error">
+          <span>{state.message}</span>
+          <Button size="sm" variant="outline" onClick={onRetryLoad}>
+            <RotateCw size={13} className="mr-1" aria-hidden />
+            Try again
+          </Button>
+        </Notice>
+      )}
+      {loaded !== null && !loaded.checks.hosted && (
+        <p className="max-w-prose text-fg-secondary">
+          This project runs on its own hosting, so Val's browsers do not run its
+          checks. Run them against the site with{" "}
+          <code>npx val check --url &lt;the site&gt;</code>.
+        </p>
+      )}
+      {run.status === "could-not-start" && (
+        <Notice tone="error">
+          <span>{run.message}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => onRun(run.names, true)}
+          >
+            <RotateCw size={13} className="mr-1" aria-hidden />
+            Try again
+          </Button>
+        </Notice>
+      )}
+      {loaded !== null && hosted !== null && (
+        <Loaded
+          target={loaded.target}
+          checks={hosted}
+          run={run}
+          busy={busy}
+          screenshotUrl={screenshotUrl}
+          onRun={onRun}
+        />
+      )}
+    </div>
+  );
+}
+
+type Hosted = Extract<PlatformChecksJson, { hosted: true }>;
+
+function Loaded({
+  target,
+  checks,
+  run,
+  busy,
+  screenshotUrl,
+  onRun,
+}: {
+  target: PlatformTarget;
+  checks: Hosted;
+  run: PlatformRun;
+  busy: boolean;
+  screenshotUrl: (runId: string) => string;
+  onRun: (names: string[] | null, again: boolean) => void;
+}) {
+  const here =
+    target.kind === "proposal" ? (checks.proposal?.results ?? []) : checks.site;
+  const names = [
+    ...new Set([...here, ...checks.site].map((result) => result.name)),
+  ].sort();
+  const latest = checks.suites[0] ?? null;
+  const isRunning = (name: string) =>
+    (run.status === "starting" || run.status === "running") &&
+    (run.names === null || run.names.includes(name));
+  return (
+    <div className="flex flex-col gap-3">
+      {latest !== null && latest.state === "could-not-run" && (
+        <Notice tone="warning">
+          <span className="whitespace-pre-wrap">{latest.reason}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => onRun(latest.names, true)}
+          >
+            <RotateCw size={13} className="mr-1" aria-hidden />
+            Run again
+          </Button>
+        </Notice>
+      )}
+      {names.length === 0 ? (
+        <div className="flex max-w-prose flex-col gap-2">
+          <p>
+            <b>No results yet.</b> Run now runs the checks in the site's code (
+            <code>*.check.ts</code>, and <code>checks.pages</code> in{" "}
+            <code>val.config.ts</code>) in Val's browsers, against{" "}
+            {target.kind === "proposal" ? "this proposal" : "the site"}.
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-border-primary text-xs text-fg-secondary">
+                <th className="px-2 py-2 font-semibold">Check</th>
+                <th className="px-2 py-2 font-semibold">
+                  {target.kind === "proposal" ? "Here" : "On the site"}
+                </th>
+                {target.kind === "proposal" && (
+                  <th className="px-2 py-2 font-semibold">On the site</th>
+                )}
+                <th className="px-2 py-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {names.map((name) => {
+                const result = here.find((r) => r.name === name) ?? null;
+                const onSite = checks.site.find((r) => r.name === name) ?? null;
+                const runningNow = isRunning(name);
+                return (
+                  <PlatformRow
+                    key={name}
+                    name={name}
+                    result={runningNow ? null : result}
+                    onSite={target.kind === "proposal" ? onSite : undefined}
+                    running={runningNow}
+                    disabled={busy}
+                    screenshotUrl={screenshotUrl}
+                    onRunAgain={() => onRun([name], true)}
+                  />
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="text-xs text-fg-secondary">
+        {latest !== null && latest.state === "done"
+          ? `Last run ${new Date(latest.startedAt).toLocaleString()}${
+              latest.requestedBy ? ` by ${latest.requestedBy}` : ""
+            }, against ${latest.url ?? "the site"}, in ${(
+              (latest.durationMs ?? 0) / 1000
+            ).toFixed(1)} s. `
+          : ""}
+        {checks.usage.runsThisWeek} of {checks.usage.freeRunsPerWeek} free runs
+        used in the last 7 days. A sign-in's secrets are the project's check
+        secrets, set in Val Build.
+      </p>
+    </div>
+  );
+}
+
+function PlatformRow({
+  name,
+  result,
+  onSite,
+  running,
+  disabled,
+  screenshotUrl,
+  onRunAgain,
+}: {
+  name: string;
+  result: PlatformCheckResultJson | null;
+  /** Undefined on the site's own Studio, where "here" is the site. */
+  onSite: PlatformCheckResultJson | null | undefined;
+  running: boolean;
+  disabled: boolean;
+  screenshotUrl: (runId: string) => string;
+  onRunAgain: () => void;
+}) {
+  const failed =
+    result !== null && result.status !== "passed" && result.failure !== null;
+  return (
+    <>
+      <tr className="border-b border-border-primary align-top">
+        <td className="px-2 py-2">
+          <div className="font-medium">{name}</div>
+          {result?.file && (
+            <div className="font-mono text-xs text-fg-secondary">
+              {result.file}
+            </div>
+          )}
+        </td>
+        <td className="px-2 py-2">
+          <StatusChip result={result} running={running} />
+        </td>
+        {onSite !== undefined && (
+          <td className="px-2 py-2">
+            <StatusChip result={onSite} running={false} />
+          </td>
+        )}
+        <td className="px-2 py-2 text-right">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            aria-label={`Run again ${name}`}
+            onClick={onRunAgain}
+          >
+            <RotateCw size={13} className="mr-1" aria-hidden />
+            Run again
+          </Button>
+        </td>
+      </tr>
+      {failed && result !== null && (
+        <tr>
+          <td colSpan={onSite !== undefined ? 4 : 3} className="px-2 pb-3">
+            <FailureDetail
+              result={{ ...result, screenshot: result.screenshot }}
+              screenshot={
+                result.screenshot !== null ? (
+                  <a
+                    href={screenshotUrl(result.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <img
+                      src={screenshotUrl(result.id)}
+                      alt={`The page when "${name}" failed`}
+                      className="max-h-64 rounded border border-border-primary"
+                    />
+                  </a>
+                ) : result.screenshotGone ? (
+                  <span className="text-fg-secondary">
+                    No longer kept: free checks keep a screenshot for a day. Run
+                    again for a new one.
+                  </span>
+                ) : (
+                  <span className="text-fg-secondary">None was taken.</span>
+                )
+              }
+            />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

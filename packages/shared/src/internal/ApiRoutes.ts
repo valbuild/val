@@ -15,7 +15,12 @@ import { SourcePath } from "./zod/SourcePath";
 import { SerializedSchema } from "./zod/SerializedSchema";
 import { ValCommit } from "./zod/ValCommit";
 import { ValDeployment } from "./zod/ValDeployment";
-import { CheckRunJson, LocalChecksStateJson } from "./zod/CheckRun";
+import {
+  CheckRunJson,
+  LocalChecksStateJson,
+  PlatformChecksJson,
+  PlatformSuiteJson,
+} from "./zod/CheckRun";
 import { ModuleVersionSchema, ProjectVersionSchema } from "./content/version";
 
 /** An `EntryVersion` on the wire. */
@@ -2084,6 +2089,100 @@ export const Api = {
         z.object({ status: z.literal(200), json: LocalChecksStateJson }),
         z.object({ status: z.literal(403), json: GenericError }),
         z.object({ status: z.literal(501), json: GenericError }),
+      ]),
+    },
+  },
+  /**
+   * The checks on Val's platform, for a hosted app's Studio (proxy mode):
+   * each check's latest result where this app is (the site, or the proposal
+   * it serves) and on the site, and the latest runs. Asked of Val Build with
+   * the app's key, as the signed-in editor. 501 in any other mode.
+   */
+  "/checks/platform": {
+    GET: {
+      req: {
+        headers: { [VAL_STUDIO_HEADER]: z.string().optional() },
+        cookies: { val_session: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.object({
+            /** Where this app is: the site, or the proposal it serves. */
+            target: z.union([
+              z.object({ kind: z.literal("site") }),
+              z.object({ kind: z.literal("proposal"), name: z.string() }),
+            ]),
+            checks: PlatformChecksJson,
+          }),
+        }),
+        unauthorizedResponse,
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+        z.object({ status: z.literal(502), json: GenericError }),
+      ]),
+    },
+  },
+  /** Run now, or Run again, on Val's platform: answered at once with the run, `running`. */
+  "/checks/platform/run": {
+    POST: {
+      req: {
+        body: z.object({
+          names: z.array(z.string()).optional(),
+          again: z.boolean().optional(),
+        }),
+        headers: { [VAL_STUDIO_HEADER]: z.string().optional() },
+        cookies: { val_session: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.object({ suite: PlatformSuiteJson }),
+        }),
+        unauthorizedResponse,
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+        z.object({ status: z.literal(502), json: GenericError }),
+      ]),
+    },
+  },
+  /** One run on Val's platform, for the poll after Run now. */
+  "/checks/platform/suite": {
+    GET: {
+      req: {
+        query: { id: onlyOneStringQueryParam },
+        headers: { [VAL_STUDIO_HEADER]: z.string().optional() },
+        cookies: { val_session: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.object({ suite: PlatformSuiteJson }),
+        }),
+        unauthorizedResponse,
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+        z.object({ status: z.literal(502), json: GenericError }),
+      ]),
+    },
+  },
+  /** A failure's screenshot on Val's platform, while it is kept. */
+  "/checks/platform/screenshot": {
+    GET: {
+      req: {
+        query: { run: onlyOneStringQueryParam },
+        cookies: { val_session: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          body: z.instanceof(ReadableStream),
+        }),
+        unauthorizedResponse,
+        notFoundResponse,
+        z.object({ status: z.literal(410), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+        z.object({ status: z.literal(502), json: GenericError }),
       ]),
     },
   },

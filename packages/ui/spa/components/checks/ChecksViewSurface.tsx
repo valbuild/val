@@ -13,6 +13,7 @@ import type {
   CheckRunJson,
   LocalChecksStateJson,
 } from "@valbuild/shared/internal";
+import type { ReactNode } from "react";
 import { Button } from "../designSystem/button";
 import { Spinner } from "../designSystem/spinner";
 import { copyText } from "../../utils/copyText";
@@ -271,11 +272,11 @@ function CheckRow({
   );
 }
 
-function StatusChip({
+export function StatusChip({
   result,
   running,
 }: {
-  result: CheckResultJson | null;
+  result: Pick<CheckResultJson, "status"> | null;
   running: boolean;
 }) {
   const base =
@@ -322,7 +323,14 @@ function StatusChip({
   }
 }
 
-function FailureDetail({ result }: { result: CheckResultJson }) {
+export function FailureDetail({
+  result,
+  screenshot,
+}: {
+  result: Omit<CheckResultJson, "trace">;
+  /** How to show the screenshot, when not as its path (Val's platform keeps it). */
+  screenshot?: ReactNode;
+}) {
   const failure = result.failure;
   if (failure === null) return null;
   return (
@@ -374,11 +382,18 @@ function FailureDetail({ result }: { result: CheckResultJson }) {
                 ? "Passed"
                 : "Failed the same way"}
           </dd>
-          {result.screenshot !== null && (
+          {screenshot !== undefined ? (
             <>
               <dt className="text-fg-secondary">Screenshot</dt>
-              <dd className="break-all font-mono">{result.screenshot}</dd>
+              <dd>{screenshot}</dd>
             </>
+          ) : (
+            result.screenshot !== null && (
+              <>
+                <dt className="text-fg-secondary">Screenshot</dt>
+                <dd className="break-all font-mono">{result.screenshot}</dd>
+              </>
+            )
           )}
         </dl>
       )}
@@ -477,7 +492,7 @@ function RunProblem({
   }
 }
 
-function Notice({
+export function Notice({
   tone,
   children,
 }: {
