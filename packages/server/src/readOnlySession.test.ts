@@ -120,6 +120,10 @@ describe("a read-only session", () => {
       }),
     );
 
+  /** The JSON a result carries, whichever kind of result it is. */
+  const jsonOf = (res: Awaited<ReturnType<typeof call>>): unknown =>
+    "json" in res ? res.json : undefined;
+
   const READ_ONLY = /read-only, so it cannot change content or use the Studio/;
 
   test.each([
@@ -137,26 +141,26 @@ describe("a read-only session", () => {
   ])("is refused %s %s", async (method, path) => {
     const res = await call(method, path, CHECKS, {});
     expect(res.status).toBe(403);
-    expect(JSON.stringify(res.json)).toMatch(READ_ONLY);
+    expect(JSON.stringify(jsonOf(res))).toMatch(READ_ONLY);
   });
 
   test("cannot open the Studio: its own files are refused", async () => {
     const res = await call("GET", "/static/0.0.0/app.js", CHECKS);
     expect(res.status).toBe(403);
-    expect(JSON.stringify(res.json)).toMatch(/cannot open the Studio/);
+    expect(JSON.stringify(jsonOf(res))).toMatch(/cannot open the Studio/);
   });
 
   test("an editor's session is not refused either", async () => {
     const studio = await call("GET", "/static/0.0.0/app.js", EDITOR);
     expect(studio.status).toBe(200);
     const patches = await call("PUT", "/patches", EDITOR, {});
-    expect(JSON.stringify(patches.json ?? "")).not.toMatch(READ_ONLY);
+    expect(JSON.stringify(jsonOf(patches) ?? "")).not.toMatch(READ_ONLY);
   });
 
   test("reads the site's checks.pages, resolved against its routers", async () => {
     const res = await call("GET", "/checks/pages", CHECKS);
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({
+    expect(jsonOf(res)).toEqual({
       pages: [
         { name: "/", path: "/", problem: null },
         { name: "/blog/*", path: "/blog/hello", problem: null },

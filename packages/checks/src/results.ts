@@ -28,7 +28,11 @@ export type CheckFailureKind =
   /** The sign-in it needs failed. */
   | "sign-in"
   /** A `checks.pages` pattern that matches no page. */
-  | "no-page";
+  | "no-page"
+  /** On Val's platform: the check used what the platform does not offer, or left the site. */
+  | "invalid"
+  /** On Val's platform: the suite stopped at its deadline before this check ran. */
+  | "suite-timeout";
 
 export type CheckFailure = {
   kind: CheckFailureKind;

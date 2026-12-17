@@ -77,7 +77,13 @@ export type RunChecksOptions = {
   /** Run only the checks with these names. All of them when empty. */
   names?: readonly string[];
   pages?: ChecksPagesInput | null;
-  secrets?: CheckSecrets;
+  /**
+   * The secrets a sign-in is handed. A function is called once, and only when
+   * a check that runs needs a sign-in: so `val check` fetches the project's
+   * from Val only when they are used, and each fetch it records is one that
+   * was needed.
+   */
+  secrets?: CheckSecrets | (() => Promise<CheckSecrets>);
   headed?: boolean;
   /** Record a Playwright trace of every check. */
   trace?: boolean;
@@ -309,13 +315,18 @@ export async function runChecks(
     const wanted = new Set(
       selected.flatMap((r) => (r.options.signIn ? [r.options.signIn] : [])),
     );
+    let secrets: CheckSecrets | null = null;
     for (const signInDefinition of collected.signIns) {
       if (!wanted.has(signInDefinition.name)) continue;
+      secrets ??=
+        typeof options.secrets === "function"
+          ? await options.secrets()
+          : (options.secrets ?? NO_SECRETS);
       const state = await runSignIn(
         env,
         signInDefinition,
         draft.storageState,
-        options.secrets ?? NO_SECRETS,
+        secrets,
       );
       signInStates.set(signInDefinition.name, state);
       options.onEvent?.({

@@ -3,17 +3,25 @@ import fs from "node:fs";
 /**
  * Check secrets on a developer's machine.
  *
- * In this release they come from one place: the file `--env-file` names, and
- * nothing else (not the process environment, so a check never signs in with
- * whatever the shell happened to have). Fetching the project's check secrets
- * from Val comes with Val's platform; until then a sign-in that needs one and
- * finds none says to pass `--env-file`.
+ * From one of two places, never the process environment (so a check never
+ * signs in with whatever the shell happened to have):
+ *
+ * - **Val**, by default in `val check` for a project hosted by Val: the
+ *   project's check secrets, fetched with the developer's `val login` and
+ *   kept in memory for the run (`fetchCheckSecrets` in `@valbuild/server`).
+ * - **The file `--env-file` names**, and nothing else: for a CI job, for
+ *   credentials of your own, and for apps with no Val project.
+ *
+ * A sign-in that reads one that is not set fails with its name, and says
+ * where it looked.
  */
 
 export type CheckSecrets = {
   /** Where they were read from, as a person would say it. */
   source: string | null;
   values: Record<string, string>;
+  /** How to add a missing one there, when it is not "add NAME=… to the file". */
+  howToAdd?: string;
 };
 
 export const NO_SECRETS: CheckSecrets = { source: null, values: {} };
@@ -24,8 +32,8 @@ export class MissingSecretError extends Error {
   constructor(secret: string, secrets: CheckSecrets) {
     super(
       secrets.source === null
-        ? `It needs the secret ${secret}, and no secrets were given. Put ${secret}=… in a file and name it with \`val check --env-file <file>\`, or with VAL_CHECK_ENV_FILE for the Studio and MCP. (Fetching check secrets from Val comes in a later release.)`
-        : `It needs the secret ${secret}, and ${secrets.source} does not set it. Add ${secret}=… to it.`,
+        ? `It needs the secret ${secret}, and no secrets were given. Put ${secret}=… in a file and name it with \`val check --env-file <file>\`, or with VAL_CHECK_ENV_FILE for the Studio and MCP.`
+        : `It needs the secret ${secret}, and ${secrets.source} does not set it. ${secrets.howToAdd ?? `Add ${secret}=… to it.`}`,
     );
     this.name = "MissingSecretError";
     this.secret = secret;

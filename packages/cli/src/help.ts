@@ -88,11 +88,15 @@ Options:
   --root [root], -r [root] Set project root directory (default process.cwd())
   --url [url]              The running app (default VAL_CHECK_URL, else http://localhost:3000)
   --env-file [file]        Read check secrets (a sign-in's credentials) from this file of
-                           NAME=value lines. Nothing else is read for them
+                           NAME=value lines, and fetch nothing. Without it, a project
+                           hosted by Val fetches its check secrets from Val (needs
+                           "val login"; owners and developers), only for this run
   --headed                 Show the browser, and run one check at a time
   --trace                  Record a Playwright trace of each check (npx playwright show-trace)
   --watch, -w              Run again when a check file or val.config changes
-  --remote                 Run in Val's browsers instead (coming in a later release)`,
+  --remote                 Run in Val's browsers instead, against the hosted site, as
+                           Run now does in the Studio. Counted. Needs "val login" or
+                           VAL_API_KEY`,
 
   "check-build-tools": `Description: load what "val publish" builds with, and build a one-line module with
   it: whether this install could publish, without asking content anything. Val Build

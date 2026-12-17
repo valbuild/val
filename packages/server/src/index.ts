@@ -287,3 +287,4 @@ export type {
   PatchStoreProblem,
   ReadPatchStoreResult,
 } from "./patchStore";
+export * from "./platformChecks";

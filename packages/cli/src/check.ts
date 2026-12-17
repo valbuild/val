@@ -5,8 +5,6 @@ import {
   readEnvFile,
   runChecks,
   runFailed,
-  NO_SECRETS,
-  type CheckResult,
   type CheckRunEvent,
   type CheckSecrets,
   type ChecksPagesInput,
@@ -18,7 +16,8 @@ import {
   loadValModules,
   pageRouterKeys,
 } from "@valbuild/server";
-import { error, info } from "./logger";
+import { error } from "./logger";
+import { checkRemote, checkSecretsFromVal, colorFor } from "./checkPlatform";
 
 /**
  * `val check`: run the project's checks on this machine, in the developer's
@@ -44,14 +43,11 @@ export type CheckCommandOptions = {
 export const DEFAULT_CHECK_URL = "http://localhost:3000";
 
 export async function check(options: CheckCommandOptions): Promise<void> {
+  const root = path.resolve(options.root ?? process.cwd());
   if (options.remote) {
-    info(
-      "Running checks in Val's browsers (--remote) is coming in a later release. Without --remote, they run here, in your own Playwright.",
-    );
-    process.exitCode = 2;
+    process.exitCode = await checkRemote(root, options.names);
     return;
   }
-  const root = path.resolve(options.root ?? process.cwd());
   const url = options.url ?? process.env.VAL_CHECK_URL ?? DEFAULT_CHECK_URL;
   try {
     const parsed = new URL(url);
@@ -66,7 +62,11 @@ export async function check(options: CheckCommandOptions): Promise<void> {
     return;
   }
 
-  let secrets: CheckSecrets = NO_SECRETS;
+  // `--env-file` is the only source when given, and nothing is fetched.
+  // Without it, a project hosted by Val's check secrets are fetched from Val,
+  // when a check that runs signs in (decision 17 of the checks plan).
+  let secrets: CheckSecrets | (() => Promise<CheckSecrets>) = () =>
+    checkSecretsFromVal(root);
   if (options.envFile) {
     const read = readEnvFile(path.resolve(process.cwd(), options.envFile));
     if (read.status === "error") {
@@ -123,7 +123,7 @@ async function runChecksOnce(input: {
   names: string[];
   headed: boolean;
   trace: boolean;
-  secrets: CheckSecrets;
+  secrets: CheckSecrets | (() => Promise<CheckSecrets>);
 }): Promise<number> {
   let pages: ChecksPagesInput | null;
   try {
@@ -171,18 +171,6 @@ async function runChecksOnce(input: {
     case "no-playwright":
       error(outcome.message);
       return 2;
-  }
-}
-
-function colorFor(status: CheckResult["status"]): (text: string) => string {
-  switch (status) {
-    case "passed":
-      return picocolors.green;
-    case "flaky":
-      return picocolors.yellow;
-    case "failed":
-    case "not-run":
-      return picocolors.red;
   }
 }
 
