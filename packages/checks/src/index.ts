@@ -27,6 +27,8 @@ export type {
   SignInFunction,
 } from "./check";
 export { expect } from "./expect";
+export { resolveCheckPages, checkPagePatternProblem } from "./pages";
+export type { PageRouterKeys, ResolvedCheckPage } from "./pages";
 export type {
   LocatorAssertions,
   PageAssertions,

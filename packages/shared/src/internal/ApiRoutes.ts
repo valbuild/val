@@ -2088,6 +2088,43 @@ export const Api = {
     },
   },
   /**
+   * `checks.pages` from `val.config.ts`, resolved against this app's own page
+   * routers: what Val's platform runs as zero-code checks when it runs the
+   * site's checks (`/blog/*` is the first entry of the blog's router). In
+   * every mode, to a signed-in session -- the platform's read-only one
+   * included.
+   */
+  "/checks/pages": {
+    GET: {
+      req: {
+        cookies: { val_session: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.object({
+            pages: z.array(
+              z.object({
+                name: z.string(),
+                path: z.string().nullable(),
+                problem: z.string().nullable(),
+              }),
+            ),
+            failOnConsole: z.union([
+              z.boolean(),
+              z.object({
+                allow: z.array(
+                  z.object({ source: z.string(), flags: z.string() }),
+                ),
+              }),
+            ]),
+          }),
+        }),
+        z.object({ status: z.literal(401), json: GenericError }),
+      ]),
+    },
+  },
+  /**
    * Run Now: run the checks (all, or `names`) against this very app, and
    * answer when they are done. The address is the request's own origin.
    */

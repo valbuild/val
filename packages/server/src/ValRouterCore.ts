@@ -1,4 +1,9 @@
 import { Internal } from "@valbuild/core";
+import {
+  isReadOnlySession,
+  readOnlyRefusal,
+  readSession,
+} from "./readOnlySession";
 import { resolveRedirectTo } from "./redirectTo";
 import { refuseUnsafeRequest } from "./requestGuard";
 import {
@@ -80,6 +85,12 @@ export function createValRequestHandler<Res>(
     }
 
     const path = url.pathname.slice(route.length);
+    // A read-only session (a run of the site's checks) reads what a draft
+    // page reads, and nothing of the Studio's: `readOnlySession.ts`.
+    const readOnly = refuseReadOnlySession(valServer, req, path);
+    if (readOnly !== null) {
+      return convert(readOnly);
+    }
     if (path === QUICK_PREVIEW_SERVICE_WORKER_PATH) {
       /*
        * The quick preview worker (`quickPreview.ts` in
@@ -444,6 +455,29 @@ function zodErrorResult(
       },
     },
   };
+}
+
+/** The refusal for a read-only session's request, or null. */
+function refuseReadOnlySession(
+  server: object,
+  req: Request,
+  path: string,
+): ValServerGenericResult | null {
+  const cookie = req.headers
+    ?.get("Cookie")
+    ?.split("; ")
+    .find((part) => part.startsWith("val_session="));
+  if (cookie === undefined) {
+    return null;
+  }
+  const auth = readSession(
+    server,
+    decodeURIComponent(cookie.slice("val_session=".length)),
+  );
+  if (auth === null || !isReadOnlySession(auth)) {
+    return null;
+  }
+  return readOnlyRefusal(path, req.method ?? "GET");
 }
 
 // TODO: is this naive implementation is too naive?

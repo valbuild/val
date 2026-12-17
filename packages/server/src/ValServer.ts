@@ -82,7 +82,8 @@ import type { StudioCheckInput } from "./studioValidation";
 import type { ValOpsHttp } from "./ValOpsHttp";
 import type { ValPatchStore } from "./ValOpsMemory";
 import { isFsOps, isHttpOps, isMemoryOps } from "./opsKind";
-import { pageRouterKeys } from "./checksPages";
+import { checksPagesConfig, pageRouterKeys } from "./checksPages";
+import { resolveCheckPages } from "@valbuild/checks";
 import type { ValServerPlatform } from "./platform";
 import {
   IntegratedServerJwtPayload,
@@ -90,6 +91,7 @@ import {
   sessionErrorMessage,
   type SessionAuth,
 } from "./sessionAuth";
+import { setSessionReader } from "./readOnlySession";
 import { result } from "@valbuild/core/fp";
 import type { HistoryError } from "./history/HistoryError";
 import { historyErrorMessage } from "./history/HistoryError";
@@ -1660,7 +1662,7 @@ export const ValServer = (
     };
   };
 
-  return {
+  const server: ServerOf<Api> = {
     ...createSketchpadRoutes({
       store: () => serverOps.sketchpads,
       getAuth,
@@ -2520,6 +2522,41 @@ export const ValServer = (
           json: {
             filePath,
             patchId,
+          },
+        };
+      },
+    },
+    "/checks/pages": {
+      GET: async (req) => {
+        const auth = getAuth(req.cookies);
+        if (auth.error) {
+          return { status: 401, json: { message: auth.error } };
+        }
+        const pages = await checksPagesConfig(
+          options.config ?? null,
+          checksPageRouters,
+        );
+        const failOnConsole = pages?.failOnConsole ?? false;
+        return {
+          status: 200,
+          json: {
+            pages: resolveCheckPages(
+              pages?.patterns ?? [],
+              pages?.routers ?? [],
+            ).map(({ pattern, path, problem }) => ({
+              name: pattern,
+              path,
+              problem,
+            })),
+            failOnConsole:
+              typeof failOnConsole === "boolean"
+                ? failOnConsole
+                : {
+                    allow: failOnConsole.allow.map((re) => ({
+                      source: re.source,
+                      flags: re.flags,
+                    })),
+                  },
           },
         };
       },
@@ -5042,6 +5079,12 @@ export const ValServer = (
       },
     },
   };
+  // The router asks a request's session through this, to refuse a
+  // read-only one what a draft page does not read (`readOnlySession.ts`).
+  setSessionReader(server, (cookie) =>
+    getAuth(cookie === undefined ? {} : { [VAL_SESSION_COOKIE]: cookie }),
+  );
+  return server;
 };
 
 export type ValServerCallbacks = {
