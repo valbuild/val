@@ -48,6 +48,7 @@ import {
   type ProjectVersion,
   type ManifestJsonT,
   type StatManifestT,
+  type Problem,
 } from "@valbuild/shared/internal";
 import type { JwtFailureReason, JwtResult } from "./jwt";
 import { clientConfig, historyBranchOf } from "./clientConfig";
@@ -72,6 +73,7 @@ import {
   SourcesSha,
   ValOps,
   type GenericErrorMessage,
+  type PatchSourceError,
   type PreparedCommit,
   bufferReader,
 } from "./ValOps";
@@ -985,6 +987,22 @@ export const ValServer = (
       }
     }
     if (preparedCommit.hasErrors) {
+      /*
+       * The content service explained the failure for a person -- the
+       * repository could not be read at all, say, so no change can be
+       * published until someone fixes it. Said as that, with the way there,
+       * rather than as a list of files that "could not be found": the files
+       * are fine, and the person reading this can do nothing about any of
+       * them.
+       */
+      const problem = firstProblem(preparedCommit.sourceFilePatchErrors);
+      if (problem !== null) {
+        Internal.log.error("Cannot publish:", problem.message);
+        return {
+          status: 400,
+          json: { message: problem.message, problem },
+        };
+      }
       Internal.log.error(
         "Failed to create commit",
         JSON.stringify(
@@ -1635,6 +1653,9 @@ export const ValServer = (
         schemas: await serverOps.getSchemas(),
         sources,
         fileLastUpdatedByPatchId: analysis.fileLastUpdatedByPatchId,
+        // The same chain `sources` was made from, for `.jsonValues()`
+        // entries: not the newest, which a save since may have moved.
+        chain: patchOps.patches,
       },
     };
   };
@@ -2907,6 +2928,9 @@ export const ValServer = (
                   type: "service-error",
                   message: createPatchRes.error.message,
                   details: createPatchRes.error.details,
+                  ...(createPatchRes.error.problem !== undefined
+                    ? { problem: createPatchRes.error.problem }
+                    : {}),
                   ...savedSoFar(),
                 },
               };
@@ -5757,4 +5781,26 @@ function sourceFilePatchErrorsOf(json: unknown): string[] {
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The first source error the content service explained for a person. One is
+ * enough: a problem is about the project (its repository, say), not about the
+ * file it was found on, so they all have the same cause and the same fix.
+ */
+function firstProblem(
+  sourceFilePatchErrors: Record<string, PatchSourceError[]>,
+): Problem | null {
+  for (const errors of Object.values(sourceFilePatchErrors)) {
+    for (const error of errors) {
+      if (
+        !Array.isArray(error) &&
+        "problem" in error &&
+        error.problem !== undefined
+      ) {
+        return error.problem;
+      }
+    }
+  }
+  return null;
 }

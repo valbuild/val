@@ -1750,6 +1750,10 @@ const ValShellBody = memo(function ValShellBody({
                 details={failedSave.details}
                 changeCount={failedSave.patches.length}
                 onRetry={retrySave}
+                {...(failedSave.problem?.action !== undefined
+                  ? { action: failedSave.problem.action }
+                  : {})}
+                retryable={failedSave.problem?.retryable !== false}
               />
             ),
           }

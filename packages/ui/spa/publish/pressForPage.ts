@@ -449,6 +449,17 @@ export async function pressForPage(options: {
       };
     }
     case "failed":
+      if (result.problem) {
+        // Val Build's own sentence: it names what is wrong and who can fix
+        // it, which "Could not publish" would hide.
+        return {
+          kind: "not-pressed",
+          message: result.message,
+          details:
+            "Nothing on the live site changed, and your changes are kept. Publish again once that is fixed.",
+          durable: true,
+        };
+      }
       return {
         kind: "not-pressed",
         message: "Could not publish. Nothing on the live site changed.",
