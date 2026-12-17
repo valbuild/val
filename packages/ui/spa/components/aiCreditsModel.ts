@@ -18,6 +18,7 @@ export const AICreditsReason = z.enum([
   "already_granted",
   "unverified",
   "paused_today",
+  "paused",
 ]);
 export type AICreditsReason = z.infer<typeof AICreditsReason>;
 
@@ -102,6 +103,8 @@ export function aiCreditsOutMessage(credits: AICredits): {
         title: "Free AI is paused for today. It is back at 00:00 UTC.",
         body: kept,
       };
+    case "paused":
+      return { title: "Free AI is paused right now.", body: kept };
     default:
       return { title: "You've used your free AI.", body: kept };
   }

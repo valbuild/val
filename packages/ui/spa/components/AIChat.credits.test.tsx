@@ -204,6 +204,9 @@ describe("credits as the content service sends them", () => {
     expect(
       aiCreditsOutMessage(credits({ reason: "paused_today" })).title,
     ).toContain("00:00 UTC");
+    expect(aiCreditsOutMessage(credits({ reason: "paused" })).title).toBe(
+      "Free AI is paused right now.",
+    );
     expect(
       aiCreditsOutMessage(credits({ reason: "setup_budget" })).body,
     ).toContain("Build your site");
