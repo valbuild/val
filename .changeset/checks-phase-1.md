@@ -28,7 +28,7 @@ Run them against your running app with `npx val check` (`--url`, check names, `-
 - A failed check is tried once more. If it passes then, it is marked flaky.
 - Other options: `timeout` (15 s by default, at most 60 s), and `schedule` and `beforePublish`. Those two are accepted and validated now, and take effect when checks run on Val's platform.
 - **Checks without code:** list pages in `val.config.ts` (`checks: { pages: ["/", "/blog/*"] }`) and each one is checked for a 2xx answer. `/blog/*` means the first entry of that page router.
-- **In the local Studio**, a new Checks page lists every check with its last result and has Run now. It runs on your machine and shows the one command to install Playwright when the project does not have it.
+- **In the local Studio**, a new Checks page lists every check with its last result, shows a failed check's screenshot beside why it failed, and has Run now. It runs on your machine and shows the one command to install Playwright when the project does not have it.
 - **For your own agent**, `@valbuild/mcp` adds `run_checks` and `get_check_results`, which run locally the same way.
 
 In TanStack Start, keep a check beside a route out of the route generator: use `routeFileIgnorePattern: "\\.(val|check)\\.[tj]sx?$"`.

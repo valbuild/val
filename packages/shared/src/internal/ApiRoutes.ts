@@ -2085,6 +2085,30 @@ export const Api = {
     },
   },
   /**
+   * A failed check's screenshot, as a data URL, by the path its result names
+   * (`screenshot`). Read through the client rather than linked as an image,
+   * like everything the Studio asks of the server. Only PNGs under
+   * `.val/checks` are served; 404 once the run's files are pruned.
+   */
+  "/checks/screenshot": {
+    GET: {
+      req: {
+        query: { path: onlyOneStringQueryParam },
+        headers: { [VAL_STUDIO_HEADER]: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.object({ dataUrl: z.string() }),
+        }),
+        z.object({ status: z.literal(400), json: GenericError }),
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(404), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+      ]),
+    },
+  },
+  /**
    * Run Now: run the checks (all, or `names`) against this very app, and
    * answer when they are done. The address is the request's own origin.
    */

@@ -5,6 +5,7 @@ import {
   findPlaywright,
   NO_SECRETS,
   readEnvFile,
+  readCheckScreenshot,
   readLatestCheckRun,
   resultsDirOf,
   runChecks,
@@ -134,6 +135,11 @@ export async function runLocalChecks(
   } finally {
     running.delete(project.root);
   }
+}
+
+/** A failure's screenshot, by the path its result names. */
+export function localCheckScreenshot(root: string, screenshot: string) {
+  return readCheckScreenshot(root, resultsDirOf(root), screenshot);
 }
 
 export function latestLocalChecks(root: string): CheckRun | null {

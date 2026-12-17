@@ -2520,6 +2520,35 @@ export const ValServer = (
         return { status: 200, json: state };
       },
     },
+    "/checks/screenshot": {
+      GET: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        if (options.mode !== "fs" || !isFsOps(serverOps) || !platform.checks) {
+          return checksUnavailable;
+        }
+        const checks = await platform.checks();
+        const read = checks.localCheckScreenshot(options.cwd, req.query.path);
+        switch (read.status) {
+          case "ok":
+            return { status: 200, json: { dataUrl: read.dataUrl } };
+          case "gone":
+            return {
+              status: 404,
+              json: {
+                message:
+                  "This screenshot is no longer kept: only the newest runs keep theirs. Run the check again to take a new one.",
+              },
+            };
+          case "refused":
+            return {
+              status: 400,
+              json: { message: "That is not a check's screenshot." },
+            };
+        }
+      },
+    },
     "/checks/run": {
       POST: async (req) => {
         if (req.headers[VAL_STUDIO_HEADER] !== "1") {

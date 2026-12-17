@@ -26,7 +26,12 @@ export {
 export type { LoadedPlaywright, PlaywrightLookup } from "./playwright";
 export { readEnvFile, parseEnvFile, NO_SECRETS } from "./secrets";
 export type { CheckSecrets } from "./secrets";
-export { readLatestCheckRun, writeCheckRun } from "./store";
+export {
+  readCheckScreenshot,
+  readLatestCheckRun,
+  writeCheckRun,
+} from "./store";
+export type { CheckScreenshotRead } from "./store";
 export { formatCheckRun, formatCheckResult } from "./format";
 export {
   resolveCheckPages,

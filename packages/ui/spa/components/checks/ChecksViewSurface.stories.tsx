@@ -1,6 +1,19 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import { ChecksViewSurface } from "./ChecksViewSurface";
-import { sampleState } from "./checksFixtures";
+import {
+  CheckScreenshotLoaderContext,
+  ChecksViewSurface,
+  type CheckScreenshotLoad,
+} from "./ChecksViewSurface";
+import { sampleScreenshot, sampleState } from "./checksFixtures";
+
+/** A screenshot loader that always answers `answer`. */
+function screenshots(answer: CheckScreenshotLoad) {
+  return (Story: () => React.ReactElement) => (
+    <CheckScreenshotLoaderContext.Provider value={async () => answer}>
+      <Story />
+    </CheckScreenshotLoaderContext.Provider>
+  );
+}
 
 /**
  * The local Studio's Checks view (`/val/checks`), in the states of the Checks
@@ -23,6 +36,29 @@ type Story = StoryObj<typeof ChecksViewSurface>;
 
 export const Local: Story = {
   args: { view: { status: "loaded", state: sampleState } },
+  decorators: [screenshots({ status: "ok", dataUrl: sampleScreenshot })],
+};
+
+export const ScreenshotNoLongerKept: Story = {
+  args: { view: { status: "loaded", state: sampleState } },
+  decorators: [
+    screenshots({
+      status: "gone",
+      message:
+        "This screenshot is no longer kept: only the newest runs keep theirs. Run the check again to take a new one.",
+    }),
+  ],
+};
+
+export const ScreenshotCouldNotBeRead: Story = {
+  args: { view: { status: "loaded", state: sampleState } },
+  decorators: [
+    screenshots({
+      status: "failed",
+      message:
+        "The screenshot could not be read from this app's Val server (500).",
+    }),
+  ],
 };
 
 export const Running: Story = {

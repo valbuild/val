@@ -8,6 +8,7 @@ import {
   RotateCw,
   X,
 } from "lucide-react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type {
   CheckResultJson,
   CheckRunJson,
@@ -21,6 +22,23 @@ import { copyText } from "../../utils/copyText";
  * What the Checks view shows, given what it knows: no fetching, so stories
  * and tests can put it in any state. `ChecksView` is the connected one.
  */
+
+/** What reading a failure's screenshot answered. */
+export type CheckScreenshotLoad =
+  | { status: "ok"; dataUrl: string }
+  /** Not kept any more (only the newest runs keep theirs), or never was. */
+  | { status: "gone"; message: string }
+  /** The request did not get an answer; trying again may. */
+  | { status: "failed"; message: string };
+
+/**
+ * How a screenshot is read, given the path its result names. `ChecksView`
+ * reads it from the server through the Studio's client; stories and tests
+ * provide their own. Absent, screenshots are not shown.
+ */
+export const CheckScreenshotLoaderContext = createContext<
+  ((path: string) => Promise<CheckScreenshotLoad>) | null
+>(null);
 
 /** What the view knows, as one value. */
 export type ChecksViewState =
@@ -307,9 +325,7 @@ function StatusChip({
       );
     case "failed":
       return (
-        <span
-          className={`${base} bg-bg-error-secondary text-fg-error-secondary`}
-        >
+        <span className={`${base} bg-bg-error-primary text-fg-error-primary`}>
           <X size={11} aria-hidden /> Failing
         </span>
       );
@@ -345,45 +361,133 @@ function FailureDetail({ result }: { result: CheckResultJson }) {
         </pre>
       )}
       {result.status !== "not-run" && (
-        <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-          <dt className="text-fg-secondary">Console</dt>
-          <dd>
-            {result.console.length === 0
-              ? "No errors"
-              : result.console.slice(0, 5).map((line, index) => (
-                  <div key={index} className="break-words font-mono">
-                    {line.split("\n")[0]}
-                  </div>
-                ))}
-          </dd>
-          <dt className="text-fg-secondary">Failed requests</dt>
-          <dd>
-            {result.failedRequests.length === 0
-              ? "None"
-              : result.failedRequests.slice(0, 5).map((line, index) => (
-                  <div key={index} className="break-words font-mono">
-                    {line}
-                  </div>
-                ))}
-          </dd>
-          <dt className="text-fg-secondary">Retry</dt>
-          <dd>
-            {result.attempts < 2
-              ? "Not tried again"
-              : result.status === "flaky"
-                ? "Passed"
-                : "Failed the same way"}
-          </dd>
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           {result.screenshot !== null && (
-            <>
-              <dt className="text-fg-secondary">Screenshot</dt>
-              <dd className="break-all font-mono">{result.screenshot}</dd>
-            </>
+            <CheckScreenshot path={result.screenshot} name={result.name} />
           )}
-        </dl>
+          <dl className="grid h-fit grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+            <dt className="text-fg-secondary">Console</dt>
+            <dd>
+              {result.console.length === 0
+                ? "No errors"
+                : result.console.slice(0, 5).map((line, index) => (
+                    <div key={index} className="break-words font-mono">
+                      {line.split("\n")[0]}
+                    </div>
+                  ))}
+            </dd>
+            <dt className="text-fg-secondary">Failed requests</dt>
+            <dd>
+              {result.failedRequests.length === 0
+                ? "None"
+                : result.failedRequests.slice(0, 5).map((line, index) => (
+                    <div key={index} className="break-words font-mono">
+                      {line}
+                    </div>
+                  ))}
+            </dd>
+            <dt className="text-fg-secondary">Retry</dt>
+            <dd>
+              {result.attempts < 2
+                ? "Not tried again"
+                : result.status === "flaky"
+                  ? "Passed"
+                  : "Failed the same way"}
+            </dd>
+          </dl>
+        </div>
       )}
     </div>
   );
+}
+
+type ScreenshotState = { status: "loading" } | CheckScreenshotLoad;
+
+/**
+ * The page as it was when the check failed: small beside the details, and
+ * across the whole box on a click.
+ */
+function CheckScreenshot({ path, name }: { path: string; name: string }) {
+  const load = useContext(CheckScreenshotLoaderContext);
+  const [state, setState] = useState<ScreenshotState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const [large, setLarge] = useState(false);
+  useEffect(() => {
+    if (load === null) return;
+    let current = true;
+    setState({ status: "loading" });
+    load(path).then(
+      (answer) => {
+        if (current) setState(answer);
+      },
+      (error: unknown) => {
+        if (current) {
+          setState({
+            status: "failed",
+            message: `The screenshot could not be read. ${
+              error instanceof Error ? error.message : ""
+            }`.trim(),
+          });
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [load, path, attempt]);
+
+  if (load === null) return null;
+  switch (state.status) {
+    case "loading":
+      return (
+        <div className="flex aspect-[16/10] items-center justify-center rounded border border-border-primary text-xs text-fg-secondary">
+          <Spinner className="mr-2 h-3 w-3" /> Reading the screenshot…
+        </div>
+      );
+    case "gone":
+      return (
+        <div className="flex items-center rounded border border-border-primary p-3 text-xs text-fg-secondary">
+          {state.message}
+        </div>
+      );
+    case "failed":
+      return (
+        <div className="flex flex-wrap items-center gap-2 rounded border border-border-primary p-3 text-xs">
+          <span>{state.message}</span>
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            <RotateCw size={12} className="mr-1" aria-hidden />
+            Try again
+          </Button>
+        </div>
+      );
+    case "ok":
+      return (
+        <button
+          type="button"
+          onClick={() => setLarge((value) => !value)}
+          aria-label={
+            large
+              ? `Show the screenshot of ${name} smaller`
+              : `Show the screenshot of ${name} larger`
+          }
+          className={`block h-fit overflow-hidden rounded border border-border-primary ${
+            large ? "md:col-span-2" : ""
+          }`}
+        >
+          <img
+            src={state.dataUrl}
+            alt={`The page when ${name} failed`}
+            className={`w-full object-contain object-top ${
+              large ? "" : "max-h-72"
+            }`}
+          />
+        </button>
+      );
+  }
 }
 
 function LastRun({ run }: { run: CheckRunJson | null }) {

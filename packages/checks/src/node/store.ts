@@ -70,3 +70,45 @@ export function readLatestCheckRun(resultsDir: string): CheckRun | null {
     return null;
   }
 }
+
+export type CheckScreenshotRead =
+  | { status: "ok"; dataUrl: string }
+  /** Not there any more: only the newest runs keep their files. */
+  | { status: "gone" }
+  /** Not a screenshot of a run: outside the results, or not a PNG. */
+  | { status: "refused" };
+
+/**
+ * A failure's screenshot, as a data URL, by the path a result names
+ * (`CheckResult.screenshot`, relative to the project root).
+ *
+ * Only PNGs inside `resultsDir` are read, so the path a request carries can
+ * never reach another file of the project: it is resolved and checked
+ * before anything is opened.
+ */
+export function readCheckScreenshot(
+  root: string,
+  resultsDir: string,
+  relativePath: string,
+): CheckScreenshotRead {
+  const file = path.resolve(root, relativePath);
+  const inside = path.relative(path.resolve(resultsDir), file);
+  if (
+    inside === "" ||
+    inside.startsWith("..") ||
+    path.isAbsolute(inside) ||
+    !file.endsWith(".png")
+  ) {
+    return { status: "refused" };
+  }
+  let bytes: Buffer;
+  try {
+    bytes = fs.readFileSync(file);
+  } catch {
+    return { status: "gone" };
+  }
+  return {
+    status: "ok",
+    dataUrl: `data:image/png;base64,${bytes.toString("base64")}`,
+  };
+}

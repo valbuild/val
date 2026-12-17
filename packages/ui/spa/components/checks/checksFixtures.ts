@@ -100,3 +100,11 @@ export const sampleState: LocalChecksStateJson = {
   problems: [],
   latest: sampleRun,
 };
+
+/**
+ * A stand-in for a failure's screenshot: the front page with its Menu button
+ * outlined, drawn as an SVG so it needs no binary fixture.
+ */
+export const sampleScreenshot = `data:image/svg+xml;utf8,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><rect width="640" height="400" fill="#fff"/><rect width="640" height="56" fill="#0f2f2a"/><rect x="540" y="14" width="76" height="28" rx="6" fill="#1f4d45"/><text x="578" y="33" font-size="13" text-anchor="middle" fill="#fff" font-family="sans-serif">Menu</text><rect x="535" y="9" width="86" height="38" rx="8" fill="none" stroke="#af1323" stroke-width="3" stroke-dasharray="6 4"/><rect x="24" y="96" width="340" height="28" rx="4" fill="#18181b"/><rect x="24" y="136" width="280" height="14" rx="3" fill="#c6c6ce"/><rect x="24" y="158" width="300" height="14" rx="3" fill="#c6c6ce"/></svg>`,
+)}`;

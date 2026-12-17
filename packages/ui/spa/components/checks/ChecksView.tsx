@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { VAL_STUDIO_HEADER } from "@valbuild/shared/internal";
 import { useClient } from "../ValProvider";
 import {
+  CheckScreenshotLoaderContext,
   ChecksViewSurface,
+  type CheckScreenshotLoad,
   type ChecksRunning,
   type ChecksRunProblem,
   type ChecksViewState,
@@ -133,17 +135,40 @@ export function ChecksView() {
     [client, load],
   );
 
+  const loadScreenshot = useCallback(
+    async (path: string): Promise<CheckScreenshotLoad> => {
+      const res = await client("/checks/screenshot", "GET", {
+        query: { path },
+        headers: { [VAL_STUDIO_HEADER]: "1" },
+      });
+      switch (res.status) {
+        case 200:
+          return { status: "ok", dataUrl: res.json.dataUrl };
+        case 404:
+          return { status: "gone", message: res.json.message };
+        default:
+          return {
+            status: "failed",
+            message: `The screenshot could not be read from this app's Val server (${res.status}).`,
+          };
+      }
+    },
+    [client],
+  );
+
   return (
-    <ChecksViewSurface
-      view={view}
-      running={running}
-      problem={problem}
-      onRun={(names) => void run(names)}
-      onRetryLoad={() => {
-        setView({ status: "loading" });
-        void load();
-      }}
-      onRetryRun={() => void run(lastNames)}
-    />
+    <CheckScreenshotLoaderContext.Provider value={loadScreenshot}>
+      <ChecksViewSurface
+        view={view}
+        running={running}
+        problem={problem}
+        onRun={(names) => void run(names)}
+        onRetryLoad={() => {
+          setView({ status: "loading" });
+          void load();
+        }}
+        onRetryRun={() => void run(lastNames)}
+      />
+    </CheckScreenshotLoaderContext.Provider>
   );
 }
