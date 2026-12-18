@@ -1,3 +1,6 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { error } from "./logger";
 import { publish } from "./publish";
 import { runPublish } from "./publish/runPublish";
@@ -80,5 +83,32 @@ describe("val publish validates before it publishes", () => {
     await publish({ root: "/project", dryRun: true, skipValidation: true });
     expect(mockValidateOnce).not.toHaveBeenCalled();
     expect(mockRunPublish).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("--timings-file", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    process.exitCode = undefined;
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "val-timings-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    process.exitCode = undefined;
+  });
+
+  test("a publish that throws is written with the exit code it ends with", async () => {
+    // cli.ts sets the exit code for a throw, after the file has been written.
+    mockValidateOnce.mockRejectedValue(new Error("val.config.ts is invalid"));
+    const file = path.join(dir, "timings.json");
+    await expect(
+      publish({ root: "/project", dryRun: true, timingsFile: file }),
+    ).rejects.toThrow("val.config.ts is invalid");
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject({
+      exitCode: 1,
+    });
   });
 });

@@ -77,7 +77,9 @@ Options:
   --strict                 Let a validation warning stop the publish too
   --no-typecheck           Build without typechecking the project. It runs by default,
                            before anything is built, and a type error stops the
-                           publish`,
+                           publish
+  --timings                Print how long each step took when the publish ends
+  --timings-file [path]    Write each step's start and length to this file, as JSON`,
 
   "check-build-tools": `Description: load what "val publish" builds with, and build a one-line module with
   it: whether this install could publish, without asking content anything. Val Build

@@ -25,7 +25,7 @@ type Declared = {
   keys: string[];
 };
 type Run = {
-  result: { status: string; artifacts?: number };
+  result: { status: string; artifacts?: number; message?: string };
   declared: Declared[];
   buildTargetCalls: number;
   uploadedLayerRev: string | null;
@@ -40,9 +40,17 @@ type Run = {
   warnedAboutBranch: boolean;
   warnedAboutPlatformFacts: boolean;
   typecheckSaid: string[];
+  publishCalls: string[];
 };
 
-let probe: { fresh: Run; held: Run; elsewhere: Run };
+let probe: {
+  fresh: Run;
+  held: Run;
+  elsewhere: Run;
+  typeError: Run;
+  pinSkew: Run;
+  newDependency: Run;
+};
 
 beforeAll(() => {
   const out = execFileSync(
@@ -153,4 +161,40 @@ test("the build typechecks the project, and says why when it cannot", () => {
     "Typechecking",
     "Not typechecked: there is no pnpm-lock.yaml beside its package.json, and only a pnpm project with its own lockfile is typechecked.",
   ]);
+});
+
+test("a type error stops the publish before anything is declared", () => {
+  const { typeError } = probe;
+  expect(typeError.result.status).toBe("error");
+  expect(typeError.result.message).toBe(
+    "Not published: 1 type error. Fix it and publish again, or publish " +
+      "without the check with --no-typecheck.",
+  );
+  expect(typeError.typecheckSaid).toContain(
+    "1 type error (--no-typecheck publishes without the check):",
+  );
+  // Content heard nothing: no declare, no upload, no verify, no promote.
+  expect(typeError.declared).toEqual([]);
+  expect(typeError.publishCalls).toEqual([]);
+});
+
+test("a dependency at another version than the platform pins stops the publish, saying what to change", () => {
+  const { pinSkew } = probe;
+  expect(pinSkew.result.status).toBe("error");
+  expect(pinSkew.result.message).toMatch(
+    /^The site could not be built: its TanStack packages are not the versions Val's hosting runs\./,
+  );
+  expect(pinSkew.result.message).toMatch(/picocolors\s+\S+\s+->\s+0\.0\.0/);
+  expect(pinSkew.declared).toEqual([]);
+  expect(pinSkew.publishCalls).toEqual([]);
+});
+
+test("a dependency added since the layer content holds makes a new layer, and sends it", () => {
+  const { fresh, newDependency } = probe;
+  expect(newDependency.result.status).toBe("live");
+  const declared = newDependency.declared[0]!;
+  expect(declared.keys).toContain("layer");
+  expect(newDependency.uploadedLayerRev).toEqual(expect.any(String));
+  expect(newDependency.uploadedLayerRev).not.toBe(fresh.uploadedLayerRev);
+  expect(declared.layerRev).toBe(newDependency.uploadedLayerRev);
 });

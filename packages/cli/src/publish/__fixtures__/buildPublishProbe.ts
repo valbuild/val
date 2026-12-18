@@ -110,6 +110,8 @@ type Report = {
   warnedAboutPlatformFacts: boolean;
   /** What it said of the typecheck. */
   typecheckSaid: string[];
+  /** Every request under `/v1/publish`: declare, upload, confirm, verify, promote. */
+  publishCalls: string[];
 };
 
 /** A 1x1 PNG: small enough to inline, so the page carries it as a data URI. */
@@ -118,9 +120,77 @@ const LOGO = Buffer.from(
   "base64",
 );
 
-function writeProject(): string {
+/**
+ * A pnpm lockfile naming only the TypeScript this package has installed, and
+ * a tsconfig that checks one file: enough for the publish's typecheck to run
+ * rather than be skipped, and to find exactly the error that file has.
+ */
+const TYPECHECKED: Record<string, string> = {
+  "pnpm-lock.yaml": `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    devDependencies:
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
+packages:
+
+  typescript@5.9.3:
+    resolution: {integrity: sha512-0000}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+snapshots:
+
+  typescript@5.9.3: {}
+`,
+  "tsconfig.json": JSON.stringify({
+    compilerOptions: {
+      target: "ES2022",
+      lib: ["ES2022"],
+      module: "ESNext",
+      moduleResolution: "bundler",
+      strict: true,
+      noEmit: true,
+      types: [],
+    },
+    include: ["src/check.ts"],
+  }),
+  "src/check.ts": 'export const n: number = "one";\n',
+};
+
+/** A dependency the project did not have, imported by a new route. */
+const NEW_DEPENDENCY: Record<string, string> = {
+  "package.json": JSON.stringify({
+    ...(JSON.parse(PROJECT["package.json"]!) as object),
+    dependencies: {
+      ...(
+        JSON.parse(PROJECT["package.json"]!) as {
+          dependencies: Record<string, string>;
+        }
+      ).dependencies,
+      zod: "^3.0.0",
+    },
+  }),
+  "src/routes/schema.tsx": `import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
+const name = z.string().parse("zod");
+export const Route = createFileRoute("/schema")({
+  component: () => <p>{name}</p>,
+});
+`,
+};
+
+function writeProject(extra: Record<string, string> = {}): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "val-publish-probe-"));
-  for (const [key, text] of Object.entries(PROJECT)) {
+  for (const [key, text] of Object.entries({ ...PROJECT, ...extra })) {
     const file = path.join(root, ...key.split("/"));
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
@@ -232,6 +302,9 @@ async function publishOnce(
       (line) => line.startsWith("warn:") && line.includes("publishes"),
     ),
     typecheckSaid: logged.filter((line) => /typecheck/i.test(line)),
+    publishCalls: fake.calls
+      .map((c) => c.path)
+      .filter((p) => p.startsWith("/v1/publish")),
   };
 }
 
@@ -275,7 +348,47 @@ function wiredBranchOf(source: Buffer): string | null {
       third.close(),
     );
 
-    process.stdout.write(`${JSON.stringify({ fresh, held, elsewhere })}\n`);
+    // A project with a type error, typechecked: stopped before it is declared.
+    const typeErrorRoot = writeProject(TYPECHECKED);
+    const fourth = await startFakeContentService({ token: TOKEN });
+    const typeError = await publishOnce(typeErrorRoot, fourth).finally(() => {
+      fourth.close();
+      fs.rmSync(typeErrorRoot, { recursive: true, force: true });
+    });
+
+    // A platform whose base layer pins a package the project's layer
+    // bundles at another version: stopped, saying which and what to change.
+    const fifth = await startFakeContentService({
+      token: TOKEN,
+      buildTarget: {
+        ...FAKE_BUILD_TARGET,
+        base: { ...FAKE_BUILD_TARGET.base, pins: { picocolors: "0.0.0" } },
+      },
+    });
+    const pinSkew = await publishOnce(root, fifth).finally(() => fifth.close());
+
+    // A dependency added since the layer content holds: a new layer, sent.
+    const newDependencyRoot = writeProject(NEW_DEPENDENCY);
+    const sixth = await startFakeContentService({
+      token: TOKEN,
+      buildTarget: {
+        ...FAKE_BUILD_TARGET,
+        project: {
+          ...FAKE_BUILD_TARGET.project,
+          rev: fresh.uploadedLayerRev,
+        },
+      },
+    });
+    const newDependency = await publishOnce(newDependencyRoot, sixth).finally(
+      () => {
+        sixth.close();
+        fs.rmSync(newDependencyRoot, { recursive: true, force: true });
+      },
+    );
+
+    process.stdout.write(
+      `${JSON.stringify({ fresh, held, elsewhere, typeError, pinSkew, newDependency })}\n`,
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

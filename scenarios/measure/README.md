@@ -42,6 +42,13 @@ Run from `scenarios/`.
 | `isolateProbe.ts`       | A draft read in a Cloudflare Worker, stepped up until the isolate is killed; joins the runs with `wrangler tail`      | See "The deployed isolate probe" below                                    |
 | `scale.ts`              | The Studio's surfaces (phase 10) with 1k, 10k and 100k entries and files: time per surface, heap after each           | `pnpm exec tsx measure/scale.ts all` (`VAL_SCALE=1000,10000` to narrow)   |
 | `coldStart.ts`          | A built site's first request in a fresh process: time, and every module it loaded (and through what), by package      | `pnpm exec tsx measure/coldStart.ts <dist/server/server.js> / 5`          |
+| `publish.ts`            | `val publish` step by step, against the fake content service: a first publish, then content edits                     | `pnpm exec tsx measure/publish.ts ../examples/tanstack 3`                 |
+
+`publish.ts` runs the CLI from source through tsx, so its `start up` and
+`load builder` rows include compiling TypeScript: the published `val` starts
+in about 1 s. Content's half of a publish (the canary build and render behind
+`verify`) is answered at once by the fake; time it on a real publish with
+`val publish --timings` (or `--timings-file <path>` for JSON).
 
 An assistant turn in code mode is measured in the Studio itself, not by a
 script here: the trace, the request counts CI asserts and the baseline are in

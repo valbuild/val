@@ -84,6 +84,12 @@ async function main(): Promise<void> {
       strict: {
         type: "boolean",
       },
+      timings: {
+        type: "boolean",
+      },
+      timingsFile: {
+        type: "string",
+      },
       // On unless --no-typecheck: an absent boolean is false to meow.
       typecheck: {
         type: "boolean",
@@ -224,6 +230,8 @@ async function main(): Promise<void> {
         strict: flags.strict,
         typecheck: flags.typecheck,
         fix: flags.fix,
+        timings: flags.timings,
+        timingsFile: flags.timingsFile,
       });
     case "login":
       return login({
