@@ -572,11 +572,13 @@ describe("Publish and the site's checks (valbuild/home docs/plans/checks.md, pha
     withChecks(
       checksCheck(
         { removed: ["Front page"], notRun: ["Dashboard"] },
-        "Checks: 5 of 6 pass; 1 not run: the suite ran out of time, which does not block",
+        "Checks: 5 of 6 pass; 1 not run, which does not block",
         true,
       ),
     );
     expect(screen.getByText("Removes the check ‘Front page’.")).toBeTruthy();
-    expect(screen.getByText(/Not run: ‘Dashboard’/)).toBeTruthy();
+    expect(
+      screen.getByText(/Not run, which does not block: ‘Dashboard’/),
+    ).toBeTruthy();
   });
 });

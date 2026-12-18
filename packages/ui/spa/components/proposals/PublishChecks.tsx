@@ -144,9 +144,10 @@ export function PublishChecks({
 
       {gate.notRun.length > 0 && (
         <p className="pl-[22px] text-fg-secondary">
-          Not run: {gate.notRun.map((name) => `‘${name}’`).join(", ")}. The
-          suite ran out of time before{" "}
-          {gate.notRun.length === 1 ? "it" : "them"}, which does not block.
+          Not run, which does not block:{" "}
+          {gate.notRun.map((name) => `‘${name}’`).join(", ")}. A suite stops at
+          its time limit, and checks that change data run only where the project
+          allows them.
         </p>
       )}
       {gate.removed.map((name) => (
