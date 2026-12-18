@@ -274,6 +274,25 @@ describe("CommonJS whose names no static analysis can read", () => {
     },
   );
 
+  /*
+   * The same update, 2026-12-17, once its names linked: the UMD's CommonJS
+   * branch is `module.exports = t(require("react"))`, and rolldown left that
+   * require of the external base chunk as its `__require`. The isolate has no
+   * `require`, so the site's server stopped before it answered a page:
+   * "Calling `require` for "../vendor/react.js" in an environment that
+   * doesn't expose the `require` function".
+   */
+  test.each(["worker", "browser"] as const)(
+    "a require of a base-layer module is answered by the base chunk, in the %s build",
+    (target) => {
+      expect(probe.commonJs[target].requires).toEqual({
+        viaInterop: "the-base-react",
+        direct: "the-base-react",
+        route: "the-base-router",
+      });
+    },
+  );
+
   test("one that throws when loaded outside a browser is layered all the same", () => {
     expect(probe.commonJs.skipped).toEqual([]);
   });
