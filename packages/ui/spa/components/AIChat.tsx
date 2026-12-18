@@ -61,6 +61,12 @@ import { urlOf, type PickedElement } from "@valbuild/shared/internal";
 import { CopyableCodeBlock } from "./designSystem/CopyableCodeBlock";
 import { AIChatEditor } from "./AIChatEditor";
 import { AIChatModelPicker } from "./AIChatModelPicker";
+import {
+  AICreditsLowNotice,
+  AICreditsOutNotice,
+  AICreditsPill,
+} from "./AICredits";
+import { aiCreditsState, type AICredits } from "./aiCreditsModel";
 import type {
   ChatBlockNode,
   ChatDocument,
@@ -552,6 +558,12 @@ export type AIChatProps = {
    * which is the only thing that can say how to sign in.
    */
   unavailable?: { message: string; onRetry: () => void };
+  /**
+   * Free AI from Val, when the person runs on it: the picker becomes "Auto"
+   * with what is left, a notice warns when little is, and when none is the
+   * composer is replaced by what they can do. Null or absent: none of that.
+   */
+  credits?: AICredits | null;
   /** Val server mode — controls which auth instructions to show on authError */
   mode: "http" | "fs" | "unknown";
   /** List of past sessions (fetched on demand) */
@@ -1039,6 +1051,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     isConnected,
     authError,
     unavailable,
+    credits = null,
     mode,
     sessions,
     currentSessionId,
@@ -1810,6 +1823,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    */
   const [queueStopped, setQueueStopped] = useState(false);
   const composerDisabled = authError || !isConnected;
+  /** Free AI is spent: the composer stays, but nothing can be sent. */
+  const creditsOut = credits !== null && aiCreditsState(credits) === "out";
+  const creditsOutRef = useRef(creditsOut);
+  creditsOutRef.current = creditsOut;
 
   const focusComposer = useCallback(() => {
     editorRef.current?.focus();
@@ -1941,6 +1958,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
 
   const handleSend = useCallback(
     (suggestion?: string) => {
+      // Enter, a suggestion or the queue: none of them sends on spent credits.
+      if (creditsOutRef.current) return;
       let outgoing: string | ChatDocument;
       let displayText: string;
       let outgoingDoc: ChatDocument | undefined;
@@ -2143,6 +2162,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    */
   useEffect(() => {
     if (queue.length === 0 || busy || queuePaused || !isConnected) return;
+    // Spent free AI: what is queued waits, as written, for a key of their own.
+    if (creditsOut) return;
     // What the queue holds NOW, not at this render: an effect above may
     // have changed it in this same pass (`leftChat`, `steersTurnEnded`).
     const next = sendableHead(outboxRef.current.queue, shownSession);
@@ -2151,11 +2172,20 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     // it since this render, and must not be written over.
     setQueue((prev) => prev.filter((m) => m.id !== next.id));
     deliver(next);
-  }, [queue, busy, queuePaused, isConnected, deliver, setQueue, shownSession]);
+  }, [
+    queue,
+    busy,
+    queuePaused,
+    isConnected,
+    creditsOut,
+    deliver,
+    setQueue,
+    shownSession,
+  ]);
 
   /** Send the next queued message now: after a Stop or a failed turn. */
   const sendNext = useCallback(() => {
-    if (queue.length === 0 || busy) return;
+    if (queue.length === 0 || busy || creditsOutRef.current) return;
     const next = sendableHead(outboxRef.current.queue, shownSession);
     if (next === undefined) return;
     setQueueStopped(false);
@@ -2544,6 +2574,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                     : undefined
                 }
                 onRetry={handleRetry}
+                creditsOut={creditsOut}
                 onSubmitToolAnswers={(toolCallId, answers) => {
                   recordAnswersInState(msg.id, toolCallId, answers);
                   onAnswerToolQuestions?.(toolCallId, answers);
@@ -2601,6 +2632,19 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         ) : (
           <>
             {aboveComposer}
+            {/*
+              Out of free AI: the notice goes above the composer rather than
+              in its place. A turn can still be running when the balance runs
+              out (it is reported after each step), so Stop has to stay, and
+              what the person was writing stays too, for when they come back
+              with a key of their own. Only sending is off (`creditsOut`).
+            */}
+            {credits !== null && creditsOut && (
+              <AICreditsOutNotice credits={credits} />
+            )}
+            {credits !== null && aiCreditsState(credits) === "low" && (
+              <AICreditsLowNotice credits={credits} />
+            )}
             {!isConnected && !authError && (
               <div className="mb-2 flex items-center justify-center gap-1.5 rounded-md border border-border-primary bg-bg-secondary px-2 py-1.5 text-xs touch:text-sm text-fg-secondary">
                 <span className="h-1.5 w-1.5 rounded-full bg-fg-secondary animate-pulse" />
@@ -2626,7 +2670,12 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                     />
                   ) : null
                 }
-                canSend={isConnected && !authError && selectedModel != null}
+                canSend={
+                  isConnected &&
+                  !authError &&
+                  selectedModel != null &&
+                  !creditsOut
+                }
                 onSend={() => {
                   setStaged(null);
                   handleSend(staged);
@@ -2783,17 +2832,27 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                   quick edit, a strong one for a hard question — so it belongs
                   where the message is written.
                 */}
-                {models && onSelectModel && (
-                  <AIChatModelPicker
-                    models={models}
-                    selectedModel={selectedModel}
-                    onSelectModel={onSelectModel}
-                    // Someone else's turn has its asker's model; the next
-                    // message, waiting for it or not, is this person's.
-                    disabled={ownTurnRunning}
-                    locked={modelLocked}
+                {credits !== null ? (
+                  // On free AI the model is Val's choice, by what the
+                  // message is for: nothing to pick, and what is left.
+                  <AICreditsPill
+                    credits={credits}
                     portalContainer={portalContainer}
                   />
+                ) : (
+                  models &&
+                  onSelectModel && (
+                    <AIChatModelPicker
+                      models={models}
+                      selectedModel={selectedModel}
+                      onSelectModel={onSelectModel}
+                      // Someone else's turn has its asker's model; the next
+                      // message, waiting for it or not, is this person's.
+                      disabled={ownTurnRunning}
+                      locked={modelLocked}
+                      portalContainer={portalContainer}
+                    />
+                  )
                 )}
                 <span className="ml-auto flex items-center gap-1">
                   {(!ownTurnRunning || !isEditorEmpty) && (
@@ -2805,7 +2864,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                         isUploading ||
                         hasPendingInlineImage ||
                         authError ||
-                        isEditorEmpty
+                        isEditorEmpty ||
+                        creditsOut
                       }
                       onClick={() => handleSend()}
                       aria-label={
@@ -3211,6 +3271,7 @@ function MessageBubble({
   message,
   author,
   onRetry,
+  creditsOut = false,
   onSubmitToolAnswers,
   onCancelToolQuestion,
   onEnableCodeMode,
@@ -3224,6 +3285,11 @@ function MessageBubble({
   /** Under the message: where a steered one has got to. */
   footer?: ReactNode;
   onRetry: (id: string) => void;
+  /**
+   * Free AI is spent. A turn refused for that would only be refused again,
+   * so it offers no Retry until there is a way on (a key, a plan, a new day).
+   */
+  creditsOut?: boolean;
   onSubmitToolAnswers: (
     toolCallId: string,
     answers: AskUserQuestionAnswer[],
@@ -3461,15 +3527,17 @@ function MessageBubble({
                     </details>
                   )}
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => onRetry(message.id)}
-                  aria-label="Retry"
-                  className="h-6 w-6"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-fg-error-primary" />
-                </Button>
+                {!(creditsOut && message.errorCode === "credits_exhausted") && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => onRetry(message.id)}
+                    aria-label="Retry"
+                    className="h-6 w-6"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-fg-error-primary" />
+                  </Button>
+                )}
               </div>
             )}
           </div>

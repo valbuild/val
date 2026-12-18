@@ -4,6 +4,7 @@ import { AIChat, type AIChatHandle } from "./AIChat";
 import { useAI } from "../hooks/useAI";
 import { useAIChatActions } from "./AIChatActionsContext";
 import {
+  useAICredits,
   useAIConnectionError,
   useAIModelSelection,
   useAvailableAIModel,
@@ -74,6 +75,7 @@ function ConnectedChat({ className }: { className?: string }) {
   const { chatEditorRef, flushPendingFieldRefs, setAskAssistantImpl } =
     useAIChatActions();
   const aiModels = useAIModelSelection();
+  const credits = useAICredits();
   const availableModel = useAvailableAIModel();
   const { sessionParam, setSessionParam } = useSessionParam();
   /** The page in the Studio's preview, when there is one. */
@@ -204,6 +206,7 @@ function ConnectedChat({ className }: { className?: string }) {
           ? { message: unavailable.message, onRetry: unavailable.retry }
           : undefined
       }
+      credits={credits}
       mode={mode}
       sessions={sessions}
       currentSessionId={currentSessionId}
