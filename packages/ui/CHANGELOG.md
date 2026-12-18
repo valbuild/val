@@ -1,5 +1,17 @@
 # @valbuild/ui
 
+## 0.160.0
+
+### Minor Changes
+
+- [#1166](https://github.com/valbuild/val/pull/1166) [`b28cee0`](https://github.com/valbuild/val/commit/b28cee07dc8a07a8377755c9c9ecea97d0e5eea4) Thanks [@freekh](https://github.com/freekh)! - **The assistant shows free AI from Val.** Someone with no OpenAI or Anthropic key of their own can use the assistant on Val's free allowance. The model picker then reads "Auto" with how much is left, in percent, and clicking it shows what setup, code mode and content have used. Below 15% a notice above the composer offers **Upgrade to Pro** and **Use your own OpenAI or Anthropic key**; once it is used up, the same two sit above the composer, which keeps what you were writing but cannot send until there is a way on, and editing and publishing by hand carry on as before. A turn still running when it runs out can still be stopped. Prompts now say whether they come from code mode or content, which picks the model on free AI.
+
+- [#1168](https://github.com/valbuild/val/pull/1168) [`1bcd389`](https://github.com/valbuild/val/commit/1bcd389e3688b73f2c3b6cf033f81cdc2d8d9dda) Thanks [@freekh](https://github.com/freekh)! - **From one prompt on val.build to the Studio, in one conversation.** `/val?mode=code` opens code mode, as `</>` does. With `&setup=<id>`, as val.build sends a new site's owner, it opens the proposal the setup made, in code mode, before its first version is built: the preview shows the site as it is, the main button reads "Updating…", and Publish comes as soon as the first version is built. If the setup could not open a proposal for the changes (code mode is off for the site, say), the site opens as it was made, with a notice that says why, what is still on the site, and who can change it.
+
+  The assistant starts with what the person wrote on val.build as their first message, with their picture, and the setup's choices under it: the site it started from, its name, its colours, the build. Each choice that can be changed has a button that puts the words in the composer. The Studio sends that first message for them, once, and the assistant's first answer says what it built. It carries the conversation on as if it remembered: a session of its own for code mode, and another once code mode is turned off, each starting from short summaries rather than the old transcript, with a line where the phase changed, and one where the site was published: its address, and a link to connect a domain of its own. Older content services, and a setup that is gone, give a normal Studio.
+
+  The composer is one box, and free AI's balance is shown once, beside it.
+
 ## 0.159.14
 
 ### Patch Changes
