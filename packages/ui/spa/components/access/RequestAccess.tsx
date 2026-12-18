@@ -158,7 +158,7 @@ export function RequestAccessForm({
         <p className="text-xs text-fg-secondary">
           They get an email, and their reply comes to you.
           {state.failed.length > 0 &&
-            ` It could not be sent to ${listOf(state.failed)}.`}
+            ` The email to ${listOf(state.failed)} could not be sent, but the request is waiting for them in the Studio.`}
         </p>
         {onDone !== undefined && (
           <button type="button" onClick={onDone} className={BUTTON}>
