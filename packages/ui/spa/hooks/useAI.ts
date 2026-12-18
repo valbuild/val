@@ -3600,6 +3600,9 @@ export function useAI(
         sid = randomUUID();
         sessionIdRef.current = sid;
         setCurrentSessionId(sid);
+        // Now, not after the upload: the tray moves to the id as soon as it
+        // is shown, and an upload that fails keeps the id all the same.
+        commentStoreRef.current?.adopt(sid);
       }
       const headers: Record<string, string> = {
         "Content-Type": file.type || "application/octet-stream",
@@ -3635,7 +3638,6 @@ export function useAI(
       }
       const body = (await res.json()) as { key: string };
       if (wasUnborn) {
-        commentStoreRef.current?.adopt(sid);
         onSessionBornRef.current?.(sid);
       }
       sessionFilesRef.current.set(body.key, file);

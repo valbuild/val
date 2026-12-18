@@ -38,6 +38,13 @@ export type Comments = {
    * was not open.
    */
   sendRequested: ValueStore<boolean>;
+  /**
+   * Whether the assistant is mounted. While it is, the chat it shows decides
+   * whose drafts the tray holds (`AIChatSurface`); while it is not, the URL
+   * does (`CommentsFollowChat`). One at a time, so they never pull the tray
+   * two ways -- the URL can name another chat while the panel stays.
+   */
+  assistantOpen: ValueStore<boolean>;
 };
 
 /** A fresh `Comments`, over a store. */
@@ -46,6 +53,7 @@ export function createComments(store: CommentStore): Comments {
     store,
     mode: createValueStore(false),
     sendRequested: createValueStore(false),
+    assistantOpen: createValueStore(false),
   };
 }
 
@@ -85,9 +93,14 @@ export function CommentsProvider({
 export function CommentsFollowChat() {
   const comments = useComments();
   const { sessionParam } = useSessionParam();
+  const assistantOpen = useStoreValue(
+    comments?.assistantOpen.subscribe ?? noSubscribe,
+    comments?.assistantOpen.get ?? off,
+  );
   useEffect(() => {
+    if (assistantOpen) return;
     comments?.store.setChat(sessionParam ?? NEW_CHAT);
-  }, [comments, sessionParam]);
+  }, [comments, sessionParam, assistantOpen]);
   return null;
 }
 

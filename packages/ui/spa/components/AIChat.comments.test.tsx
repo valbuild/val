@@ -231,3 +231,12 @@ test("a queued message's comments go back on the tray when the chat closes", () 
     { n: 1, text: "Shorter", targets: [TITLE] },
   ]);
 });
+
+test("while the assistant answers, waiting comments can still be sent", () => {
+  const { comments, chat } = renderChat();
+  act(() => chat.current?.startAssistantMessage("m1"));
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  expect(screen.getByText("Send 1 comment")).not.toBeNull();
+});

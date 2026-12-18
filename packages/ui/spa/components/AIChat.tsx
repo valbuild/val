@@ -2166,12 +2166,19 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    * shell has brought the assistant to the front (and mounted it, if it was
    * not open), and this sends them once it can.
    */
+  /** What keeps the send button from sending, for a send asked from afar. */
+  const sendBlockedRef = useRef(false);
+  sendBlockedRef.current = isUploading || hasPendingInlineImage || authError;
   useEffect(() => {
     if (comments === null || !isConnected) return;
     const { sendRequested } = comments;
     const sendIfAsked = () => {
       if (!sendRequested.get()) return;
       sendRequested.set(false);
+      // As the button would: not while a file is still on its way, which
+      // the send would leave behind. The comments stay on the tray, in
+      // front of the person, who can send when it is done.
+      if (sendBlockedRef.current) return;
       if (commentDraftsRef.current.length > 0) handleSendRef.current?.();
     };
     sendIfAsked();
@@ -2957,7 +2964,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                   />
                 )}
                 <span className="ml-auto flex items-center gap-1">
-                  {(!ownTurnRunning || !isEditorEmpty) && (
+                  {(!ownTurnRunning ||
+                    !isEditorEmpty ||
+                    commentDrafts.length > 0) && (
                     <Button
                       variant="ghost"
                       size={commentDrafts.length > 0 ? "xs" : "icon-sm"}

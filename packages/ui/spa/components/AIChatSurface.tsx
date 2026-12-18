@@ -138,6 +138,12 @@ function ConnectedChat({ className }: { className?: string }) {
   useEffect(() => {
     comments?.store.setChat(currentSessionId ?? NEW_CHAT);
   }, [comments, currentSessionId]);
+  /** While this is mounted, it decides that, not the URL. */
+  useEffect(() => {
+    if (comments === null) return;
+    comments.assistantOpen.set(true);
+    return () => comments.assistantOpen.set(false);
+  }, [comments]);
 
   /** A tray row: go to where its target is shown. */
   const goToCommentTarget = useCallback(

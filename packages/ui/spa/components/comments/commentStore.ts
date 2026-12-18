@@ -199,10 +199,34 @@ export function createCommentStore(
       return [...taken];
     },
     restore(comments) {
+      if (comments.length === 0) return;
+      /*
+       * Back under their own numbers where they can be -- and where the chat
+       * on screen has used one already (the message waited, and another
+       * chat was opened meanwhile), under a new one: two comments with one
+       * number would answer to each other's edits, and to the assistant.
+       */
+      const same = new Set(state.drafts.map((c) => JSON.stringify(c)));
       const have = new Set(state.drafts.map((c) => c.n));
-      const back = comments.filter((c) => !have.has(c.n));
+      let next = state.next;
+      const back = comments.flatMap((comment) => {
+        // Already there, as it is: nothing to put back.
+        if (same.has(JSON.stringify(comment))) return [];
+        if (have.has(comment.n) || comment.n < 1) {
+          const renumbered = { ...comment, n: next++ };
+          have.add(renumbered.n);
+          return [renumbered];
+        }
+        have.add(comment.n);
+        next = Math.max(next, comment.n + 1);
+        return [comment];
+      });
       if (back.length === 0) return;
-      setDrafts([...back, ...state.drafts].sort((a, b) => a.n - b.n));
+      state = {
+        next,
+        drafts: [...state.drafts, ...back].sort((a, b) => a.n - b.n),
+      };
+      changed();
     },
     setChat(chat) {
       if (chat === current) return;

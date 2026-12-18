@@ -138,3 +138,26 @@ test("adopting takes this tab's new chat, never another tab's", () => {
   store.setChat("minted-id");
   expect(store.list()).toEqual([]);
 });
+
+test("comments put back where their numbers are taken get new ones", () => {
+  const store = createCommentStore(null, "chat-a");
+  store.add("a1", [field("title")]);
+  store.add("a2", [field("title")]);
+  const taken = store.take();
+  store.setChat("chat-b");
+  store.add("b1", [field("body")]);
+  store.restore(taken);
+  expect(store.list().map((c) => [c.n, c.text])).toEqual([
+    [1, "b1"],
+    [2, "a1"],
+    [3, "a2"],
+  ]);
+  expect(store.add("next", [field("body")])).toBe(4);
+});
+
+test("putting back a comment that is already there adds nothing", () => {
+  const store = createCommentStore(null);
+  store.add("a", [field("title")]);
+  store.restore(store.list());
+  expect(store.list()).toHaveLength(1);
+});
