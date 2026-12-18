@@ -1,11 +1,22 @@
 /** @jest-environment jsdom */
 import "../../stores/react/testPolyfills";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import {
   PublishProposalDialog,
+  type MergeCheckView,
+  type PublishChecksActions,
   type PublishProposalState,
   type UpdateConflictView,
 } from "./PublishProposalDialog";
+import type { PastChecks } from "@valbuild/shared/publish";
+import {
+  COULD_NOT_RUN,
+  FAILING,
+  NO_ACTIONS,
+  QUEUED,
+  RUNNING,
+  checksCheck,
+} from "./publishChecksFixtures";
 
 /*
  * What blocks Publish, and what the person can do about it (valbuild/home
@@ -381,5 +392,191 @@ describe("Update from the site, failing", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: /try again/i })).toBeNull();
+  });
+});
+
+describe("Publish and the site's checks (valbuild/home docs/plans/checks.md, phase 3)", () => {
+  const withChecks = (
+    check: MergeCheckView,
+    onPublish: (past?: PastChecks) => void = () => {},
+    actions: Partial<PublishChecksActions> = {},
+  ) =>
+    render(
+      <PublishProposalDialog
+        open
+        onOpenChange={() => {}}
+        displayName="Spring campaign"
+        state={ready([
+          { id: "published-since", ok: true, message: "Nobody has published" },
+          check,
+        ])}
+        onPublish={onPublish}
+        onRetry={() => {}}
+        checksActions={{ ...NO_ACTIONS, ...actions }}
+      />,
+    );
+  const publishButton = () =>
+    screen.getByRole("button", { name: /^publish$/i });
+
+  test("while they run: Publish when checks pass, or the checkbox, never ticked at first, and Publish now", () => {
+    const onPublish = jest.fn();
+    const onPublishWhenPass = jest.fn();
+    withChecks(RUNNING, onPublish, { onPublishWhenPass });
+    expect(screen.getByText("Checks are running")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^publish$/i })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: /publish when checks pass/i }),
+    );
+    expect(onPublishWhenPass).toHaveBeenCalledTimes(1);
+    const box = screen.getByRole("checkbox");
+    expect(box.getAttribute("data-state")).toBe("unchecked");
+    expect(screen.getByText("Publish without waiting for checks")).toBeTruthy();
+    fireEvent.click(box);
+    fireEvent.click(
+      screen.getByRole("button", { name: /publish now, without checks/i }),
+    );
+    expect(onPublish).toHaveBeenCalledWith("without-waiting");
+  });
+
+  test("busy: it says it waits for a browser, and how long", () => {
+    withChecks(QUEUED);
+    expect(
+      screen.getByText(
+        "Checks are busy: waiting for a browser, about 1 minute.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /publish when checks pass/i }),
+    ).toBeTruthy();
+  });
+
+  test("where the owners switched overrides off, nobody skips the wait", () => {
+    withChecks(
+      checksCheck(
+        { state: "running", canSkipWait: false, overrides: false },
+        "Checks are running",
+        false,
+      ),
+    );
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  test("Publish when checks pass, set: it says so, with Cancel", () => {
+    const onCancelWait = jest.fn();
+    withChecks(
+      checksCheck(
+        {
+          state: "running",
+          wait: {
+            state: "waiting",
+            by: "Eve",
+            byMe: true,
+            since: "2026-12-18T10:00:00Z",
+            message: null,
+          },
+        },
+        "Checks are running",
+        false,
+      ),
+      () => {},
+      { onCancelWait },
+    );
+    expect(
+      screen.getByText(/Publishes when checks pass\. You can close this/),
+    ).toBeTruthy();
+    // The notice's own Cancel, not the dialog's.
+    const notice = screen
+      .getByText(/Publishes when checks pass\. You can close this/)
+      .closest('[role="status"]');
+    if (!(notice instanceof HTMLElement)) throw new Error("no notice");
+    fireEvent.click(within(notice).getByRole("button", { name: /^cancel$/i }));
+    expect(onCancelWait).toHaveBeenCalledTimes(1);
+  });
+
+  test("a check the proposal broke: what failed, Run again, and who can publish anyway, by name", () => {
+    const onRunAgain = jest.fn();
+    withChecks(FAILING, () => {}, { onRunAgain });
+    expect(
+      screen.getByText("Checks: 1 of 6 fails here and passes on the site"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/the “Menu” button did not open the menu/),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Passes on the site and fails in this proposal."),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Only developers and owners can publish anyway: Kari and Ola.",
+      ),
+    ).toBeTruthy();
+    expect(publishButton()).toHaveProperty("disabled", true);
+    expect(
+      screen.queryByRole("button", { name: /publish anyway/i }),
+    ).toBeNull();
+    // The checkbox skips a wait, never a red check.
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /run again/i }));
+    expect(onRunAgain).toHaveBeenCalledTimes(1);
+  });
+
+  test("those who hold Publish past failing checks get Publish anyway", () => {
+    const onPublish = jest.fn();
+    withChecks(
+      checksCheck(
+        { ...FAILING.checks, canPublishAnyway: true },
+        FAILING.message,
+        false,
+      ),
+      onPublish,
+    );
+    expect(
+      screen.getByText("Publishing anyway is recorded with your name."),
+    ).toBeTruthy();
+    expect(publishButton()).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: /publish anyway/i }));
+    expect(onPublish).toHaveBeenCalledWith("anyway");
+  });
+
+  test("overrides switched off: a hard stop, and who can switch them back on", () => {
+    withChecks(
+      checksCheck(
+        {
+          ...FAILING.checks,
+          overrides: false,
+          overriders: [],
+          canSkipWait: false,
+        },
+        FAILING.message,
+        false,
+      ),
+    );
+    expect(
+      screen.getByText(
+        "Publishing past failing checks is switched off for this project. Ola can switch it back on, in Settings → Checks.",
+      ),
+    ).toBeTruthy();
+  });
+
+  test("checks that could not run never block, and say so", () => {
+    const onPublish = jest.fn();
+    withChecks(COULD_NOT_RUN, onPublish);
+    expect(
+      screen.getByText(/Publishing does not wait for them\./),
+    ).toBeTruthy();
+    fireEvent.click(publishButton());
+    expect(onPublish).toHaveBeenCalledWith();
+  });
+
+  test("a check the proposal deletes, and checks the suite did not reach, are said", () => {
+    withChecks(
+      checksCheck(
+        { removed: ["Front page"], notRun: ["Dashboard"] },
+        "Checks: 5 of 6 pass; 1 not run: the suite ran out of time, which does not block",
+        true,
+      ),
+    );
+    expect(screen.getByText("Removes the check ‘Front page’.")).toBeTruthy();
+    expect(screen.getByText(/Not run: ‘Dashboard’/)).toBeTruthy();
   });
 });

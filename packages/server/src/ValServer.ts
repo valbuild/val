@@ -2613,7 +2613,11 @@ export const ValServer = (
         }
         const started = await startPlatformChecks({
           ...platform,
-          trigger: req.body.again ? "run-again" : "run-now",
+          trigger: req.body.publish
+            ? "publish"
+            : req.body.again
+              ? "run-again"
+              : "run-now",
           ...(req.body.names ? { names: req.body.names } : {}),
         });
         if (started.status === "error") {

@@ -187,8 +187,15 @@ function Loaded({
   const isRunning = (name: string) =>
     (run.status === "starting" || run.status === "running") &&
     (run.names === null || run.names.includes(name));
+  const queued =
+    run.status === "running" && run.suite.state === "queued" ? run.suite : null;
   return (
     <div className="flex flex-col gap-3">
+      {queued !== null && (
+        <p role="status" className="text-xs text-fg-secondary">
+          {queuedWords(queued.queue ?? null)}
+        </p>
+      )}
       {latest !== null && latest.state === "could-not-run" && (
         <Notice tone="warning">
           <span className="whitespace-pre-wrap">{latest.reason}</span>
@@ -395,4 +402,17 @@ function PlatformRow({
       )}
     </>
   );
+}
+
+/**
+ * "Checks are busy: waiting for a browser, about 1 minute": a free suite in
+ * line for Val's shared free pool (valbuild/home `docs/plans/checks.md`,
+ * Billing). Nothing is wrong; it runs when a browser is free.
+ */
+export function queuedWords(
+  queue: { ahead: number; seconds: number } | null,
+): string {
+  if (queue === null) return "Checks are busy: waiting for a browser.";
+  const minutes = Math.max(1, Math.round(queue.seconds / 60));
+  return `Checks are busy: waiting for a browser, about ${minutes === 1 ? "1 minute" : `${minutes} minutes`}.`;
 }

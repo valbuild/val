@@ -1,4 +1,5 @@
 import type {
+  PastChecks,
   StudioDeployResult,
   StudioJobResult,
 } from "@valbuild/shared/publish";
@@ -89,6 +90,9 @@ export type HandoffIntent =
    * `commitMessage`: with `merge`, the message of the commit Publish makes
    * first in a project connected to git -- typed at the tap, where the
    * project asks for one (`studio.commitMessage`). Absent: content's default.
+   *
+   * `pastChecks`: with `merge`, Publish anyway over a failing check, or
+   * "Publish without waiting for checks", chosen at the tap.
    */
   | {
       kind: "press";
@@ -97,6 +101,7 @@ export type HandoffIntent =
       after: string | null;
       merge?: string;
       commitMessage?: string;
+      pastChecks?: PastChecks;
     }
   /**
    * "Try again" on a failed publish: resume content's queue and press anew.
@@ -281,6 +286,9 @@ function asIntent(value: unknown): HandoffIntent | null {
   const merging = merge !== null ? { merge } : {};
   if (value.kind === "press") {
     const commitMessage = text("commitMessage");
+    const past = text("pastChecks");
+    const pastChecks: PastChecks | null =
+      past === "anyway" || past === "without-waiting" ? past : null;
     return {
       kind: "press",
       requestId,
@@ -288,6 +296,7 @@ function asIntent(value: unknown): HandoffIntent | null {
       after,
       ...merging,
       ...(merge !== null && commitMessage !== null ? { commitMessage } : {}),
+      ...(merge !== null && pastChecks !== null ? { pastChecks } : {}),
     };
   }
   const replaces = text("replaces");

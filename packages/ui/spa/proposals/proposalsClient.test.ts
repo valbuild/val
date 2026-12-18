@@ -1,3 +1,4 @@
+import { GATE } from "../components/proposals/publishChecksFixtures";
 import {
   ProposalsApiError,
   createProposalsClient,
@@ -150,6 +151,57 @@ describe("step 8: what blocks Publish, and what clears it", () => {
     expect(checks.map((check) => check.action)).toEqual([
       "update-from-site",
       undefined,
+    ]);
+  });
+
+  test("the site's checks: the gate is read with the check, and a gate this Studio cannot read is none", async () => {
+    const { fetchImpl } = fakeFetch([
+      {
+        status: 200,
+        body: {
+          checks: [
+            {
+              id: "checks",
+              ok: false,
+              message: "Checks are running",
+              action: "run-checks",
+              checks: GATE,
+            },
+            {
+              id: "checks",
+              ok: true,
+              message: "m",
+              checks: { state: "something-new" },
+            },
+          ],
+          canMerge: false,
+        },
+      },
+    ]);
+    const client = createProposalsClient({ api: "/api/val", fetchImpl });
+    const { checks } = await client.mergeChecks(NAME);
+    expect(checks[0]).toMatchObject({ action: "run-checks", checks: GATE });
+    expect(checks[1]?.checks).toBeUndefined();
+  });
+
+  test("Publish when checks pass is set, and cancelled, on the proposal", async () => {
+    const wait = {
+      state: "waiting",
+      by: "Eve",
+      byMe: true,
+      since: "2026-12-18T10:00:00.000Z",
+      message: null,
+    };
+    const { sent, fetchImpl } = fakeFetch([
+      { status: 200, body: { wait } },
+      { status: 200, body: { cancelled: true } },
+    ]);
+    const client = createProposalsClient({ api: "/api/val", fetchImpl });
+    expect(await client.setChecksWait(NAME)).toEqual(wait);
+    expect(await client.cancelChecksWait(NAME)).toBe(true);
+    expect(sent.map((call) => `${call.method} ${call.url}`)).toEqual([
+      `POST /api/val/proposals-api/${NAME}/checks-wait`,
+      `POST /api/val/proposals-api/${NAME}/checks-wait/cancel`,
     ]);
   });
 

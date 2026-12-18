@@ -34,6 +34,8 @@ export type PlatformRunClient = {
   start(input: {
     names: string[] | null;
     again: boolean;
+    /** For a proposal's Publish: the suite its `checks` merge check waits for. */
+    publish?: boolean;
   }): Promise<
     { ok: true; suite: PlatformSuiteJson } | { ok: false; message: string }
   >;
@@ -51,6 +53,7 @@ export function platformRunClient(client: ValClient): PlatformRunClient {
           body: {
             ...(input.names !== null ? { names: input.names } : {}),
             again: input.again,
+            ...(input.publish === true ? { publish: true } : {}),
           },
           headers: { [VAL_STUDIO_HEADER]: "1" },
         });
@@ -103,7 +106,8 @@ export async function runChecksOnPlatform(
   let suite = started.suite;
   options.onSuite?.(suite);
   const gaveUpAt = now() + GIVE_UP_MS;
-  while (suite.state === "running") {
+  // Queued: waiting for a browser of Val's free pool, so still to answer.
+  while (suite.state === "queued" || suite.state === "running") {
     if (now() >= gaveUpAt) return { status: "gave-up", suite };
     await sleep(POLL_MS);
     if (stopped()) return { status: "stopped" };

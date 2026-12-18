@@ -283,6 +283,7 @@ export async function pressForPage(options: {
     // The message typed before the tap: see `HandoffIntent`.
     const commitMessage =
       intent.kind === "press" ? intent.commitMessage : undefined;
+    const pastChecks = intent.kind === "press" ? intent.pastChecks : undefined;
     const pressDirectly = () =>
       merge !== undefined
         ? options.client.pressMerge(
@@ -291,6 +292,7 @@ export async function pressForPage(options: {
             intent.tab,
             undefined,
             commitMessage,
+            pastChecks,
           )
         : options.client.tryAgain(intent.requestId, intent.tab);
     try {

@@ -97,6 +97,12 @@ export const PlatformCheckResultJson = CheckResultJson.omit({
   suite: z.string(),
   at: z.string(),
   screenshotGone: z.boolean(),
+  /**
+   * In a proposal, a failed check's run on the live site (phase 3, decision
+   * 11): what blocks is what fails here and passes there. Absent from a
+   * Val Build before phase 3.
+   */
+  onSite: z.enum(["passed", "failed", "none"]).nullable().optional(),
 });
 export type PlatformCheckResultJson = z.infer<typeof PlatformCheckResultJson>;
 
@@ -110,14 +116,39 @@ const SummaryJson = z.object({
 /** A run of the checks on Val's platform: every check a trigger chose. */
 export const PlatformSuiteJson = z.object({
   id: z.string(),
-  state: z.enum(["running", "done", "could-not-run"]),
+  /** `queued`: waiting for a browser of the free pool (phase 3). */
+  state: z.enum(["queued", "running", "done", "could-not-run"]),
+  /** While queued: the suites before it, and about how long. */
+  queue: z
+    .object({ ahead: z.number(), seconds: z.number() })
+    .nullable()
+    .optional(),
   reason: z.string().nullable(),
   target: z.union([
     z.object({ kind: z.literal("site") }),
     z.object({ kind: z.literal("proposal"), name: z.string() }),
   ]),
   url: z.string().nullable(),
-  trigger: z.enum(["run-now", "run-again", "cli", "mcp"]),
+  /**
+   * What started it. Phase 3 adds the gate's: a Publish dialog
+   * (`publish`), a build (`build`), decision 11's run on the site
+   * (`compare`), a site publish (`site-publish`) and a publish made without
+   * waiting (`after-publish`). One this Studio does not know reads as Run
+   * now.
+   */
+  trigger: z
+    .enum([
+      "run-now",
+      "run-again",
+      "cli",
+      "mcp",
+      "publish",
+      "build",
+      "compare",
+      "site-publish",
+      "after-publish",
+    ])
+    .catch("run-now"),
   mode: z.enum(["free", "paid"]),
   names: z.array(z.string()).nullable(),
   requestedBy: z.string().nullable(),
@@ -149,7 +180,12 @@ export const PlatformChecksJson = z.union([
       }),
     ),
     suites: z.array(PlatformSuiteJson),
-    usage: z.object({ runsThisWeek: z.number(), freeRunsPerWeek: z.number() }),
+    usage: z.object({
+      runsThisWeek: z.number(),
+      freeRunsPerWeek: z.number(),
+      /** When runs come back (ISO), once free mode's week is used up. */
+      runsBackAt: z.string().nullable().optional(),
+    }),
   }),
 ]);
 export type PlatformChecksJson = z.infer<typeof PlatformChecksJson>;

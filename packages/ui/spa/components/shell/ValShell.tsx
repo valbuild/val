@@ -1805,6 +1805,7 @@ const ValShellBody = memo(function ValShellBody({
     onCompare: openSiteCompare,
     owners: studioAccess.access?.owners ?? NO_OWNERS,
     projectUrl: studioAccess.access?.projectUrl ?? null,
+    assistant: isAIChatEnabled,
   });
   /*
    * Where "Add to home" installs from. A proposal is not added -- its address

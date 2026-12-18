@@ -1204,7 +1204,8 @@ export class ValOpsHttp extends ValOps {
    * `/proposals`: list and open, read and rename one, read what its build
    * targets and how far an upgrade's preparation is, render its build as a
    * canary (`verify`), close, reopen and retry its setup, turn code mode on
-   * and off, and commit it to git (both at its own address only, see
+   * and off, set and cancel "Publish when checks pass", and commit it to git
+   * (both at its own address only, see
    * {@link ValOpsHttp.proposalFilesWrite}). Not `/save` -- the Studio saves through `/save`, which
    * prepares the commit here -- and not `/patches`, which moves the site's
    * changes into a proposal and has no screen yet.
@@ -1219,7 +1220,7 @@ export class ValOpsHttp extends ValOps {
       );
     return (
       method === "POST" &&
-      /^\/[0-9a-f]{20}\/(close|reopen|setup\/retry|merge|files|lockfile|typecheck|build|quick-preview|verify|update-from-site|restore-code|code-mode|commit|take-push)$/.test(
+      /^\/[0-9a-f]{20}\/(close|reopen|setup\/retry|merge|checks-wait|checks-wait\/cancel|files|lockfile|typecheck|build|quick-preview|verify|update-from-site|restore-code|code-mode|commit|take-push)$/.test(
         path,
       )
     );

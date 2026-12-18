@@ -4,8 +4,19 @@ import { useEffect, useState } from "react";
 import {
   PublishProposalDialog,
   type MergeCheckView,
+  type PublishChecksActions,
   type PublishProposalState,
 } from "../PublishProposalDialog";
+import type { AskPerson, RequestsApi } from "../../../requests/requestsApi";
+import {
+  COULD_NOT_RUN,
+  FAILING,
+  FRONT_PAGE_FAILS,
+  NO_ACTIONS,
+  QUEUED,
+  RUNNING,
+  checksCheck,
+} from "../publishChecksFixtures";
 import type { CommitRefused } from "../CommitRefusedNotice";
 
 /**
@@ -404,3 +415,144 @@ export const Interactive: Story = {
     );
   },
 };
+
+/*
+ * The site's checks in Publish (valbuild/home `docs/plans/checks.md`, phase
+ * 3). Kari and Ola are the developers and owners; Eve, an editor, is
+ * publishing. Ask sends through a stand-in for Val Build.
+ */
+const ASKABLE: AskPerson[] = [
+  { id: "kari", name: "Kari", role: "developer", avatarUrl: null },
+  { id: "ola", name: "Ola", role: "owner", avatarUrl: null },
+];
+const askStandIn: RequestsApi = {
+  people: async (roles) => ({
+    ok: true,
+    value: ASKABLE.filter((p) => roles.includes(p.role)),
+  }),
+  listFromMe: async () => ({ ok: true, value: [] }),
+  listForMe: async () => ({ ok: true, value: [] }),
+  ask: async (body) => ({
+    ok: true,
+    value: {
+      status: "requested",
+      id: "r1",
+      at: new Date().toISOString(),
+      to: body.to.map((id) => ({
+        id,
+        name: id === "kari" ? "Kari" : "Ola",
+        mailedAt: new Date().toISOString(),
+        seenAt: null,
+        dismissedAt: null,
+      })),
+      alreadyAsked: [],
+    },
+  }),
+  seen: async () => ({ ok: true, value: true }),
+  dismiss: async () => ({ ok: true, value: true }),
+  withdraw: async () => ({ ok: true, value: true }),
+};
+const withChecks = (
+  check: MergeCheckView,
+  actions: Partial<PublishChecksActions> = {},
+): Story => ({
+  args: {
+    state: {
+      kind: "ready",
+      checks: [...PASSING, check],
+      changes: 3,
+      unsaved: 0,
+    },
+    onPublish: action("publish"),
+    checksActions: {
+      ...NO_ACTIONS,
+      onRunAgain: action("run again"),
+      onPublishWhenPass: action("publish when checks pass"),
+      onCancelWait: action("cancel"),
+      ...actions,
+    },
+  },
+});
+
+/** publish-running: the checks run, and nobody has to wait for them. */
+export const ChecksRunning = withChecks(RUNNING);
+/** publish-pool-busy: waiting for a browser of the free pool. */
+export const ChecksPoolBusy = withChecks(QUEUED);
+/** publish-queued: "Publish when checks pass" was set. */
+export const PublishQueued = withChecks(
+  checksCheck(
+    {
+      state: "running",
+      wait: {
+        state: "waiting",
+        by: "Eve",
+        byMe: true,
+        since: new Date().toISOString(),
+        message: null,
+      },
+    },
+    "Checks are running",
+    false,
+  ),
+);
+/** run-again: a check the proposal broke, for an editor. */
+export const ChecksFailing = withChecks(FAILING);
+/** ask-picker: the same, where Val Build can deliver an ask. */
+export const ChecksFailingAsk = withChecks(FAILING, {
+  ask: {
+    api: askStandIn,
+    proposal: "0123456789abcdef0123",
+    link: "/val/checks",
+  },
+});
+/** For a developer or an owner: Publish anyway. */
+export const ChecksFailingPublishAnyway = withChecks(
+  checksCheck(
+    { ...FAILING.checks, canPublishAnyway: true },
+    FAILING.message,
+    false,
+  ),
+);
+/** The owners switched Publish past failing checks off. */
+export const ChecksFailingOverridesOff = withChecks(
+  checksCheck(
+    { ...FAILING.checks, overrides: false, overriders: [], canSkipWait: false },
+    FAILING.message,
+    false,
+  ),
+  {
+    ask: {
+      api: askStandIn,
+      proposal: "0123456789abcdef0123",
+      link: "/val/checks",
+    },
+  },
+);
+/** Already failing on the site: said, and not blocking. */
+export const ChecksAlreadyFailing = withChecks(
+  checksCheck(
+    {
+      failing: [
+        { ...FRONT_PAGE_FAILS, onSite: "failed", verdict: "already-failing" },
+      ],
+      summary: { passed: 5, failed: 1, flaky: 0, notRun: 0, total: 6 },
+    },
+    "Checks: 1 of 6 already fails on the site, and does not block",
+    true,
+  ),
+);
+/** Our outage: never blocking. */
+export const ChecksCouldNotRun = withChecks(COULD_NOT_RUN);
+/** Free mode's week used up: never blocking. */
+export const ChecksOutOfRuns = withChecks(
+  checksCheck(
+    {
+      state: "out-of-runs",
+      runsBackAt: "2026-12-21T09:12:00.000Z",
+      reason:
+        "Checks were not run: this project has used its 100 free check runs of the last 7 days, and runs come back Monday 21 December at 09:12 UTC. Publishing does not wait for them.",
+    },
+    "Checks were not run: this project has used its 100 free check runs of the last 7 days, and runs come back Monday 21 December at 09:12 UTC. Publishing does not wait for them.",
+    true,
+  ),
+);

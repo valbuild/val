@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  Clock,
   ExternalLink,
   GitCompare,
   Hammer,
@@ -10,7 +11,14 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { ProposalUpgrade } from "../../proposals/proposalsClient";
+import { useEffect, useState, type ReactNode } from "react";
+import type {
+  ChecksGateJson,
+  ProposalUpgrade,
+} from "../../proposals/proposalsClient";
+import type { PastChecks } from "@valbuild/shared/publish";
+import type { RequestsApi } from "../../requests/requestsApi";
+import { PublishChecks, SkipWaitCheckbox } from "./PublishChecks";
 import { describeUpgrade } from "./UpgradeProposalNotice";
 import { cn } from "../designSystem/cn";
 import {
@@ -45,10 +53,52 @@ export type MergeCheckView = {
    * (valbuild/home `docs/technical/builds.md`, "Computing a lockfile" and
    * "Typechecks"). "build":
    * somebody's push was taken in, and the proposal's build does not have
-   * their code yet (`taken-push`).
+   * their code yet (`taken-push`). "run-checks": the site's checks
+   * (`checks`) have not run on what would be published, or failed; run
+   * them (again).
    */
-  action?: "update-from-site" | "compute-lockfile" | "typecheck" | "build";
+  action?:
+    | "update-from-site"
+    | "compute-lockfile"
+    | "typecheck"
+    | "build"
+    | "run-checks";
+  /** The `checks` check's own part: see `PublishChecks`. */
+  checks?: ChecksGateJson;
 };
+
+/** What the `checks` entry needs of the container, beside the gate itself. */
+export type PublishChecksActions = {
+  /** Run again (or Run now) was pressed and has not started yet. */
+  starting: boolean;
+  onRunAgain: () => void;
+  screenshotUrl: ((run: string) => string) | null;
+  diagnosis?: (failing: ChecksGateJson["failing"][number]) => ReactNode;
+  ask: { api: RequestsApi; proposal: string; link: string } | null;
+  onPublishWhenPass: () => void;
+  onCancelWait: () => void;
+  waitBusy?: boolean;
+};
+
+/** Where the site's checks are, for the footer: see `PublishProposalDialog`. */
+function gateOf(checks: MergeCheckView[]): {
+  check: MergeCheckView;
+  gate: ChecksGateJson;
+  pending: boolean;
+} | null {
+  const check = checks.find((each) => each.id === "checks");
+  if (check?.checks === undefined) return null;
+  const gate = check.checks;
+  return {
+    check,
+    gate,
+    pending:
+      gate.state === "not-run" ||
+      gate.state === "queued" ||
+      gate.state === "running" ||
+      gate.state === "comparing",
+  };
+}
 
 /** Something both sides changed, as the person decides it. */
 export type UpdateConflictView =
@@ -211,6 +261,7 @@ export function PublishProposalDialog({
   onAskAssistant,
   onBuild,
   building = false,
+  checksActions,
   portalContainer,
 }: {
   open: boolean;
@@ -224,7 +275,11 @@ export function PublishProposalDialog({
   /** The project's name, "quiet-harbor-24": what an upgrade updates. */
   siteName?: string;
   state: PublishProposalState;
-  onPublish: () => void;
+  /**
+   * Publish. `past`: over the site's checks, as chosen here: Publish anyway
+   * over a failing check, or without waiting for checks still running.
+   */
+  onPublish: (past?: PastChecks) => void;
   /** Ask again: the checks, the update or the merge, whichever failed. */
   onRetry: () => void;
   /** What will be published, against the site. */
@@ -263,12 +318,41 @@ export function PublishProposalDialog({
   onBuild?: () => void;
   /** The proposal is being built now. */
   building?: boolean;
+  /** The site's checks' actions; absent: shown as any other check. */
+  checksActions?: PublishChecksActions;
   portalContainer?: HTMLElement | null;
 }) {
   const busy = state.kind === "publishing";
   const site = siteName ?? "the site";
+  const gate =
+    state.kind === "ready" && checksActions !== undefined
+      ? gateOf(state.checks)
+      : null;
+  // "Publish without waiting for checks": never preselected, and not kept
+  // from one opening of the dialog to the next.
+  const [skipWait, setSkipWait] = useState(false);
+  useEffect(() => {
+    if (!open) setSkipWait(false);
+  }, [open]);
+  // Blocked by anything but the site's checks, which say what to do
+  // themselves (`gate`).
   const blocked =
-    state.kind === "ready" && state.checks.some((check) => !check.ok);
+    state.kind === "ready" &&
+    state.checks.some(
+      (check) => !check.ok && (gate === null || check.id !== "checks"),
+    );
+  const gateBlocks = gate !== null && !gate.check.ok;
+  const anyway =
+    gate !== null &&
+    !gate.check.ok &&
+    gate.gate.state === "done" &&
+    gate.gate.canPublishAnyway;
+  // Nobody has to wait for checks (decision 9): while they run, Publish
+  // when checks pass, or the checkbox and Publish now.
+  const checksPending =
+    state.kind === "ready" && gate !== null && gate.pending && !gate.check.ok;
+  const canSkipWait = gate?.gate.canSkipWait === true;
+  const waitingHere = gate?.gate.wait?.state === "waiting";
   // Blocked by someone else's changes, which only they can publish or
   // discard -- not by something an action here clears, and not by the
   // proposal's own dependencies or types, which say what to do themselves.
@@ -279,7 +363,8 @@ export function PublishProposalDialog({
         !check.ok &&
         check.action === undefined &&
         check.id !== "dependencies" &&
-        check.id !== "types",
+        check.id !== "types" &&
+        check.id !== "checks",
     );
   return (
     <Dialog
@@ -292,7 +377,11 @@ export function PublishProposalDialog({
     >
       <DialogContent
         container={portalContainer}
-        className="max-w-md gap-0 border-border-float bg-bg-float p-0"
+        className={cn(
+          "gap-0 border-border-float bg-bg-float p-0",
+          // The site's checks bring their choices into the footer.
+          gate !== null ? "max-w-[560px]" : "max-w-md",
+        )}
       >
         <div className="flex flex-col gap-1.5 px-5 pb-3 pt-5">
           <DialogTitle className="text-sm font-semibold">
@@ -362,94 +451,107 @@ export function PublishProposalDialog({
                 />
               ) : (
                 <ul className="flex flex-col gap-1.5">
-                  {state.checks.map((check) => (
-                    <li
-                      key={check.id}
-                      className={cn(
-                        "flex items-start gap-2 text-xs",
-                        check.ok ? "text-fg-secondary" : "text-fg-primary",
-                      )}
-                    >
-                      {check.ok ? (
-                        <Check
-                          size={14}
-                          className="mt-px shrink-0 text-fg-proposal"
+                  {state.checks.map((check) =>
+                    check.id === "checks" &&
+                    check.checks !== undefined &&
+                    checksActions !== undefined ? (
+                      <li key={check.id}>
+                        <PublishChecks
+                          gate={check.checks}
+                          message={check.message}
+                          ok={check.ok}
+                          {...checksActions}
                         />
-                      ) : (
-                        <X
-                          size={14}
-                          className="mt-px shrink-0 text-fg-error-on-surface"
-                        />
-                      )}
-                      <span className="flex flex-col items-start gap-1.5">
-                        <span>{check.message}</span>
-                        {!check.ok &&
-                          check.action === "update-from-site" &&
-                          onUpdateFromSite !== undefined && (
-                            <button
-                              type="button"
-                              onClick={() => onUpdateFromSite(check.id)}
-                              disabled={updating}
-                              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-proposal px-2 text-xs font-medium text-fg-primary hover:bg-bg-proposal-soft disabled:text-fg-disabled"
-                            >
-                              {updating ? (
-                                <Spinner size={14} />
-                              ) : (
-                                <ArrowRight size={13} />
-                              )}
-                              {updating
-                                ? "Updating from the site…"
-                                : "Update from the site"}
-                            </button>
-                          )}
-                        {!check.ok &&
-                          check.action === "compute-lockfile" &&
-                          onComputeLockfile !== undefined && (
-                            <button
-                              type="button"
-                              onClick={onComputeLockfile}
-                              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-proposal px-2 text-xs font-medium text-fg-primary hover:bg-bg-proposal-soft"
-                            >
-                              <Package size={13} /> Compute lockfile
-                            </button>
-                          )}
-                        {!check.ok &&
-                          check.action === "build" &&
-                          onBuild !== undefined && (
-                            <button
-                              type="button"
-                              onClick={onBuild}
-                              disabled={building}
-                              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-proposal px-2 text-xs font-medium text-fg-primary hover:bg-bg-proposal-soft disabled:text-fg-disabled"
-                            >
-                              {building ? (
-                                <Spinner size={14} />
-                              ) : (
-                                <Hammer size={13} />
-                              )}
-                              {building ? "Building…" : "Build"}
-                            </button>
-                          )}
-                        {!check.ok &&
-                          check.action === "typecheck" &&
-                          onTypecheck !== undefined && (
-                            <button
-                              type="button"
-                              onClick={onTypecheck}
-                              disabled={typechecking}
-                              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-proposal px-2 text-xs font-medium text-fg-primary hover:bg-bg-proposal-soft disabled:text-fg-disabled"
-                            >
-                              {typechecking ? (
-                                <Spinner size={14} />
-                              ) : (
-                                <ShieldCheck size={13} />
-                              )}
-                              {typechecking ? "Typechecking…" : "Typecheck"}
-                            </button>
-                          )}
-                      </span>
-                    </li>
-                  ))}
+                      </li>
+                    ) : (
+                      <li
+                        key={check.id}
+                        className={cn(
+                          "flex items-start gap-2 text-xs",
+                          check.ok ? "text-fg-secondary" : "text-fg-primary",
+                        )}
+                      >
+                        {check.ok ? (
+                          <Check
+                            size={14}
+                            className="mt-px shrink-0 text-fg-proposal"
+                          />
+                        ) : (
+                          <X
+                            size={14}
+                            className="mt-px shrink-0 text-fg-error-on-surface"
+                          />
+                        )}
+                        <span className="flex flex-col items-start gap-1.5">
+                          <span>{check.message}</span>
+                          {!check.ok &&
+                            check.action === "update-from-site" &&
+                            onUpdateFromSite !== undefined && (
+                              <button
+                                type="button"
+                                onClick={() => onUpdateFromSite(check.id)}
+                                disabled={updating}
+                                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-proposal px-2 text-xs font-medium text-fg-primary hover:bg-bg-proposal-soft disabled:text-fg-disabled"
+                              >
+                                {updating ? (
+                                  <Spinner size={14} />
+                                ) : (
+                                  <ArrowRight size={13} />
+                                )}
+                                {updating
+                                  ? "Updating from the site…"
+                                  : "Update from the site"}
+                              </button>
+                            )}
+                          {!check.ok &&
+                            check.action === "compute-lockfile" &&
+                            onComputeLockfile !== undefined && (
+                              <button
+                                type="button"
+                                onClick={onComputeLockfile}
+                                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-proposal px-2 text-xs font-medium text-fg-primary hover:bg-bg-proposal-soft"
+                              >
+                                <Package size={13} /> Compute lockfile
+                              </button>
+                            )}
+                          {!check.ok &&
+                            check.action === "build" &&
+                            onBuild !== undefined && (
+                              <button
+                                type="button"
+                                onClick={onBuild}
+                                disabled={building}
+                                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-proposal px-2 text-xs font-medium text-fg-primary hover:bg-bg-proposal-soft disabled:text-fg-disabled"
+                              >
+                                {building ? (
+                                  <Spinner size={14} />
+                                ) : (
+                                  <Hammer size={13} />
+                                )}
+                                {building ? "Building…" : "Build"}
+                              </button>
+                            )}
+                          {!check.ok &&
+                            check.action === "typecheck" &&
+                            onTypecheck !== undefined && (
+                              <button
+                                type="button"
+                                onClick={onTypecheck}
+                                disabled={typechecking}
+                                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-proposal px-2 text-xs font-medium text-fg-primary hover:bg-bg-proposal-soft disabled:text-fg-disabled"
+                              >
+                                {typechecking ? (
+                                  <Spinner size={14} />
+                                ) : (
+                                  <ShieldCheck size={13} />
+                                )}
+                                {typechecking ? "Typechecking…" : "Typecheck"}
+                              </button>
+                            )}
+                        </span>
+                      </li>
+                    ),
+                  )}
                 </ul>
               )}
               {blockedByPeople && (
@@ -515,7 +617,7 @@ export function PublishProposalDialog({
           )}
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-border-float px-5 py-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-float px-5 py-3">
           {state.kind === "merged" ? (
             <>
               <button
@@ -560,6 +662,16 @@ export function PublishProposalDialog({
             </>
           ) : (
             <>
+              {checksPending && !blocked && !waitingHere && canSkipWait && (
+                <span className="mr-auto self-center">
+                  <SkipWaitCheckbox checked={skipWait} onChange={setSkipWait} />
+                </span>
+              )}
+              {anyway && !blocked && (
+                <span className="mr-auto self-center text-xs text-fg-secondary">
+                  Publishing anyway is recorded with your name.
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => onOpenChange(false)}
@@ -587,20 +699,67 @@ export function PublishProposalDialog({
                 >
                   Try again
                 </button>
-              ) : (
+              ) : waitingHere ? (
                 <button
                   type="button"
-                  onClick={onPublish}
-                  disabled={state.kind !== "ready" || blocked}
-                  className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium",
-                    "bg-bg-proposal text-fg-on-proposal hover:bg-bg-proposal-hover",
-                    "disabled:bg-bg-disabled disabled:text-fg-disabled",
-                  )}
+                  disabled
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md bg-bg-disabled px-3 text-xs font-medium text-fg-disabled"
                 >
-                  {busy ? <Spinner size={14} /> : <Upload size={14} />}
-                  {busy ? "Publishing…" : "Publish"}
+                  <Spinner size={14} /> Publishes when checks pass
                 </button>
+              ) : checksPending && !blocked ? (
+                skipWait ? (
+                  <button
+                    type="button"
+                    onClick={() => onPublish("without-waiting")}
+                    className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-border-error-primary px-3 text-xs font-medium text-fg-error-on-surface hover:bg-bg-float-raised"
+                  >
+                    <Upload size={14} /> Publish now, without checks
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={checksActions?.onPublishWhenPass}
+                    disabled={checksActions?.waitBusy === true}
+                    className={cn(
+                      "inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-xs font-medium",
+                      "bg-bg-proposal text-fg-on-proposal hover:bg-bg-proposal-hover",
+                      "disabled:bg-bg-disabled disabled:text-fg-disabled",
+                    )}
+                  >
+                    {checksActions?.waitBusy === true ? (
+                      <Spinner size={14} />
+                    ) : (
+                      <Clock size={14} />
+                    )}
+                    Publish when checks pass
+                  </button>
+                )
+              ) : (
+                <>
+                  {anyway && !blocked && (
+                    <button
+                      type="button"
+                      onClick={() => onPublish("anyway")}
+                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-border-error-primary px-3 text-xs font-medium text-fg-error-on-surface hover:bg-bg-float-raised"
+                    >
+                      <Upload size={14} /> Publish anyway
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onPublish()}
+                    disabled={state.kind !== "ready" || blocked || gateBlocks}
+                    className={cn(
+                      "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium",
+                      "bg-bg-proposal text-fg-on-proposal hover:bg-bg-proposal-hover",
+                      "disabled:bg-bg-disabled disabled:text-fg-disabled",
+                    )}
+                  >
+                    {busy ? <Spinner size={14} /> : <Upload size={14} />}
+                    {busy ? "Publishing…" : "Publish"}
+                  </button>
+                </>
               )}
             </>
           )}

@@ -226,6 +226,39 @@ test("a merge is pressed through the proposals proxy, and answered as a press", 
 });
 
 /*
+ * Past the site's checks (valbuild/home `docs/plans/checks.md`, phase 3):
+ * Publish anyway is `anyway: ["checks"]`, beside an upgrade's `types`, and
+ * "Publish without waiting for checks" is `withoutWaiting`. Content decides
+ * whether the person may.
+ */
+test("a merge pressed past the site's checks says how", async () => {
+  const bodies: unknown[] = [];
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    bodies.push(init?.body ? JSON.parse(String(init.body)) : null);
+    return new Response(
+      JSON.stringify({ request: { kind: "publishing" }, job: null }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  const client = createStudioJobClient({ api: "/api/val/", fetchImpl });
+  await client.pressMerge("p1", "r1", "tab-1", undefined, undefined, "anyway");
+  await client.pressMerge("p1", "r2", "tab-1", ["types"], undefined, "anyway");
+  await client.pressMerge(
+    "p1",
+    "r3",
+    "tab-1",
+    undefined,
+    undefined,
+    "without-waiting",
+  );
+  expect(bodies).toEqual([
+    { requestId: "r1", tab: "tab-1", anyway: ["checks"] },
+    { requestId: "r2", tab: "tab-1", anyway: ["types", "checks"] },
+    { requestId: "r3", tab: "tab-1", withoutWaiting: true },
+  ]);
+});
+
+/*
  * A press the plan does not allow -- a trial's 3 publishes, a trial that
  * ended -- is refused with a 403 whose body says why as data. The shell
  * listens for it (`onPlanRefusal`) to say so with the next step beside it.

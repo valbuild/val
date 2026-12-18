@@ -2130,6 +2130,11 @@ export const Api = {
         body: z.object({
           names: z.array(z.string()).optional(),
           again: z.boolean().optional(),
+          /**
+           * For a proposal's Publish (valbuild/home `docs/plans/checks.md`,
+           * phase 3): the suite the `checks` merge check waits for.
+           */
+          publish: z.boolean().optional(),
         }),
         headers: { [VAL_STUDIO_HEADER]: z.string().optional() },
         cookies: { val_session: z.string().optional() },

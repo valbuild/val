@@ -225,7 +225,7 @@ export async function startPlatformChecks(input: {
   credential: PlatformCredential;
   names?: string[];
   target?: PlatformTarget;
-  trigger: "run-now" | "run-again" | "cli" | "mcp";
+  trigger: "run-now" | "run-again" | "cli" | "mcp" | "publish";
   fetchImpl?: typeof fetch;
 }): Promise<{ status: "ok"; suite: PlatformSuiteJson } | PlatformFailure> {
   const url = urlOf(input, `v1/${projectPath(input.project)}/checks/runs`);

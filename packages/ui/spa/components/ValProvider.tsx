@@ -11,6 +11,7 @@ import {
   siteMovedSinceLoad,
   studioOutOfDateRefusals,
   subscribeStudioOutOfDate,
+  type PastChecks,
 } from "@valbuild/shared/publish";
 import { randomUUID } from "../utils/randomUUID";
 import {
@@ -3548,7 +3549,12 @@ export function usePublishSummary() {
        * One that needs a build after all asks for the tab with another tap
        * (`onNeedsBuilder`).
        */
-      options: { needsBuild: boolean; commitMessage?: string } = {
+      options: {
+        needsBuild: boolean;
+        commitMessage?: string;
+        /** Past the site's checks: Publish anyway, or without waiting. */
+        pastChecks?: PastChecks;
+      } = {
         needsBuild: true,
       },
     ): Promise<ProposalPublishPress> => {
@@ -3562,6 +3568,9 @@ export function usePublishSummary() {
           // Typed before the tap: the tab's press carries it.
           ...(options.commitMessage !== undefined
             ? { commitMessage: options.commitMessage }
+            : {}),
+          ...(options.pastChecks !== undefined
+            ? { pastChecks: options.pastChecks }
             : {}),
         })
       ) {
@@ -3585,6 +3594,7 @@ export function usePublishSummary() {
             PUBLISH_TAB_ID,
             undefined,
             options.commitMessage,
+            options.pastChecks,
           );
           publishJobs.track({
             requestId,
