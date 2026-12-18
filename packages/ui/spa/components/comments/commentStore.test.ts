@@ -128,3 +128,13 @@ test("restored drafts go back in order", () => {
   store.restore(taken);
   expect(store.list().map((c) => c.n)).toEqual([1, 2]);
 });
+
+test("adopting takes this tab's new chat, never another tab's", () => {
+  const storage = memoryStorage();
+  const otherTab = createCommentStore(storage, NEW_CHAT);
+  otherTab.add("the other tab's", [field("title")]);
+  const store = createCommentStore(storage, "older-chat");
+  store.adopt("minted-id");
+  store.setChat("minted-id");
+  expect(store.list()).toEqual([]);
+});

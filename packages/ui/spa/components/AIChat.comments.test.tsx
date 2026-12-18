@@ -173,3 +173,61 @@ test("a chat's numbers continue above its sent comments when its drafts load aft
   });
   expect(n).toBe(6);
 });
+
+test("retrying a failed answer asks again with the question's comments", () => {
+  const { sent, chat } = renderChat();
+  act(() =>
+    chat.current?.loadMessages([
+      {
+        id: "u1",
+        role: "user",
+        content: "Tidy up",
+        status: "complete",
+        comments: [{ n: 1, text: "Shorter", targets: [TITLE] }],
+      },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "",
+        status: "error",
+        error: "Overloaded",
+      },
+    ]),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(sent).toEqual([[{ n: 1, text: "Shorter", targets: [TITLE] }]]);
+});
+
+test("a queued message's comments go back on the tray when the chat closes", () => {
+  const comments = createComments(createCommentStore(null, "test"));
+  const chat = createRef<AIChatHandle>();
+  const { unmount } = render(
+    <ValThemeProvider theme="dark" setTheme={() => {}} config={undefined}>
+      <ValPortalProvider>
+        <TooltipProvider>
+          <CommentsProvider value={comments}>
+            <AIChat
+              ref={chat}
+              isConnected
+              authError={false}
+              mode="http"
+              onSendMessage={() => true}
+            />
+          </CommentsProvider>
+        </TooltipProvider>
+      </ValPortalProvider>
+    </ValThemeProvider>,
+  );
+  act(() => chat.current?.startAssistantMessage("m1"));
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  expect(comments.store.list()).toEqual([]);
+  unmount();
+  expect(comments.store.list()).toEqual([
+    { n: 1, text: "Shorter", targets: [TITLE] },
+  ]);
+});

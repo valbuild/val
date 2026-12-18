@@ -1,4 +1,11 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  type ReactNode,
+} from "react";
+import { useSessionParam } from "../ValRouter";
 import { browserStorage } from "../../publish/browserStorage";
 import {
   createValueStore,
@@ -6,7 +13,11 @@ import {
   type ValueStore,
 } from "../../stores/react/useStoreValue";
 import type { AssistantComment } from "./assistantComments";
-import { createCommentStore, type CommentStore } from "./commentStore";
+import {
+  createCommentStore,
+  NEW_CHAT,
+  type CommentStore,
+} from "./commentStore";
 
 /**
  * Comments for the assistant, for the whole Studio: the drafts and whether
@@ -43,20 +54,41 @@ const CommentsContext = createContext<Comments | null>(null);
 export function CommentsProvider({
   children,
   value,
+  enabled = true,
 }: {
   children: ReactNode;
   /** For tests and stories; the Studio makes its own. */
   value?: Comments;
+  /**
+   * Whether there is an assistant to send comments to. Without one there
+   * are no comments at all: no mode, no long-press, no pins.
+   */
+  enabled?: boolean;
 }) {
   const comments = useMemo<Comments>(
     () => value ?? createComments(createCommentStore(browserStorage())),
     [value],
   );
   return (
-    <CommentsContext.Provider value={comments}>
+    <CommentsContext.Provider value={enabled ? comments : null}>
       {children}
     </CommentsContext.Provider>
   );
+}
+
+/**
+ * The tray shows the drafts of the chat in the URL, whether the assistant
+ * is open or not: comments are written with it closed too (a phone's
+ * long-press), and must be under the chat they will be sent in. Rendered
+ * once, by the shell, inside {@link CommentsProvider}.
+ */
+export function CommentsFollowChat() {
+  const comments = useComments();
+  const { sessionParam } = useSessionParam();
+  useEffect(() => {
+    comments?.store.setChat(sessionParam ?? NEW_CHAT);
+  }, [comments, sessionParam]);
+  return null;
 }
 
 export function useComments(): Comments | null {

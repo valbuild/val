@@ -7,7 +7,7 @@ import { Internal, type ModuleFilePath, type SourcePath } from "@valbuild/core";
 import { ValPortalProvider } from "../ValPortalProvider";
 import { ValThemeProvider } from "../ValThemeProvider";
 import type { CommentTarget } from "./assistantComments";
-import { CommentMode } from "./CommentMode";
+import { CommentMode, flashCommentTarget } from "./CommentMode";
 import { commentTargetAttributes, CommentPin } from "./CommentPin";
 import {
   CommentsProvider,
@@ -219,6 +219,60 @@ describe("comment mode on a phone", () => {
       press(screen.getByTestId("title-input"), 600);
       expect(comments.mode.get()).toBe(false);
     });
+  });
+});
+
+describe("without an assistant", () => {
+  test("there is no comment mode, and a long-press is a long-press", () => {
+    jest.useFakeTimers();
+    const comments = createComments(createCommentStore(null, "test"));
+    const pressed: string[] = [];
+    render(
+      <Portal>
+        <CommentsProvider value={comments} enabled={false}>
+          <CommentMode phone />
+          <div
+            {...commentTargetAttributes(TITLE)}
+            data-testid="title"
+            onClick={() => pressed.push("title")}
+          >
+            Title
+          </div>
+        </CommentsProvider>
+      </Portal>,
+    );
+    const title = screen.getByTestId("title");
+    fireEvent.pointerDown(title, { pointerType: "touch" });
+    act(() => {
+      jest.advanceTimersByTime(600);
+    });
+    fireEvent.pointerUp(title, { pointerType: "touch" });
+    fireEvent.click(title);
+    jest.useRealTimers();
+    expect(comments.mode.get()).toBe(false);
+    expect(pressed).toEqual(["title"]);
+  });
+});
+
+describe("going to a target", () => {
+  test("flashing it twice leaves its own outline when done", () => {
+    jest.useFakeTimers();
+    const element = document.createElement("div");
+    element.style.outline = "1px solid red";
+    element.setAttribute("data-val-comment-target", "field:x");
+    element.scrollIntoView = () => {};
+    document.body.appendChild(element);
+    flashCommentTarget(document, "field:x");
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    flashCommentTarget(document, "field:x");
+    act(() => {
+      jest.advanceTimersByTime(2000);
+    });
+    jest.useRealTimers();
+    expect(element.style.outline).toBe("1px solid red");
+    element.remove();
   });
 });
 

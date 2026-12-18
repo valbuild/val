@@ -982,11 +982,13 @@ function retrySourceOf(
     ? docs.flat()
     : undefined;
   const attachments = parts.flatMap((m) => m.attachments ?? []);
+  const comments = parts.flatMap((m) => m.comments ?? []);
   return {
     ...question,
     content: parts.map((m) => getTextContent(m.content)).join("\n\n"),
     ...(userDoc ? { userDoc } : { userDoc: undefined }),
     ...(attachments.length > 0 ? { attachments } : {}),
+    ...(comments.length > 0 ? { comments } : {}),
   };
 }
 
@@ -2278,6 +2280,18 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     }
   }, []);
 
+  /*
+   * The queue is this component's state, and goes when it does (the panel
+   * closes). Its messages' comments are already off the tray, so they would
+   * go too: put them back. On unmount only -- while it is mounted they
+   * belong to their messages. (A steer was sent already: its comments are
+   * on their way.)
+   */
+  useEffect(
+    () => () => putCommentsBack(outboxRef.current.queue),
+    [putCommentsBack],
+  );
+
   const clearQueue = useCallback(() => {
     putCommentsBack(outboxRef.current.queue);
     setQueue(() => []);
@@ -2454,8 +2468,17 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       );
       const retryPayload: string | ChatDocument =
         prevUserMsg.userDoc ?? getTextContent(prevUserMsg.content);
+      // Asked again with the comments it was about.
+      const turnComments = prevUserMsg.comments ?? [];
       const sent =
-        onSendMessage?.(retryPayload, prevUserMsg.attachments) ?? true;
+        (turnComments.length > 0
+          ? onSendMessage?.(
+              retryPayload,
+              prevUserMsg.attachments,
+              undefined,
+              turnComments,
+            )
+          : onSendMessage?.(retryPayload, prevUserMsg.attachments)) ?? true;
       if (sent) setAwaitingSince(Date.now());
     },
     [

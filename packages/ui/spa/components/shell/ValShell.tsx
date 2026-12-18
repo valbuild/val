@@ -1,4 +1,7 @@
-import { CommentsProvider } from "../comments/CommentsContext";
+import {
+  CommentsFollowChat,
+  CommentsProvider,
+} from "../comments/CommentsContext";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ValBuildAccess } from "./useValBuildAccess";
@@ -2119,7 +2122,8 @@ const ValShellBody = memo(function ValShellBody({
 
   return sketchpads.wrap(
     <AssistantPageContext.Provider value={assistantPage}>
-      <CommentsProvider>
+      <CommentsProvider enabled={isAIChatEnabled}>
+        <CommentsFollowChat />
         <ContentAnalyticsProvider>
           <LocaleFilterProvider
             locale={locale}

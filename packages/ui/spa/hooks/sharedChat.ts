@@ -112,12 +112,14 @@ export function applyWatchedEvent(
     watched.started.add(event.id);
     const author = watched.participantOf(event.authorId);
     watched.askers.set(event.id, author);
+    const question = watchedQuestion(event.message);
     chat?.appendMessage({
       id: `watched-${event.id}`,
       role: "user",
-      content: watchedQuestionText(event.message),
+      content: question.content,
       status: "complete",
       author,
+      ...(question.comments.length > 0 ? { comments: question.comments } : {}),
     });
     watched.setTurnBy(author);
   } else if (event.type === "ai_streaming") {
@@ -164,12 +166,14 @@ export function applyWatchedEvent(
       return;
     }
     const author = watched.askers.get(event.id);
+    const steered = watchedQuestion(event.message);
     chat.showSteer(event.steerId, {
       id: event.steerId,
       role: "user",
-      content: watchedQuestionText(event.message),
+      content: steered.content,
       status: "complete",
       ...(author ? { author } : {}),
+      ...(steered.comments.length > 0 ? { comments: steered.comments } : {}),
     });
   } else if (event.type === "ai_session_named") {
     watched.sessionNamed?.(event.sessionId, event.name);
@@ -192,14 +196,30 @@ export function applyWatchedEvent(
 export function watchedQuestionText(
   message: string | AIMessageContentBlock[],
 ): string {
+  return watchedQuestion(message).content;
+}
+
+/**
+ * A question someone else asked, as the person watching sees it: its text,
+ * and its comments for the assistant shown as comments rather than as the
+ * block they travel in (as `toChatMessages` does for the transcript).
+ */
+export function watchedQuestion(message: string | AIMessageContentBlock[]): {
+  content: string;
+  comments: AssistantComment[];
+} {
+  const { content: rest, comments } = withoutComments(message);
   const text =
-    typeof message === "string"
-      ? message
-      : message
+    typeof rest === "string"
+      ? rest
+      : rest
           .flatMap((block) => (block.type === "text" ? [block.text] : []))
           .join("\n\n");
   const attached = text.indexOf("\n\n[Attached images");
-  return attached === -1 ? text : text.slice(0, attached);
+  return {
+    content: attached === -1 ? text : text.slice(0, attached),
+    comments,
+  };
 }
 
 /**

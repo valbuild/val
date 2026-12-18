@@ -104,6 +104,12 @@ export function createCommentStore(
 ): CommentStore {
   let current = chat;
   let state: Stored = read(storage, chat) ?? { next: 1, drafts: [] };
+  /**
+   * What this tab's new chat held when the tray moved off it: what `adopt`
+   * hands to the id, if the id came after the move. In memory, never read
+   * back from storage, where another tab's new chat is under the same key.
+   */
+  let leftNew: Stored | null = null;
   let byKey = new Map<string, readonly number[]>();
   const listeners = new Set<() => void>();
   const keyListeners = new Map<string, Set<() => void>>();
@@ -200,14 +206,15 @@ export function createCommentStore(
     },
     setChat(chat) {
       if (chat === current) return;
+      if (current === NEW_CHAT) leftNew = state;
       current = chat;
       state = read(storage, chat) ?? { next: 1, drafts: [] };
       changed();
     },
     adopt(chat) {
       if (chat === NEW_CHAT) return;
-      const born =
-        current === NEW_CHAT ? state : (read(storage, NEW_CHAT) ?? null);
+      const born = current === NEW_CHAT ? state : leftNew;
+      leftNew = null;
       write(storage, NEW_CHAT, { next: 1, drafts: [] });
       if (current === NEW_CHAT) {
         // Still on screen: it simply has a name now.

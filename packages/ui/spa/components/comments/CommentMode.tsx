@@ -257,11 +257,37 @@ function readTarget(element: HTMLElement): CommentTarget | null {
 function elementsOf(root: Node, key: string): HTMLElement[] {
   const container =
     root instanceof ShadowRoot || root instanceof Document ? root : document;
+  // Compared, not put in a selector: a key is a source path, full of
+  // characters a selector would need escaped.
   return Array.from(
-    container.querySelectorAll<HTMLElement>(
-      `[data-val-comment-target="${CSS.escape(key)}"]`,
-    ),
+    container.querySelectorAll<HTMLElement>("[data-val-comment-target]"),
+  ).filter(
+    (element) => element.getAttribute("data-val-comment-target") === key,
   );
+}
+
+/**
+ * What an element's outline was before it flashed, and the timer that puts
+ * it back. A second flash before that only restarts the timer, so the
+ * outline it puts back is the element's own, never the flash.
+ */
+const flashing = new WeakMap<
+  HTMLElement,
+  { outline: string; outlineOffset: string; timer: number }
+>();
+
+function flash(element: HTMLElement) {
+  const before = flashing.get(element);
+  if (before !== undefined) window.clearTimeout(before.timer);
+  const { outline, outlineOffset } = before ?? element.style;
+  element.style.outline = `3px solid ${COMMENT_VIOLET}`;
+  element.style.outlineOffset = "2px";
+  const timer = window.setTimeout(() => {
+    element.style.outline = outline;
+    element.style.outlineOffset = outlineOffset;
+    flashing.delete(element);
+  }, 1200);
+  flashing.set(element, { outline, outlineOffset, timer });
 }
 
 /**
@@ -275,13 +301,7 @@ export function flashCommentTarget(root: Node, key: string) {
     if (found !== undefined) {
       found.scrollIntoView({ block: "center", behavior: "smooth" });
       // Inline, not a rule: it has to work with comment mode off too.
-      const { outline, outlineOffset } = found.style;
-      found.style.outline = `3px solid ${COMMENT_VIOLET}`;
-      found.style.outlineOffset = "2px";
-      window.setTimeout(() => {
-        found.style.outline = outline;
-        found.style.outlineOffset = outlineOffset;
-      }, 1200);
+      flash(found);
       return;
     }
     if (++tries < 20) window.setTimeout(look, 100);

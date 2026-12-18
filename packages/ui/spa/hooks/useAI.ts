@@ -3822,9 +3822,11 @@ export function useAI(
       }
       // Notify the session was "born" only after a successful send so a failed
       // first send doesn't leak an empty session id into the URL.
+      // The drafts written for the chat before it had an id are its own,
+      // and so are the numbers it used -- sent or not: a failed first send
+      // is retried under the same id.
+      if (wasUnborn) commentStoreRef.current?.adopt(sid);
       if (sent && wasUnborn) {
-        // The drafts written for the chat before it had an id are its own.
-        commentStoreRef.current?.adopt(sid);
         onSessionBornRef.current?.(sid);
       }
       return sent;
