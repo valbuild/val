@@ -180,7 +180,12 @@ describe.each(casesAt("headless"))("$id $title", (k) => {
       },
       opened.proposal.name,
       "yes",
-      { onFixIt: noop, retryPageCheck: noop, retryChecks: noop },
+      {
+        onFixIt: noop,
+        retryPageCheck: noop,
+        retryChecks: noop,
+        onKeepAsCheck: noop,
+      },
     );
     expect({ began, ...barData(bar) }).toEqual(expectedBar(k));
 
