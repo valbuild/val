@@ -49,7 +49,10 @@ const remote = (facts: Facts): VendorPlatform => ({
     rev: "base-rev-1",
     shellRev: "",
     rscShellRev: "",
-    modules: { "@tanstack/react-router": "tanstack-react-router" },
+    modules: {
+      react: "react",
+      "@tanstack/react-router": "tanstack-react-router",
+    },
     rscModules: {},
     paths: {
       baseFromProject: "../vendor/",
@@ -190,6 +193,43 @@ const PROJECT: Record<string, string> = {
   }),
   "node_modules/window-dep/index.js":
     "var w = window.innerWidth;\nmodule.exports = { width: function () { return w; } };\n",
+  // A webpack UMD bundle that `require`s base-layer modules in its CommonJS
+  // branch, the shape `@typeform/embed-react` really ships:
+  // `module.exports = t(require("react"))`. React is CommonJS in the base
+  // layer (a default that is module.exports), the router an ES module (no
+  // default). It reads React both directly and through webpack's interop,
+  // which unwraps `default` under `__esModule`.
+  "node_modules/requiring-umd-dep/package.json": JSON.stringify({
+    name: "requiring-umd-dep",
+    version: "5.9.0",
+    main: "./build/index.js",
+  }),
+  "node_modules/requiring-umd-dep/build/index.js":
+    '!function(e,t){"object"==typeof exports&&"object"==typeof module?' +
+    'module.exports=t(require("react"),require("@tanstack/react-router")):' +
+    '"function"==typeof define&&define.amd?define(["react","@tanstack/react-router"],t):' +
+    '"object"==typeof exports?exports["requiring-umd-dep"]=t(require("react"),require("@tanstack/react-router")):' +
+    'e["requiring-umd-dep"]=t(e.react,e.router)}' +
+    "(this,function(r,router){var R=r&&r.__esModule?r.default:r;" +
+    "return{viaInterop:function(){return R.useState()}," +
+    "direct:function(){return r.useState()}," +
+    "route:function(){return router.useRouter()}}});\n",
+  // The project's own copies, which the layer never bundles (the base layer's
+  // are used) but which Node loads when it is asked for the UMD's names.
+  "node_modules/react/package.json": JSON.stringify({
+    name: "react",
+    version: "19.0.0",
+    main: "./index.js",
+  }),
+  "node_modules/react/index.js":
+    'module.exports = { useState: function () { return "the-project-react"; } };\n',
+  "node_modules/@tanstack/react-router/package.json": JSON.stringify({
+    name: "@tanstack/react-router",
+    version: "1.0.0",
+    main: "./index.js",
+  }),
+  "node_modules/@tanstack/react-router/index.js":
+    'module.exports = { useRouter: function () { return "the-project-router"; } };\n',
   // ESM with a default export and nothing else: nothing to add.
   "node_modules/default-only/package.json": pkg(
     "default-only",
@@ -263,6 +303,12 @@ export type CommonJsOutcome = Record<
     calls: Record<string, { popup: unknown; widget: unknown }>;
     /** The plain UMD's default: still the whole of `module.exports`. */
     defaultPopup: unknown;
+    /**
+     * What the UMD that `require`s base-layer modules answers, linked
+     * against stand-in base chunks: React read directly and through
+     * webpack's interop, and the router.
+     */
+    requires: { viaInterop: unknown; direct: unknown; route: unknown };
   }
 > & { skipped: Array<{ specifier: string; reason: string }> };
 
@@ -284,9 +330,32 @@ async function commonJs(deps: Array<string>): Promise<CommonJsOutcome> {
         await mkdir(dirname(file), { recursive: true });
         await writeFile(
           file,
-          code.replace(/(\.\/[\w.-]+)\.js(["'])/g, "$1.mjs$2"),
+          code
+            .replace(/(\.\/[\w.-]+)\.js(["'])/g, "$1.mjs$2")
+            // The browser's base chunks are URLs on the site, which here are
+            // the stand-ins below.
+            .replace(/(["'])\/_vendor\//g, "$1./_vendor/"),
         );
       }
+      // Stand-ins for the base layer, shaped as the platform's base build
+      // makes them: a CommonJS package's names plus a default that is its
+      // module.exports, and an ES module's names alone.
+      const baseDir = join(out, target === "worker" ? "vendor" : "_vendor");
+      await mkdir(baseDir, { recursive: true });
+      await writeFile(
+        join(baseDir, "package.json"),
+        JSON.stringify({ type: "module" }),
+      );
+      await writeFile(
+        join(baseDir, "react.js"),
+        'const React = { useState: () => "the-base-react" };\n' +
+          "export default React;\n" +
+          "export const useState = React.useState;\n",
+      );
+      await writeFile(
+        join(baseDir, "tanstack-react-router.js"),
+        'export const useRouter = () => "the-base-router";\n',
+      );
       const dir = target === "worker" ? join(out, "pvendor") : out;
       const names: Record<string, Array<string>> = {};
       const load = async (specifier: string) =>
@@ -321,12 +390,18 @@ async function commonJs(deps: Array<string>): Promise<CommonJsOutcome> {
         };
       }
       const umd = await load("umd-dep");
+      const requiring = await load("requiring-umd-dep");
       outcome[target] = {
         names,
         calls,
         defaultPopup: call(
           (umd.default as Record<string, unknown> | undefined)?.PopupButton,
         ),
+        requires: {
+          viaInterop: call(requiring.viaInterop),
+          direct: call(requiring.direct),
+          route: call(requiring.route),
+        },
       };
     }
     return outcome;
@@ -381,6 +456,7 @@ async function main() {
       "@valbuild/tanstack/server",
     ]),
     commonJs: await commonJs([
+      "requiring-umd-dep",
       "umd-dep",
       "webpack-dep",
       "window-dep",
