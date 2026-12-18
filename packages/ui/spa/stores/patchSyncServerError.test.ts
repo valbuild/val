@@ -267,6 +267,37 @@ describe("a save the content service failed to take", () => {
     });
   });
 
+  it("refuses a publish with the service's explanation, when it gave one", async () => {
+    const { system, setAnswer, edit } = rig();
+    const problem = {
+      code: "repository-no-access",
+      message: "Val's GitHub app cannot read acme/site.",
+      action: {
+        label: "Open repository settings",
+        url: "https://admin.val.build/~/acme/site/repository?check=1",
+      },
+      retryable: false,
+    };
+    setAnswer(() => ({
+      status: "server-error",
+      saved: { newPatchIds: [], parentRef: head },
+      ...FAILURE,
+      problem,
+    }));
+    await edit("one");
+    await system.patchSync.flush();
+    await settle();
+
+    const res = await system.publish([]);
+
+    expect(res).toMatchObject({
+      status: "refused",
+      reason: "unsaved-changes",
+      saveFailure: FAILURE.message,
+      saveProblem: problem,
+    });
+  });
+
   it("backs off the timed retry, within bounds", () => {
     expect(failedRetryMs(1)).toBe(FAILED_RETRY_MS);
     expect(failedRetryMs(2)).toBe(FAILED_RETRY_MS * 2);

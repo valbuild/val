@@ -1,3 +1,4 @@
+import type { AICredits } from "./aiCreditsModel";
 import { useLoginRequiredOnRefusedSave } from "../hooks/useLoginRequiredOnRefusedSave";
 import { createRequestPublish } from "../publish/requestPublish";
 import { discardFailureNotice } from "./discardFailureNotice";
@@ -135,7 +136,7 @@ import {
   useStoreValue,
   type ValueStore,
 } from "../stores/react/useStoreValue";
-import type { StatusSnapshot } from "../stores/StatusStore";
+import { problemAction, type StatusSnapshot } from "../stores/StatusStore";
 import type { PatchErrorEntry, PatchRecord } from "../stores/types";
 import type { PatchAtPath } from "../stores/PatchStore";
 import {
@@ -388,6 +389,8 @@ type ValContextValue = {
   availableAiModels: AIModelInfo[];
   selectedAiModel: AIModel | null;
   selectAiModel: (model: AIModel) => void;
+  /** Free AI from Val, or null without it: see `useAICredits`. */
+  aiCredits: AICredits | null;
   aiSessionImagesToPatchFile: (args: {
     patchId: PatchId;
     parentRef: ParentRef;
@@ -585,6 +588,7 @@ export function ValProvider({
     availableModels: availableAiModels,
     selectedModel: selectedAiModel,
     selectModel: selectAiModel,
+    credits: aiCredits,
   } = useAIWebSocket(wsEnabled, client);
 
   const aiGetSessions = useCallback(
@@ -1707,6 +1711,7 @@ export function ValProvider({
       availableAiModels,
       selectedAiModel,
       selectAiModel,
+      aiCredits,
       aiSessionImagesToPatchFile,
     }),
     [
@@ -1752,6 +1757,7 @@ export function ValProvider({
       availableAiModels,
       selectedAiModel,
       selectAiModel,
+      aiCredits,
       aiSessionImagesToPatchFile,
     ],
   );
@@ -2384,6 +2390,17 @@ export function useAIModelSelection(): {
     selected: selectedAiModel,
     select: selectAiModel,
   };
+}
+
+/**
+ * The person's free AI from Val on this project: a percentage of the
+ * allowance, and the two ways on when it runs low or out. Null when they do
+ * not run on it — a key of their own, or a content service without credits
+ * — and then nothing about credits is shown.
+ */
+export function useAICredits(): AICredits | null {
+  const { aiCredits } = useContext(ValContext);
+  return aiCredits;
 }
 
 export function useDeployments() {
@@ -3590,6 +3607,18 @@ export function usePublishSummary() {
               said.message,
               said.details,
               said.action,
+            );
+          } else if (res.status === "failed" && res.problem) {
+            /*
+             * Val Build explained what is wrong. Its sentence says who can
+             * fix it; the button goes where they do. Nothing else is said
+             * about the changes because nothing is wrong with them.
+             */
+            handoff.cancel(res.problem.message);
+            val.system.status.reportError(
+              res.problem.message,
+              "Nothing was published, and your changes are kept. Publish again once that is fixed.",
+              problemAction(res.problem),
             );
           } else if (res.status === "failed") {
             handoff.cancel("Could not publish");

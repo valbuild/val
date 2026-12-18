@@ -16,6 +16,10 @@
       "module": "./dist/valbuild-create.esm.js",
       "default": "./dist/valbuild-create.cjs.js"
     },
+    "./templateFeatures": {
+      "module": "./templateFeatures/dist/valbuild-create-templateFeatures.esm.js",
+      "default": "./templateFeatures/dist/valbuild-create-templateFeatures.cjs.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -45,7 +49,8 @@
   "license": "MIT",
   "preconstruct": {
     "entrypoints": [
-      "index.ts"
+      "index.ts",
+      "templateFeatures/index.ts"
     ]
   },
   "engines": {
