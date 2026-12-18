@@ -240,3 +240,34 @@ test("while the assistant answers, waiting comments can still be sent", () => {
   });
   expect(screen.getByText("Send 1 comment")).not.toBeNull();
 });
+
+test("a failed send's comments go back on the tray when the chat closes", () => {
+  const comments = createComments(createCommentStore(null, "test"));
+  const { unmount } = render(
+    <ValThemeProvider theme="dark" setTheme={() => {}} config={undefined}>
+      <ValPortalProvider>
+        <TooltipProvider>
+          <CommentsProvider value={comments}>
+            <AIChat
+              isConnected
+              authError={false}
+              mode="http"
+              onSendMessage={() => false}
+            />
+          </CommentsProvider>
+        </TooltipProvider>
+      </ValPortalProvider>
+    </ValThemeProvider>,
+  );
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  expect(comments.store.list()).toEqual([]);
+  unmount();
+  expect(comments.store.list()).toEqual([
+    { n: 1, text: "Shorter", targets: [TITLE] },
+  ]);
+});

@@ -2170,7 +2170,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   const sendBlockedRef = useRef(false);
   sendBlockedRef.current = isUploading || hasPendingInlineImage || authError;
   useEffect(() => {
-    if (comments === null || !isConnected) return;
+    // Not until the chat they were written for is on screen: they would go
+    // into a new chat instead. Asked for, it waits, and goes when it loads.
+    if (comments === null || !isConnected || isLoadingSession) return;
     const { sendRequested } = comments;
     const sendIfAsked = () => {
       if (!sendRequested.get()) return;
@@ -2183,7 +2185,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     };
     sendIfAsked();
     return sendRequested.subscribe(sendIfAsked);
-  }, [comments, isConnected]);
+  }, [comments, isConnected, isLoadingSession]);
   const sendChecksRef = useRef<(text: string) => boolean>(() => false);
   sendChecksRef.current = (text: string) => {
     if (
@@ -2288,14 +2290,31 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   }, []);
 
   /*
-   * The queue is this component's state, and goes when it does (the panel
-   * closes). Its messages' comments are already off the tray, so they would
-   * go too: put them back. On unmount only -- while it is mounted they
-   * belong to their messages. (A steer was sent already: its comments are
-   * on their way.)
+   * What never reached the server is this component's state, and goes when
+   * it does (the panel closes): the queue, a steer stranded in a chat that
+   * was left, a send that failed. Their comments are already off the tray,
+   * so they would go too: put them back. On unmount only -- while it is
+   * mounted they belong to their messages. (A steer still sending or
+   * accepted has reached the server: its comments are on their way.)
    */
+  const failedSendsRef = useRef<ChatMessage[]>([]);
+  failedSendsRef.current = completedMessages.filter(
+    (m) => m.role === "user" && m.status === "error",
+  );
   useEffect(
-    () => () => putCommentsBack(outboxRef.current.queue),
+    () => () => {
+      putCommentsBack(outboxRef.current.queue);
+      putCommentsBack(
+        outboxRef.current.steers
+          .filter((steer) => steer.state === "stranded")
+          .map((steer) => steer.message),
+      );
+      for (const failed of failedSendsRef.current) {
+        if (failed.comments !== undefined && failed.comments.length > 0) {
+          commentsRef.current?.store.restore(failed.comments);
+        }
+      }
+    },
     [putCommentsBack],
   );
 

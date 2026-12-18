@@ -134,10 +134,16 @@ function ConnectedChat({ className }: { className?: string }) {
     },
   });
 
-  /** The tray shows the drafts of the chat on screen, and no other's. */
+  /**
+   * The tray shows the drafts of the chat on screen, and no other's. Not
+   * while the chat the URL names is still loading: until it is, there is
+   * no chat on screen, and the tray stays on the one it already shows
+   * (the URL's, from `CommentsFollowChat`) rather than a new chat's.
+   */
   useEffect(() => {
+    if (isLoadingSession) return;
     comments?.store.setChat(currentSessionId ?? NEW_CHAT);
-  }, [comments, currentSessionId]);
+  }, [comments, currentSessionId, isLoadingSession]);
   /** While this is mounted, it decides that, not the URL. */
   useEffect(() => {
     if (comments === null) return;

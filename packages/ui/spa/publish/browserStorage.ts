@@ -13,6 +13,18 @@ export function browserStorage(): Storage | null {
 }
 
 /**
+ * This TAB's `sessionStorage`, or `null` where there is none to use: kept
+ * across a reload of the tab, and seen by no other tab.
+ */
+export function tabStorage(): Storage | null {
+  try {
+    return globalThis.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * One entry per key, `prefix + id`, stamped with when it was written.
  *
  * One key per entry rather than one JSON value holding them all, and that is

@@ -19,7 +19,9 @@ import {
  *   field's pin and nothing else.
  *
  * Drafts are private: they are kept in this browser, one entry per chat, and
- * never sent until the person sends them.
+ * never sent until the person sends them. A chat that has no id yet is this
+ * tab's alone, so its drafts are kept in the tab's own storage: another tab
+ * starting a chat of its own must not see them, or send them.
  */
 export type CommentStore = {
   list(): readonly AssistantComment[];
@@ -101,9 +103,13 @@ function write(storage: StorageLike | null, chat: string, state: Stored) {
 export function createCommentStore(
   storage: StorageLike | null,
   chat: string = NEW_CHAT,
+  /** For {@link NEW_CHAT}: this tab's own. The same as `storage` if absent. */
+  tabStorage: StorageLike | null = storage,
 ): CommentStore {
+  /** Where a chat's drafts are kept. */
+  const storeOf = (key: string) => (key === NEW_CHAT ? tabStorage : storage);
   let current = chat;
-  let state: Stored = read(storage, chat) ?? { next: 1, drafts: [] };
+  let state: Stored = read(storeOf(chat), chat) ?? { next: 1, drafts: [] };
   /**
    * What this tab's new chat held when the tray moved off it: what `adopt`
    * hands to the id, if the id came after the move. In memory, never read
@@ -129,7 +135,7 @@ export function createCommentStore(
 
   /** Rebuild the index, keep what did not move, and wake what did. */
   const changed = () => {
-    write(storage, current, state);
+    write(storeOf(current), current, state);
     const fresh = index();
     const woken = new Set<string>();
     const kept = new Map<string, readonly number[]>();
@@ -232,14 +238,14 @@ export function createCommentStore(
       if (chat === current) return;
       if (current === NEW_CHAT) leftNew = state;
       current = chat;
-      state = read(storage, chat) ?? { next: 1, drafts: [] };
+      state = read(storeOf(chat), chat) ?? { next: 1, drafts: [] };
       changed();
     },
     adopt(chat) {
       if (chat === NEW_CHAT) return;
       const born = current === NEW_CHAT ? state : leftNew;
       leftNew = null;
-      write(storage, NEW_CHAT, { next: 1, drafts: [] });
+      write(tabStorage, NEW_CHAT, { next: 1, drafts: [] });
       if (current === NEW_CHAT) {
         // Still on screen: it simply has a name now.
         current = chat;
@@ -271,7 +277,7 @@ export function createCommentStore(
     noteUsed(n) {
       if (n < state.next) return;
       state = { ...state, next: n + 1 };
-      write(storage, current, state);
+      write(storeOf(current), current, state);
     },
   };
 }

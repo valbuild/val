@@ -161,3 +161,18 @@ test("putting back a comment that is already there adds nothing", () => {
   store.restore(store.list());
   expect(store.list()).toHaveLength(1);
 });
+
+test("a new chat's drafts are this tab's: another tab neither sees nor wipes them", () => {
+  const shared = memoryStorage();
+  const tabAStorage = memoryStorage();
+  createCommentStore(shared, NEW_CHAT, tabAStorage).add("tab A's", [
+    field("title"),
+  ]);
+  const tabB = createCommentStore(shared, NEW_CHAT, memoryStorage());
+  expect(tabB.list()).toEqual([]);
+  tabB.add("tab B's", [field("title")]);
+  tabB.adopt("b-chat");
+  // Tab A, reloaded.
+  const tabA = createCommentStore(shared, NEW_CHAT, tabAStorage);
+  expect(tabA.list().map((c) => c.text)).toEqual(["tab A's"]);
+});

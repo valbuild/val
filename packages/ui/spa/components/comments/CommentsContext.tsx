@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { useSessionParam } from "../ValRouter";
-import { browserStorage } from "../../publish/browserStorage";
+import { browserStorage, tabStorage } from "../../publish/browserStorage";
 import {
   createValueStore,
   useStoreValue,
@@ -74,7 +74,11 @@ export function CommentsProvider({
   enabled?: boolean;
 }) {
   const comments = useMemo<Comments>(
-    () => value ?? createComments(createCommentStore(browserStorage())),
+    () =>
+      value ??
+      createComments(
+        createCommentStore(browserStorage(), NEW_CHAT, tabStorage()),
+      ),
     [value],
   );
   return (
