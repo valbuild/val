@@ -11,6 +11,12 @@ import {
   ValidationError,
   ValidationErrors,
 } from "./validation/ValidationError";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 /**
  * The list is the declaration and {@link CodeLanguage} is derived from it, so
@@ -64,6 +70,10 @@ export type SerializedCodeSchema = {
   customValidate?: boolean;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -80,8 +90,8 @@ export class CodeSchema<Src extends string | null> extends Schema<Src> {
     private readonly options?: CodeOptions,
     private readonly opt: boolean = false,
     private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
   ) {
@@ -233,7 +243,8 @@ export class CodeSchema<Src extends string | null> extends Schema<Src> {
     );
   }
 
-  readonly(isReadonly: boolean = true): CodeSchema<Src> {
+  readonly(flag: AccessFlagInput = true): CodeSchema<Src> {
+    const isReadonly = toAccessFlag(flag);
     return new CodeSchema<Src>(
       this.options,
       this.opt,
@@ -245,7 +256,8 @@ export class CodeSchema<Src extends string | null> extends Schema<Src> {
     );
   }
 
-  hidden(isHidden: boolean = true): CodeSchema<Src> {
+  hidden(flag: AccessFlagInput = true): CodeSchema<Src> {
+    const isHidden = toAccessFlag(flag);
     return new CodeSchema<Src>(
       this.options,
       this.opt,
@@ -306,8 +318,7 @@ export class CodeSchema<Src extends string | null> extends Schema<Src> {
       customValidate:
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     };
   }

@@ -23,6 +23,12 @@ import { ItemPreviewInput, PreviewItem } from "../preview";
 import { FiledirEntryMetadata } from "./filedir";
 import { getSource } from "../module";
 import { canonicalFontMimeType, mimeTypeMatchesAccept } from "../mimeType";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 export type FileOptions = {
   accept?: string;
@@ -39,6 +45,10 @@ export type SerializedFileSchema = {
   referencedModule?: string;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -52,8 +62,8 @@ export class FileSchema<Src extends FileSource | null> extends Schema<Src> {
       ModulePath,
       Record<string, FiledirEntryMetadata>
     > = {},
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
   ) {
@@ -446,7 +456,8 @@ export class FileSchema<Src extends FileSource | null> extends Schema<Src> {
     );
   }
 
-  readonly(isReadonly: boolean = true): FileSchema<Src> {
+  readonly(flag: AccessFlagInput = true): FileSchema<Src> {
+    const isReadonly = toAccessFlag(flag);
     return new FileSchema<Src>(
       this.options,
       this.opt,
@@ -460,7 +471,8 @@ export class FileSchema<Src extends FileSource | null> extends Schema<Src> {
     );
   }
 
-  hidden(isHidden: boolean = true): FileSchema<Src> {
+  hidden(flag: AccessFlagInput = true): FileSchema<Src> {
+    const isHidden = toAccessFlag(flag);
     return new FileSchema<Src>(
       this.options,
       this.opt,
@@ -540,8 +552,7 @@ export class FileSchema<Src extends FileSource | null> extends Schema<Src> {
         this.customValidateFunctions?.length > 0,
       referencedModule:
         modulePaths.length > 0 ? (modulePaths[0] as string) : undefined,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     };
   }

@@ -1,6 +1,9 @@
 import { useCallback } from "react";
 import type { SourcePath } from "@valbuild/core";
 import { useValSystem } from "../../../stores/react/SystemContext";
+import { useAccess } from "../../../hooks/useAccess";
+import { useProjectLocales } from "../../../hooks/useProjectLocales";
+import { localeWriteCheck } from "../../access/localeWrite";
 import { useChainAndSources } from "../../../stores/react/useChainAndSources";
 import { sameDeep, useStoreValue } from "../../../stores/react/useStoreValue";
 import {
@@ -25,6 +28,9 @@ export function useCanvasTextFields(
   editing: boolean,
 ): CanvasTextFields {
   const val = useValSystem();
+  // Read-only for this person is not offered for editing on the page.
+  const { asSeenAll, access } = useAccess();
+  const projectLocales = useProjectLocales();
   const { subscribe, version } = useChainAndSources(val, true);
   const read = useCallback(
     () =>
@@ -33,10 +39,16 @@ export function useCanvasTextFields(
         : canvasTextFields(
             paths,
             val.system.sourceStore.allSources(),
-            val.system.schemaStore.all(),
+            asSeenAll(val.system.schemaStore.all()),
             editing,
+            localeWriteCheck(
+              access,
+              projectLocales,
+              val.system.schemaStore.all(),
+              val.system.sourceStore.allSources(),
+            ),
           ),
-    [val, paths, editing],
+    [val, paths, editing, asSeenAll, access, projectLocales],
   );
   return useStoreValue(subscribe, read, { isSame: sameDeep, version });
 }

@@ -3,11 +3,14 @@ import {
   useCommittedPatches,
   useCurrentAuthorId,
   useCurrentPatchIds,
+  useCurrentProposal,
   useDeletePatches,
   usePatchSets,
   useProfilesByAuthorId,
 } from "./ValProvider";
 import { discardAllDescription } from "./discardAllDescription";
+import { canDiscard } from "@valbuild/core";
+import { useAccess } from "../hooks/useAccess";
 
 /**
  * Reverting every unpublished change, and the sentence that warns about it.
@@ -21,6 +24,10 @@ import { discardAllDescription } from "./discardAllDescription";
  * loading nicety: the confirm's sentence names the other people whose work
  * would go, and those names come OUT of the patch sets. An eager button could
  * throw away a colleague's work having promised, and shown, nothing about it.
+ *
+ * It is also false for someone who may not discard here: on the site that
+ * takes `val:main:write` or `val:publish`, in a proposal `val:proposal:write`
+ * or `val:proposal:merge` (`canDiscard`).
  */
 export function useDiscardAll(): {
   enabled: boolean;
@@ -28,6 +35,10 @@ export function useDiscardAll(): {
   description: string;
   discardAll: () => void;
 } {
+  const mayDiscard = canDiscard(
+    useAccess().access,
+    useCurrentProposal() !== null ? "proposal" : "main",
+  );
   const { deletePatches } = useDeletePatches();
   const currentPatchIds = useCurrentPatchIds();
   const committedPatchIds = useCommittedPatches();
@@ -82,7 +93,10 @@ export function useDiscardAll(): {
   }, [deletePatches, discardablePatchIds]);
 
   return {
-    enabled: discardablePatchIds.length > 0 && patchSets.status === "success",
+    enabled:
+      mayDiscard &&
+      discardablePatchIds.length > 0 &&
+      patchSets.status === "success",
     count: discardablePatchIds.length,
     description: discardAllDescription(
       discardablePatchIds.length,

@@ -1,3 +1,4 @@
+import { StagedField, isHiddenByAccess } from "../access/StagedField";
 import { LabeledField } from "../LabeledField";
 import {
   Internal,
@@ -192,7 +193,7 @@ export function RecordFields({
     return (
       <div id={path}>
         <div className={`flex flex-col ${compact ? "gap-3" : "gap-4"}`}>
-          {schema.item.hidden
+          {schema.item.hidden && !isHiddenByAccess(schema.item)
             ? null
             : Object.entries(source)
                 .filter(([key, itemPath]) =>
@@ -209,15 +210,28 @@ export function RecordFields({
                     path={itemPath}
                     alreadyFiltered={keyDecidesLocale}
                   >
-                    <LabeledField
-                      label={key}
-                      path={itemPath}
-                      schema={schema.item}
-                      readonly={readonly || schema.item.readonly}
-                      compact={compact}
-                      inline={inline}
-                      errorDisplay={errorDisplay}
-                    />
+                    {schema.item.hidden ? (
+                      // Hidden from this person by a permission
+                      // (`StagedField`).
+                      <StagedField
+                        label={key}
+                        path={itemPath}
+                        schema={schema.item}
+                        compact={compact}
+                        inline={inline}
+                        errorDisplay={errorDisplay}
+                      />
+                    ) : (
+                      <LabeledField
+                        label={key}
+                        path={itemPath}
+                        schema={schema.item}
+                        readonly={readonly || schema.item.readonly}
+                        compact={compact}
+                        inline={inline}
+                        errorDisplay={errorDisplay}
+                      />
+                    )}
                   </LocaleFilteredRow>
                 ))}
         </div>

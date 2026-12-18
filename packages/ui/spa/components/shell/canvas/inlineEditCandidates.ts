@@ -28,7 +28,7 @@ export type CanvasInlineEditCandidate = InlineEditCandidate & {
  * the Studio's own column, where its control is.
  *
  * Not offered, either: a field that is `readonly` or inside something that
- * is, one whose value is `null` (there is nothing on the page to put a
+ * is, one in a language this person may not write, one whose value is `null` (there is nothing on the page to put a
  * caret in, and typing would have to decide what an empty string means),
  * and one that does not resolve -- the page can be a build ahead of or
  * behind the Studio, and a path that is not there is opened the usual way,
@@ -42,6 +42,11 @@ export function inlineEditCandidates(
   paths: readonly SourcePath[],
   sources: Record<ModuleFilePath, Source>,
   schemas: Record<ModuleFilePath, SerializedSchema> | undefined,
+  /**
+   * Whether the language a path is in lets this person write it
+   * (`localeWriteCheck`); `null` when they are not scoped to languages.
+   */
+  mayWriteLocale: ((path: SourcePath) => boolean) | null = null,
 ): CanvasInlineEditCandidate[] {
   if (schemas === undefined) return [];
   const candidates: CanvasInlineEditCandidate[] = [];
@@ -56,6 +61,9 @@ export function inlineEditCandidates(
     );
     if (!resolved.success) continue;
     if (resolved.allResolved.some((part) => part.schema.readonly === true)) {
+      continue;
+    }
+    if (mayWriteLocale !== null && !mayWriteLocale(path)) {
       continue;
     }
     const { schema, source } = resolved;

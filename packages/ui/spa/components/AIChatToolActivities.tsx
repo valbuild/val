@@ -39,6 +39,7 @@ import {
   CodeModeRequestCard,
   type CodeModeRequest,
 } from "./CodeModeRequestCard";
+import { useCodeModeNoAccess } from "./access/codeModeAccess";
 import { GuideRequestCard } from "./GuideRequestCard";
 import type { GuideRequest } from "./shell/assistantGuide";
 
@@ -425,6 +426,8 @@ export function ToolActivities({
   const codeModeRequests = activities.filter(
     (a) => a.codeModeRequest !== undefined,
   );
+  // Before any early return below: a hook.
+  const codeModeNoAccess = useCodeModeNoAccess();
   if (activities.length === 0) {
     return null;
   }
@@ -476,6 +479,7 @@ export function ToolActivities({
             request={activity.codeModeRequest}
             onEnable={() => onEnableCodeMode?.(activity.toolCallId)}
             onDecline={() => onDeclineCodeMode?.(activity.toolCallId)}
+            noAccess={codeModeNoAccess}
           />
         ) : null,
       )}

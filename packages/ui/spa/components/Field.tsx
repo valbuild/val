@@ -1,6 +1,7 @@
 import { Json, SerializedSchema, SourcePath } from "@valbuild/core";
 import { ShowInComponentsButton } from "./componentsView/openInComponents";
 import { Label } from "./Label";
+import { AccessLock, lockedBy } from "./access/AccessLock";
 import { fromCamelToTitleCase } from "../utils/prettifyText";
 import classNames from "classnames";
 import { ChevronDown, ChevronsDown, Plus, Sparkles } from "lucide-react";
@@ -236,7 +237,25 @@ export function Field({
                       {fromCamelToTitleCase(label)}
                     </button>
                   ) : (
-                    <Label>{label}</Label>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Label>{label}</Label>
+                      {schema !== undefined && (
+                        <AccessLock schema={schema} path={path} />
+                      )}
+                      {/*
+                       * Said, not only dimmed: a read-only input is drawn at
+                       * 70% (`ReadonlyGuard`), which on a dark theme reads as
+                       * an ordinary field. A field locked by a permission has
+                       * the lock instead, which says why as well.
+                       */}
+                      {readonly &&
+                        !compact &&
+                        (schema === undefined || lockedBy(schema) === null) && (
+                          <span className="text-xs text-fg-tertiary">
+                            Read-only
+                          </span>
+                        )}
+                    </span>
                   ))}
                 {label && typeof label !== "string" && label}
                 {description && (

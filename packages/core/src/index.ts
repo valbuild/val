@@ -279,6 +279,9 @@ export {
   type AssistantAvailability,
   type ThemeSettingsSource,
   type StudioSettingsSource,
+  type AccessSettingsSource,
+  type AccessMemberSource,
+  type LocaleAccessLevel,
   type StudioCommitMessageMode,
   type ThemeRadius,
   ASSISTANT_SETTINGS_MAX_LENGTH,
@@ -293,6 +296,42 @@ export {
   isRootModuleFilePath,
   resolveSettingsModule,
 } from "./settingsModule";
+export {
+  type ValPermission,
+  VAL_PERMISSIONS,
+  VAL_PERMISSION_PREFIX,
+  isValPermission,
+  hasValPrefix,
+  withImplied,
+} from "./access/permissions";
+export {
+  type AccessIdentity,
+  type ResolvedAccess,
+  isAccessInEffect,
+  resolveAccess,
+  hasPermission,
+  localeLevel,
+  canWrite,
+  canDiscard,
+  anyoneCanWriteSettings,
+  holdersOf,
+} from "./access/resolveAccess";
+export {
+  type AccessFlag,
+  type AccessFlagInput,
+  type SerializedAccessFlags,
+  toAccessFlag,
+  serializeAccessFlags,
+  accessFlagOf,
+  accessFlagApplies,
+} from "./access/accessFlag";
+export {
+  type PermissionUse,
+  type CollectedPermissions,
+  collectPermissions,
+} from "./access/collectPermissions";
+export { schemaAsSeenBy } from "./access/schemaAsSeen";
+export { readAccessSettings } from "./access/readAccessSettings";
 export { type Locale, localeTagError, localeOfValue } from "./locale";
 export { type SerializedLocaleSchema, LocaleSchema } from "./schema/locale";
 export {
