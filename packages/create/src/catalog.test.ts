@@ -166,6 +166,64 @@ describe("parseCatalog", () => {
     );
   });
 
+  it("reads every other feature by what removing it takes", () => {
+    const blog = {
+      name: "Blog",
+      description: "A blog",
+      removes: "The blog",
+      requires: [],
+      paths: ["src/components/blog", "src/routes/_site.blog.*"],
+      dependencies: [],
+      scripts: [],
+      regions: ["val.modules.ts"],
+    };
+    const parsed = parseCatalog({
+      version: 1,
+      templates: [
+        entry({ features: { blog, storybook: { paths: [".storybook"] } } }),
+      ],
+    });
+    expect(parsed.status).toBe("ok");
+    if (parsed.status !== "ok") return;
+    expect(parsed.catalog.templates[0].features.removable).toEqual([
+      { id: "blog", ...blog },
+      {
+        id: "storybook",
+        name: "storybook",
+        description: "",
+        removes: "",
+        requires: [],
+        paths: [".storybook"],
+        dependencies: [],
+        scripts: [],
+        regions: [],
+      },
+    ]);
+  });
+
+  it("refuses a feature that would delete outside the project, or everything", () => {
+    for (const paths of [["../x"], ["**"], ["**/*.ts"], ["/etc"]]) {
+      expect(
+        parseCatalog({
+          version: 1,
+          templates: [entry({ features: { blog: { paths } } })],
+        }).status,
+      ).toBe("error");
+    }
+  });
+
+  it("refuses a feature that requires one the template does not have", () => {
+    const parsed = parseCatalog({
+      version: 1,
+      templates: [entry({ features: { blog: { requires: ["comments"] } } })],
+    });
+    expect(parsed).toEqual({
+      status: "error",
+      message:
+        'template "tanstack-full" has a blog feature that requires comments, which it does not have',
+    });
+  });
+
   it("allows a template with no optional features", () => {
     const parsed = parseCatalog(
       catalogOf(entry({ features: undefined, regenerate: undefined })),
