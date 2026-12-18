@@ -1200,17 +1200,75 @@ function pinPlatformTanstack(platform: VendorPlatform) {
   };
 }
 
-/** Externalise every base-layer specifier to its chunk in the base layer. */
+/**
+ * The resolved-id prefix for a CommonJS `require` of a base-layer specifier.
+ * See `externaliseBase`.
+ */
+const BASE_REQUIRE_PREFIX = "\0platform-base-require:";
+
+/**
+ * What a CommonJS `require` of a base chunk is handed: a module that imports
+ * the chunk as an ES module, so the require is answered inside the bundle.
+ *
+ * Every name the chunk exports, and `default` as the chunk's own default where
+ * it has one: for a CommonJS package (React) the base build makes that
+ * `module.exports`, and for an ES module (the router) there is none, so it is
+ * the namespace. rolldown's `require()` of an ES module answers its namespace
+ * with `__esModule` set, so `require("react").useState` reads the name and
+ * webpack's or Babel's interop, which unwraps `default` under that mark, gets
+ * React itself.
+ */
+const baseRequireSource = (chunk: string) =>
+  `import * as __ns from ${JSON.stringify(chunk)}\n` +
+  `export * from ${JSON.stringify(chunk)}\n` +
+  `export default __ns.default ?? __ns\n`;
+
+/**
+ * Externalise every base-layer specifier to its chunk in the base layer.
+ *
+ * An IMPORT becomes an ESM import of the chunk. A CommonJS `require` cannot:
+ * rolldown leaves a require of an external as its `__require`, and the isolate
+ * has no `require`, so the chunk loads and the isolate stops before its first
+ * page with
+ *
+ *     Calling `require` for "../vendor/react.js" in an environment that
+ *     doesn't expose the `require` function
+ *
+ * blankno-v4's Full update, 2026-12-17: `@typeform/embed-react` is a webpack
+ * UMD bundle whose CommonJS branch is `module.exports = t(require("react"))`.
+ * The same in a browser, where `/_vendor/react.js` is the external.
+ *
+ * So a require is resolved to a bundled module that imports the chunk
+ * (`baseRequireSource`), as `nodeShims` does for Node's builtins, and only
+ * that module's import of the chunk is external.
+ */
 function externaliseBase(baseFrom: string, platform: VendorPlatform) {
   const { modules } = platform.base;
   return {
     name: "platform:externalise-base",
-    resolveId(source: string) {
+    resolveId(
+      source: string,
+      importer: string | undefined,
+      extra?: { kind?: string },
+    ) {
+      // The bridge's own import of the chunk: external, as any import is.
+      if (importer?.startsWith(BASE_REQUIRE_PREFIX)) {
+        return { id: source, external: true };
+      }
       // One line, and deliberately: `resolveVendor` in the platform's own
       // externals.js says exactly this. The RULE stays with the side that owns
       // the chunks; what crosses the wire is the map it reads.
       const chunk = modules[source];
-      return chunk ? { id: `${baseFrom}${chunk}.js`, external: true } : null;
+      if (!chunk) return null;
+      const id = `${baseFrom}${chunk}.js`;
+      return extra?.kind === "require-call"
+        ? `${BASE_REQUIRE_PREFIX}${id}`
+        : { id, external: true };
+    },
+    load(id: string) {
+      return id.startsWith(BASE_REQUIRE_PREFIX)
+        ? baseRequireSource(id.slice(BASE_REQUIRE_PREFIX.length))
+        : null;
     },
   };
 }
