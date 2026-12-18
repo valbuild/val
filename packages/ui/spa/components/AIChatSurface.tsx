@@ -1,8 +1,4 @@
-import { hasPermission } from "@valbuild/core";
-import { useAccess } from "../hooks/useAccess";
-import { CodeModeAccessContext } from "./access/codeModeAccess";
-import { useWhoCanGrant, whoCanGiveIt } from "./access/whoCanGrant";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { VAL_AI_SESSION_STORAGE_KEY } from "@valbuild/shared/internal";
 import { AIChat, type AIChatHandle } from "./AIChat";
 import { useAI } from "../hooks/useAI";
@@ -12,9 +8,22 @@ import {
   useAIConnectionError,
   useAIModelSelection,
   useAvailableAIModel,
+  useCurrentProposal,
   useValMode,
 } from "./ValProvider";
 import { useSessionParam } from "./ValRouter";
+import { useThreadInChat } from "../hooks/useThreadInChat";
+import {
+  pictureFile,
+  studioPhase,
+  type SetupForStudio,
+} from "../hooks/conversationThread";
+import { hasPermission, Internal } from "@valbuild/core";
+import { useAccess } from "../hooks/useAccess";
+import { CodeModeAccessContext } from "./access/codeModeAccess";
+import { useWhoCanGrant, whoCanGiveIt } from "./access/whoCanGrant";
+import type { ChatMessageAttachment } from "./AIChat";
+import { useCodeModeState } from "../proposals/codeMode";
 import { useAssistantAvailability } from "../hooks/useAssistantAvailability";
 import { EnableAssistantPrompt } from "./EnableAssistantPrompt";
 import { AiSetup } from "./shell/AiSetup";
@@ -90,9 +99,11 @@ function ConnectedChat({ className }: { className?: string }) {
   const initialSessionIdRef = useRef(sessionParam);
   const {
     sendMessage,
+    readChatMessages,
     captureSendContext,
     steerMessage,
     uploadAiImage,
+    turnRunning,
     isConnected,
     authError,
     newSession,
@@ -133,6 +144,56 @@ function ConnectedChat({ className }: { className?: string }) {
   });
 
   /**
+   * A conversation carried on from the setup on val.build: its earlier parts
+   * above, and a session of its own per phase underneath. See
+   * `useThreadInChat`.
+   */
+  const codeMode = useCodeModeState().proposal;
+  const currentProposal = useCurrentProposal();
+  /*
+   * The brief, as the person's first message: content cannot start the
+   * conversation, so the Studio sends it, with the setup's picture attached
+   * when there is one. A picture that cannot be attached does not hold the
+   * brief back.
+   */
+  const sendBrief = useCallback(
+    (setup: SetupForStudio) => {
+      void (async () => {
+        const attachments: ChatMessageAttachment[] = [];
+        if (setup.picture !== null) {
+          try {
+            const file = pictureFile(setup.picture);
+            const { key } = await uploadAiImage(file);
+            attachments.push({
+              key,
+              name: setup.picture.name,
+              mimeType: file.type,
+              previewUrl: setup.picture.dataUrl,
+            });
+          } catch (error) {
+            Internal.log.warn(
+              "The picture from val.build could not be attached to the first message",
+              error,
+            );
+          }
+        }
+        chatRef.current?.sendUserMessage(setup.brief, attachments);
+      })();
+    },
+    [uploadAiImage],
+  );
+  const thread = useThreadInChat({
+    phase: studioPhase(mode, currentProposal, codeMode),
+    currentSessionId,
+    busy: turnRunning || isLoadingSession,
+    loadSession,
+    newSession,
+    readChat: readChatMessages,
+    canSendBrief: isConnected && !authError && availableModel !== null,
+    sendBrief,
+  });
+
+  /**
    * Deliver any field mentioned while this surface was not on screen.
    *
    * "Mention this field" opens the assistant and inserts a reference, and in the
@@ -167,6 +228,7 @@ function ConnectedChat({ className }: { className?: string }) {
     setAskAssistantImpl(sendMessage);
     return () => setAskAssistantImpl(null);
   }, [setAskAssistantImpl, sendMessage]);
+
   /*
    * Someone without code mode still sees a request that needs code, and who
    * can give them code mode, rather than a switch that is not theirs.
@@ -213,7 +275,7 @@ function ConnectedChat({ className }: { className?: string }) {
         onSelectModel={aiModels.select}
         modelLocked={sessionModel !== null}
         onUploadFile={uploadAiImage}
-        onNewSession={newSession}
+        onNewSession={thread.onNewSession}
         isConnected={isConnected}
         authError={authError}
         unavailable={
@@ -225,7 +287,8 @@ function ConnectedChat({ className }: { className?: string }) {
         mode={mode}
         sessions={sessions}
         currentSessionId={currentSessionId}
-        onLoadSession={loadSession}
+        onLoadSession={thread.onLoadSession}
+        thread={thread.view}
         onFetchSessions={getSessions}
         onSetSessionName={setSessionName}
         isLoadingSession={isLoadingSession}

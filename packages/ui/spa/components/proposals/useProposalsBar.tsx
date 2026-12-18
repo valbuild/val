@@ -83,7 +83,7 @@ import { studioCodeUpdateDeps } from "../../proposals/studioCodeUpdate";
 import { mergeNeedsBuild } from "../../proposals/mergeNeedsBuild";
 import { randomUUID } from "../../utils/randomUUID";
 import { withContinuation } from "../../proposals/continueHandoff";
-import { toAdminLinks } from "../shell/shellDataMapping";
+import { toAdminLinks, toDomainsHref } from "../shell/shellDataMapping";
 import { useSaveUnsaved, useValConfig } from "../ValFieldProvider";
 import {
   restoreCodeOf,
@@ -148,7 +148,18 @@ import {
   readStudioSettings,
 } from "../../hooks/studioSettings";
 import { useAIChatActions } from "../AIChatActionsContext";
-import { GitCommit } from "lucide-react";
+import { AlertTriangle, GitCommit } from "lucide-react";
+import { SetupNotOpenedNotice } from "./SetupNotOpenedNotice";
+import { arriveInCodeMode } from "../../proposals/codeModeArrival";
+import {
+  readThread,
+  reportProposalFacts,
+} from "../../hooks/conversationThread";
+import {
+  contentIsWorkingOn,
+  proposalCodeState,
+  proposalFactsOf,
+} from "../../proposals/proposalCodeState";
 import type { Owner } from "../shell/planLimits/studioAccess";
 import type {
   ProposalCodeState,
@@ -486,37 +497,37 @@ export function useProposalsBar({
     if (codeChanged > 0) void refresh();
   }, [codeChanged, refresh]);
   const dependencies = currentJson?.dependencies;
-  const code: ProposalCodeState | null = proposalBuild.state.building
-    ? { state: "building" }
-    : dependencies?.state === "lockfile"
-      ? {
-          state: "lockfile",
-          computing: dependencies.computing,
-          error: dependencies.error,
-        }
-      : proposalBuild.state.error !== null
-        ? { state: "failed", error: proposalBuild.state.error }
-        : !currentJson?.staged?.buildRequired
-          ? null
-          : dependencies?.state === "pending"
-            ? { state: "dependencies-building" }
-            : dependencies?.state === "failed"
-              ? { state: "dependencies-failed", error: dependencies.error }
-              : { state: "required" };
+  const code: ProposalCodeState | null = proposalCodeState(
+    {
+      building: proposalBuild.state.building,
+      error: proposalBuild.state.error,
+    },
+    currentJson,
+  );
   /*
-   * Content works on the dependencies on its own -- adept computes a
-   * lockfile, then builds the layer -- and nothing tells this tab when it is
-   * done: it asks again while it is.
+   * Content works on the proposal on its own -- Val Build's build, adept
+   * computing a lockfile, then building the layer -- and nothing tells this
+   * tab when it is done: it asks again while it is.
    */
-  const waitingOnDependencies =
-    here !== null &&
-    (dependencies?.state === "pending" ||
-      (dependencies?.state === "lockfile" && dependencies.computing));
+  /*
+   * For the conversation carried on from the setup on val.build: whether the
+   * setup's proposal has its first version, and whether it is published.
+   */
+  const listed = ready?.proposals ?? NO_PROPOSALS;
+  const listedSiteUrl = ready?.siteUrl ?? null;
+  const domainsUrl = toDomainsHref(config) ?? null;
   useEffect(() => {
-    if (!waitingOnDependencies) return;
+    reportProposalFacts(proposalFactsOf(listed, currentJson), {
+      url: listedSiteUrl,
+      domainsUrl,
+    });
+  }, [listed, currentJson, listedSiteUrl, domainsUrl]);
+  const waitingOnContent = here !== null && contentIsWorkingOn(currentJson);
+  useEffect(() => {
+    if (!waitingOnContent) return;
     const timer = setInterval(() => void refresh(), DEPENDENCIES_POLL_MS);
     return () => clearInterval(timer);
-  }, [waitingOnDependencies, refresh]);
+  }, [waitingOnContent, refresh]);
   const build = proposalBuild.build;
   const needsLockfile =
     code?.state === "lockfile" && !code.computing ? here?.name : undefined;
@@ -1740,6 +1751,38 @@ export function useProposalsBar({
   }, [client, go, refresh, saveUnsaved]);
   const openSiteCodeRef = useRef(openSiteCode);
   openSiteCodeRef.current = openSiteCode;
+  const openProposalRef = useRef(openProposal);
+  openProposalRef.current = openProposal;
+
+  /*
+   * `?mode=code` on the site (`docs/plans/onboarding-one-conversation.md`):
+   * what `</>` does. With `?setup=<id>` -- the setup on val.build sends a new
+   * site's owner here -- the proposal the setup built is what opens, in code
+   * mode, and the address carries the setup there for the assistant. A
+   * setup that cannot be read is plain `</>`, with nothing said: code mode
+   * is still what the person asked for. Acted on once, and taken out of the
+   * address so a reload does not ask again.
+   */
+  const [setupFailure, setSetupFailure] = useState<{
+    reason: string | null;
+    removing: string[];
+  } | null>(null);
+  const modeCodeAsked = useRef(false);
+  useEffect(() => {
+    if (!onSite || modeCodeAsked.current) return;
+    modeCodeAsked.current = true;
+    void arriveInCodeMode(window.location.href, {
+      siteCodeMode,
+      readThread,
+      replaceAddress: (href) =>
+        window.history.replaceState(window.history.state, "", href),
+      setLeaving,
+      openProposal: (name) => openProposalRef.current(name, true),
+      openSiteCode: () => openSiteCodeRef.current(),
+      openMenu: requestCodeModeMenu,
+      showFailure: setSetupFailure,
+    });
+  }, [onSite, siteCodeMode]);
   // The assistant's `request_code_mode` card opens it the same way.
   useEffect(() => {
     if (!siteCodeMode) return;
@@ -2245,9 +2288,29 @@ export function useProposalsBar({
           ),
         }
       : null;
-  const notices = [commitNotice, restoreNotice, upgrade.notice].filter(
-    (each): each is FloatingNoticeItem => each !== null,
-  );
+  const setupFailureNotice: FloatingNoticeItem | null =
+    setupFailure !== null
+      ? {
+          id: "setup-proposal-failed",
+          label: "Changes not made",
+          icon: <AlertTriangle size={13} />,
+          content: (
+            <SetupNotOpenedNotice
+              reason={setupFailure.reason}
+              removing={setupFailure.removing}
+              owners={owners}
+              projectUrl={projectUrl}
+              onDismiss={() => setSetupFailure(null)}
+            />
+          ),
+        }
+      : null;
+  const notices = [
+    setupFailureNotice,
+    commitNotice,
+    restoreNotice,
+    upgrade.notice,
+  ].filter((each): each is FloatingNoticeItem => each !== null);
 
   return {
     proposals,

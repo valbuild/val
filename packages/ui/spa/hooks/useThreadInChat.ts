@@ -1,0 +1,466 @@
+import { Internal } from "@valbuild/core";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChatMessage } from "../components/AIChat";
+import type {
+  ChatThreadItem,
+  ChatThreadView,
+  ProgressLineView,
+} from "../components/AIChatThread";
+import {
+  setupIdOf,
+  withSetupParam,
+  withoutSetupParam,
+} from "../proposals/codeMode";
+import {
+  CONTENT_WELCOME,
+  briefSent,
+  markBriefSent,
+  phaseLabel,
+  readThread,
+  setConversationThread,
+  setupProposalName,
+  threadHasSession,
+  threadPosition,
+  useConversationThread,
+  useProposalFacts,
+  useSiteLinks,
+  type ConversationThread,
+  type ProposalFacts,
+  type SetupForStudio,
+  type SiteLinks,
+  type StudioPhase,
+} from "./conversationThread";
+
+/**
+ * The chat's half of a thread (`conversationThread.ts`): finding it, moving
+ * between its sessions as code mode goes on and off, and what to show of it.
+ *
+ * - **Finding it.** With `?setup=<id>` in the address, by the setup, before
+ *   anything else; otherwise by the session the chat opens. Content answers
+ *   `null` for a chat that is in no thread, and so does an older content
+ *   service, by not answering: a normal chat either way.
+ * - **Moving.** The chat is put where `threadPosition` says for the phase
+ *   the Studio is in: the last session, when it is of this phase; a new one
+ *   otherwise, which carries the last one on. Never while a turn runs.
+ * - **Leaving.** New chat, or another chat picked from the list, leaves the
+ *   thread: the person chose something else, and nothing pulls them back.
+ */
+export function useThreadInChat({
+  phase,
+  currentSessionId,
+  busy,
+  loadSession,
+  newSession,
+  readChat,
+  canSendBrief,
+  sendBrief,
+}: {
+  /**
+   * The phase a message sent now would be in, from code mode; `null` while
+   * that is not known -- before `/stat` says where this Studio is, or before
+   * a proposal's code mode is read. Nothing is moved while it is `null`: a
+   * code session restored on a reload is not left for content and then
+   * opened again.
+   */
+  phase: StudioPhase | null;
+  currentSessionId: string | null;
+  /**
+   * A turn runs in the open chat (this tab's, from its send, or someone
+   * else's in a shared chat), or a chat is loading: the chat is not moved.
+   */
+  busy: boolean;
+  loadSession: (sessionId: string) => unknown;
+  newSession: () => void;
+  /**
+   * An earlier session, as the chat shows a chat it opens: `useAI`'s own
+   * reader, so an earlier part is drawn exactly as it was when it was live.
+   */
+  readChat: (sessionId: string) => Promise<ChatMessage[]>;
+  /** The assistant can take a message now: connected, with a model. */
+  canSendBrief: boolean;
+  /**
+   * Send the brief, with the setup's picture, as the person's first message:
+   * content cannot start the conversation, so the Studio does, once.
+   */
+  sendBrief: (setup: SetupForStudio) => void;
+}): {
+  view: ChatThreadView | null;
+  /** New chat: leaves the thread. */
+  onNewSession: () => void;
+  /** Another chat from the list: leaves the thread, unless it is in it. */
+  onLoadSession: (sessionId: string) => void;
+} {
+  const thread = useConversationThread();
+  const threadRef = useRef(thread);
+  threadRef.current = thread;
+
+  // Read once: a setup in the address is where this chat starts.
+  const [setupId] = useState(() =>
+    typeof window === "undefined" ? null : setupIdOf(window.location.href),
+  );
+  const askedRef = useRef<string | null>(null);
+  /*
+   * The setup is asked about once, at arrival. Asked again later -- after
+   * New chat, say -- it would pull the person back into a thread they left.
+   */
+  const setupAnsweredRef = useRef(false);
+  /*
+   * Moved on each time the person leaves the thread: an answer to a question
+   * asked before then is about a chat they are no longer in.
+   */
+  const leftRef = useRef(0);
+  /*
+   * The setup came back with another chat open (a `?session=` from before):
+   * that chat is left for the setup's, by the move below, once nothing runs
+   * in it or loads into it.
+   */
+  const leaveOpenChatRef = useRef(false);
+  useEffect(() => {
+    const now = threadRef.current;
+    if (currentSessionId !== null && now !== null) {
+      if (threadHasSession(now, currentSessionId)) return;
+    }
+    /*
+     * The setup first: the session the chat opened with may be any chat,
+     * and the setup in the address is the one the person came here for.
+     */
+    const query =
+      setupId !== null && !setupAnsweredRef.current
+        ? { setupId }
+        : currentSessionId !== null
+          ? { sessionId: currentSessionId }
+          : null;
+    if (query === null) return;
+    const key = "setupId" in query ? `setup:${query.setupId}` : query.sessionId;
+    if (askedRef.current === key) return;
+    askedRef.current = key;
+    let stale = false;
+    let answered = false;
+    const left = leftRef.current;
+    void readThread(query).then((found) => {
+      if (stale || left !== leftRef.current) return;
+      answered = true;
+      if ("setupId" in query) {
+        setupAnsweredRef.current = true;
+        leaveOpenChatRef.current = found !== null;
+      }
+      setConversationThread(found);
+    });
+    return () => {
+      stale = true;
+      // Asked again for the same key if this one was dropped unanswered.
+      if (!answered && askedRef.current === key) askedRef.current = null;
+    };
+  }, [setupId, currentSessionId]);
+
+  /*
+   * Where the chat should be, for the phase it is in. A ref keeps one move
+   * from being asked for twice while the chat gets there.
+   */
+  const movingRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (thread === null || busy || phase === null) return;
+    const open = currentSessionId;
+    const inThread = open !== null && threadHasSession(thread, open);
+    if (inThread || open === null) leaveOpenChatRef.current = false;
+    const position = threadPosition(thread, phase);
+    if (position.kind === "segment") {
+      if (open === position.sessionId) {
+        movingRef.current = null;
+        return;
+      }
+      if (movingRef.current === position.sessionId) return;
+      movingRef.current = position.sessionId;
+      leaveOpenChatRef.current = false;
+      loadSession(position.sessionId);
+      return;
+    }
+    movingRef.current = null;
+    if (inThread || (open !== null && leaveOpenChatRef.current)) {
+      leaveOpenChatRef.current = false;
+      newSession();
+    }
+  }, [thread, phase, currentSessionId, busy, loadSession, newSession]);
+
+  /*
+   * The address always names where the conversation is, so a reload opens it
+   * there: the session (`?session=`) once the chat is in one of the
+   * thread's, and the setup (`?setup=`) while it is in a new one that has
+   * not been sent anything -- before the first message, and after code mode
+   * went on or off. Leaving the thread takes the setup out.
+   */
+  const locatorSetup =
+    thread === null
+      ? null
+      : currentSessionId === null
+        ? thread.setup.id
+        : threadHasSession(thread, currentSessionId)
+          ? null
+          : undefined;
+  useEffect(() => {
+    if (locatorSetup === undefined || thread === null) return;
+    replaceAddress(
+      locatorSetup === null
+        ? withoutSetupParam(window.location.href)
+        : withSetupParam(window.location.href, locatorSetup),
+    );
+  }, [locatorSetup, thread]);
+
+  /*
+   * The brief, sent for the person: once, when the Studio arrives from the
+   * setup in code mode with nothing said yet. A reload does not send it
+   * again -- by then content has linked the session (the thread has a
+   * segment), and until it has, this tab remembers it sent it.
+   */
+  const briefAskedRef = useRef<string | null>(null);
+  const sendBriefRef = useRef(sendBrief);
+  sendBriefRef.current = sendBrief;
+  useEffect(() => {
+    if (thread === null || busy || phase !== "code" || !canSendBrief) return;
+    if (currentSessionId !== null || thread.segments.length > 0) return;
+    const id = thread.setup.id;
+    if (briefAskedRef.current === id || briefSent(id)) return;
+    if (thread.setup.brief.trim() === "") return;
+    briefAskedRef.current = id;
+    markBriefSent(id);
+    sendBriefRef.current(thread.setup);
+  }, [thread, busy, phase, canSendBrief, currentSessionId]);
+
+  const parts = useEarlierParts(thread, currentSessionId, readChat);
+  const proposalFacts = useProposalFacts(
+    thread === null ? null : setupProposalName(thread.setup),
+  );
+  const site = useSiteLinks();
+
+  const view = useMemo<ChatThreadView | null>(
+    () =>
+      thread === null
+        ? null
+        : threadView(
+            thread,
+            phase ?? thread.segments.at(-1)?.phase ?? "code",
+            parts.of,
+            proposalFacts,
+            site,
+          ),
+    [thread, phase, parts, proposalFacts, site],
+  );
+
+  const leave = useCallback(() => {
+    leftRef.current += 1;
+    setupAnsweredRef.current = true;
+    leaveOpenChatRef.current = false;
+    setConversationThread(null);
+    replaceAddress(withoutSetupParam(window.location.href));
+  }, []);
+  const onNewSession = useCallback(() => {
+    leave();
+    newSession();
+  }, [leave, newSession]);
+  const onLoadSession = useCallback(
+    (sessionId: string) => {
+      const now = threadRef.current;
+      if (now === null || !threadHasSession(now, sessionId)) leave();
+      loadSession(sessionId);
+    },
+    [leave, loadSession],
+  );
+
+  return { view, onNewSession, onLoadSession };
+}
+
+function replaceAddress(href: string): void {
+  if (typeof window === "undefined" || href === window.location.href) return;
+  window.history.replaceState(window.history.state, "", href);
+}
+
+/**
+ * What the chat shows of `thread` in `phase` (see `ChatThreadView`): the
+ * brief and the setup's progress lines first; then the sessions before the
+ * one shown, a phase line wherever the phase changed, and "Published" after
+ * the code session that published the site -- with its address and the way
+ * to a domain of its own, shown there once; and what the assistant says
+ * when code mode was just turned off. The hook's, and the stories'.
+ */
+export function threadView(
+  thread: ConversationThread,
+  phase: StudioPhase,
+  partOf: (
+    sessionId: string,
+  ) => Extract<ChatThreadItem, { kind: "part" }>["messages"],
+  proposal: ProposalFacts | null,
+  site: SiteLinks,
+): ChatThreadView {
+  const { setup, segments } = thread;
+  const position = threadPosition(thread, phase);
+  const shownIndex =
+    position.kind === "segment"
+      ? segments.findIndex(
+          (segment) => segment.sessionId === position.sessionId,
+        )
+      : segments.length;
+  const published: ChatThreadItem | null =
+    proposal?.published === true
+      ? {
+          kind: "published",
+          key: "published",
+          address: site.url,
+          domainsUrl: site.domainsUrl,
+        }
+      : null;
+  /** The last code session before the shown one: where the site went live. */
+  const lastCode = segments
+    .slice(0, shownIndex + 1)
+    .map((segment) => segment.phase)
+    .lastIndexOf("code");
+  const phaseLineAt = (index: number, at: StudioPhase): string | null =>
+    index === 0 ? null : phaseLabel(at);
+  const earlier: ChatThreadItem[] = [];
+  segments.slice(0, shownIndex).forEach((segment, index) => {
+    earlier.push({
+      kind: "part",
+      key: segment.sessionId,
+      phaseLine: phaseLineAt(index, segment.phase),
+      startsWithBrief: index === 0,
+      messages: partOf(segment.sessionId),
+    });
+    if (published !== null && index === lastCode) earlier.push(published);
+  });
+  return {
+    brief: {
+      id: `setup-brief-${setup.id}`,
+      role: "user",
+      content: setup.brief,
+      status: "complete",
+      ...(setup.picture !== null
+        ? {
+            attachments: [
+              {
+                key: `setup-picture-${setup.id}`,
+                name: setup.picture.name,
+                mimeType: /^data:([^;,]+)/.exec(setup.picture.dataUrl)?.[1],
+                previewUrl: setup.picture.dataUrl,
+              },
+            ],
+          }
+        : {}),
+    },
+    progress: progressLines(setup, proposal, segments.length > 0),
+    earlier,
+    current: { phase, phaseLine: phaseLineAt(shownIndex, phase) },
+    liveStartsWithBrief: shownIndex === 0,
+    after: published !== null && shownIndex === lastCode ? [published] : [],
+    welcome: position.kind === "continue" ? CONTENT_WELCOME : null,
+  };
+}
+
+/**
+ * The setup's progress lines as rows. The building line spins until the
+ * proposal's first version is built, which the Studio reads from the
+ * proposal itself; a choice that was not applied says why.
+ */
+export function progressLines(
+  setup: SetupForStudio,
+  proposal: ProposalFacts | null,
+  started: boolean,
+): ProgressLineView[] {
+  return setup.progress.map((line, index): ProgressLineView => {
+    const base = {
+      key: `${line.kind}-${index}`,
+      text: line.text,
+      change: line.change,
+      swatches: line.kind === "look" ? line.swatches : [],
+    };
+    switch (line.kind) {
+      case "name":
+      case "look":
+        return line.applied
+          ? { ...base, state: "done", detail: null }
+          : { ...base, state: "skipped", detail: line.reason };
+      case "building": {
+        if (line.status === "failed") {
+          return { ...base, state: "failed", detail: line.reason };
+        }
+        const built =
+          proposal === null ? started : proposal.built || proposal.published;
+        return { ...base, state: built ? "done" : "working", detail: null };
+      }
+      default:
+        return { ...base, state: "done", detail: null };
+    }
+  });
+}
+
+type PartState = Extract<ChatThreadItem, { kind: "part" }>["messages"];
+
+/**
+ * The earlier sessions, read once per session and kept for the tab -- until
+ * one is the chat's session again (code mode turned on again goes back to
+ * it), when it can change, so it is read again the next time it is earlier.
+ */
+const partCache = new Map<string, ChatMessage[]>();
+
+function useEarlierParts(
+  thread: ConversationThread | null,
+  currentSessionId: string | null,
+  readChat: (sessionId: string) => Promise<ChatMessage[]>,
+): { of: (sessionId: string) => PartState } {
+  const [states, setStates] = useState<
+    Record<string, "loading" | "failed" | "ready">
+  >({});
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (currentSessionId === null) return;
+    partCache.delete(currentSessionId);
+    setStates((before) => {
+      if (before[currentSessionId] === undefined) return before;
+      const { [currentSessionId]: _dropped, ...rest } = before;
+      return rest;
+    });
+  }, [currentSessionId]);
+  const wanted = useMemo(
+    () =>
+      (thread?.segments ?? [])
+        .map((segment) => segment.sessionId)
+        .filter((sessionId) => sessionId !== currentSessionId),
+    [thread, currentSessionId],
+  );
+  useEffect(() => {
+    let stale = false;
+    for (const sessionId of wanted) {
+      if (partCache.has(sessionId)) continue;
+      setStates((before) =>
+        before[sessionId] === "loading"
+          ? before
+          : { ...before, [sessionId]: "loading" },
+      );
+      readChat(sessionId)
+        .then((messages) => {
+          if (stale) return;
+          partCache.set(sessionId, messages);
+          setStates((before) => ({ ...before, [sessionId]: "ready" }));
+        })
+        .catch((error) => {
+          if (stale) return;
+          Internal.log.debug("Could not read an earlier part", error);
+          setStates((before) => ({ ...before, [sessionId]: "failed" }));
+        });
+    }
+    return () => {
+      stale = true;
+    };
+  }, [wanted, readChat, attempt]);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return useMemo(
+    () => ({
+      of: (sessionId: string): PartState => {
+        const cached = partCache.get(sessionId);
+        if (cached !== undefined) return { kind: "ready", list: cached };
+        return states[sessionId] === "failed"
+          ? { kind: "failed", onRetry: retry }
+          : { kind: "loading" };
+      },
+    }),
+    [states, retry],
+  );
+}
