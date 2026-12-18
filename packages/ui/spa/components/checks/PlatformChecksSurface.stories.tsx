@@ -79,3 +79,15 @@ export const ReadFailed: Story = {
     },
   },
 };
+
+/** No checks yet: "Write checks for this site", offered once. */
+export const NoChecksYet: Story = {
+  args: {
+    state: {
+      status: "loaded",
+      target: proposal,
+      checks: { ...platformChecks, site: [], proposal: null, suites: [] },
+    },
+    writeChecks: { onWrite: () => undefined, onDismiss: () => undefined },
+  },
+};

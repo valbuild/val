@@ -120,3 +120,38 @@ describe("PlatformChecksSurface", () => {
     expect(screen.queryByRole("button", { name: "Run now" })).toBeNull();
   });
 });
+
+describe("Write checks for this site", () => {
+  const empty = {
+    ...platformChecks,
+    site: [],
+    proposal: null,
+    suites: [],
+  };
+
+  test("is offered in the empty view, and asks the assistant", () => {
+    const onWrite = jest.fn();
+    const onDismiss = jest.fn();
+    render(
+      <PlatformChecksSurface
+        state={{ status: "loaded", target: proposal, checks: empty }}
+        run={{ status: "idle" }}
+        screenshotUrl={() => ""}
+        onRun={() => {}}
+        onRetryLoad={() => {}}
+        writeChecks={{ onWrite, onDismiss }}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Write checks with AI/ }),
+    );
+    expect(onWrite).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(onDismiss).toHaveBeenCalled();
+  });
+
+  test("is not offered without one", () => {
+    view({ status: "loaded", target: proposal, checks: empty });
+    expect(screen.queryByTestId("write-checks-offer")).toBeNull();
+  });
+});

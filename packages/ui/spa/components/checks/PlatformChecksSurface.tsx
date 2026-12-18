@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ListChecks, Play, RotateCw } from "lucide-react";
+import { ListChecks, Play, RotateCw, Sparkles } from "lucide-react";
 import type {
   PlatformCheckResultJson,
   PlatformChecksJson,
@@ -31,6 +31,9 @@ export type PlatformChecksState =
       checks: PlatformChecksJson;
     };
 
+/** "Write checks for this site": the assistant is asked, or the offer is put away. */
+export type WriteChecksOffer = { onWrite: () => void; onDismiss: () => void };
+
 /** The run started from this view, while it runs, and what it came to. */
 export type PlatformRun =
   | { status: "idle" }
@@ -45,6 +48,7 @@ export function PlatformChecksSurface({
   onRun,
   onRetryLoad,
   diagnosis,
+  writeChecks,
 }: {
   state: PlatformChecksState;
   run: PlatformRun;
@@ -58,6 +62,11 @@ export function PlatformChecksSurface({
     result: PlatformCheckResultJson,
     onSite: PlatformCheckResultJson | null | undefined,
   ) => ReactNode;
+  /**
+   * "Write checks for this site", offered once to a project with no checks
+   * (`writeChecksOffer.ts`); `null` when not offered.
+   */
+  writeChecks?: WriteChecksOffer | null;
   /** Run these checks, or all (null). `again`: a person's Run again. */
   onRun: (names: string[] | null, again: boolean) => void;
   onRetryLoad: () => void;
@@ -138,6 +147,7 @@ export function PlatformChecksSurface({
           screenshotUrl={screenshotUrl}
           onRun={onRun}
           diagnosis={diagnosis}
+          writeChecks={writeChecks ?? null}
         />
       )}
     </div>
@@ -154,6 +164,7 @@ function Loaded({
   screenshotUrl,
   onRun,
   diagnosis,
+  writeChecks,
 }: {
   target: PlatformTarget;
   checks: Hosted;
@@ -165,6 +176,7 @@ function Loaded({
     result: PlatformCheckResultJson,
     onSite: PlatformCheckResultJson | null | undefined,
   ) => ReactNode;
+  writeChecks: WriteChecksOffer | null;
 }) {
   const here =
     target.kind === "proposal" ? (checks.proposal?.results ?? []) : checks.site;
@@ -199,6 +211,37 @@ function Loaded({
             <code>val.config.ts</code>) in Val's browsers, against{" "}
             {target.kind === "proposal" ? "this proposal" : "the site"}.
           </p>
+          {writeChecks !== null && (
+            <div
+              data-testid="write-checks-offer"
+              className="flex flex-col gap-2 rounded border border-border-primary bg-bg-secondary p-3"
+            >
+              <p>
+                <b>No checks yet.</b> A check opens a page in a real browser
+                before you publish and says whether it still works: the page
+                loads, nothing throws, the menu opens.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={writeChecks.onWrite}>
+                  <Sparkles size={13} className="mr-1" aria-hidden />
+                  Write checks with AI
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={writeChecks.onDismiss}
+                >
+                  Not now
+                </Button>
+              </div>
+              <p className="text-xs text-fg-secondary">
+                The assistant writes them in code mode, in a proposal, and runs
+                them. Or add a <code>*.check.ts</code> file yourself, or list
+                pages in <code>val.config.ts</code>:{" "}
+                <code>{'checks: { pages: ["/", "/blog/*"] }'}</code>
+              </p>
+            </div>
+          )}
         </div>
       ) : (
         <div className="overflow-x-auto">

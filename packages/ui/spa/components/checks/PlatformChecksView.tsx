@@ -10,6 +10,7 @@ import { platformRunClient, runChecksOnPlatform } from "./platformRun";
 import { CheckDiagnosis } from "./CheckDiagnosis";
 import { useDiagnosis } from "./useDiagnosis";
 import { useApplyFix } from "./useApplyFix";
+import { useWriteChecksOffer } from "./useWriteChecksOffer";
 import type { CodeChangeAccess } from "./applyFix";
 
 /**
@@ -106,11 +107,17 @@ export function PlatformChecksView({
     `${API}/checks/platform/screenshot?run=${encodeURIComponent(runId)}`;
   const target = state.status === "loaded" ? state.target : null;
   const applyFix = useApplyFix({ where: target, access });
+  const writeChecks = useWriteChecksOffer({
+    target,
+    checks: state.status === "loaded" ? state.checks : null,
+    access,
+  });
   return (
     <PlatformChecksSurface
       state={state}
       run={run}
       screenshotUrl={screenshotUrl}
+      writeChecks={writeChecks}
       diagnosis={
         target === null
           ? undefined

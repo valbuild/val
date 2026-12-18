@@ -8,7 +8,12 @@ import {
   describeFinding,
   type ChecksBarViewProps,
 } from "./ChecksBar";
-import { pageCheckNotShown, resetPageCheck } from "../proposals/pageCheck";
+import {
+  pageCheckNotShown,
+  pageCheckReported,
+  resetPageCheck,
+} from "../proposals/pageCheck";
+import { keepAsCheckMessage } from "../proposals/checksBarProps";
 
 jest.mock("./ValProvider", () => ({
   useCurrentProposal: () => null,
@@ -22,6 +27,7 @@ const IDLE: ChecksBarViewProps = {
   onFixIt: () => {},
   pageRetry: { status: "limited" },
   onRetryChecks: null,
+  onKeepAsCheck: null,
 };
 
 test("nothing checked, nothing shown", () => {
@@ -243,6 +249,7 @@ describe("a page the change is not on yet", () => {
         retryPageCheck={() => {}}
         pageCheckCanRun={() => "yes"}
         retryChecks={() => {}}
+        onKeepAsCheck={() => {}}
       />,
     );
   }
@@ -296,4 +303,54 @@ test("what the checks found is folded away, under a line and Fix it", () => {
   expect(folded).not.toBeNull();
   expect(folded?.open).toBe(false);
   expect(screen.getByRole("button", { name: "Fix it" })).toBeTruthy();
+});
+
+describe("Keep this as a check", () => {
+  const NAME = "0123456789abcdef0123";
+  const INPUTS = "b".repeat(64);
+  beforeEach(() => resetPageCheck());
+
+  function bar(onKeepAsCheck: (summary: string) => void) {
+    return render(
+      <ChecksBar
+        proposalName={NAME}
+        onFixIt={() => {}}
+        retryPageCheck={() => {}}
+        pageCheckCanRun={() => "yes"}
+        retryChecks={() => {}}
+        onKeepAsCheck={onKeepAsCheck}
+      />,
+    );
+  }
+
+  test("a page check that passed can be kept as a check, which sends what it saw", () => {
+    pageCheckReported(NAME, INPUTS, {
+      status: "pass",
+      summary: "The hero shows the new heading in the brand colour.",
+      findings: [],
+    });
+    const keep = jest.fn();
+    bar(keep);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Keep this as a check" }),
+    );
+    expect(keep).toHaveBeenCalledWith(
+      "The hero shows the new heading in the brand colour.",
+    );
+    const message = keepAsCheckMessage(keep.mock.calls[0][0]);
+    expect(message).toContain("*.check.ts");
+    expect(message).toContain("The hero shows the new heading");
+  });
+
+  test("a page check that found problems is not offered as a check", () => {
+    pageCheckReported(NAME, INPUTS, {
+      status: "fail",
+      summary: "The heading is cut off.",
+      findings: [{ message: "The heading wraps to three lines." }],
+    });
+    bar(() => {});
+    expect(
+      screen.queryByRole("button", { name: "Keep this as a check" }),
+    ).toBeNull();
+  });
 });
