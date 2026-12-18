@@ -87,7 +87,7 @@ export function RequestNotice({
             </button>
           </div>
           {failure !== null && (
-            <p role="alert" className="mt-2 text-xs text-fg-error-primary">
+            <p role="alert" className="mt-2 text-xs text-fg-error-on-surface">
               {failure.message}
             </p>
           )}
