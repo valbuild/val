@@ -268,6 +268,7 @@ import {
   readProjectContext,
   type ProjectContext,
 } from "../proposals/projectContext";
+import { codeIntelFor } from "../proposals/codeIntelForProject";
 import { createDirectoryInstructionsGiven } from "../proposals/directoryInstructions";
 import {
   pickedElementContext,
@@ -412,9 +413,9 @@ export function useAI(
     [sketchpadsState, chatRef],
   );
   /*
-   * The code tools (valbuild/home `docs/hosted-publishing.md`, step 7): the
-   * proposal this Studio is in, its build, and the two APIs they read. Refs,
-   * because the message handler below is subscribed once.
+   * The code tools (valbuild/home `docs/technical/proposals.md`, "Staged
+   * files"): the proposal this Studio is in, its build, and the two APIs they
+   * read. Refs, because the message handler below is subscribed once.
    */
   const studioProposal = useCurrentProposal();
   const currentProposal = studioProposal;
@@ -1019,7 +1020,7 @@ export function useAI(
 
   /*
    * A proposal's chats are everyone's on the project (valbuild/home
-   * `docs/proposals.md`, Flow H).
+   * `docs/technical/proposals.md`, "Chats in a proposal").
    */
   const sharedProposalName = studioProposal?.name ?? null;
   const sharedProposalNameRef = useRef(sharedProposalName);
@@ -2898,6 +2899,9 @@ export function useAI(
           const build = proposalBuildControl(proposalBuildRef.current);
           void runCodeTool(toolName, message.arguments, {
             directoryInstructions: directoryInstructionsOf,
+            // find_references, definition, type_at: TypeScript in a worker,
+            // opened on the first question and kept for this proposal.
+            codeIntel: codeIntelFor(proposalName ?? "site"),
             build:
               proposalName === null
                 ? build
@@ -4539,7 +4543,7 @@ export function useAI(
     takeServerMessages,
   ]);
 
-  /** Everyone in the open chat, and in each listed chat: Flow H's `together`. */
+  /** Everyone in the open chat, and in each listed chat: `together`. */
   const shared = useMemo<SharedChat | null>(() => {
     if (sharedProposalName === null || viewerId === null) return null;
     const ids = new Set<string>([viewerId]);
@@ -4662,7 +4666,7 @@ export function useAI(
     enableCodeMode,
     declineCodeMode,
     guideActions,
-    /** In a proposal: who is in the chat, and whose turn runs. See Flow H. */
+    /** In a proposal: who is in the chat, and whose turn runs. */
     shared,
     /**
      * The model the open chat is held to, or null before it has started. Show
@@ -4700,7 +4704,8 @@ export function useAI(
 }
 
 // ---------------------------------------------------------------------------
-// A proposal's chat, shared (valbuild/home `docs/proposals.md`, Flow H)
+// A proposal's chat, shared (valbuild/home `docs/technical/proposals.md`,
+// "Chats in a proposal")
 // ---------------------------------------------------------------------------
 
 type ServerMessage = AIMessagesResponse["messages"][number];

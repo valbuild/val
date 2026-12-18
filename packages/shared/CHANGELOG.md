@@ -1,5 +1,50 @@
 # @valbuild/shared
 
+## 0.159.14
+
+### Patch Changes
+
+- [#1194](https://github.com/valbuild/val/pull/1194) [`4d20221`](https://github.com/valbuild/val/commit/4d202212e75479ea618da89bd487a6162a26852c) Thanks [@freekh](https://github.com/freekh)! - **Code mode's TypeScript answers read better.** When the assistant asks where a component is used, each place is listed once: a closing tag such as `</LinkButton>` is no longer counted as a separate use, and a line that names the component twice appears once. When it asks what a prop accepts, the values come in the order they were declared (`"xs" | "sm" | "md" | "lg"`) instead of the order TypeScript happened to meet them.
+
+- [#1196](https://github.com/valbuild/val/pull/1196) [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d) Thanks [@freekh](https://github.com/freekh)! - Val Build can now explain an error in its own words, with a link to where it is fixed, and the Studio shows that explanation instead of "Could not publish".
+
+  The first error explained this way is a GitHub repository Val Build cannot read. This happens when Val's GitHub app has lost access to the repository, for example after the repository was removed from the app's list of repositories on GitHub. Every publish fails until access is restored. The Studio now shows what is wrong and who can fix it, in a message that stays until you close it, with a button to the project's repository settings in Val Build. That page checks access straight away and links to the place on GitHub where it is restored. Your changes are kept, so you can publish again once that is fixed.
+
+  When saving a change fails for a reason Val Build explains, the notice shows the same button, and offers "Try again" only when trying again can help.
+
+  The server log now also says why a `.val.ts` file could not be read and at which commit. Before, it only said `Could not find file … in response`.
+
+- Updated dependencies [[`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb)]:
+  - @valbuild/core@0.159.14
+
+## 0.159.13
+
+### Patch Changes
+
+- [#1192](https://github.com/valbuild/val/pull/1192) [`253737b`](https://github.com/valbuild/val/commit/253737b1480a46f5e2c13672b10b49ae4c3fae34) Thanks [@freekh](https://github.com/freekh)! - **Code mode can ask TypeScript about your code.** The assistant has three new tools for this:
+
+  - `find_references`: every place a component or prop is used.
+  - `definition`: where a name comes from, with its declaration.
+  - `type_at`: what a prop or variant accepts, with aliases spelled out, e.g. `"xs" | "sm" | "md" | "lg"`.
+
+  The answers come from the same TypeScript the Studio's background typecheck runs, so comments, strings and other things with the same name are left out. The assistant no longer has to read file after file to find out. The first question in a chat loads the project's types; the questions after it are answered at once, about the code as it is staged in the proposal.
+
+## 0.159.11
+
+### Patch Changes
+
+- [#1184](https://github.com/valbuild/val/pull/1184) [`0228c16`](https://github.com/valbuild/val/commit/0228c16a4b1b6224b950d829581c7a09e0686f14) Thanks [@freekh](https://github.com/freekh)! - The Studio no longer shows an error when Val Build is briefly down or slow. This covers the update check under Settings → Updates, the checks before publishing a proposal, the request for a new lockfile, and the site files a typecheck reads. Each request is tried again up to five times, waiting 1, 2, 4 and then 8 seconds between tries. While it waits, Settings → Updates says that Val Build isn't answering and that it is trying again. An error with **Try again** only appears after the fifth failed try.
+
+  A typecheck that fails for a reason a retry can't fix, such as a lockfile that is out of date, no longer offers **Try again**.
+
+  The publish client in `@valbuild/shared` no longer keeps a failed read of the site's source, so asking again reaches Val Build instead of returning the same error.
+
+## 0.159.10
+
+### Patch Changes
+
+- [#1182](https://github.com/valbuild/val/pull/1182) [`a3aa2c6`](https://github.com/valbuild/val/commit/a3aa2c6c7ec83314f90b8f713839283cf4e468fa) Thanks [@freekh](https://github.com/freekh)! - An update's typecheck no longer fails when the site's recorded `pnpm-lock.yaml` was not made from its current `package.json`. The site is only checked to tell the errors it already had from the ones the update adds, so when an install refuses that pair (`ERR_PNPM_OUTDATED_LOCKFILE`), the site is checked again against a lockfile computed from its `package.json`. Also exports `lockfileMatches`, which tells whether a lockfile was made from a set of `package.json` files.
+
 ## 0.159.8
 
 ### Patch Changes

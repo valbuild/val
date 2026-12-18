@@ -6,13 +6,13 @@
 > showing the numbers beside the content (see [Later](#later)). On `home`'s
 > side the loader's route and meter, the aggregator, delivery to Postgres, the
 > project setting, billing, the dashboard and the email notices are built
-> (`home`'s `docs/analytics.md`).
+> (`home`'s `docs/features/analytics.md`).
 > Next.js and self-hosted apps come later and are noted where the design has
 > to leave room for them.
 >
 > This file is the Val side: the switch, the analytics mode, the browser
 > script and the wire format. The backend (the loader, the aggregator, Postgres,
-> billing and the dashboard) is `valbuild/home`'s `docs/analytics.md`. The wire
+> billing and the dashboard) is `valbuild/home`'s `docs/technical/analytics.md`. The wire
 > format below is the contract between the two, and lives here because Val is
 > what sends it.
 
@@ -88,7 +88,7 @@ settings.** There is no `val.config.ts` option: a switch in the code is one the
 project's owner cannot see, and two switches raise the question of which wins.
 
 - The owner turns it on in admin; the platform sets the `VAL_ANALYTICS` secret
-  (see `home`'s `docs/analytics.md`).
+  (see `home`'s `docs/technical/analytics.md`).
 - The `val.server.ts` the platform writes (`@valbuild/tanstack-build`'s
   `wire.ts`) exports `fetchValAnalytics()`, which reads that secret at
   runtime, so switching is not a rebuild. It reads only the secrets the

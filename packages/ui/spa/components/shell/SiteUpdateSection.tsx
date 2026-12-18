@@ -17,7 +17,8 @@ import type { UpgradeSettings } from "../../upgrade/useUpgrade";
 /**
  * Settings → Updates: what there is to upgrade in the site's dependencies,
  * and **Open in Val Build**, where the upgrade is made (valbuild/home
- * `docs/plans/upgrades-v2.md`, piece E): chosen there, typechecked, built,
+ * `docs/technical/upgrade-lifecycle.md`, "Updates in admin"): chosen there,
+ * typechecked, built,
  * checked by the new Val and published, with nothing of this Studio's code in
  * the way.
  *
@@ -44,7 +45,10 @@ function UpdatesFound({ upgrade }: { upgrade: UpgradeSettings }) {
   if (check.status === "idle" || check.status === "checking") {
     return (
       <div className="flex items-center gap-2 text-xs text-fg-secondary">
-        <Spinner size={14} /> Checking the site&apos;s dependencies…
+        <Spinner size={14} />
+        {check.status === "checking" && check.retry
+          ? `Val Build isn't answering. Trying again (${check.retry.attempt} of ${check.retry.of})…`
+          : "Checking the site's dependencies…"}
       </div>
     );
   }

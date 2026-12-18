@@ -2,7 +2,8 @@
  * A site published with `val publish`, and a change built as a publish job
  * builds it in the Studio's tab (`runStudioDeploy`). A proposal's quick
  * preview and Build are Val Build's (valbuild/home
- * `docs/plans/server-builds.md`), and not seen here.
+ * `docs/technical/builds.md`, "Server builds of proposals" and "Quick
+ * previews"), and not seen here.
  *
  * Everything on the way is the product's: the CLI's publish stores the
  * project's source, the Studio's publish client reads it back from content,

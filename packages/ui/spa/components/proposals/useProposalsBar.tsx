@@ -1,4 +1,5 @@
 import { useCodeModeAutoBuild } from "./useCodeModeAutoBuild";
+import { retryWithBackoff } from "../../utils/retryWithBackoff";
 import {
   dependencyProgressOf,
   installDetailOf,
@@ -474,10 +475,10 @@ export function useProposalsBar({
   );
 
   /*
-   * Its code (step 7 of valbuild/home `docs/hosted-publishing.md`): staged
-   * files its address does not serve a build of, a build running, or the last
-   * one failed. Read again whenever the build store says the code moved -- a
-   * build finished or the assistant staged a file -- rather than on a poll.
+   * Its code ("Staged files" in valbuild/home `docs/technical/proposals.md`):
+   * staged files its address does not serve a build of, a build running, or the
+   * last one failed. Read again whenever the build store says the code moved --
+   * a build finished or the assistant staged a file -- rather than on a poll.
    */
   const proposalBuild = useProposalBuild(client);
   const codeChanged = proposalBuild.state.changed;
@@ -522,7 +523,7 @@ export function useProposalsBar({
   const computeLockfile = useCallback(async () => {
     if (here === null) return;
     try {
-      await client.computeLockfile(here.name);
+      await retryWithBackoff(() => client.computeLockfile(here.name));
     } catch (e) {
       toast.error(
         e instanceof Error ? e.message : "The lockfile could not be computed",
@@ -1061,7 +1062,7 @@ export function useProposalsBar({
           : { state: "up-to-date" };
 
   /*
-   * Publish: merging the proposal into the site (Flow F). The dialog reads
+   * Publish: merging the proposal into the site. The dialog reads
    * the merge checks first; the button saves anything unsaved, then presses
    * the merge -- a publish request like the site's, built and followed to
    * Live by the same tracker (`publishProposal`). This dialog only reads it.
@@ -1088,7 +1089,10 @@ export function useProposalsBar({
     if (here === null) return;
     setPublishState({ kind: "checking" });
     try {
-      const { checks } = await client.mergeChecks(here.name);
+      // Val Build not answering for a moment is asked again, still checking.
+      const { checks } = await retryWithBackoff(() =>
+        client.mergeChecks(here.name),
+      );
       setPublishState({
         kind: "ready",
         checks,
@@ -1677,10 +1681,10 @@ export function useProposalsBar({
 
   /*
    * `</>` on the site, where the project lets it change the site's code
-   * (valbuild/home `docs/proposals.md`, "Code mode on the site"): every
-   * local edit is saved first, since content moves only what it has; then
-   * the site-code proposal is got or made with every change pending on the
-   * site in it, and opened in code mode, which saves them there.
+   * (valbuild/home `docs/technical/proposals.md`, "Code mode on the site"):
+   * every local edit is saved first, since content moves only what it has; then
+   * the site-code proposal is got or made with every change pending on the site
+   * in it, and opened in code mode, which saves them there.
    */
   const saveUnsaved = useSaveUnsaved();
   const siteCodeMode = onSite && ready.siteCodeMode;

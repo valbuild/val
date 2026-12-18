@@ -32,10 +32,10 @@ export type PreviewProblem = {
   /** Open this person's assistant, in code mode, asked to fix it. */
   onAskAssistant?: () => void;
   /**
-   * Open the chat the change was made in. A proposal's chats are everyone's
-   * on it (valbuild/home `docs/proposals.md`, Flow H), so another person's
-   * chat can be opened and continued -- often the quickest fix, since that
-   * assistant knows what it was doing.
+   * Open the chat the change was made in. A proposal's chats are everyone's on
+   * it (valbuild/home `docs/technical/proposals.md`, "Chats in a proposal"), so
+   * another person's chat can be opened and continued -- often the quickest
+   * fix, since that assistant knows what it was doing.
    */
   onOpenChat?: () => void;
   /**

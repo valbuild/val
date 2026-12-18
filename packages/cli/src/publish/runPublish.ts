@@ -89,7 +89,8 @@ export type PublishResult =
    * Not put live, and not a failure: a newer publish already is, and it
    * contains this one (content's `SUPERSEDED`). Two publishes in a row are two
    * CI runs; the older one's promote can land last. Red CI for it would be
-   * noise on every fast-typing session (docs/app-mode.md, Flow B).
+   * noise on every fast-typing session (valbuild/home
+   * docs/features/publishing-and-hosting.md, "Decisions and trade-offs").
    */
   | ({ status: "superseded"; message: string } & Summary)
   | ({ status: "verified" } & Summary)

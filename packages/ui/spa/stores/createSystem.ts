@@ -1561,6 +1561,9 @@ export function createSystem(options: SystemOptions): System {
             ...(syncState.status === "failed"
               ? { saveFailure: syncState.message }
               : {}),
+            ...(syncState.status === "failed" && syncState.problem !== undefined
+              ? { saveProblem: syncState.problem }
+              : {}),
           };
         }
 
@@ -1747,6 +1750,20 @@ export function createSystem(options: SystemOptions): System {
             message: outcome.message,
             patchErrors: outcome.errors,
             retryable: false,
+          };
+        }
+        if (outcome.status === "problem") {
+          /*
+           * Val Build explained what is wrong -- it cannot read the
+           * repository, say. Not recorded against the patches, which are
+           * fine: the same publish works once the fix is made. Retried only
+           * if the problem says asking again can help.
+           */
+          return {
+            status: "failed",
+            message: outcome.problem.message,
+            problem: outcome.problem,
+            retryable: outcome.problem.retryable === true,
           };
         }
         if (outcome.status !== "published") {

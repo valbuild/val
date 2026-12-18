@@ -15,7 +15,8 @@ const TABS: { tab: Tab; label: string }[] = [
 ];
 
 /**
- * All proposals: open, merged and closed. `docs/proposals.md`, Flow B.
+ * All proposals: open, merged and closed. `docs/features/proposals.md`,
+ * "Lifecycle".
  *
  * An open one is opened or closed; a closed one is reopened, which is what
  * makes closing safe. Merged ones are history: what they became is in the

@@ -20,7 +20,8 @@ import {
 
 /*
  * Publishing a proposal like merging a pull request (valbuild/home
- * `docs/hosted-publishing.md`, step 8.2), in http mode's shape: see
+ * `docs/technical/proposals.md`, "Update from the site" and "The merge"), in
+ * http mode's shape: see
  * `world.ts`. A proposal's changes are saved before it is published, as
  * content requires.
  *

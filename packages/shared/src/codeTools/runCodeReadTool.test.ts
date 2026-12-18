@@ -7,7 +7,8 @@ import {
 
 /*
  * The code tools that only read, as content's server runs them
- * (valbuild/home `docs/plans/assistant-turns-across-reloads.md`, step 2):
+ * (valbuild/home `docs/technical/assistant.md`, "Studio tools run on the
+ * server"):
  * `runCodeReadTool`, with the proposal's files and the site's source read
  * in-process, as the typecheck job reads them. In memory here: those two are
  * the edge. That its answers are the Studio's own, byte for byte, is

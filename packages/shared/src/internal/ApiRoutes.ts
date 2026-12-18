@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Problem } from "./problem";
 import {
   type ValidationFix,
   type ModuleFilePath,
@@ -132,8 +133,9 @@ export const VAL_STUDIO_HEADER = "x-val-studio";
 
 /**
  * On a user message in an AI chat: the tools called in the turn it asked for,
- * as the content server keeps them (valbuild/home `docs/proposals.md`,
- * Flow H) - what each tool row shows, never what the tool read or wrote.
+ * as the content server keeps them (valbuild/home
+ * `docs/technical/proposals.md`, "Chats in a proposal") - what each tool row
+ * shows, never what the tool read or wrote.
  *
  * A chat with a summary this cannot read loads without its tool rows rather
  * than not at all, hence the `catch`.
@@ -1172,7 +1174,8 @@ export const Api = {
               /**
                * The proposal this server runs at the address of, or absent
                * on the site. What the Studio's switcher says it is in, and
-               * where its Save goes (valbuild/home `docs/proposals.md`).
+               * where its Save goes (valbuild/home
+               * `docs/technical/proposals.md`, "Saving").
                */
               proposal: StatProposal.optional(),
               /**
@@ -1321,7 +1324,8 @@ export const Api = {
               /**
                * The proposal this server runs at the address of, or absent
                * on the site. What the Studio's switcher says it is in, and
-               * where its Save goes (valbuild/home `docs/proposals.md`).
+               * where its Save goes (valbuild/home
+               * `docs/technical/proposals.md`, "Saving").
                */
               proposal: StatProposal.optional(),
               /**
@@ -1432,7 +1436,7 @@ export const Api = {
   /**
    * The content service's proposals API, reached through this deployment:
    * list, open, read, rename, close, reopen and retry a setup
-   * (valbuild/home `docs/proposals.md`, Flow B).
+   * (valbuild/home `docs/features/proposals.md`, "Lifecycle").
    *
    * The same arrangement as `/publish-api`, for the same reasons: the browser
    * holds a session for this origin and no credential content accepts, so
@@ -1865,6 +1869,8 @@ export const Api = {
             type: z.literal("service-error"),
             message: z.string(),
             details: z.string().optional(),
+            /** The service's own explanation, with where it is fixed. */
+            problem: Problem.optional(),
             newPatchIds: z.array(PatchId),
             parentRef: ParentRef,
             headVersion: z.number().optional(),
@@ -2223,7 +2229,8 @@ export const Api = {
    * as the build it is based on has it. What Compare with the site diffs the
    * proposal against -- saved and unsaved alike -- because the Studio's own
    * base Source there is the proposal's last save. 404 anywhere that is not a
-   * proposal's address. valbuild/home `docs/proposals.md`.
+   * proposal's address. valbuild/home `docs/technical/proposals.md`,
+   * "Addresses".
    */
   "/proposal-site-sources": {
     GET: {
@@ -2540,6 +2547,17 @@ export const Api = {
                 z.literal("project-not-configured"),
                 z.literal("pat-error"),
               ]),
+            }),
+            /*
+             * The content service explained the failure to the person
+             * (`Problem`): Val Build could not read the repository, say.
+             * `message` is the problem's own sentence. `ValClient` validates
+             * against this union but hands on the body as sent, so the bare
+             * `{ message }` shape matching first does not strip `problem`.
+             */
+            z.object({
+              message: z.string(),
+              problem: Problem,
             }),
           ]),
         }),
@@ -2953,7 +2971,7 @@ export const Api = {
           /**
            * The proposal the Studio is in, by name: lists that proposal's
            * chats, everyone's, instead of your own (valbuild/home
-           * `docs/proposals.md`, Flow H).
+           * `docs/technical/proposals.md`, "Chats in a proposal").
            */
           proposal: onlyOneStringQueryParam.optional(),
         },

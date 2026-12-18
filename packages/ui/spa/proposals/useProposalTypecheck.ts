@@ -2,6 +2,8 @@ import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { Internal } from "@valbuild/core";
 import { useCurrentProposal } from "../components/ValProvider";
 import { createStudioPublishClient } from "@valbuild/shared/publish";
+import { retryWithBackoff } from "../utils/retryWithBackoff";
+import { retryableOf } from "./retryableOf";
 import { Abandoned, runJob } from "../publish/adeptJob";
 import { createUpgradesClient } from "../upgrade/upgradesClient";
 import { TypecheckAbandoned } from "../typecheck/typecheckProtocol";
@@ -19,10 +21,11 @@ import {
 
 /**
  * The typecheck of the proposal this Studio is in (valbuild/home
- * `docs/adept.md`, decision 20), shared by everything that starts or shows
- * one: the proposals bar, which starts it when a proposal with dependencies
- * of its own has none for what it stages, the Upgrade dialog, and Publish's
- * `types` check. One at a time: the worker checks one program after another.
+ * `docs/technical/builds.md`, "Typechecks"), shared by everything that starts
+ * or shows one: the proposals bar, which starts it when a proposal with
+ * dependencies of its own has none for what it stages, the Upgrade dialog, and
+ * Publish's `types` check. One at a time: the worker checks one program after
+ * another.
  */
 export type ProposalTypecheckState =
   | { status: "idle" }
@@ -83,18 +86,6 @@ async function typechecker(): Promise<Typechecker> {
   return checker;
 }
 
-/** Whether a failure can be got past by asking again. */
-function retryableOf(error: unknown): boolean {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "retryable" in error &&
-    typeof error.retryable === "boolean"
-  )
-    return error.retryable;
-  return true;
-}
-
 /**
  * Typecheck proposal `name`, or join the typecheck of it already running.
  * Reports the result to content, then calls `onReported`.
@@ -114,8 +105,15 @@ export function runTypecheck(
       const outcome = await runProposalTypecheck({
         name,
         client,
-        siteSource: () => publish.projectSource(),
-        siteDependencyFiles: () => upgrades.dependencyFiles(),
+        // Val Build not answering for a moment is asked again.
+        siteSource: () =>
+          retryWithBackoff(() => publish.projectSource(), {
+            signal: abort.signal,
+          }),
+        siteDependencyFiles: () =>
+          retryWithBackoff(() => upgrades.dependencyFiles(), {
+            signal: abort.signal,
+          }),
         computeLockfile: async (packageJson, signal) => {
           const result = await runJob(
             "/adept/lockfile",

@@ -209,7 +209,7 @@ import {
   getValidationHash,
 } from "./remote/validationBasis";
 import { getFileHash, hashToRemoteFileHash } from "./remote/fileHash";
-import { splitRemoteRef } from "./remote/splitRemoteRef";
+import { pendingRemoteFilePath, splitRemoteRef } from "./remote/splitRemoteRef";
 import { galleriesOf } from "./source/galleries";
 import {
   isResizableImageUrl,
@@ -565,6 +565,7 @@ const Internal = {
     getFileHash,
     hashToRemoteFileHash,
     splitRemoteRef,
+    pendingRemoteFilePath,
   },
   validate: (
     val: ValModule<SelectorSource>,

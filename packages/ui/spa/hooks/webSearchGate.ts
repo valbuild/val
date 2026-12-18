@@ -19,8 +19,8 @@ import type { AITool } from "./useAIWebSocket";
  *
  * Content edits are not gated: they are drafts in a proposal already, seen and
  * reverted like any other. `request_code_mode` is not either: it is a card the
- * person answers already. See `docs/plans/assistant-web-search.md` in
- * valbuild/home.
+ * person answers already. See `docs/technical/assistant.md`, "The gate, and
+ * what else holds", in valbuild/home.
  */
 export const WEB_GATED_TOOLS: ReadonlySet<string> = new Set([
   "write_files",

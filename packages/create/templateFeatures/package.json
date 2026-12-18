@@ -1,0 +1,4 @@
+{
+  "main": "dist/valbuild-create-templateFeatures.cjs.js",
+  "module": "dist/valbuild-create-templateFeatures.esm.js"
+}

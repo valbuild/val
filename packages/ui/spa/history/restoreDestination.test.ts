@@ -12,7 +12,7 @@ import {
 /**
  * Restore opens a proposal: on the site of a project with proposals, the
  * patches a restore wrote are saved, then moved into a new proposal as it is
- * made (valbuild/home `docs/hosted-publishing.md`, step 9).
+ * made (valbuild/home `docs/technical/proposals.md`, "Restore and going back").
  */
 describe("where a restore goes", () => {
   const ids = ["b-patch", "a-patch"] as PatchId[];

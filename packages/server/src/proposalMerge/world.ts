@@ -23,8 +23,9 @@ import {
 } from "./project";
 
 /**
- * A site, its editors and their proposals, in the shape http mode has them:
- * the scenarios of valbuild/home `docs/hosted-publishing.md` step 8.2.
+ * A site, its editors and their proposals, in the shape http mode has them: the
+ * scenarios of valbuild/home `docs/technical/proposals.md`, "Update from the
+ * site" and "The merge".
  *
  * - **Content** (`content.ts`) is modelled: lines of commits whose trees are
  *   files, the patches table per line, proposals with saves, staged code and

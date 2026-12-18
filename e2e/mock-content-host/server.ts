@@ -144,10 +144,13 @@ const PROJECT_BRANCH = process.env.MOCK_CONTENT_BRANCH ?? "main";
  *
  * Read once rather than per request -- it is a property of the project, and a
  * mock that could change it mid-run would be modelling something the real
- * service cannot do without a deploy.
+ * service cannot do without a deploy. The one exception is between projects:
+ * the scenarios run one mock for many worlds, and a world with no repository
+ * is a managed project (`POST /__test__/source-mode`, undone by a reset).
  */
-const SOURCE_MODE: "managed" | "connected" =
+const DEFAULT_SOURCE_MODE: "managed" | "connected" =
   process.env.MOCK_CONTENT_SOURCE_MODE === "managed" ? "managed" : "connected";
+let SOURCE_MODE = DEFAULT_SOURCE_MODE;
 
 /**
  * The people who can be editing.
@@ -563,9 +566,9 @@ type State = {
   /** The site's address, as home answers it beside the proposals (`production_url`). */
   siteUrl: string | null;
   /**
-   * Code mode on the site (valbuild/home `docs/proposals.md`, "Code mode on
-   * the site"): which proposal `</>` on the site opens, and the address the
-   * platform serves it at. `null` is a project that has it off.
+   * Code mode on the site (valbuild/home `docs/technical/proposals.md`, "Code
+   * mode on the site"): which proposal `</>` on the site opens, and the address
+   * the platform serves it at. `null` is a project that has it off.
    */
   siteCode: { proposal: string; address: string } | null;
   /**
@@ -2795,7 +2798,7 @@ type RunningTurn = {
    * The socket its events and tool calls go to. Null while it is detached:
    * the socket that asked closed (a reload), and the turn goes on, waiting
    * for its author's next Studio to watch the chat with `resume`
-   * (valbuild/home `docs/plans/assistant-turns-across-reloads.md`).
+   * (valbuild/home `docs/technical/assistant.md`, "Reloads").
    */
   socket: WebSocket | null;
   /** Ends a detached turn as `disconnected` if no Studio comes back in time. */
@@ -3390,8 +3393,8 @@ async function playClaimedTurn(
 // #region publish jobs
 
 /**
- * Publishing as a queued job (valbuild/home, docs/app-mode.md, "Publishing is
- * a queued job"), as a CONNECTED project whose build is CI's.
+ * Publishing as a queued job (valbuild/home, docs/technical/publishing.md, "A
+ * publish job"), as a CONNECTED project whose build is CI's.
  *
  * ```
  * POST /v1/{project}/publish-token   the api key, traded for a publish token
@@ -3830,7 +3833,8 @@ async function publishApi(
 // #region proposals
 
 /**
- * A proposal, as `home` keeps one (`docs/proposals.md`): an editor-managed
+ * A proposal, as `home` keeps one (`docs/technical/proposals.md`, "The
+ * tables"): an editor-managed
  * branch of the project's content, `val/p/<name>`, with a chain of patches
  * of its own, saves that are commits on that branch, staged code, and the
  * saved state the platform serves its address from.
@@ -5058,8 +5062,8 @@ async function proposalsRoute(
       json(res, 200, {
         proposals: [...state.proposals.values()].map((p) => proposalJson(p)),
         siteUrl: state.siteUrl,
-        // valbuild/home `docs/proposals.md`, "Code mode on the site". Off
-        // unless a spec turns it on (`site-code`): most drive `</>`'s menu
+        // valbuild/home `docs/technical/proposals.md`, "Code mode on the site".
+        // Off unless a spec turns it on (`site-code`): most drive `</>`'s menu
         // of editor proposals.
         siteCodeMode: state.siteCode !== null,
       });
@@ -5444,6 +5448,7 @@ const controlPlane: Handler = async (req, res, url) => {
     }
     runningTurns.clear();
     state = emptyState();
+    SOURCE_MODE = DEFAULT_SOURCE_MODE;
     answersToLose.clear();
     countedDeployments = [];
     sketchpads.clear();
@@ -5459,6 +5464,18 @@ const controlPlane: Handler = async (req, res, url) => {
     for (const branch of new Set([PROJECT_BRANCH, ...chainVersions.keys()])) {
       bumpChainVersion(branch);
     }
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "source-mode" && req.method === "POST") {
+    // A new project, before its app has asked anything: see `SOURCE_MODE`.
+    const body = await readJsonBody<{ sourceMode?: unknown }>(req);
+    const sourceMode = body?.sourceMode;
+    if (sourceMode !== "managed" && sourceMode !== "connected") {
+      json(res, 400, { message: "sourceMode: managed or connected" });
+      return;
+    }
+    SOURCE_MODE = sourceMode;
     json(res, 200, { ok: true });
     return;
   }

@@ -1,5 +1,65 @@
 # @valbuild/next
 
+## 0.159.14
+
+### Patch Changes
+
+- Updated dependencies [[`4d20221`](https://github.com/valbuild/val/commit/4d202212e75479ea618da89bd487a6162a26852c), [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d), [`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb)]:
+  - @valbuild/shared@0.159.14
+  - @valbuild/ui@0.159.14
+  - @valbuild/server@0.159.14
+  - @valbuild/core@0.159.14
+  - @valbuild/language-server@0.159.14
+  - @valbuild/mcp@0.159.14
+  - @valbuild/react@0.159.14
+
+## 0.159.13
+
+### Patch Changes
+
+- Updated dependencies [[`253737b`](https://github.com/valbuild/val/commit/253737b1480a46f5e2c13672b10b49ae4c3fae34)]:
+  - @valbuild/ui@0.159.13
+  - @valbuild/shared@0.159.13
+  - @valbuild/react@0.159.13
+  - @valbuild/server@0.159.13
+  - @valbuild/language-server@0.159.13
+  - @valbuild/mcp@0.159.13
+
+## 0.159.11
+
+### Patch Changes
+
+- Updated dependencies [[`0228c16`](https://github.com/valbuild/val/commit/0228c16a4b1b6224b950d829581c7a09e0686f14)]:
+  - @valbuild/ui@0.159.11
+  - @valbuild/shared@0.159.11
+  - @valbuild/react@0.159.11
+  - @valbuild/server@0.159.11
+  - @valbuild/language-server@0.159.11
+  - @valbuild/mcp@0.159.11
+
+## 0.159.10
+
+### Patch Changes
+
+- Updated dependencies [[`a3aa2c6`](https://github.com/valbuild/val/commit/a3aa2c6c7ec83314f90b8f713839283cf4e468fa)]:
+  - @valbuild/shared@0.159.10
+  - @valbuild/language-server@0.159.10
+  - @valbuild/mcp@0.159.10
+  - @valbuild/react@0.159.10
+  - @valbuild/server@0.159.10
+  - @valbuild/ui@0.159.9
+
+## 0.159.9
+
+### Patch Changes
+
+- Updated dependencies [[`1a9e1c1`](https://github.com/valbuild/val/commit/1a9e1c11606f632a651e596d6b849d65a2fc3b91), [`5bc131e`](https://github.com/valbuild/val/commit/5bc131eef3774adc26767aacbb3efcfe16f7941f)]:
+  - @valbuild/ui@0.159.9
+  - @valbuild/react@0.159.9
+  - @valbuild/server@0.159.9
+  - @valbuild/language-server@0.159.9
+  - @valbuild/mcp@0.159.9
+
 ## 0.159.8
 
 ### Patch Changes

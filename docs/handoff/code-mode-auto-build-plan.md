@@ -58,8 +58,7 @@ is `code-mode-auto-build-timing.mjs`, beside this note.
   (`SERVER_BUILD_POLL_MS`), so it hears of it up to 1 s late, and the
   canvas then loads the built page: one more document load, not measured here.
 - These are a small site on one machine, adept and content idle. Home's own
-  numbers agree (`docs/plans/server-builds.md`: 4.3 s asking-to-served on
-  the loop; adept 1.36 s of it).
+  numbers agree (4.3 s asking-to-served on its loop; adept 1.36 s of it).
 - **A dependency change** (adding `date-fns` to `package.json`; the
   overrides `--val` writes were dropped, so `@valbuild/*` came from npm):
 
@@ -73,8 +72,9 @@ is `code-mode-auto-build-timing.mjs`, beside this note.
   The cold run's layer did not finish because of this machine, not the
   product: adept had no `ADEPT_LAYER_BUILDER`, and then too small a
   `MEMORY_BUDGET_MB` (the builder needs ~440 MiB). A cold layer on
-  production is "about two minutes nearly every time"
-  (`docs/plans/prepared-upgrades.md` in home), and admin's estimate is 15 s
+  production is "about two minutes nearly every time" (why a layer is
+  usually cold is in valbuild/home's `docs/technical/upgrade-lifecycle.md`),
+  and admin's estimate is 15 s
   for the versions plus 75 s for the dependencies (`TYPICAL_MS`).
 
 ## Where the debounce lives, and what "settled" means
