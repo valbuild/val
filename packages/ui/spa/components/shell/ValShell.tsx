@@ -208,6 +208,9 @@ import {
   type ComponentsCode,
 } from "../componentsView/componentsCode";
 import { ContentAnalyticsProvider } from "../../analytics/ContentAnalyticsProvider";
+import { useRequestsForMe } from "../../requests/useRequests";
+import { useRequestsApi } from "../../requests/useRequestsApi";
+import { requestNotices } from "../../requests/RequestNotice";
 
 /**
  * The Val studio on the floating shell.
@@ -1813,12 +1816,23 @@ const ValShellBody = memo(function ValShellBody({
   useEffect(() => {
     if (inProposal) leaveProposalOffHomeScreen();
   }, [inProposal]);
+  /*
+   * What people asked of the signed-in person, from Val Build: one notice
+   * each, until they follow it or say no (valbuild/home
+   * `docs/features/requests.md`). Nothing where the Studio is not connected.
+   */
+  const requestsForMe = useRequestsForMe(useRequestsApi());
+  const askedOfMe = useMemo(
+    () => requestNotices(requestsForMe.requests, requestsForMe),
+    [requestsForMe],
+  );
   const floatingNotices = useMemo(
-    () =>
-      saveFailedNotice === null
-        ? proposalNotices
-        : [saveFailedNotice, ...proposalNotices],
-    [saveFailedNotice, proposalNotices],
+    () => [
+      ...(saveFailedNotice === null ? [] : [saveFailedNotice]),
+      ...proposalNotices,
+      ...askedOfMe,
+    ],
+    [saveFailedNotice, proposalNotices, askedOfMe],
   );
   /*
    * Code mode holds the preview open: what the code changes is seen there,
