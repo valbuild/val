@@ -6,6 +6,9 @@ import {
   type PlatformChecksState,
   type PlatformRun,
 } from "./PlatformChecksSurface";
+import { platformRunClient, runChecksOnPlatform } from "./platformRun";
+import { CheckDiagnosis } from "./CheckDiagnosis";
+import { useDiagnosis } from "./useDiagnosis";
 
 /**
  * `/val/checks` in a hosted app's Studio: the checks run on Val's platform.
@@ -18,15 +21,12 @@ import {
  * gate is phase 3 of the checks plan.
  */
 
-const POLL_MS = 1_500;
-/** A free suite stops at 3 minutes; past this the view stops waiting and says so. */
-const GIVE_UP_MS = 6 * 60_000;
-
 /** Val's route, as the rest of the Studio names it (`AdeptView`, `ValProvider`). */
 const API = "/api/val";
 
 export function PlatformChecksView() {
   const client = useClient();
+  const diagnoser = useDiagnosis();
   const [state, setState] = useState<PlatformChecksState>({
     status: "loading",
   });
@@ -74,43 +74,20 @@ export function PlatformChecksView() {
   const start = useCallback(
     async (names: string[] | null, again: boolean) => {
       setRun({ status: "starting", names });
-      let res;
-      try {
-        res = await client("/checks/platform/run", "POST", {
-          body: { ...(names ? { names } : {}), again },
-          headers: { [VAL_STUDIO_HEADER]: "1" },
-        });
-      } catch {
-        if (!unmounted.current) {
-          setRun({
-            status: "could-not-start",
-            names,
-            message:
-              "This app's Val server did not answer, so the checks did not start.",
-          });
-        }
+      const outcome = await runChecksOnPlatform(
+        platformRunClient(client),
+        { names, again },
+        {
+          stopped: () => unmounted.current,
+          onSuite: (suite) => {
+            if (!unmounted.current) setRun({ status: "running", names, suite });
+          },
+        },
+      );
+      if (unmounted.current || outcome.status === "stopped") return;
+      if (outcome.status === "could-not-start") {
+        setRun({ status: "could-not-start", names, message: outcome.message });
         return;
-      }
-      if (unmounted.current) return;
-      if (res.status !== 200) {
-        setRun({ status: "could-not-start", names, message: res.json.message });
-        return;
-      }
-      let suite = res.json.suite;
-      setRun({ status: "running", names, suite });
-      const gaveUpAt = Date.now() + GIVE_UP_MS;
-      while (suite.state === "running" && Date.now() < gaveUpAt) {
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        if (unmounted.current) return;
-        const read = await client("/checks/platform/suite", "GET", {
-          query: { id: suite.id },
-          headers: { [VAL_STUDIO_HEADER]: "1" },
-        }).catch(() => null);
-        if (unmounted.current) return;
-        if (read !== null && read.status === 200) {
-          suite = read.json.suite;
-          setRun({ status: "running", names, suite });
-        }
       }
       setRun({ status: "idle" });
       await load();
@@ -118,12 +95,34 @@ export function PlatformChecksView() {
     [client, load],
   );
 
+  const screenshotUrl = (runId: string) =>
+    `${API}/checks/platform/screenshot?run=${encodeURIComponent(runId)}`;
+  const target = state.status === "loaded" ? state.target : null;
   return (
     <PlatformChecksSurface
       state={state}
       run={run}
-      screenshotUrl={(runId) =>
-        `${API}/checks/platform/screenshot?run=${encodeURIComponent(runId)}`
+      screenshotUrl={screenshotUrl}
+      diagnosis={
+        target === null
+          ? undefined
+          : (result, onSite) => (
+              <CheckDiagnosis
+                where={target}
+                result={result}
+                onSite={onSite}
+                screenshotUrl={
+                  result.screenshot !== null && !result.screenshotGone
+                    ? screenshotUrl(result.id)
+                    : null
+                }
+                diagnoser={diagnoser}
+                applyFix={() => ({
+                  status: "not-allowed",
+                  why: "Applying a fix is not available yet.",
+                })}
+              />
+            )
       }
       onRun={(names, again) => void start(names, again)}
       onRetryLoad={() => void load()}

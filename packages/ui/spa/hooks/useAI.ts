@@ -58,6 +58,7 @@ import {
   stagedInputsOf,
 } from "../proposals/backgroundChecks";
 import { createCodeClients } from "../proposals/codeClients";
+import { uploadSessionImage } from "../utils/uploadSessionImage";
 import { studioCodeToolDeps } from "../proposals/studioCodeTools";
 import type {
   AIChatHandle,
@@ -3593,39 +3594,17 @@ export function useAI(
         sessionIdRef.current = sid;
         setCurrentSessionId(sid);
       }
-      const headers: Record<string, string> = {
-        "Content-Type": file.type || "application/octet-stream",
-        "Content-Length": String(file.size),
-      };
-      if (contentAuthNonce) {
-        headers["x-val-auth-nonce"] = contentAuthNonce;
-      }
-      const queryParams = new URLSearchParams();
-      queryParams.set("sessionid", encodeURIComponent(sid));
       // A chat that starts with an image is created by this upload.
-      if (sharedProposalNameRef.current !== null) {
-        queryParams.set("proposal", sharedProposalNameRef.current);
-      }
-      queryParams.set("width", encodeURIComponent(readRes.width || 0));
-      queryParams.set("height", encodeURIComponent(readRes.height || 0));
-      queryParams.set(
-        "mimetype",
-        encodeURIComponent(
-          readRes.mimeType || file.type || "application/octet-stream",
-        ),
-      );
-      const res = await fetch(
-        `${contentBaseUrl}/ai/images?${queryParams.toString()}`,
-        {
-          method: "POST",
-          headers,
-          body: await file.arrayBuffer(),
-        },
-      );
-      if (!res.ok) {
-        throw new Error(`Upload failed: ${res.status} ${res.statusText}`);
-      }
-      const body = (await res.json()) as { key: string };
+      const body = await uploadSessionImage({
+        contentBaseUrl,
+        contentAuthNonce: contentAuthNonce ?? null,
+        sessionId: sid,
+        proposal: sharedProposalNameRef.current,
+        body: file,
+        width: readRes.width || 0,
+        height: readRes.height || 0,
+        mimeType: readRes.mimeType || file.type || "application/octet-stream",
+      });
       if (wasUnborn) {
         onSessionBornRef.current?.(sid);
       }

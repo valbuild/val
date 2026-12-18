@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ListChecks, Play, RotateCw } from "lucide-react";
 import type {
   PlatformCheckResultJson,
@@ -43,11 +44,20 @@ export function PlatformChecksSurface({
   screenshotUrl,
   onRun,
   onRetryLoad,
+  diagnosis,
 }: {
   state: PlatformChecksState;
   run: PlatformRun;
   /** Where a run's screenshot is, through this app's Val server. */
   screenshotUrl: (runId: string) => string;
+  /**
+   * Diagnose with AI under a failure (`CheckDiagnosis`): the failing result,
+   * and in a proposal the same check's on the site. Absent: not offered.
+   */
+  diagnosis?: (
+    result: PlatformCheckResultJson,
+    onSite: PlatformCheckResultJson | null | undefined,
+  ) => ReactNode;
   /** Run these checks, or all (null). `again`: a person's Run again. */
   onRun: (names: string[] | null, again: boolean) => void;
   onRetryLoad: () => void;
@@ -127,6 +137,7 @@ export function PlatformChecksSurface({
           busy={busy}
           screenshotUrl={screenshotUrl}
           onRun={onRun}
+          diagnosis={diagnosis}
         />
       )}
     </div>
@@ -142,6 +153,7 @@ function Loaded({
   busy,
   screenshotUrl,
   onRun,
+  diagnosis,
 }: {
   target: PlatformTarget;
   checks: Hosted;
@@ -149,6 +161,10 @@ function Loaded({
   busy: boolean;
   screenshotUrl: (runId: string) => string;
   onRun: (names: string[] | null, again: boolean) => void;
+  diagnosis?: (
+    result: PlatformCheckResultJson,
+    onSite: PlatformCheckResultJson | null | undefined,
+  ) => ReactNode;
 }) {
   const here =
     target.kind === "proposal" ? (checks.proposal?.results ?? []) : checks.site;
@@ -214,6 +230,14 @@ function Loaded({
                     disabled={busy}
                     screenshotUrl={screenshotUrl}
                     onRunAgain={() => onRun([name], true)}
+                    diagnosis={
+                      diagnosis !== undefined && result !== null
+                        ? diagnosis(
+                            result,
+                            target.kind === "proposal" ? onSite : undefined,
+                          )
+                        : null
+                    }
                   />
                 );
               })}
@@ -245,6 +269,7 @@ function PlatformRow({
   disabled,
   screenshotUrl,
   onRunAgain,
+  diagnosis,
 }: {
   name: string;
   result: PlatformCheckResultJson | null;
@@ -254,6 +279,8 @@ function PlatformRow({
   disabled: boolean;
   screenshotUrl: (runId: string) => string;
   onRunAgain: () => void;
+  /** Diagnose with AI, under the failure. */
+  diagnosis: ReactNode;
 }) {
   const failed =
     result !== null && result.status !== "passed" && result.failure !== null;
@@ -292,31 +319,34 @@ function PlatformRow({
       {failed && result !== null && (
         <tr>
           <td colSpan={onSite !== undefined ? 4 : 3} className="px-2 pb-3">
-            <FailureDetail
-              result={{ ...result, screenshot: result.screenshot }}
-              screenshot={
-                result.screenshot !== null ? (
-                  <a
-                    href={screenshotUrl(result.id)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <img
-                      src={screenshotUrl(result.id)}
-                      alt={`The page when "${name}" failed`}
-                      className="max-h-64 rounded border border-border-primary"
-                    />
-                  </a>
-                ) : result.screenshotGone ? (
-                  <span className="text-fg-secondary">
-                    No longer kept: free checks keep a screenshot for a day. Run
-                    again for a new one.
-                  </span>
-                ) : (
-                  <span className="text-fg-secondary">None was taken.</span>
-                )
-              }
-            />
+            <div className="flex flex-col gap-2">
+              <FailureDetail
+                result={{ ...result, screenshot: result.screenshot }}
+                screenshot={
+                  result.screenshot !== null ? (
+                    <a
+                      href={screenshotUrl(result.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <img
+                        src={screenshotUrl(result.id)}
+                        alt={`The page when "${name}" failed`}
+                        className="max-h-64 rounded border border-border-primary"
+                      />
+                    </a>
+                  ) : result.screenshotGone ? (
+                    <span className="text-fg-secondary">
+                      No longer kept: free checks keep a screenshot for a day.
+                      Run again for a new one.
+                    </span>
+                  ) : (
+                    <span className="text-fg-secondary">None was taken.</span>
+                  )
+                }
+              />
+              {diagnosis}
+            </div>
           </td>
         </tr>
       )}
