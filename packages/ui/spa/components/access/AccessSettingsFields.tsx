@@ -110,8 +110,9 @@ export function AccessSettingsFields({
           Set up access
         </button>
         <p className={HINT}>
-          You become the admin, and everyone else keeps what they can do now,
-          except changing settings. Takes effect when published.
+          {myKey === null
+            ? "Everyone starts as an admin, so nothing changes until you add members and roles. Takes effect when published."
+            : "You become the admin, and everyone else keeps what they can do now, except changing settings. Takes effect when published."}
         </p>
       </SettingsSection>
     );

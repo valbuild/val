@@ -34,16 +34,29 @@ the places where building it decided something more.
   proposal would have meant fields that accept input they then refuse.
 - **Locale scope is applied to the page that is open**, through the same
   `localeScopeAt` the shell uses: a page in a language you read is read-only, a
-  page in one you cannot read says so. Rows of other languages inside one page
-  are not yet scoped one by one.
-- **Staged content is revealed in object and settings fields**, not yet in a
-  block list's inline rows or in array and record items hidden whole.
+  page in one you cannot read says so. Text edited on the canvas and the
+  assistant's writes are asked path by path instead (`localeWriteCheck`), so
+  neither writes into another language. Rows of other languages inside one
+  page are not yet scoped one by one, so a page that holds every language at
+  once (a record keyed by language) is read-only at its root: its entries are
+  opened, and written, one language at a time.
+- **Access is not decided until it is known.** Until `/stat` names the person,
+  `/profiles` answers and the published settings are read, the Studio is
+  unrestricted and says it is not `settled`; nothing that acts on access
+  (marking a request granted) believes it before then.
+- **A field's own restriction adds to where-you-are's**, rather than replacing
+  it: a price locked to `finance` on a page you cannot write on the site
+  needs both, the lock names the first and the page's note the second.
+- **Staged content is revealed** in object and settings fields, in a block
+  list's inline rows, and in inline array and record items hidden whole.
 - **"Why you can't change this" is a lock beside the label** of a field
   read-only because of a permission, naming the permission and who can give it.
   A plain `.readonly()` keeps its look.
 - **Set up access** writes a starting point rather than an empty section,
   which the lockout guard would refuse: the person setting it up is the admin,
-  and Everyone keeps everything but changing settings.
+  and Everyone keeps everything but changing settings. In local development,
+  where nobody is signed in, Everyone is the admin. A section that says
+  nothing (`{}`) is offered the same button, not an empty editor.
 - **The code-mode card's third variant offers Request code mode**, which
   sends the access request below.
 

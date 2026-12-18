@@ -38,6 +38,14 @@ export type AccessView = {
   asSeenAll: (
     schemas: Record<ModuleFilePath, SerializedSchema>,
   ) => Record<ModuleFilePath, SerializedSchema>;
+  /**
+   * Whether this is the answer, or what the Studio shows until it has one.
+   * While the person and the published settings are still loading, access is
+   * unrestricted -- nothing is taken away and then given back -- and
+   * `settled` is false, so nothing that ACTS on access (marking a request
+   * granted) believes it.
+   */
+  settled: boolean;
 };
 
 /**
@@ -52,9 +60,10 @@ export function accessViewOf(
   /** Where edits go. See `schemaAsSeenBy`; omitted, writing is not checked. */
   where?: "main" | "proposal",
   settings?: AccessSettingsSource,
+  settled: boolean = true,
 ): AccessView {
   if (access.kind === "unrestricted") {
-    return { access, settings, asSeen: same, asSeenAll: same };
+    return { access, settings, asSeen: same, asSeenAll: same, settled };
   }
   const seen = new WeakMap<SerializedSchema, SerializedSchema>();
   const asSeen = (schema: SerializedSchema): SerializedSchema => {
@@ -82,7 +91,7 @@ export function accessViewOf(
     seenAll.set(schemas, answer);
     return answer;
   };
-  return { access, settings, asSeen, asSeenAll };
+  return { access, settings, asSeen, asSeenAll, settled };
 }
 
 /**

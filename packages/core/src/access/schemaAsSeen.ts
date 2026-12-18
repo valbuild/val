@@ -100,17 +100,23 @@ function asSeen(
     typeof readonlyFlag === "object" && accessFlagApplies(readonlyFlag, access);
 
   /*
-   * The permissions that would let this person write here, named for the
-   * reader that explains why it cannot: this field's own read-only first,
-   * then its own hidden, then whatever restricted a container above it.
+   * The permissions this person lacks to write here, named for the reader
+   * that explains why it cannot: this field's own read-only first, then its
+   * own hidden, then whatever restricted a container above it. ALL of them,
+   * because each is a restriction of its own: a price field locked to
+   * `finance` on a page you cannot write on the site needs both, and the
+   * page's note ("Propose your changes") reads the second while the field's
+   * lock names the first.
    */
-  let restrictedBy = inherited;
-  if (hiddenByAccess && !isModuleRoot && typeof hiddenFlag === "object") {
-    restrictedBy = hiddenFlag.unless;
-  }
-  if (readonlyByAccess && typeof readonlyFlag === "object") {
-    restrictedBy = readonlyFlag.unless;
-  }
+  const restrictedBy = unionOf(
+    readonlyByAccess && typeof readonlyFlag === "object"
+      ? readonlyFlag.unless
+      : null,
+    hiddenByAccess && !isModuleRoot && typeof hiddenFlag === "object"
+      ? hiddenFlag.unless
+      : null,
+    inherited,
+  );
 
   const hidden = node.hidden === true || hiddenByAccess;
   // A plain `.readonly()` says why on its own, and says it for everyone.
@@ -180,4 +186,28 @@ function asSeen(
     default:
       return flagsMoved ? withFlags(node) : node;
   }
+}
+
+/**
+ * The lists together, each permission once, in order; `null` when every one
+ * is. Returns a list it was given when it is the only one, so a subtree that
+ * gains nothing keeps the same array.
+ */
+function unionOf(...lists: (string[] | null)[]): string[] | null {
+  const present = lists.filter((list): list is string[] => list !== null);
+  if (present.length === 0) {
+    return null;
+  }
+  if (present.length === 1) {
+    return present[0];
+  }
+  const all: string[] = [];
+  for (const list of present) {
+    for (const permission of list) {
+      if (!all.includes(permission)) {
+        all.push(permission);
+      }
+    }
+  }
+  return all;
 }

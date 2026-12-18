@@ -181,6 +181,7 @@ import type {
 } from "@valbuild/core";
 import { getSourcePathFromRoute, Internal } from "@valbuild/core";
 import { Patch } from "@valbuild/shared/internal";
+import { localeWriteCheck } from "../components/access/localeWrite";
 import { useNavigation } from "../components/ValRouter";
 import { getNavPathFromAll } from "../components/getNavPath";
 import { filterBlockingValidationErrors } from "@valbuild/shared/internal";
@@ -478,7 +479,7 @@ export function useAI(
    * needs: a tool call answers about the project as it is at that moment, not as
    * it was when the socket handler was created.
    */
-  const { asSeenAll } = useAccess();
+  const { asSeenAll, access } = useAccess();
   const valReads = useMemo(() => {
     const system = valSystem?.system ?? null;
     return {
@@ -491,6 +492,43 @@ export function useAI(
       },
       getAllSourcesSnapshot(): Record<ModuleFilePath, Json> {
         return system?.sourceStore.allSources() ?? {};
+      },
+      /**
+       * The paths a patch writes that are in a language this person may not
+       * write (`localeWriteCheck`): for them, the assistant is a pair of hands
+       * that keeps to the same languages.
+       */
+      pathsOutsideLocaleScope(
+        moduleFilePath: ModuleFilePath,
+        patch: readonly { op: string; path: string[]; from?: string[] }[],
+      ): SourcePath[] {
+        if (system === null) return [];
+        const mayWrite = localeWriteCheck(
+          access,
+          projectLocales,
+          system.schemaStore.all(),
+          system.sourceStore.allSources(),
+        );
+        if (mayWrite === null) return [];
+        const refused: SourcePath[] = [];
+        for (const op of patch) {
+          // A move takes from one place as well as writing another; a copy
+          // only reads where it copies from.
+          const written =
+            op.op === "move" && op.from !== undefined
+              ? [op.from, op.path]
+              : [op.path];
+          for (const patchPath of written) {
+            const path = Internal.joinModuleFilePathAndModulePath(
+              moduleFilePath,
+              Internal.patchPathToModulePath(patchPath),
+            );
+            if (!mayWrite(path) && !refused.includes(path)) {
+              refused.push(path);
+            }
+          }
+        }
+        return refused;
       },
       /**
        * The project's own settings for the assistant.
@@ -640,7 +678,7 @@ export function useAI(
         return patches;
       },
     };
-  }, [valSystem, asSeenAll]);
+  }, [valSystem, asSeenAll, access, projectLocales]);
   /**
    * An AI write, through the store.
    *
@@ -2045,6 +2083,23 @@ export function useAI(
               moduleSourceSnap.status === "success"
                 ? (moduleSourceSnap.data as Source | undefined)
                 : undefined;
+            const outsideScope = valReads.pathsOutsideLocaleScope(
+              moduleFilePath,
+              inputPatch,
+            );
+            if (outsideScope.length > 0) {
+              sendToolResult({
+                type: "ai_tool_result",
+                toolCallId: message.toolCallId,
+                result: {
+                  success: false,
+                  error: `The person you are working for may not change content in this language, so neither may you: ${outsideScope.join(", ")}. Tell them, and that the project's admins can give them access to it.`,
+                },
+                isError: true,
+              });
+              chatRef.current?.errorToolCall(message.id, message.toolCallId);
+              return;
+            }
             if (answeredAsStaged(message)) return;
             const patchId = valReads.createPatchId();
             rememberWrite(tabStorage(), message.toolCallId, patchId);

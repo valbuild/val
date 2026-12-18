@@ -59,6 +59,31 @@ describe("editing the access section", () => {
     expect(next.members.usr_cathy).toEqual(cathy);
   });
 
+  test("storing by a profile id that is already listed merges the two entries", () => {
+    const draft: AccessDraft = {
+      roles: { admin: [], editor: [], search: [] },
+      members: {
+        "cathy@company.com": {
+          roles: ["editor"],
+          locales: { nb: "write", en: "read" },
+        },
+        usr_cathy: { roles: ["search"], locales: { en: "write", sv: "read" } },
+      },
+      default: [],
+    };
+    const next = withMemberEntry(
+      draft,
+      "cathy@company.com",
+      draft.members["cathy@company.com"],
+      "usr_cathy",
+    );
+    expect(next.members).not.toHaveProperty("cathy@company.com");
+    expect(next.members.usr_cathy).toEqual({
+      roles: ["search", "editor"],
+      locales: { en: "write", sv: "read", nb: "write" },
+    });
+  });
+
   test("adding a member twice changes nothing", () => {
     expect(withMember(access, "usr_erik")).toBe(access);
     expect(withMember(access, "usr_new").members.usr_new).toEqual({

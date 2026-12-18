@@ -138,9 +138,20 @@ describe("schemaAsSeenBy", () => {
       readonly: true,
       readonlyUnless: ["val:main:write"],
     });
-    // A field's own restriction names its own permission.
+    // A field's own restriction names its own permission first, and keeps
+    // where-you-are's: it needs both.
     expect(item(onMain, "price")).toMatchObject({
-      readonlyUnless: ["pricing:edit"],
+      readonlyUnless: ["pricing:edit", "val:main:write"],
+    });
+    // A module root's own restriction does not hide where-you-are's, which
+    // is what the page's "Propose your changes" note reads.
+    const lockedRoot = s
+      .object({ title: s.string() })
+      .readonly({ unless: "pricing:edit" })
+      ["executeSerialize"]();
+    expect(schemaAsSeenBy(lockedRoot, contributor, "main")).toMatchObject({
+      readonly: true,
+      readonlyUnless: ["pricing:edit", "val:main:write"],
     });
     const inProposal = schemaAsSeenBy(page, contributor, "proposal");
     expect(item(inProposal, "title").readonly).toBe(false);

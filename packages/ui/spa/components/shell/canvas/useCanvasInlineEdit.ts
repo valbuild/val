@@ -8,6 +8,9 @@ import type {
 } from "@valbuild/shared/internal";
 import { useValSystem } from "../../../stores/react/SystemContext";
 import { useAccess } from "../../../hooks/useAccess";
+import { useProjectLocales } from "../../../hooks/useProjectLocales";
+import type { System } from "../../../stores/createSystem";
+import { localeWriteCheck } from "../../access/localeWrite";
 import { writePatch } from "../../../stores/react/writePatch";
 import { stringFieldPatch } from "../../fields/stringFieldPatch";
 import { richTextFieldPatch } from "../../fields/richTextFieldPatch";
@@ -186,7 +189,19 @@ export function useCanvasInlineEdit({
    */
   const system = val?.system ?? null;
   // A field read-only for this person is not offered for editing on the page.
-  const { asSeenAll } = useAccess();
+  const { asSeenAll, access } = useAccess();
+  const projectLocales = useProjectLocales();
+  /** Language scope, asked of each path (`localeWriteCheck`). */
+  const mayWriteLocale = useCallback(
+    (system: System) =>
+      localeWriteCheck(
+        access,
+        projectLocales,
+        system.schemaStore.all(),
+        system.sourceStore.allSources(),
+      ),
+    [access, projectLocales],
+  );
   const write = useDebouncedFieldWrite<{
     candidate: CanvasInlineEditCandidate;
     value: InlineEditValue;
@@ -221,6 +236,7 @@ export function useCanvasInlineEdit({
         paths,
         system.sourceStore.allSources(),
         asSeenAll(system.schemaStore.all()),
+        mayWriteLocale(system),
       );
       if (candidates.length === 0) return false;
       requestCount.current += 1;
@@ -232,7 +248,7 @@ export function useCanvasInlineEdit({
       setRequest(next);
       return true;
     },
-    [enabled, system, asSeenAll],
+    [enabled, system, asSeenAll, mayWriteLocale],
   );
 
   const begin = useCallback((started: CanvasInlineEditCandidate | null) => {
@@ -255,6 +271,7 @@ export function useCanvasInlineEdit({
           [path],
           system.sourceStore.allSources(),
           asSeenAll(system.schemaStore.all()),
+          mayWriteLocale(system),
         );
         if (started === undefined) return false;
         /*
@@ -276,7 +293,7 @@ export function useCanvasInlineEdit({
       );
       return true;
     },
-    [enabled, system, begin, asSeenAll],
+    [enabled, system, begin, asSeenAll, mayWriteLocale],
   );
 
   const onEdit = useCallback(

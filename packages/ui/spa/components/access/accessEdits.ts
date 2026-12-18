@@ -101,6 +101,11 @@ export function withoutMember(draft: AccessDraft, key: string): AccessDraft {
 /**
  * The member's entry replaced, or moved to another key — "Store as profile
  * id" moves an email entry to the id of the profile that has that email.
+ *
+ * A move onto a key that already has an entry MERGES the two, because both
+ * named the same person and resolving counted both: the roles are the union,
+ * and each language keeps the stronger level. Overwriting would take away
+ * whatever only the old entry gave them.
  */
 export function withMemberEntry(
   draft: AccessDraft,
@@ -110,8 +115,27 @@ export function withMemberEntry(
 ): AccessDraft {
   const members = { ...draft.members };
   delete members[key];
-  members[newKey] = member;
+  const existing = newKey !== key ? members[newKey] : undefined;
+  members[newKey] =
+    existing === undefined ? member : mergedMember(existing, member);
   return { ...draft, members };
+}
+
+function mergedMember(
+  a: AccessDraftMember,
+  b: AccessDraftMember,
+): AccessDraftMember {
+  const roles = [...a.roles, ...b.roles.filter((r) => !a.roles.includes(r))];
+  if (a.locales === null || b.locales === null) {
+    return { roles, locales: null };
+  }
+  const locales: Record<string, LocaleAccessLevel | null> = { ...a.locales };
+  for (const [locale, level] of Object.entries(b.locales)) {
+    const had = locales[locale] ?? null;
+    locales[locale] =
+      had === "write" || level === "write" ? "write" : (had ?? level);
+  }
+  return { roles, locales };
 }
 
 export function withDefault(draft: AccessDraft, roles: string[]): AccessDraft {

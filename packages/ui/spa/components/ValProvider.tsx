@@ -1649,6 +1649,11 @@ export function ValProvider({
     mode,
     profileId: statProfileId,
     email: currentEmail,
+    identityKnown:
+      statProfileId !== null &&
+      (profilesData.status === "done" ||
+        profilesData.status === "error" ||
+        profilesData.status === "auth-error"),
     where: proposal !== null ? "proposal" : "main",
   });
   // Who can give someone access, by name: what every "you can't" names.

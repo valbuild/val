@@ -67,17 +67,20 @@ function AsPerson({
   system,
   profileId,
   where = "main",
+  identityKnown = true,
   children,
 }: {
   system: System;
   profileId: string;
   where?: "main" | "proposal";
+  identityKnown?: boolean;
   children: ReactNode;
 }) {
   const view = useAccessViewOf(system, {
     mode: "http",
     profileId,
     email: null,
+    identityKnown,
     where,
   });
   return (
@@ -105,10 +108,16 @@ function renderAs(
   system: System,
   profileId: string,
   where: "main" | "proposal" = "main",
+  identityKnown = true,
 ) {
   return render(
     <ValSystemProvider system={system}>
-      <AsPerson system={system} profileId={profileId} where={where}>
+      <AsPerson
+        system={system}
+        profileId={profileId}
+        where={where}
+        identityKnown={identityKnown}
+      >
         <ReadonlyOf path={TITLE} />
         <ReadonlyOf path={PRICE} />
       </AsPerson>
@@ -130,6 +139,15 @@ describe("access in the Studio", () => {
     renderAs(system, "usr_anna");
     expect(screen.getByTestId(TITLE).textContent).toBe("readonly");
     expect(screen.getByTestId(PRICE).textContent).toBe("readonly");
+    system.dispose();
+  });
+
+  it("until the person is known, nothing is taken away", () => {
+    const system = makeSystem();
+    // Anna is read-only on the site, once the Studio knows she is Anna.
+    renderAs(system, "usr_anna", "main", false);
+    expect(screen.getByTestId(TITLE).textContent).toBe("editable");
+    expect(screen.getByTestId(PRICE).textContent).toBe("editable");
     system.dispose();
   });
 

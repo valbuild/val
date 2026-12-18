@@ -41,10 +41,9 @@ export function lockedBy(schema: SerializedSchema): string[] | null {
   if (schema.readonly !== true || schema.readonlyUnless === undefined) {
     return null;
   }
-  if (schema.readonlyUnless.every((p) => WHERE_YOU_ARE.has(p))) {
-    return null;
-  }
-  return schema.readonlyUnless;
+  // Where you are is the page's to say; the lock names the field's own.
+  const own = schema.readonlyUnless.filter((p) => !WHERE_YOU_ARE.has(p));
+  return own.length === 0 ? null : own;
 }
 
 /**

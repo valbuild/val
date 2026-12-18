@@ -31,11 +31,18 @@ export function useAccessViewOf(
     mode,
     profileId,
     email,
+    identityKnown,
     where,
   }: {
     mode: "http" | "fs" | "unknown";
     profileId: string | null;
     email: string | null;
+    /**
+     * Whether `/stat` has named the person and `/profiles` has answered (or
+     * failed), so `profileId` and `email` are who they are rather than not
+     * loaded yet.
+     */
+    identityKnown: boolean;
     /** The site, or a proposal: writing in each needs its own permission. */
     where: "main" | "proposal";
   },
@@ -43,10 +50,22 @@ export function useAccessViewOf(
   const published = usePublishedAccessSection(system);
   return useMemo(() => {
     /*
+     * Until the server has said which mode it is in, who the person is, and
+     * what the published settings say, the answer is not known yet. It is
+     * unrestricted meanwhile, so nothing is taken away and then given back
+     * while the Studio loads -- a member listed by email would otherwise lose
+     * everything until `/profiles` answered -- and it says it is not settled.
+     */
+    if (
+      mode === "unknown" ||
+      (mode === "http" && !identityKnown) ||
+      published === LOADING
+    ) {
+      return accessViewOf({ kind: "unrestricted" }, where, undefined, false);
+    }
+    /*
      * Local development has every permission: there is no identity to
-     * resolve, and the developer owns the files. A server that has not said
-     * which mode it is in yet is treated the same, so nothing is taken away
-     * and then given back while the Studio loads.
+     * resolve, and the developer owns the files.
      */
     const identity: AccessIdentity =
       mode === "http"
@@ -61,7 +80,7 @@ export function useAccessViewOf(
       where,
       settings,
     );
-  }, [published, mode, profileId, email, where]);
+  }, [published, mode, profileId, email, identityKnown, where]);
 }
 
 /**
@@ -75,7 +94,9 @@ export function useAccessViewOf(
  * section does — never for a keystroke, and not for a publish of anything
  * else.
  */
-function usePublishedAccessSection(system: System | null): Json | undefined {
+function usePublishedAccessSection(
+  system: System | null,
+): Json | undefined | typeof LOADING {
   const subscribe = useCallback(
     (onChange: () => void) => {
       if (system === null) return () => {};
@@ -91,18 +112,37 @@ function usePublishedAccessSection(system: System | null): Json | undefined {
     },
     [system],
   );
-  const read = useCallback((): Json | undefined => {
+  const read = useCallback((): Json | undefined | typeof LOADING => {
     if (system === null) {
-      return undefined;
+      return LOADING;
     }
-    const moduleFilePath = settingsModuleFilePath(system.schemaStore.all());
+    const schemas = system.schemaStore.all();
+    // Every project has a module: none yet means the schemas have not come.
+    if (Object.keys(schemas).length === 0) {
+      return LOADING;
+    }
+    const moduleFilePath = settingsModuleFilePath(schemas);
     if (moduleFilePath === null) {
       return undefined;
     }
     const peek = system.sourceStore.peekBase(
       sourcePathOfItem(moduleFilePath, "access"),
     );
-    return peek.status === "ready" ? peek.data : undefined;
+    switch (peek.status) {
+      case "ready":
+        return peek.data;
+      case "absent":
+        return undefined;
+      case "module-loading":
+      case "entry-missing":
+      case "entry-loading":
+        return LOADING;
+      case "entry-failed":
+        return undefined;
+    }
   }, [system]);
   return useStoreValue(subscribe, read);
 }
+
+/** The published settings have not been read yet. */
+const LOADING = Symbol("loading");

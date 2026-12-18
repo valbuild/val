@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import {
   collectPermissions,
+  isAccessInEffect,
   readAccessSettings,
   type AccessIdentity,
   type ModuleFilePath,
@@ -14,7 +15,6 @@ import { useStoreValue } from "../../stores/react/useStoreValue";
 import { sourcePathOfItem } from "../../utils/sourcePathOfItem";
 import { useSourceAtPath } from "../ValFieldProvider";
 import {
-  useCurrentAuthorId,
   useCurrentProfileId,
   useProfilesByAuthorId,
   useValMode,
@@ -49,7 +49,10 @@ export function AccessSettingsTab({
   const draftSource = "data" in source ? source.data : undefined;
   const value = useMemo<AccessDraft | null>(() => {
     const read = readAccessSettings({ access: draftSource });
-    return read === undefined ? null : draftOf(read);
+    // A section that says nothing (`{}`, or every key `null`) is not set up:
+    // it is offered as "Set up access", not as an empty editor whose every
+    // first edit would take everything from everyone.
+    return isAccessInEffect(read) ? draftOf(read) : null;
   }, [draftSource]);
   const { settings: published } = useAccess();
   const unpublished = useMemo(
@@ -72,7 +75,6 @@ export function AccessSettingsTab({
 
   const mode = useValMode();
   const profileId = useCurrentProfileId();
-  const authorId = useCurrentAuthorId();
   const myEmail =
     profileId !== null ? (profiles[profileId]?.email ?? null) : null;
   const me = useMemo<AccessIdentity>(
@@ -109,7 +111,9 @@ export function AccessSettingsTab({
       people={people}
       projectPermissions={projectPermissions}
       me={me}
-      myKey={profileId ?? authorId}
+      // Only a signed-in person is someone to name. Local development has no
+      // one signed in, and the first known profile is not the person typing.
+      myKey={mode === "http" ? profileId : null}
       onWrite={onWrite}
     />
   );

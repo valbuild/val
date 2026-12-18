@@ -30,7 +30,7 @@ const ANSWERED_NEWS_MS = 3 * 24 * 60 * 60 * 1000;
  */
 export function useRequestNotices(): FloatingNoticeItem[] {
   const requests = useStudioRequests();
-  const { access } = useAccess();
+  const { access, settled } = useAccess();
   const listed =
     requests !== null && requests.state.status !== "loading"
       ? requests.state.requests
@@ -38,7 +38,8 @@ export function useRequestNotices(): FloatingNoticeItem[] {
   const store = requests?.store ?? null;
 
   useEffect(() => {
-    if (store === null) return;
+    // Only on the real answer: while it loads, access says yes to everything.
+    if (store === null || !settled) return;
     for (const request of listed) {
       if (
         request.mine &&
@@ -52,7 +53,7 @@ export function useRequestNotices(): FloatingNoticeItem[] {
         void store.answer(request.id, "granted");
       }
     }
-  }, [listed, access, store]);
+  }, [listed, access, settled, store]);
 
   return useMemo(() => {
     if (store === null) return NO_NOTICES;
