@@ -20,6 +20,7 @@ import {
 } from "../proposals/proposalCode";
 import { MESSAGE_VERIFIER_TOOL, VERIFY_TOOL } from "../proposals/pageCheck";
 import { withWebSearchWaits } from "./webSearchGate";
+import { RUN_CHECKS_TOOL } from "../components/checks/runChecksTool";
 import { type WebSearchAsk, withWebSearchRequest } from "./webSearchSetting";
 
 /*
@@ -586,7 +587,9 @@ export function assistantTools(input: AssistantToolsInput): AITool[] {
         ...(input.hosted
           ? [...assistantCodeTools(), REQUEST_CODE_MODE_TOOL]
           : []),
-        ...(input.hosted && input.inProposal ? [QUICK_PREVIEW_TOOL] : []),
+        ...(input.hosted && input.inProposal
+          ? [QUICK_PREVIEW_TOOL, RUN_CHECKS_TOOL]
+          : []),
         ...(input.pageCheck ? [VERIFY_TOOL, MESSAGE_VERIFIER_TOOL] : []),
       ],
       input.webSearch,

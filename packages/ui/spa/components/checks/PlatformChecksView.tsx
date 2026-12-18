@@ -9,6 +9,8 @@ import {
 import { platformRunClient, runChecksOnPlatform } from "./platformRun";
 import { CheckDiagnosis } from "./CheckDiagnosis";
 import { useDiagnosis } from "./useDiagnosis";
+import { useApplyFix } from "./useApplyFix";
+import type { CodeChangeAccess } from "./applyFix";
 
 /**
  * `/val/checks` in a hosted app's Studio: the checks run on Val's platform.
@@ -24,7 +26,12 @@ import { useDiagnosis } from "./useDiagnosis";
 /** Val's route, as the rest of the Studio names it (`AdeptView`, `ValProvider`). */
 const API = "/api/val";
 
-export function PlatformChecksView() {
+export function PlatformChecksView({
+  access,
+}: {
+  /** Who may apply a fix here: see `mayChangeCodeWithAssistant`. */
+  access: CodeChangeAccess;
+}) {
   const client = useClient();
   const diagnoser = useDiagnosis();
   const [state, setState] = useState<PlatformChecksState>({
@@ -98,6 +105,7 @@ export function PlatformChecksView() {
   const screenshotUrl = (runId: string) =>
     `${API}/checks/platform/screenshot?run=${encodeURIComponent(runId)}`;
   const target = state.status === "loaded" ? state.target : null;
+  const applyFix = useApplyFix({ where: target, access });
   return (
     <PlatformChecksSurface
       state={state}
@@ -117,10 +125,7 @@ export function PlatformChecksView() {
                     : null
                 }
                 diagnoser={diagnoser}
-                applyFix={() => ({
-                  status: "not-allowed",
-                  why: "Applying a fix is not available yet.",
-                })}
+                applyFix={(sessionId) => applyFix(sessionId, result.name)}
               />
             )
       }

@@ -2033,7 +2033,13 @@ const ValShellBody = memo(function ValShellBody({
   ) : navigation.isChecksView ? (
     // The project's checks: run on this machine in local development, on
     // Val's platform for a hosted app. See VAL_CHECKS_ROUTE.
-    <ChecksView />
+    <ChecksView
+      access={{
+        // Code mode is offered where `</>` is: see `mayChangeCodeWithAssistant`.
+        codeMode: proposalsBar?.codeMode !== undefined,
+        assistant: isAIChatEnabled,
+      }}
+    />
   ) : navigation.isComponentsView ? (
     // EXPERIMENTAL: see VAL_COMPONENTS_ROUTE. The components themselves are
     // the `stage`, in the preview's place; this is the Content pane beside it.

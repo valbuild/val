@@ -28,7 +28,7 @@ const FOLLOW_UP_SETTLE_MS = 500;
 import { useValSystem } from "../stores/react/SystemContext";
 import { latestRender, mintRender } from "../proposals/renders";
 import {
-  codeModeContinuation,
+  handoffContinuation,
   continuationOf,
   markContinued,
   wasContinued,
@@ -59,6 +59,11 @@ import {
 } from "../proposals/backgroundChecks";
 import { createCodeClients } from "../proposals/codeClients";
 import { uploadSessionImage } from "../utils/uploadSessionImage";
+import {
+  RUN_CHECKS_TOOL,
+  runChecksTool,
+} from "../components/checks/runChecksTool";
+import { platformRunClient } from "../components/checks/platformRun";
 import { studioCodeToolDeps } from "../proposals/studioCodeTools";
 import type {
   AIChatHandle,
@@ -2840,6 +2845,27 @@ export function useAI(
               return upload(file);
             },
           }).then((answer) => answerToolCall(messageId, toolCallId, answer));
+        } else if (message.name === RUN_CHECKS_TOOL.name) {
+          // After Apply fix: the checks again, in Val's browsers, once the
+          // proposal's build has the fix (`components/checks/runChecksTool.ts`).
+          const toolCallId = message.toolCallId;
+          const messageId = message.id;
+          const proposalName = currentProposalRef.current?.name ?? null;
+          if (proposalName === null) {
+            answerToolCall(messageId, toolCallId, {
+              result: {
+                success: false,
+                error:
+                  "Checks run in a proposal: on the site there is nothing staged to check.",
+              },
+              isError: true,
+            });
+          } else {
+            void runChecksTool(message.arguments, {
+              readProposal: () => codeClients.proposals.get(proposalName),
+              client: platformRunClient(valClient),
+            }).then((answer) => answerToolCall(messageId, toolCallId, answer));
+          }
         } else if (message.name === "quick_preview") {
           // Shown in the shell's canvas, which registered it.
           const toolCallId = message.toolCallId;
@@ -4553,7 +4579,7 @@ export function useAI(
             withoutContinuation(window.location.href),
           );
           if (proposal === null) return;
-          const text = codeModeContinuation(messages, proposal.displayName);
+          const text = handoffContinuation(messages, proposal.displayName);
           if (text !== null) chatRef.current?.sendUserMessage(text);
         });
       }

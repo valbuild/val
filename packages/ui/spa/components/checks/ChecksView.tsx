@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { VAL_STUDIO_HEADER } from "@valbuild/shared/internal";
 import { useClient, useValMode } from "../ValProvider";
 import { PlatformChecksView } from "./PlatformChecksView";
+import type { CodeChangeAccess } from "./applyFix";
 import {
   ChecksViewSurface,
   type ChecksRunning,
@@ -22,9 +23,17 @@ import {
  * `PlatformChecksView`.
  */
 
-export function ChecksView() {
+export function ChecksView({
+  access = { codeMode: false, assistant: false },
+}: {
+  /**
+   * Who may apply an AI fix here (`mayChangeCodeWithAssistant`): code mode
+   * is offered, and the assistant is on. From `ValShell`, which knows both.
+   */
+  access?: CodeChangeAccess;
+}) {
   const mode = useValMode();
-  if (mode === "http") return <PlatformChecksView />;
+  if (mode === "http") return <PlatformChecksView access={access} />;
   return <LocalChecksView />;
 }
 

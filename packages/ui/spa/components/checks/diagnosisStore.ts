@@ -80,18 +80,26 @@ const SESSIONS_KEY = "val:check-diagnoses";
 /** Enough for any one person's diagnoses; the oldest go first. */
 const KEPT = 100;
 
-function readSessions(): [string, string][] {
+type SessionEntry = {
+  key: string;
+  sessionId: string;
+  /** Apply fix was pressed on it: a next diagnosis is of a fix that did not work. */
+  applied: boolean;
+};
+
+function readSessions(): SessionEntry[] {
   try {
     const parsed: unknown = JSON.parse(
       localStorage.getItem(SESSIONS_KEY) ?? "[]",
     );
     return Array.isArray(parsed)
       ? parsed.filter(
-          (entry): entry is [string, string] =>
-            Array.isArray(entry) &&
-            entry.length === 2 &&
-            typeof entry[0] === "string" &&
-            typeof entry[1] === "string",
+          (entry): entry is SessionEntry =>
+            typeof entry === "object" &&
+            entry !== null &&
+            typeof entry.key === "string" &&
+            typeof entry.sessionId === "string" &&
+            typeof entry.applied === "boolean",
         )
       : [];
   } catch {
@@ -99,16 +107,12 @@ function readSessions(): [string, string][] {
   }
 }
 
-export function diagnosisSessionOf(key: string): string | null {
-  return readSessions().find(([k]) => k === key)?.[1] ?? null;
-}
-
-export function rememberDiagnosisSession(key: string, sessionId: string) {
+function writeSession(entry: SessionEntry): void {
   try {
     localStorage.setItem(
       SESSIONS_KEY,
       JSON.stringify(
-        [...readSessions().filter(([k]) => k !== key), [key, sessionId]].slice(
+        [...readSessions().filter((e) => e.key !== entry.key), entry].slice(
           -KEPT,
         ),
       ),
@@ -116,4 +120,28 @@ export function rememberDiagnosisSession(key: string, sessionId: string) {
   } catch {
     // Storage off: a second diagnosis starts a session of its own.
   }
+}
+
+/** The session a check's earlier diagnosis is in, and whether its fix was applied. */
+export function diagnosisSessionOf(
+  key: string,
+): { sessionId: string; applied: boolean } | null {
+  const entry = readSessions().find((e) => e.key === key);
+  return entry === undefined
+    ? null
+    : { sessionId: entry.sessionId, applied: entry.applied };
+}
+
+export function rememberDiagnosisSession(key: string, sessionId: string) {
+  const earlier = diagnosisSessionOf(key);
+  writeSession({
+    key,
+    sessionId,
+    applied: earlier?.sessionId === sessionId ? earlier.applied : false,
+  });
+}
+
+/** Apply fix was pressed on the diagnosis in `sessionId`. */
+export function fixApplied(key: string, sessionId: string) {
+  writeSession({ key, sessionId, applied: true });
 }

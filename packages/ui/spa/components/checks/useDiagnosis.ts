@@ -135,7 +135,7 @@ export function useDiagnosis(): Diagnoser {
       const model = now.model;
       setDiagnosis(key, { status: "running", done: [], now: "read" });
       const earlier = diagnosisSessionOf(key);
-      const sessionId = earlier ?? randomUUID();
+      const sessionId = earlier?.sessionId ?? randomUUID();
       const promptId = randomUUID();
       const project = {
         proposal:
@@ -147,7 +147,7 @@ export function useDiagnosis(): Diagnoser {
         where: input.where,
         result: input.result,
         onSite: input.onSite,
-        again: earlier !== null,
+        again: earlier?.applied === true,
         project,
       }).then((context) => {
         const entry = {
