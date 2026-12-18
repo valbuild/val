@@ -184,11 +184,8 @@ function Harness({
                   isConnected
                   authError={false}
                   mode="http"
-                  onSendMessage={(content, attachments, context) => {
-                    console.log("sent", {
-                      content,
-                      comments: context?.comments ?? comments.store.take(),
-                    });
+                  onSendMessage={(content, _attachments, _context, sent) => {
+                    console.log("sent", { content, comments: sent ?? [] });
                     return true;
                   }}
                 />

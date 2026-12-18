@@ -37,10 +37,17 @@ export type CommentStore = {
   /** Put drafts back, as they were: a queued message taken back to edit. */
   restore(comments: readonly AssistantComment[]): void;
   /**
-   * Show this chat's drafts. A chat not yet started is {@link NEW_CHAT};
-   * when it gets its id, what was there moves with it.
+   * Show this chat's drafts, and no other's. A chat not yet started is
+   * {@link NEW_CHAT}.
    */
   setChat(chat: string): void;
+  /**
+   * The new chat has just got this id, from its first message: what was
+   * written for it before (and the numbers it used) moves to the id. Only
+   * the send that started the chat says so -- opening another chat from
+   * history is {@link CommentStore.setChat}, and takes nothing with it.
+   */
+  adopt(chat: string): void;
   /** Numbers already used in this chat (sent ones): the next is above them. */
   noteUsed(n: number): void;
 };
@@ -193,17 +200,42 @@ export function createCommentStore(
     },
     setChat(chat) {
       if (chat === current) return;
-      const stored = read(storage, chat);
-      if (current === NEW_CHAT && stored === null) {
-        // The chat just got its id: what was written for it moves along.
-        write(storage, NEW_CHAT, { next: 1, drafts: [] });
+      current = chat;
+      state = read(storage, chat) ?? { next: 1, drafts: [] };
+      changed();
+    },
+    adopt(chat) {
+      if (chat === NEW_CHAT) return;
+      const born =
+        current === NEW_CHAT ? state : (read(storage, NEW_CHAT) ?? null);
+      write(storage, NEW_CHAT, { next: 1, drafts: [] });
+      if (current === NEW_CHAT) {
+        // Still on screen: it simply has a name now.
         current = chat;
         changed();
         return;
       }
-      current = chat;
-      state = stored ?? { next: 1, drafts: [] };
-      changed();
+      if (born === null) return;
+      // The chat on screen already moved to the id (or to another chat):
+      // add what the new chat had to what the id holds.
+      const there =
+        current === chat
+          ? state
+          : (read(storage, chat) ?? { next: 1, drafts: [] });
+      const have = new Set(there.drafts.map((c) => c.n));
+      const merged: Stored = {
+        next: Math.max(there.next, born.next),
+        drafts: [
+          ...there.drafts,
+          ...born.drafts.filter((c) => !have.has(c.n)),
+        ].sort((a, b) => a.n - b.n),
+      };
+      if (current === chat) {
+        state = merged;
+        changed();
+      } else {
+        write(storage, chat, merged);
+      }
     },
     noteUsed(n) {
       if (n < state.next) return;
@@ -211,18 +243,4 @@ export function createCommentStore(
       write(storage, current, state);
     },
   };
-}
-
-/**
- * The comments a message carries: those taken when it was QUEUED, if it
- * waited (`context`), and otherwise the tray's now -- which then go with this
- * message and no other, so the tray is emptied. As `takePointedAt` does for
- * the pick.
- */
-export function takeComments(
-  context: { comments?: AssistantComment[] } | undefined,
-  store: CommentStore | null,
-): AssistantComment[] {
-  if (context !== undefined) return context.comments ?? [];
-  return store?.take() ?? [];
 }

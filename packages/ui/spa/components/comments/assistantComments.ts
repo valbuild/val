@@ -72,10 +72,13 @@ export function commentTargetName(target: CommentTarget): string {
 
 /** Text clipped for an excerpt, with an ellipsis when it was longer. */
 export function clipExcerpt(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  // By character, not by UTF-16 unit: cutting an emoji in half leaves a
+  // lone surrogate, which a provider's JSON parser refuses -- the whole
+  // prompt with it.
+  const flat = Array.from(text.replace(/\s+/g, " ").trim());
   return flat.length <= EXCERPT_CHARS
-    ? flat
-    : `${flat.slice(0, EXCERPT_CHARS)}…`;
+    ? flat.join("")
+    : `${flat.slice(0, EXCERPT_CHARS).join("")}…`;
 }
 
 // --- In a message -----------------------------------------------------------

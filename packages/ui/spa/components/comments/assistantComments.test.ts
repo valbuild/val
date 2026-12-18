@@ -149,3 +149,13 @@ test("an excerpt is one line, clipped", () => {
   const long = "x".repeat(EXCERPT_CHARS + 10);
   expect(clipExcerpt(long)).toBe(`${"x".repeat(EXCERPT_CHARS)}…`);
 });
+
+test("an excerpt is never cut inside a character", () => {
+  const text = `${"x".repeat(EXCERPT_CHARS - 1)}🚀 launch`;
+  const clipped = clipExcerpt(text);
+  expect(clipped).toBe(`${"x".repeat(EXCERPT_CHARS - 1)}🚀…`);
+  // No lone surrogate: it survives a round trip through UTF-8.
+  expect(new TextDecoder().decode(new TextEncoder().encode(clipped))).toBe(
+    clipped,
+  );
+});

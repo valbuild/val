@@ -191,6 +191,46 @@ function LongPressToComment({
   return null;
 }
 
+/**
+ * Whose Esc it is. The comment box's own; or something with an Esc of its
+ * own -- a text input, a menu, a popover, a dialog -- which is left to it;
+ * or the page, where Esc ends the mode.
+ */
+function escapeTarget(event: Event): "box" | "elsewhere" | "page" {
+  const path = event.composedPath();
+  // First, over the whole path: the box's own text field is inside it.
+  for (const node of path) {
+    if (
+      node instanceof HTMLElement &&
+      node.hasAttribute("data-val-comment-box")
+    ) {
+      return "box";
+    }
+  }
+  for (const node of path) {
+    if (!(node instanceof HTMLElement)) continue;
+    if (
+      node instanceof HTMLInputElement ||
+      node instanceof HTMLTextAreaElement ||
+      node instanceof HTMLSelectElement ||
+      node.isContentEditable ||
+      node.hasAttribute("data-radix-popper-content-wrapper")
+    ) {
+      return "elsewhere";
+    }
+    const role = node.getAttribute("role");
+    if (
+      role === "dialog" ||
+      role === "alertdialog" ||
+      role === "menu" ||
+      role === "listbox"
+    ) {
+      return "elsewhere";
+    }
+  }
+  return "page";
+}
+
 /** The element a press landed on, through the shadow root. */
 function targetOf(event: Event): HTMLElement | null {
   for (const node of event.composedPath()) {
@@ -358,10 +398,13 @@ function CommentModeOn({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      const where = escapeTarget(event);
+      // Someone else's Esc: a field being typed in, a menu, a popover.
+      if (where === "elsewhere") return;
       event.stopPropagation();
       event.preventDefault();
       if (draftRef.current !== null) setDraft(null);
-      else stop();
+      else if (where === "page") stop();
     };
     window.addEventListener("pointerdown", swallow, true);
     window.addEventListener("mousedown", swallow, true);
@@ -618,6 +661,7 @@ function CommentBox({
   return (
     <div
       data-val-comment-ui=""
+      data-val-comment-box=""
       role="dialog"
       aria-label="Comment for the assistant"
       className={

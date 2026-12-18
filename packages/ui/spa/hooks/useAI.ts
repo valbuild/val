@@ -1,7 +1,5 @@
-import {
-  takeComments,
-  type CommentStore,
-} from "../components/comments/commentStore";
+import type { CommentStore } from "../components/comments/commentStore";
+import type { AssistantComment } from "../components/comments/assistantComments";
 import { finishedHere } from "../proposals/finishedProposal";
 import React, {
   useCallback,
@@ -299,8 +297,10 @@ export type UseAIOptions = {
    */
   page?: AssistantPage | null;
   /**
-   * The comments for the assistant, written around the Studio: the tray's
-   * go with the next message. Absent outside the Studio.
+   * The comments for the assistant, written around the Studio. A message
+   * carries its own (taken off the tray by the chat when it was written);
+   * this is only told when a new chat gets its id, so the drafts written
+   * for it move with it. Absent outside the Studio.
    */
   comments?: CommentStore | null;
 };
@@ -445,7 +445,6 @@ export function useAI(
   const captureSendContext = useCallback(
     (): SendContext => ({
       pointedAt: takePointedAt(undefined, pageRef.current),
-      comments: takeComments(undefined, commentStoreRef.current),
     }),
     [],
   );
@@ -3636,6 +3635,7 @@ export function useAI(
       }
       const body = (await res.json()) as { key: string };
       if (wasUnborn) {
+        commentStoreRef.current?.adopt(sid);
         onSessionBornRef.current?.(sid);
       }
       sessionFilesRef.current.set(body.key, file);
@@ -3672,6 +3672,8 @@ export function useAI(
        * queue: its picked element, rather than whatever is picked now.
        */
       context?: SendContext,
+      /** The comments written for this message, taken off the tray. */
+      comments: readonly AssistantComment[] = [],
     ): boolean => {
       // No reachable provider means no key is configured for any of them. Refuse
       // here rather than send a prompt the server will refuse: this way the chat
@@ -3720,7 +3722,7 @@ export function useAI(
             pointedAt,
             pickedSourcesOf(pointedAt),
           ),
-          takeComments(context, commentStoreRef.current),
+          comments,
         ),
         rideAlong?.text ?? null,
       );
@@ -3821,6 +3823,8 @@ export function useAI(
       // Notify the session was "born" only after a successful send so a failed
       // first send doesn't leak an empty session id into the URL.
       if (sent && wasUnborn) {
+        // The drafts written for the chat before it had an id are its own.
+        commentStoreRef.current?.adopt(sid);
         onSessionBornRef.current?.(sid);
       }
       return sent;
@@ -3840,6 +3844,8 @@ export function useAI(
       attachments: ChatMessageAttachment[] | undefined,
       context: SendContext | undefined,
       steerId: string,
+      /** The comments written for this message, taken off the tray. */
+      comments: readonly AssistantComment[] = [],
     ): boolean => {
       const promptId = inFlightPromptIdRef.current;
       const sessionId = sessionIdRef.current;
@@ -3853,7 +3859,7 @@ export function useAI(
             steeredAt,
             pickedSourcesOf(steeredAt),
           ),
-          takeComments(context, commentStoreRef.current),
+          comments,
         ),
       );
       // Nothing to say: the server refuses an empty steer.

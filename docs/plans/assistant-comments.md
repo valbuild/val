@@ -424,8 +424,17 @@ other, turning the mode on rendering no pin, and the chat sending what
 the bar asked for. Seen working in Storybook: "Comments/In the editor"
 (desktop and phone) and "Shell/Shell", "Commenting On Mobile".
 
-Not done yet: retrying a failed message does not send its comments
-again.
+A message owns its comments: the chat takes them off the tray when the
+message is written (never for a suggestion), and they go with it
+wherever it waits -- the queue, a steer, a retry after a failed send.
+Taking a queued message back to edit, or removing it, puts them back on
+the tray; a queued row shows how many it carries. `useAI` sends what it
+is given and takes nothing itself. A new chat's drafts move to its id
+only when its first message gives it one (`adopt`); opening another chat
+takes nothing with it.
+
+Esc belongs to comment mode only where nothing else uses it: a text
+input, a menu, a popover or a dialog keeps its own.
 
 ### Not in phase 1
 

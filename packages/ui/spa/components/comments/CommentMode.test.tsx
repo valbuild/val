@@ -119,6 +119,26 @@ describe("comment mode", () => {
     expect(comments.mode.get()).toBe(false);
   });
 
+  test("Esc in the box's own text field closes the box", () => {
+    const { comments, box } = setup();
+    fireEvent.click(screen.getByTestId("title"));
+    fireEvent.keyDown(screen.getByPlaceholderText("What should change here?"), {
+      key: "Escape",
+    });
+    expect(box()).toBeNull();
+    expect(comments.mode.get()).toBe(true);
+  });
+
+  test("Esc in a text input is left to it, and the mode stays", () => {
+    const { comments } = setup();
+    const heard: string[] = [];
+    const input = screen.getByTestId("title-input");
+    input.addEventListener("keydown", () => heard.push("input"));
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(heard).toEqual(["input"]);
+    expect(comments.mode.get()).toBe(true);
+  });
+
   test("off, a click acts and nothing opens", () => {
     const { pressed, box } = setup({ on: false });
     fireEvent.click(screen.getByTestId("title"));

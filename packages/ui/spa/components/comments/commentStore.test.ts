@@ -77,14 +77,41 @@ test("drafts are kept per chat, across a reload", () => {
   expect(reloaded.add("again", [field("title")])).toBe(2);
 });
 
-test("a new chat's drafts move with it when it gets its id", () => {
+test("a new chat's drafts and numbers move with it when it gets its id", () => {
   const storage = memoryStorage();
   const store = createCommentStore(storage, NEW_CHAT);
   store.add("first", [field("title")]);
   store.take();
+  store.add("written while it was sent", [field("body")]);
+  store.adopt("minted-id");
   store.setChat("minted-id");
-  expect(store.add("second", [field("title")])).toBe(2);
+  expect(store.list().map((c) => c.text)).toEqual([
+    "written while it was sent",
+  ]);
+  expect(store.add("third", [field("title")])).toBe(3);
   expect(createCommentStore(storage, NEW_CHAT).list()).toEqual([]);
+});
+
+test("the same when the chat moved to its id before it was adopted", () => {
+  const storage = memoryStorage();
+  const store = createCommentStore(storage, NEW_CHAT);
+  store.add("first", [field("title")]);
+  store.take();
+  store.add("second", [field("body")]);
+  store.setChat("minted-id");
+  store.adopt("minted-id");
+  expect(store.list().map((c) => c.text)).toEqual(["second"]);
+  expect(store.add("third", [field("title")])).toBe(3);
+});
+
+test("opening another chat from history takes no drafts with it", () => {
+  const storage = memoryStorage();
+  const store = createCommentStore(storage, NEW_CHAT);
+  store.add("for the new chat", [field("title")]);
+  store.setChat("older-chat");
+  expect(store.list()).toEqual([]);
+  store.setChat(NEW_CHAT);
+  expect(store.list().map((c) => c.text)).toEqual(["for the new chat"]);
 });
 
 test("numbers continue above the ones already sent in the chat", () => {

@@ -8,6 +8,7 @@ import {
   SentComments,
 } from "./comments/CommentTray";
 import { useCommentDrafts, useComments } from "./comments/CommentsContext";
+import { COMMENT_VIOLET } from "./comments/CommentPin";
 import { thinkingTail } from "./aiThinking";
 import { Internal } from "@valbuild/core";
 import React, {
@@ -290,8 +291,9 @@ type QueuedMessage = {
    */
   context?: SendContext;
   /**
-   * The comments that go with it, to show on its bubble. Taken from the
-   * tray when it is sent (`useAI`), or with `context` when it waits.
+   * The comments written for it: taken off the tray when it is written, so
+   * they go with this message and no other, wherever it waits. Put back on
+   * the tray if it is taken back to edit or removed from the queue.
    */
   comments?: AssistantComment[];
   /** The Studio's, for its background checks: see `sendChecksMessage`. */
@@ -305,11 +307,6 @@ type QueuedMessage = {
  */
 export type SendContext = {
   pointedAt: PickedElement | null;
-  /**
-   * The comments for the assistant written for it: taken off the tray when
-   * the message is written, as the pick is. See `assistant-comments.md`.
-   */
-  comments?: AssistantComment[];
   /**
    * Sent by the Studio for its background checks, not written by the person
    * (`checksFollowUp.ts`): it does not count as the person writing.
@@ -514,6 +511,8 @@ export type AIChatProps = {
     content: string | ChatDocument,
     attachments?: ChatMessageAttachment[],
     context?: SendContext,
+    /** The comments written for it. See `QueuedMessage.comments`. */
+    comments?: readonly AssistantComment[],
   ) => boolean;
   /**
    * Send a message into this person's own running turn, for the assistant to
@@ -528,6 +527,8 @@ export type AIChatProps = {
     attachments: ChatMessageAttachment[] | undefined,
     context: SendContext | undefined,
     steerId: string,
+    /** The comments written for it. See `QueuedMessage.comments`. */
+    comments?: readonly AssistantComment[],
   ) => boolean;
   /**
    * Take what goes with a message that is QUEUED rather than sent -- an
@@ -1387,8 +1388,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       );
       setIsEditorEmpty(false);
       setAttachedFiles((prev) => [...message.files, ...prev]);
-      if (message.context?.comments !== undefined) {
-        commentsRef.current?.store.restore(message.context.comments);
+      if (message.comments !== undefined) {
+        commentsRef.current?.store.restore(message.comments);
       }
       requestAnimationFrame(() => editorRef.current?.focus());
     },
@@ -1931,10 +1932,18 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       const userMsg = userMessageOf(message, msgId);
       setCompletedMessages((prev) => [...prev, userMsg]);
 
+      const comments = message.comments ?? [];
       const sent = onSendMessage
-        ? message.context !== undefined
-          ? onSendMessage(message.outgoing, attachments, message.context)
-          : onSendMessage(message.outgoing, attachments)
+        ? comments.length > 0
+          ? onSendMessage(
+              message.outgoing,
+              attachments,
+              message.context,
+              comments,
+            )
+          : message.context !== undefined
+            ? onSendMessage(message.outgoing, attachments, message.context)
+            : onSendMessage(message.outgoing, attachments)
         : true;
       if (!sent && message.fromChecks) {
         // The Studio's own message is not left behind as a failure: its
@@ -1970,14 +1979,24 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    * draft is numbered above every comment the chat has sent.
    */
   useEffect(() => {
+    const store = comments?.store;
+    if (store === undefined) return;
     let used = 0;
     for (const message of messages) {
       for (const comment of message.comments ?? []) {
         used = Math.max(used, comment.n);
       }
     }
-    if (used > 0) commentsRef.current?.store.noteUsed(used);
-  }, [messages]);
+    if (used === 0) return;
+    store.noteUsed(used);
+    /*
+     * And again whenever the store moves: the surface shows this chat's
+     * drafts in an effect of its own (`setChat`), which runs AFTER this one
+     * when the chat and its messages arrive together -- and would otherwise
+     * start the chat's numbers again from 1.
+     */
+    return store.subscribe(() => store.noteUsed(used));
+  }, [messages, comments]);
 
   /** The turn before ended in an error: the queue waits for the person. */
   const lastMessage = messages[messages.length - 1];
@@ -2030,7 +2049,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           f.status === "done" && f.key !== undefined,
       );
 
-      // Only spaces: nothing to send, and the composer keeps it.
+      // Only spaces: nothing to send, and the composer keeps it. The
+      // tray's comments go with what the person wrote, never with a
+      // suggestion: that is not where they wrote them.
       const comments =
         suggestion === undefined ? [...commentDraftsRef.current] : [];
       if (
@@ -2053,6 +2074,11 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         editorRef.current?.clear();
         setIsEditorEmpty(true);
       }
+      // Off the tray now: they belong to this message, sent or waiting.
+      const taken =
+        suggestion === undefined
+          ? (commentsRef.current?.store.take() ?? comments)
+          : [];
 
       setSteerNotice(null);
       const message: QueuedMessage = {
@@ -2073,7 +2099,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
               )
             : undefined,
         files: doneFiles,
-        ...(comments.length > 0 ? { comments } : {}),
+        ...(taken.length > 0 ? { comments: taken } : {}),
       };
       // Behind what is already waiting, in the order it was written -- unless
       // the queue is paused: then what is written now is what the person
@@ -2093,6 +2119,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
               queued.attachments,
               queued.context,
               steerId,
+              queued.comments,
             )
           ) {
             updateOutbox((prev) =>
@@ -2242,10 +2269,20 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     deliver(next);
   }, [queue, busy, deliver, setQueue, shownSession]);
 
+  /** A queued message's comments go back on the tray, not away with it. */
+  const putCommentsBack = useCallback((messages: readonly QueuedMessage[]) => {
+    for (const message of messages) {
+      if (message.comments !== undefined && message.comments.length > 0) {
+        commentsRef.current?.store.restore(message.comments);
+      }
+    }
+  }, []);
+
   const clearQueue = useCallback(() => {
+    putCommentsBack(outboxRef.current.queue);
     setQueue(() => []);
     setQueueStopped(false);
-  }, [setQueue]);
+  }, [setQueue, putCommentsBack]);
 
   const stopTurn = useCallback(() => {
     // What was queued behind the turn waits: Stop is "not like that", and
@@ -2260,9 +2297,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
 
   const removeQueued = useCallback(
     (id: string) => {
+      putCommentsBack(outboxRef.current.queue.filter((m) => m.id === id));
       setQueue((prev) => prev.filter((m) => m.id !== id));
     },
-    [setQueue],
+    [setQueue, putCommentsBack],
   );
 
   const moveQueuedUp = useCallback(
@@ -2308,12 +2346,14 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   );
   const removeStrandedSteer = useCallback(
     (steerId: string) => {
+      const steer = outbox.steers.find((s) => s.steerId === steerId);
+      if (steer !== undefined) putCommentsBack([steer.message]);
       updateOutbox((prev) => ({
         ...prev,
         steers: prev.steers.filter((s) => s.steerId !== steerId),
       }));
     },
-    [updateOutbox],
+    [outbox.steers, updateOutbox, putCommentsBack],
   );
 
   const handleRetry = useCallback(
@@ -2336,6 +2376,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           doc: source.userDoc,
           attachments: source.attachments,
           files: [],
+          // Asked again with what it was about.
+          ...(source.comments !== undefined && source.comments.length > 0
+            ? { comments: source.comments }
+            : {}),
         };
         if (othersTurn) setQueue((prev) => [...prev, message]);
         else deliver(message);
@@ -2356,8 +2400,18 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         );
         const retryPayload: string | ChatDocument =
           errorMsg.userDoc ?? getTextContent(errorMsg.content);
+        // With the comments it was written with, not whatever is on the
+        // tray now: those are for the next message.
+        const retryComments = errorMsg.comments ?? [];
         const sent = onSendMessage
-          ? onSendMessage(retryPayload, errorMsg.attachments)
+          ? retryComments.length > 0
+            ? onSendMessage(
+                retryPayload,
+                errorMsg.attachments,
+                undefined,
+                retryComments,
+              )
+            : onSendMessage(retryPayload, errorMsg.attachments)
           : true;
         if (!sent) {
           setCompletedMessages((prev) =>
@@ -3108,6 +3162,17 @@ function QueuedMessages({
             <span className="min-w-0 flex-1 truncate text-fg-primary">
               {truncate(message.displayText, 120)}
             </span>
+            {message.comments !== undefined && message.comments.length > 0 && (
+              <span
+                className="shrink-0 rounded bg-bg-primary px-1 text-[10px] font-medium"
+                style={{ color: COMMENT_VIOLET }}
+                title="The comments written for this go with it. Removing it puts them back on the tray."
+              >
+                {message.comments.length === 1
+                  ? "1 comment"
+                  : `${message.comments.length} comments`}
+              </span>
+            )}
             {message.context?.pointedAt && (
               <span
                 className="shrink-0 rounded bg-bg-primary px-1 font-mono text-[10px] text-fg-tertiary"

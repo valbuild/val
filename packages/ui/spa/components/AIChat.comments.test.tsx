@@ -1,14 +1,15 @@
 /**
  * @jest-environment jsdom
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { createRef } from "react";
 import { Internal, type ModuleFilePath } from "@valbuild/core";
-import { AIChat } from "./AIChat";
+import { AIChat, type AIChatHandle } from "./AIChat";
 import { TooltipProvider } from "./designSystem/tooltip";
 import { ValPortalProvider } from "./ValPortalProvider";
 import { ValThemeProvider } from "./ValThemeProvider";
 import { CommentsProvider, createComments } from "./comments/CommentsContext";
-import { createCommentStore, takeComments } from "./comments/commentStore";
+import { createCommentStore } from "./comments/commentStore";
 import type {
   AssistantComment,
   CommentTarget,
@@ -31,16 +32,19 @@ const TITLE: CommentTarget = {
   excerpt: null,
 };
 
-function renderChat() {
+function renderChat({ failFirst = false }: { failFirst?: boolean } = {}) {
   const comments = createComments(createCommentStore(null, "test"));
-  /** What each send carried, taken as `useAI` takes it. */
+  const chat = createRef<AIChatHandle>();
+  let calls = 0;
+  /** The comments each send carried. */
   const sent: AssistantComment[][] = [];
   const onSendMessage = jest.fn<
     boolean,
     Parameters<NonNullable<Parameters<typeof AIChat>[0]["onSendMessage"]>>
-  >((_content, _attachments, context) => {
-    sent.push(takeComments(context, comments.store));
-    return true;
+  >((_content, _attachments, _context, carried) => {
+    sent.push([...(carried ?? [])]);
+    calls++;
+    return !(failFirst && calls === 1);
   });
   render(
     <ValThemeProvider theme="dark" setTheme={() => {}} config={undefined}>
@@ -48,6 +52,7 @@ function renderChat() {
         <TooltipProvider>
           <CommentsProvider value={comments}>
             <AIChat
+              ref={chat}
               isConnected
               authError={false}
               mode="http"
@@ -58,7 +63,7 @@ function renderChat() {
       </ValPortalProvider>
     </ValThemeProvider>,
   );
-  return { comments, onSendMessage, sent };
+  return { comments, onSendMessage, sent, chat };
 }
 
 beforeEach(() => {
@@ -96,4 +101,75 @@ test("a send asked for with nothing waiting sends nothing", () => {
   });
   expect(onSendMessage).not.toHaveBeenCalled();
   expect(comments.sendRequested.get()).toBe(false);
+});
+
+test("a suggestion goes without the tray's comments, and leaves them there", () => {
+  const { comments, sent } = renderChat();
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  fireEvent.click(screen.getByText("Fix typos"));
+  expect(sent).toEqual([[]]);
+  expect(comments.store.list().map((c) => c.text)).toEqual(["Shorter"]);
+});
+
+test("a failed message is retried with its own comments, not the tray's", () => {
+  const { comments, sent } = renderChat({ failFirst: true });
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  expect(sent).toEqual([[{ n: 1, text: "Shorter", targets: [TITLE] }]]);
+  act(() => {
+    comments.store.add("For the next message", [TITLE]);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(sent[1]).toEqual([{ n: 1, text: "Shorter", targets: [TITLE] }]);
+  expect(comments.store.list().map((c) => c.text)).toEqual([
+    "For the next message",
+  ]);
+});
+
+test("a queued message shows its comments, and removing it puts them back", () => {
+  const { comments, sent, chat } = renderChat();
+  act(() => chat.current?.startAssistantMessage("m1"));
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  expect(sent).toEqual([]);
+  expect(comments.store.list()).toEqual([]);
+  expect(screen.getByText("1 comment")).not.toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove from the queue" }),
+  );
+  expect(comments.store.list()).toEqual([
+    { n: 1, text: "Shorter", targets: [TITLE] },
+  ]);
+});
+
+test("a chat's numbers continue above its sent comments when its drafts load after its messages", () => {
+  const { comments, chat } = renderChat();
+  act(() =>
+    chat.current?.loadMessages([
+      {
+        id: "u1",
+        role: "user",
+        content: "Fix these",
+        status: "complete",
+        comments: [{ n: 5, text: "Shorter", targets: [TITLE] }],
+      },
+    ]),
+  );
+  // The surface shows the chat's drafts after the chat has its messages.
+  act(() => comments.store.setChat("opened-chat"));
+  let n: number | "full" = "full";
+  act(() => {
+    n = comments.store.add("Next", [TITLE]);
+  });
+  expect(n).toBe(6);
 });
