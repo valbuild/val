@@ -130,9 +130,16 @@ export function createStudioPublishClient(
   const call = (path: string, method: "GET" | "POST", body?: unknown) =>
     callJson(fetchImpl, `${proxy}${path}`, method, body);
 
+  // Read once and shared; a read that failed is not kept, so asking again
+  // asks Val Build again rather than getting the same failure back.
   let source: Promise<ProjectSourceResponse> | null = null;
   const readSource = () =>
-    (source ??= call("/project-source", "GET").then(parseProjectSource));
+    (source ??= call("/project-source", "GET")
+      .then(parseProjectSource)
+      .catch((error: unknown) => {
+        source = null;
+        throw error;
+      }));
 
   return {
     buildTarget: async () =>

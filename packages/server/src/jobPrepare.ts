@@ -5,7 +5,7 @@ import type { PreparedCommit } from "./ValOps";
  * archives.
  *
  * A job's content is its base plus every change it took (valbuild/home,
- * docs/app-mode.md, "Publishing is a queued job"). The server has two
+ * docs/technical/publishing.md, "A publish job"). The server has two
  * `prepare`s to hand: `chainOnly` -- this build's embedded source with every
  * commit since applied, which is the branch's head -- and `withJob`, the same
  * with the job's pending changes on top. Anything applied since the job

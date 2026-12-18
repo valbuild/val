@@ -208,7 +208,7 @@ export type ContentPublishApi = {
    * at once. A job takes every queued request and everything pending; the tab
    * that pressed runs its prepare (through the Val server), build and upload,
    * reporting each step; then content runs verify and the seal itself. See
-   * docs/app-mode.md, "Publishing is a queued job".
+   * valbuild/home docs/technical/publishing.md, "A publish job".
    *
    * ```
    * POST /publish-requests             press    -> the request, and a job to build

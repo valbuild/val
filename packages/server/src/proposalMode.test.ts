@@ -13,7 +13,7 @@ import { proposalSnapshotForReaders } from "./proposalJsonEntries";
 const { s, c, config } = initVal();
 
 /*
- * A proposal's address: valbuild/home `docs/proposals.md`, "Saving".
+ * A proposal's address: valbuild/home `docs/technical/proposals.md`, "Saving".
  *
  * The server there reads and writes the PROPOSAL's branch, never the site's;
  * names the proposal's last save as its position, so that save is not handed
@@ -598,8 +598,9 @@ describe("the proposals API, for the Studio", () => {
   });
 
   test("bringing back the code of a point is asked by the proposal's own server, and nobody else's", async () => {
-    // valbuild/home docs/hosted-publishing.md, step 9: the site's Studio opens
-    // the proposal, and the Studio at its address stages the code there.
+    // valbuild/home docs/technical/proposals.md, "Restore and going back": the
+    // site's Studio opens the proposal, and the Studio at its address stages
+    // the code there.
     const own = ops(proposal("save-2"));
     const body = JSON.stringify({ commit: "a".repeat(64) });
     await own.proposalsApi(
@@ -622,8 +623,8 @@ describe("the proposals API, for the Studio", () => {
   });
 
   test("computing a proposal's lockfile is asked by its own server, and nobody else's", async () => {
-    // valbuild/home docs/adept.md, step 6: it stages the lockfile, a write to
-    // the proposal's files.
+    // valbuild/home docs/technical/builds.md, "Computing a lockfile": it
+    // stages the lockfile, a write to the proposal's files.
     const own = ops(proposal("save-2"));
     await own.proposalsApi(
       `/${NAME}/lockfile`,
@@ -649,7 +650,8 @@ describe("the proposals API, for the Studio", () => {
   });
 
   test("reporting a proposal's typecheck is its own server's, and no other's", async () => {
-    // valbuild/home docs/adept.md, step 7, decision 20: what blocks Publish.
+    // valbuild/home docs/technical/builds.md, "Typechecks": what blocks
+    // Publish.
     const own = ops(proposal("save-2"));
     const body = JSON.stringify({ inputs: "i", newErrors: [] });
     await own.proposalsApi(`/${NAME}/typecheck`, { method: "POST", body }, "p");
@@ -693,8 +695,8 @@ describe("the proposals API, for the Studio", () => {
 
 /*
  * Update from the site for a proposal that changes only content
- * (valbuild/home `docs/hosted-publishing.md`, step 8.2, slice 1a): content
- * hands over the three versions of each module the proposal saved, this
+ * (valbuild/home `docs/technical/proposals.md`, "Update from the site"):
+ * content hands over the three versions of each module the proposal saved, this
  * server merges them under its build's schemas, and content commits it.
  */
 describe("Update from the site, content only", () => {

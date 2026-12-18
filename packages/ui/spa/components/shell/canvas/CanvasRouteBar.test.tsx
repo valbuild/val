@@ -91,4 +91,70 @@ describe("CanvasRouteBar", () => {
     const options = screen.getAllByRole("option");
     expect(options[0].textContent).toBe("/blogs/new");
   });
+  /**
+   * Picking the page already on screen is asking for it again, as Enter in a
+   * browser's address bar is: the caller reloads it.
+   */
+  test("picking the route already shown still commits it", () => {
+    const { onChange } = setup("/blogs/blog-4");
+    fireEvent.focus(screen.getByLabelText("Canvas route"));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "/blogs/blog-4" }));
+    expect(onChange).toHaveBeenCalledWith("/blogs/blog-4");
+
+    onChange.mockClear();
+    const input = screen.getByLabelText("Canvas route");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith("/blogs/blog-4");
+  });
+
+  test("off the site, it shows the whole address the page went to", () => {
+    render(
+      <CanvasRouteBar
+        value="/blogs/blog1"
+        routes={ROUTES}
+        onChange={jest.fn()}
+        away={{ href: "https://example.com/about?x=1" }}
+      />,
+    );
+    expect(screen.getByLabelText<HTMLInputElement>("Canvas route").value).toBe(
+      "https://example.com/about?x=1",
+    );
+    expect(screen.getByLabelText("Another site")).toBeTruthy();
+  });
+
+  test("off the site by a way that was not a link, it says so", () => {
+    render(
+      <CanvasRouteBar
+        value="/blogs/blog1"
+        routes={ROUTES}
+        onChange={jest.fn()}
+        away={{ href: null }}
+      />,
+    );
+    const input = screen.getByLabelText<HTMLInputElement>("Canvas route");
+    expect(input.value).toBe("");
+    expect(input.placeholder).toBe("A page on another site");
+  });
+
+  test("off the site, Enter on the address shown goes nowhere", () => {
+    const onChange = jest.fn();
+    render(
+      <CanvasRouteBar
+        value="/blogs/blog1"
+        routes={ROUTES}
+        onChange={onChange}
+        away={{ href: "https://example.com/about?x=1" }}
+      />,
+    );
+    const input = screen.getByLabelText<HTMLInputElement>("Canvas route");
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input.value).toBe("https://example.com/about?x=1");
+
+    // A route typed over it is somewhere to go.
+    fireEvent.change(input, { target: { value: "/blogs/blog-2" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith("/blogs/blog-2");
+  });
 });

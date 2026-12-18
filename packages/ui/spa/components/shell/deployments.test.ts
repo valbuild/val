@@ -232,8 +232,8 @@ describe("toDeployments", () => {
  * point of `studioIsDeployer`.
  *
  * There a publish is a job, and content records its commit at the seal --
- * once its build is live (valbuild/home, docs/app-mode.md, "Publishing is a
- * queued job"). So no managed commit is ever on its way out: one the site
+ * once its build is live (valbuild/home, docs/technical/publishing.md, "The
+ * seal"). So no managed commit is ever on its way out: one the site
  * does not answer with yet is one that went live a moment ago, or one a later
  * publish superseded. The wait is this tab's own publish, not a row.
  */

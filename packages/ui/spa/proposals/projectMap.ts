@@ -4,6 +4,7 @@ import {
 } from "@valbuild/core";
 import type { PickedElement } from "@valbuild/shared/internal";
 import { withoutLockfiles } from "@valbuild/shared/publish";
+import type { DirectoryInstructionsGiven } from "@valbuild/shared/codeTools";
 
 /**
  * A map of the project, made by the Studio for the assistant's prompt in
@@ -877,4 +878,30 @@ export function pickedElementFiles(
     ...(files.length > 0 ? { files } : {}),
     ...(notIncluded.length > 0 ? { notIncluded } : {}),
   };
+}
+
+/**
+ * Everything a picked element's message says about where it is in the code:
+ * `pickedElementSources`, and in code mode also `pickedElementFiles` and the
+ * project's instructions for those files' directories that this turn has not
+ * had yet. What `useAI` sends with a message, in one function, so what a
+ * model is told about a picked element can be built without the Studio.
+ */
+export function pickedElementContext(
+  picked: PickedElement,
+  project: Record<string, string>,
+  map: ProjectMap,
+  codeMode: { given: DirectoryInstructionsGiven } | null,
+): PickedSources {
+  const sources = pickedElementSources(picked, project, map);
+  if (codeMode === null) return sources;
+  const withFiles = pickedElementFiles(picked, sources, project, map);
+  const instructions = codeMode.given.take(
+    [
+      ...(withFiles.files ?? []).map((file) => file.path),
+      ...(withFiles.notIncluded ?? []),
+    ],
+    project,
+  );
+  return instructions.length > 0 ? { ...withFiles, instructions } : withFiles;
 }

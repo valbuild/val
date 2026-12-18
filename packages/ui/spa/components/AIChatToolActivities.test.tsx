@@ -84,10 +84,13 @@ describe("ToolActivities", () => {
     expect(container.querySelector(".val-shimmer-text")).toBeNull();
   });
 
-  it("reports a failed call without being opened", () => {
+  it("does not count failed calls in the summary: the assistant handles them", () => {
+    // It was "· 1 failed", in red, on a row the person cannot act on: the
+    // assistant reads the failure and goes on. The rows say it, quietly.
     renderRow([tool("get_source", "complete"), tool("create_patch", "error")]);
 
-    expect(screen.queryByText("1 failed")).not.toBeNull();
+    expect(screen.queryByText("Used 2 tools")).not.toBeNull();
+    expect(screen.queryByText(/failed/)).toBeNull();
   });
 
   it("keeps a pending question outside the collapsible", () => {
@@ -109,7 +112,7 @@ describe("ToolActivities", () => {
   });
 
   it("names each call's status for a screen reader", () => {
-    // Sighted readers get a spinner, a cross or a tick. Everyone else got
+    // Sighted readers get a spinner, a warning or a tick. Everyone else got
     // three identical rows.
     renderRow([
       tool("get_source", "complete"),
@@ -119,7 +122,7 @@ describe("ToolActivities", () => {
     fireEvent.click(screen.getByRole("button", { name: /validating/i }));
 
     expect(screen.queryByText("Completed")).not.toBeNull();
-    expect(screen.queryByText("Failed")).not.toBeNull();
+    expect(screen.queryByText("Did not work")).not.toBeNull();
     expect(screen.queryByText("Running")).not.toBeNull();
   });
 

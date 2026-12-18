@@ -273,7 +273,7 @@ function toolActivityOf(
  */
 export const CodeModeCardResult = z.object({
   codeModeCard: z.object({
-    state: z.enum(["asking", "turning-on", "on", "declined"]),
+    state: z.enum(["asking", "turning-on", "on", "declined", "handed-over"]),
     where: z.union([
       z.object({ kind: z.literal("proposal"), displayName: z.string() }),
       z.object({
@@ -303,17 +303,45 @@ function parsedOutput(output: string): unknown {
   }
 }
 
+/** The longest a failed call's message is kept for its row. */
+const TOOL_ERROR_MAX = 500;
+
+/**
+ * What a failed tool call said went wrong, in its own words: its answer's
+ * `error`, or the answer itself when it is only text. For the row, where it
+ * is shown quietly (`ToolCallGroup`) -- never as the person's error.
+ */
+export function toolErrorText(result: unknown): string | undefined {
+  const text =
+    typeof result === "string"
+      ? result
+      : typeof result === "object" && result !== null && "error" in result
+        ? typeof result.error === "string"
+          ? result.error
+          : undefined
+        : undefined;
+  const trimmed = text?.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > TOOL_ERROR_MAX
+    ? `${trimmed.slice(0, TOOL_ERROR_MAX - 1)}…`
+    : trimmed;
+}
+
 /** A call's row once its result is in: how it went, and its card. */
 function answeredActivity(
   activity: ToolActivity,
   args: unknown,
   result: Extract<AITranscriptEntry, { kind: "tool_result" }>,
 ): ToolActivity {
+  const output = parsedOutput(result.output);
+  const error = result.isError
+    ? toolErrorText(output === undefined ? result.output : output)
+    : undefined;
   const done: ToolActivity = {
     ...activity,
     status: result.isError ? "error" : "complete",
+    ...(error !== undefined ? { error } : {}),
   };
-  const output = parsedOutput(result.output);
   switch (activity.name) {
     case "ask_user_question": {
       if (done.questions === undefined) return done;
@@ -334,7 +362,11 @@ function answeredActivity(
         where: card.data.codeModeCard.where,
         state: card.data.codeModeCard.state,
       };
-      return { ...done, codeModeRequest: request };
+      // Answered, so done, whatever the answer was. Studios before the
+      // answers were all made done sent "Not now" and the site's press as
+      // failed; it was the person's answer, not the tool failing.
+      const { error: _failedAsAnswered, ...answered } = done;
+      return { ...answered, status: "complete", codeModeRequest: request };
     }
     case "show_guide": {
       const guide = guideOf(args, output);

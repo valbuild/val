@@ -24,11 +24,11 @@ import type { ProposalSummary, StudioLocation } from "./types";
  * Code is only ever changed in a proposal, so where you are decides what the
  * button does:
  *
- * - **On the site, where the project lets it** (`onOpenSiteCode`) it turns
- *   on the site's own code mode: everything waiting to be published moves
- *   into the project's site-code proposal, which opens with code mode on and
- *   is shown as the site (valbuild/home `docs/proposals.md`, "Code mode on
- *   the site").
+ * - **On the site, where the project lets it** (`onOpenSiteCode`) it turns on
+ *   the site's own code mode: everything waiting to be published moves into the
+ *   project's site-code proposal, which opens with code mode on and is shown as
+ *   the site (valbuild/home `docs/technical/proposals.md`, "Code mode on the
+ *   site").
  * - **On the site, where it does not,** it opens a menu of the open
  *   proposals. Choosing one goes to its address with code mode on (a query
  *   parameter), the same way the switcher goes to one.
@@ -66,8 +66,8 @@ export type TopBarCodeMode = {
   onOpenProposalInCodeMode: (name: string) => void;
   /**
    * On the site, where the project lets `</>` change the site's code
-   * (valbuild/home `docs/proposals.md`, "Code mode on the site"): open it.
-   * Absent where it does not, and the button lists proposals instead.
+   * (valbuild/home `docs/technical/proposals.md`, "Code mode on the site"):
+   * open it. Absent where it does not, and the button lists proposals instead.
    */
   onOpenSiteCode?: () => void;
   /** On the site: make a new proposal, and open it with code mode on. */

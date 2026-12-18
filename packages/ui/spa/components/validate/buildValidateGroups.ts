@@ -59,6 +59,12 @@ export type ValidateGroupsInput = {
   fixes: Readonly<Record<string, FixState>>;
   /** For labels only: a page of a router is named by its route. */
   schemas: Record<ModuleFilePath, SerializedSchema> | undefined;
+  /**
+   * `"managed"`: a project with no repository (`useSourceMode`). Nobody can
+   * run `val validate --fix` on it, so an error only the CLI fixes offers
+   * the field instead of a command with nowhere to run it.
+   */
+  sourceMode?: "managed" | "connected" | null;
 };
 
 export type ValidateGroups = {
@@ -288,7 +294,9 @@ function fullCheckRows(
           tone: studioFix ? "fixable" : "error",
           action: studioFix
             ? { kind: "fix" }
-            : error.fixes && error.fixes.length > 0
+            : error.fixes &&
+                error.fixes.length > 0 &&
+                input.sourceMode !== "managed"
               ? { kind: "command", command: "val validate --fix" }
               : { kind: "open" },
         },

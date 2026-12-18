@@ -5,10 +5,11 @@ import { Spinner } from "../designSystem/spinner";
 
 /**
  * Update from the site, when the site and the proposal both changed the same
- * thing since the proposal started (valbuild/home `docs/hosted-publishing.md`,
- * step 8.2). Each is decided here -- the site's, or this proposal's -- and
- * then the update merges with those decisions. Nothing is merged until every
- * one is decided, and leaving changes nothing.
+ * thing since the proposal started (valbuild/home
+ * `docs/technical/proposals.md`, "Update from the site"). Each is decided here
+ * -- the site's, or this proposal's -- and then the update merges with those
+ * decisions. Nothing is merged until every one is decided, and leaving changes
+ * nothing.
  *
  * The same value on both sides is still a conflict, and shown as one: it is an
  * easy decision, but a decision.

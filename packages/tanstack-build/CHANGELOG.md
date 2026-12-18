@@ -1,5 +1,19 @@
 # @valbuild/tanstack-build
 
+## 0.159.15
+
+### Patch Changes
+
+- [#1199](https://github.com/valbuild/val/pull/1199) [`bc25ecf`](https://github.com/valbuild/val/commit/bc25ecfb5ed6247f1fb565c60a1de0ccc611eb5a) Thanks [@freekh](https://github.com/freekh)! - A dependency that `require`s React, or any other module the platform's base layer carries, no longer stops a hosted site's server before its first page.
+
+  A webpack UMD bundle such as `@typeform/embed-react` does `module.exports = t(require("react"))` in its CommonJS branch. The dependency layer left that `require` of the base layer's React as a call the isolate cannot answer, so the site's server stopped with "Calling `require` for "../vendor/react.js" in an environment that doesn't expose the `require` function". A `require` of a base-layer module is now answered by the base chunk itself, in the server's build and the browser's.
+
+## 0.159.12
+
+### Patch Changes
+
+- [#1189](https://github.com/valbuild/val/pull/1189) [`0df2eaa`](https://github.com/valbuild/val/commit/0df2eaac6b9ed7dd98d8a4e4167332dffe1a1a8d) Thanks [@freekh](https://github.com/freekh)! - A dependency that ships CommonJS the bundler cannot read, such as a webpack UMD bundle (`@typeform/embed-react` is one), now keeps its named exports in a hosted site's dependency layer. Before, `import { PopupButton } from "@typeform/embed-react"` built, then failed when the site started with "does not provide an export named 'PopupButton'": every page answered 503 on the server, and in the browser the page that used it threw.
+
 ## 0.159.0
 
 ### Patch Changes

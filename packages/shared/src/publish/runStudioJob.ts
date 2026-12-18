@@ -5,8 +5,8 @@ import { StudioPublishError } from "./publishClient";
 
 /**
  * A publish job, as the tab that holds it runs it: prepare, build, upload --
- * and then it is content's (valbuild/home, docs/app-mode.md, "Publishing is a
- * queued job"). Content runs verify and the seal, and "Live" arrives on the
+ * and then it is content's (valbuild/home, docs/technical/publishing.md, "A
+ * publish job"). Content runs verify and the seal, and "Live" arrives on the
  * websocket, so a tab that closes after its upload costs nothing.
  *
  * The tab holds the job by a lease, renewed on a timer while it works. A

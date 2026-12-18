@@ -35,6 +35,7 @@ import {
   OrderedPatches,
   SourcesSha,
   type PublishRefusal,
+  proposalFinishedOf,
 } from "./ValOps";
 import { z } from "zod";
 import {
@@ -72,6 +73,7 @@ import { result } from "@valbuild/core/fp";
 import {
   getErrorMessageFromUnknownJson,
   newestCommitSha,
+  Problem,
   valModulesEntryPath,
   type BuildRegistry,
 } from "@valbuild/shared/internal";
@@ -301,6 +303,12 @@ const FilesResponse = z.object({
           location: z.literal("repo"),
           commitSha: CommitSha,
           message: z.string(),
+          /*
+           * Set by a content service that knows the repository itself could
+           * not be read (Val's GitHub app has no access), not just this file:
+           * its explanation for the person. Absent from older ones.
+           */
+          problem: Problem.optional(),
         }),
       ]),
     )
@@ -1087,8 +1095,8 @@ export class ValOpsHttp extends ValOps {
    * steps are the publish conversation; `/build-target` is what a build needs
    * to know before it starts; `/project-source` is what it builds. Not
    * `/update-target` any more: a managed project's dependencies are upgraded
-   * in a proposal (valbuild/home `docs/adept.md`, step 7), not by publishing
-   * its template's.
+   * in a proposal (valbuild/home `docs/technical/upgrade-lifecycle.md`, "The
+   * jobs"), not by publishing its template's.
    *
    * `/project-source` is here rather than on a route of its own because it is
    * one of the three things a publish asks for and none of them are useful
@@ -1115,7 +1123,8 @@ export class ValOpsHttp extends ValOps {
       path === "/ci-runs/newest" ||
       // Whether there is anything to upgrade, and the site's lockfile the
       // typecheck of an upgrade compares against (valbuild/home
-      // `docs/adept.md`, step 7). Both read only.
+      // `docs/technical/upgrade-lifecycle.md`, "The check", and
+      // `docs/technical/builds.md`, "The site's lockfile"). Both read only.
       path === "/upgrades" ||
       path === "/dependency-files"
     ) {
@@ -1220,11 +1229,12 @@ export class ValOpsHttp extends ValOps {
    * A write to a proposal's FILES -- or to what decides who may change
    * them: code mode, committing them to git, and taking in somebody's push
    * to its branch -- staging code, computing its lockfile
-   * (valbuild/home `docs/adept.md`, step 6), reporting the typecheck of
-   * them (step 7, decision 20), serving a build of it
-   * (valbuild/home `docs/hosted-publishing.md`, step 7), or moving it onto the
-   * site's code (step 8, "Update from the site"). The proposal it names and
-   * what it does, or `null` when this path is not such a write.
+   * (valbuild/home `docs/technical/builds.md`, "Computing a lockfile"),
+   * reporting the typecheck of them (the same, "Typechecks"), serving a build
+   * of it (valbuild/home `docs/technical/proposals.md`, "Staged files"), or
+   * moving it onto the site's code (the same, "Update from the site"). The
+   * proposal it names and what it does, or `null` when this path is not such
+   * a write.
    *
    * Who may make one is {@link ValOpsHttp.mayWriteFiles}.
    */
@@ -1378,11 +1388,11 @@ export class ValOpsHttp extends ValOps {
 
   /**
    * Update from the site, for a proposal that changes only content
-   * (valbuild/home `docs/hosted-publishing.md`, step 8.2, slice 1a): content
-   * hands over the three versions of every module the proposal saved, this
-   * server merges them under its own build's schemas -- the same on all
-   * three sides, which is what "content only" means -- and content commits
-   * the merge on the proposal's branch.
+   * (valbuild/home `docs/technical/proposals.md`, "Update from the site"):
+   * content hands over the three versions of every module the proposal saved,
+   * this server merges them under its own build's schemas -- the same on all
+   * three sides, which is what "content only" means -- and content commits the
+   * merge on the proposal's branch.
    *
    * Answered here rather than forwarded, at `POST /<name>/update-content`, and
    * only by the proposal's own server: the schemas it merges under are this
@@ -1679,7 +1689,7 @@ export class ValOpsHttp extends ValOps {
 
   /**
    * Update from the site, for a proposal with code (valbuild/home
-   * `docs/hosted-publishing.md`, step 8.2, slice 1b), at
+   * `docs/technical/proposals.md`, "Update from the site"), at
    * `POST /<name>/update-code`. The builder tab has read content's trees
    * (`GET /<name>/merge-trees`, forwarded) and evaluated them; this reads the
    * trees again -- the tab's evaluation is of the trees content has, or it is
@@ -1794,8 +1804,9 @@ export class ValOpsHttp extends ValOps {
 
   /**
    * A publish job's prepare, sent to content: the job's sources, archived
-   * there before the job is built (valbuild/home, docs/app-mode.md, "The
-   * archive, before the seal"). With this server's publish token, as every
+   * there before the job is built (valbuild/home,
+   * docs/features/publishing-and-hosting.md, "Decisions and trade-offs").
+   * With this server's publish token, as every
    * publish call is, and never through `publishApi` -- see the allowlist.
    */
   async prepareJob(
@@ -2822,9 +2833,16 @@ export class ValOpsHttp extends ValOps {
           });
         }
         if (res.status === 409) {
+          const text = await res.text();
+          const finished = proposalFinishedOf(
+            Reflect.get(Object(parseJsonOrNull(text)), "details"),
+          );
+          if (finished !== null) {
+            return result.err({ errorType: "proposal-finished", finished });
+          }
           return result.err({
             errorType: "patch-head-conflict",
-            message: "Conflict: " + (await res.text()),
+            message: "Conflict: " + text,
           });
         }
         const body = await res.text();
@@ -2833,17 +2851,25 @@ export class ValOpsHttp extends ValOps {
           "save your change",
           { status: res.status, statusText: res.statusText, body },
         );
-        if (failure.retryable) {
+        if (failure.retryable || failure.problem !== undefined) {
           /*
            * The SERVICE failed -- a 500 from a database missing a column was
            * the one that found this. It used to be an `other`, which the
            * Studio is told is a bad patch and drops: the field went back to
            * its old value and the status bar said "All changes saved".
+           *
+           * A `problem` is the service explaining the situation to the
+           * person, not a verdict on the patch, so it lands here too, even
+           * when asking again cannot help: the change is kept and the
+           * explanation shown, rather than the change dropped.
            */
           return result.err({
             errorType: "service-error",
             message: failure.message,
             details: failure.details,
+            ...(failure.problem !== undefined
+              ? { problem: failure.problem }
+              : {}),
           });
         }
         const json = parseJsonOrNull(body);
@@ -3017,6 +3043,7 @@ export class ValOpsHttp extends ValOps {
             filePath: string;
             location: "repo";
             commitSha: CommitSha;
+            problem?: Problem;
           }
       )[];
     }>
@@ -3129,9 +3156,32 @@ export class ValOpsHttp extends ValOps {
     }
     const file = filesRes.files.find((f) => f.filePath === path);
     if (!file) {
+      /*
+       * The content service says why it has no file in `errors` -- the commit
+       * is unknown to GitHub, the file is not at it, GitHub refused the app's
+       * token. Without that sentence the log names the file and nothing else,
+       * and the one thing that could be acted on is lost.
+       */
+      const errors = (filesRes.errors ?? []).filter((e) => e.filePath === path);
+      /*
+       * The content service explained it for a person (the repository
+       * itself cannot be read, say): its sentence and its fix are passed on
+       * as they are, since the fix is the same for every file.
+       */
+      for (const e of errors) {
+        if (e.location === "repo" && e.problem !== undefined) {
+          return {
+            error: { message: e.problem.message, problem: e.problem },
+          };
+        }
+      }
+      const reasons = errors.map((e) => e.message);
       return {
         error: {
-          message: `Could not find file ${path} in response`,
+          message:
+            reasons.length > 0
+              ? `Could not read ${path} at commit ${this.git.commit}: ${reasons.join("; ")}`
+              : `Could not find file ${path} in response`,
         },
       };
     }
@@ -3295,30 +3345,6 @@ export class ValOpsHttp extends ValOps {
         ],
       };
     }
-  }
-
-  protected override async getBinaryFileMetadata<T extends "file" | "image">(
-    filePath: string,
-    type: T,
-  ): Promise<OpsMetadata<T>> {
-    // TODO: call get metadata on this instance which caches + returns the metadata for this filepath / commit
-    // something like this:
-    // const params = new URLSearchParams();
-    // params.set("path", filePath);
-    // params.set("type", type);
-    // return fetch(new URL(`${this.route}/files/metadata?${params}`, baseUrl)).then(
-    //   (res) => {
-    //     return res.json();
-    //   }
-    // );
-    return {
-      errors: [
-        {
-          message: "Not implemented: " + type,
-          filePath,
-        },
-      ],
-    };
   }
 
   override async deletePatches(patchIds: PatchId[]): Promise<

@@ -354,7 +354,7 @@ export function RestoreControls({
    *
    * Content only: code is not patched. On the site of a project with
    * proposals it opens one, like every restore (valbuild/home
-   * `docs/hosted-publishing.md`, step 9).
+   * `docs/technical/proposals.md`, "Restore and going back").
    */
   const goBackToThisPoint = async () => {
     if (val === null) return;
@@ -543,7 +543,8 @@ export function RestoreControls({
       {/*
        * Said before the click: on the site, a restore does not land in the
        * site's pending changes. It opens a proposal, where it is reviewed and
-       * published (valbuild/home `docs/hosted-publishing.md`, step 9).
+       * published (valbuild/home `docs/technical/proposals.md`, "Restore and
+       * going back").
        */}
       {toProposal && canRestore && (
         <p className="text-xs text-fg-tertiary">
