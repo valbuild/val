@@ -1,0 +1,227 @@
+import { Internal } from "@valbuild/core";
+import type { FailureCode } from "./failureCode";
+
+/**
+ * What an assistant tool came to, typed: what it did, or one word for why
+ * not and what the model should do about it. Every code-mode tool answers
+ * one (`runTool.ts`), and `toAnswer` is the one place it becomes what the
+ * model reads. See `docs/handoff/code-mode-tool-reliability-plan.md`.
+ */
+
+/** What the model should do next. */
+export type Retry =
+  /** The same call again may work. */
+  | "now"
+  /** Not the same call: fix its arguments first. */
+  | "change-args"
+  /** Read again (the files, the page), then redo. */
+  | "after-reading"
+  /** Only the person can unblock it. */
+  | "ask-person"
+  /** Stop trying this. */
+  | "never";
+
+export type ToolFailure = {
+  ok: false;
+  code: FailureCode;
+  /** For the model: what happened and what to do, in words. */
+  message: string;
+  retry: Retry;
+  /** Structured extras: a 409's `details.code`, a status. */
+  details?: Record<string, unknown>;
+  /** Fields the answer carried before it had a code (a build's `steps`), kept where they were. */
+  extra?: Record<string, unknown>;
+};
+
+export type ToolSuccess = {
+  ok: true;
+  value: Record<string, unknown>;
+  /** Images for the model, by their keys as uploaded. */
+  images?: string[];
+  /** The first attempt failed with this, and the call was made again by itself. */
+  retried?: FailureCode;
+};
+
+export type ToolOutcome = ToolSuccess | ToolFailure;
+
+/** What the model is handed: the wire shape every tool has always answered. */
+export type ToolAnswer = {
+  result: unknown;
+  isError: boolean;
+  images?: string[];
+};
+
+/** Whether the call changes something: decides what `network` and `timeout` ask of the model. */
+export type CallKind = "reads" | "writes";
+
+/**
+ * What a code asks of the model. A write that got no answer may have
+ * landed, so it is read again first; a read is simply made again.
+ */
+export function retryOf(code: FailureCode, kind: CallKind): Retry {
+  switch (code) {
+    case "invalid-args":
+    case "not-found":
+    case "edit-no-match":
+    case "edit-ambiguous":
+    case "page-refused":
+      return "change-args";
+    case "code-mode-off":
+    case "on-site":
+    case "no-preview":
+    case "signed-out":
+    case "not-allowed":
+    case "plan":
+      return "ask-person";
+    case "proposal-moved":
+    case "someone-pushed":
+      return "after-reading";
+    case "network":
+    case "timeout":
+      return kind === "writes" ? "after-reading" : "now";
+    case "inputs-moved":
+    case "page-not-answering":
+    case "page-reloaded":
+    case "not-shown-yet":
+    case "quick-preview-failed":
+    case "build-cancelled":
+    case "server-error":
+    case "conflict":
+      return "now";
+    case "unknown-tool":
+    case "read-only":
+    case "proposal-finished":
+    case "quick-preview-off":
+    case "build-failed":
+    case "internal":
+      return "never";
+  }
+}
+
+/** A failure with the retry its code implies, unless the call says otherwise. */
+export function failure(
+  code: FailureCode,
+  message: string,
+  options: {
+    kind?: CallKind;
+    retry?: Retry;
+    details?: Record<string, unknown>;
+    extra?: Record<string, unknown>;
+  } = {},
+): ToolFailure {
+  return {
+    ok: false,
+    code,
+    message,
+    retry: options.retry ?? retryOf(code, options.kind ?? "reads"),
+    ...(options.details !== undefined ? { details: options.details } : {}),
+    ...(options.extra !== undefined ? { extra: options.extra } : {}),
+  };
+}
+
+export function success(
+  value: Record<string, unknown>,
+  images?: string[],
+): ToolSuccess {
+  return { ok: true, value, ...(images !== undefined ? { images } : {}) };
+}
+
+/** The runner's own deadline passed before the tool answered. */
+export class DeadlineError extends Error {
+  constructor(readonly ms: number) {
+    super(
+      `No answer within ${Math.round(ms / 1000)} seconds, so the call was given up.`,
+    );
+    this.name = "DeadlineError";
+  }
+}
+
+/**
+ * A thrown thing, as a code, where nothing more is known of what threw it:
+ * the runner's own deadline, no answer at all, or a fault of ours. The
+ * Studio's classifier knows its clients' refusals too (signed out, code mode
+ * off, the plan: `toolOutcome.ts` in `@valbuild/ui`), and comes here for the
+ * rest.
+ */
+export function classifyBasicError(
+  error: unknown,
+  kind: CallKind,
+): ToolFailure {
+  const own = messageOf(error);
+  if (error instanceof DeadlineError) {
+    return failure(
+      "timeout",
+      kind === "writes"
+        ? `${own} It may still have been done: read what it changes before trying again.`
+        : `${own} Try again.`,
+      { kind },
+    );
+  }
+  if (isNetworkError(error)) {
+    return failure(
+      "network",
+      kind === "writes"
+        ? `Val's server could not be reached (${own}), so it is not known whether this was done. Read what it changes before trying again.`
+        : `Val's server could not be reached (${own}). Try again.`,
+      { kind },
+    );
+  }
+  Internal.log.error(
+    "An assistant tool failed in a way nobody expected:",
+    error,
+  );
+  return failure(
+    "internal",
+    `The Studio failed doing this (${own}). That is a fault in the Studio, not in what you asked: say so to the person rather than trying again.`,
+    { kind },
+  );
+}
+
+/**
+ * `fetch` rejects with a `TypeError` when there is no answer: "Failed to
+ * fetch" (Chromium), "Load failed" (Safari), "NetworkError when attempting
+ * to fetch resource." (Firefox), "fetch failed" (Node). A `TypeError` with
+ * any other message is a bug of ours.
+ */
+function isNetworkError(error: unknown): boolean {
+  return (
+    error instanceof TypeError &&
+    /fetch|load failed|network/i.test(error.message)
+  );
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** The one serialisation of an outcome to what the model reads. */
+export function toAnswer(outcome: ToolOutcome): ToolAnswer {
+  if (outcome.ok) {
+    return {
+      result: {
+        ...outcome.value,
+        ...(outcome.retried !== undefined
+          ? {
+              retried: {
+                code: outcome.retried,
+                note: "The first attempt failed this way, and the call was made again by itself.",
+              },
+            }
+          : {}),
+      },
+      isError: false,
+      ...(outcome.images !== undefined ? { images: outcome.images } : {}),
+    };
+  }
+  return {
+    result: {
+      success: false,
+      code: outcome.code,
+      retry: outcome.retry,
+      error: outcome.message,
+      ...(outcome.details !== undefined ? { details: outcome.details } : {}),
+      ...outcome.extra,
+    },
+    isError: true,
+  };
+}

@@ -48,6 +48,7 @@ import {
   type ProjectVersion,
   type ManifestJsonT,
   type StatManifestT,
+  type Problem,
 } from "@valbuild/shared/internal";
 import type { JwtFailureReason, JwtResult } from "./jwt";
 import { clientConfig, historyBranchOf } from "./clientConfig";
@@ -72,6 +73,7 @@ import {
   SourcesSha,
   ValOps,
   type GenericErrorMessage,
+  type PatchSourceError,
   type PreparedCommit,
   bufferReader,
 } from "./ValOps";
@@ -938,6 +940,22 @@ export const ValServer = (
       }
     }
     if (preparedCommit.hasErrors) {
+      /*
+       * The content service explained the failure for a person -- the
+       * repository could not be read at all, say, so no change can be
+       * published until someone fixes it. Said as that, with the way there,
+       * rather than as a list of files that "could not be found": the files
+       * are fine, and the person reading this can do nothing about any of
+       * them.
+       */
+      const problem = firstProblem(preparedCommit.sourceFilePatchErrors);
+      if (problem !== null) {
+        Internal.log.error("Cannot publish:", problem.message);
+        return {
+          status: 400,
+          json: { message: problem.message, problem },
+        };
+      }
       Internal.log.error(
         "Failed to create commit",
         JSON.stringify(
@@ -1588,6 +1606,9 @@ export const ValServer = (
         schemas: await serverOps.getSchemas(),
         sources,
         fileLastUpdatedByPatchId: analysis.fileLastUpdatedByPatchId,
+        // The same chain `sources` was made from, for `.jsonValues()`
+        // entries: not the newest, which a save since may have moved.
+        chain: patchOps.patches,
       },
     };
   };
@@ -2767,6 +2788,21 @@ export const ValServer = (
                   ...savedSoFar(),
                 },
               };
+            } else if (createPatchRes.error.errorType === "proposal-finished") {
+              /*
+               * The proposal was merged or closed: nothing more is written
+               * to it. Its own answer, so the Studio stops and says so
+               * rather than re-syncing and retrying as after a conflict.
+               */
+              return {
+                status: 409,
+                json: {
+                  type: "proposal-finished",
+                  message: `This proposal was ${createPatchRes.error.finished.status}: nothing more is saved in it.`,
+                  finished: createPatchRes.error.finished,
+                  ...savedSoFar(),
+                },
+              };
             } else if (createPatchRes.error.errorType === "plan-refused") {
               /*
                * Val Build refused it for the plan. Passed on as its 403 rather
@@ -2799,6 +2835,9 @@ export const ValServer = (
                   type: "service-error",
                   message: createPatchRes.error.message,
                   details: createPatchRes.error.details,
+                  ...(createPatchRes.error.problem !== undefined
+                    ? { problem: createPatchRes.error.problem }
+                    : {}),
                   ...savedSoFar(),
                 },
               };
@@ -3279,14 +3318,14 @@ export const ValServer = (
         }
         const { jobId, tab, patchIds } = req.body;
         /*
-         * CONNECTED: the job's sources are what `/save` would commit -- its
-         * own changes, applied as `/save` applies them -- and content pushes
-         * them at the seal. The tab ALSO builds the job, as a managed one is
-         * built (docs/app-mode.md, "Since changed: connected builds in the
-         * tab"): from this deployment's embedded source, the commits since it
-         * and the job's changes. A deployment that embeds no source answers
-         * `buildable: false`, and the tab reports "no build": CI builds the
-         * push either way.
+         * CONNECTED: the job's sources are what `/save` would commit -- its own
+         * changes, applied as `/save` applies them -- and content pushes them
+         * at the seal. The tab ALSO builds the job, as a managed one is built
+         * (valbuild/home docs/features/publishing-and-hosting.md, "Decisions
+         * and trade-offs"): from this deployment's embedded source, the commits
+         * since it and the job's changes. A deployment that embeds no source
+         * answers `buildable: false`, and the tab reports "no build": CI builds
+         * the push either way.
          */
         if (serverOps.sourceMode() === "connected") {
           const jobPatches = await serverOps.fetchPatches({
@@ -3882,7 +3921,7 @@ export const ValServer = (
                   name: z.string().nullable(),
                   createdAt: z.string(),
                   updatedAt: z.string(),
-                  // A proposal's chats say who is in each (Flow H).
+                  // A proposal's chats say who is in each.
                   authorIds: z.array(z.string()).optional(),
                 }),
               ),
@@ -3896,7 +3935,7 @@ export const ValServer = (
             });
             const params = new URLSearchParams();
             if (req.query.limit) params.set("limit", req.query.limit);
-            // In a proposal, its chats, everyone's (Flow H).
+            // In a proposal, its chats, everyone's.
             if (req.query.proposal) params.set("proposal", req.query.proposal);
             if (req.query.cursor_updatedAt) {
               params.set("cursor_updatedAt", req.query.cursor_updatedAt);
@@ -4086,9 +4125,9 @@ export const ValServer = (
                 z.object({
                   role: z.string(),
                   content: AIMessageContent,
-                  // Who asked, on a user message (Flow H).
+                  // Who asked, on a user message.
                   authorId: z.string().nullable().optional(),
-                  // The tools that question's turn called (Flow H).
+                  // The tools that question's turn called.
                   toolCalls: AIToolCallSummaries,
                 }),
               ),
@@ -5424,11 +5463,12 @@ async function buildSourcesOf(
   /*
    * The job's content, in two steps from this build's embedded source.
    *
-   * The commits since this build, as though pending, are the branch's
-   * head. The job's pending changes on top of them are its content: whatever was applied since the job started came
-   * out of its own changes (docs/app-mode.md, "Publishing is a queued
-   * job"), and were that ever not so, the seal would restart the job
-   * rather than publish it. Chain order, both times.
+   * The commits since this build, as though pending, are the branch's head. The
+   * job's pending changes on top of them are its content: whatever was applied
+   * since the job started came out of its own changes (valbuild/home
+   * docs/technical/publishing.md, "A publish job"), and were that ever not so,
+   * the seal would restart the job rather than publish it. Chain order, both
+   * times.
    */
   const job = new Set<string>(patchIds);
   const committed = chain.patches
@@ -5648,4 +5688,26 @@ function sourceFilePatchErrorsOf(json: unknown): string[] {
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The first source error the content service explained for a person. One is
+ * enough: a problem is about the project (its repository, say), not about the
+ * file it was found on, so they all have the same cause and the same fix.
+ */
+function firstProblem(
+  sourceFilePatchErrors: Record<string, PatchSourceError[]>,
+): Problem | null {
+  for (const errors of Object.values(sourceFilePatchErrors)) {
+    for (const error of errors) {
+      if (
+        !Array.isArray(error) &&
+        "problem" in error &&
+        error.problem !== undefined
+      ) {
+        return error.problem;
+      }
+    }
+  }
+  return null;
 }

@@ -6,11 +6,11 @@ import { resolvePublishCredential } from "./credentials";
 /**
  * `val ci-report` -- CI saying how its build of a commit went.
  *
- * The last step of a connected project's workflow, run whether the build
- * passed or not. Content learns a build failed from this and nothing else,
- * so it needs no GitHub permission to tell an editor "Published, not on the
- * site yet: the build failed" (valbuild/home, docs/app-mode.md, "Failures":
- * after the seal). The run's address goes with it, for "View run".
+ * The last step of a connected project's workflow, run whether the build passed
+ * or not. Content learns a build failed from this and nothing else, so it needs
+ * no GitHub permission to tell an editor "Published, not on the site yet: the
+ * build failed" (valbuild/home, docs/features/publishing-and-hosting.md, "When
+ * it fails"). The run's address goes with it, for "View run".
  *
  * Everything has a default from GitHub Actions' own environment -- the
  * commit it checked out, the branch it ran for, the run's URL -- so the step

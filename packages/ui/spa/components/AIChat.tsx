@@ -202,8 +202,8 @@ export type ChatMessage = {
 };
 
 /**
- * A chat that belongs to a proposal, which everyone on the project can read
- * and continue. valbuild/home `docs/proposals.md`, Flow H.
+ * A chat that belongs to a proposal, which everyone on the project can read and
+ * continue. valbuild/home `docs/technical/proposals.md`, "Chats in a proposal".
  *
  * Optional, and nothing changes without it: a chat on the site is the
  * editor's own, and only gets `header` (Work together).
@@ -401,8 +401,20 @@ export type AIChatHandle = {
   ) => void;
   /** Mark a tool call as complete */
   completeToolCall: (messageId: string, toolCallId: string) => void;
-  /** Mark a tool call as errored */
-  errorToolCall: (messageId: string, toolCallId: string) => void;
+  /**
+   * Mark a tool call as errored. `error` is the tool's own message, shown
+   * quietly under its row (`ToolCallGroup`).
+   */
+  errorToolCall: (
+    messageId: string,
+    toolCallId: string,
+    error?: string,
+  ) => void;
+  /**
+   * The message a tool call failed with, as its answer went out
+   * (`useAI`'s `sendToolResult`), for the row `errorToolCall` marks.
+   */
+  noteToolError: (toolCallId: string, error: string) => void;
   /** Clear all messages (used when starting a new session) */
   clearMessages: () => void;
   /**
@@ -1674,17 +1686,38 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         };
       });
     },
-    errorToolCall(messageId: string, toolCallId: string) {
+    errorToolCall(messageId: string, toolCallId: string, error?: string) {
       setCurrentMessage((prev) => {
         if (!prev || prev.message.id !== messageId) return prev;
         return {
           lastActivityAt: Date.now(),
           message: {
             ...prev.message,
-            toolActivities: (prev.message.toolActivities ?? []).map((t) =>
-              t.toolCallId === toolCallId
-                ? { ...t, status: "error" as const }
-                : t,
+            toolActivities: (prev.message.toolActivities ?? []).map(
+              (t): ToolActivity =>
+                t.toolCallId === toolCallId
+                  ? { ...t, status: "error", ...(error ? { error } : {}) }
+                  : t,
+            ),
+          },
+        };
+      });
+    },
+    noteToolError(toolCallId: string, error: string) {
+      setCurrentMessage((prev) => {
+        if (
+          !prev ||
+          !prev.message.toolActivities?.some((t) => t.toolCallId === toolCallId)
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          message: {
+            ...prev.message,
+            toolActivities: prev.message.toolActivities.map(
+              (t): ToolActivity =>
+                t.toolCallId === toolCallId ? { ...t, error } : t,
             ),
           },
         };

@@ -21,7 +21,8 @@ import { Spinner } from "../designSystem/spinner";
 type InProposal = Extract<StudioLocation, { kind: "proposal" }>;
 
 /**
- * What the top bar does in a proposal. `docs/proposals.md`, Flow B.
+ * What the top bar does in a proposal. `docs/features/proposals.md`,
+ * "Lifecycle".
  *
  * Save commits the proposal's changes, and its address serves them on the
  * next request; it is never a publish and never a push. Publish is the
@@ -267,9 +268,10 @@ export function ProposalSaveAndBuildButton({
 
 /**
  * Build, in a proposal with staged files: what makes its address show them
- * (valbuild/home `docs/hosted-publishing.md`, step 7). Shown only while there
- * is something to build -- "Build required" is the button itself -- and a
- * failed build says so on it, with the reason, and builds again when pressed.
+ * (valbuild/home `docs/technical/proposals.md`, "Staged files"). Shown only
+ * while there is something to build -- "Build required" is the button itself --
+ * and a failed build says so on it, with the reason, and builds again when
+ * pressed.
  */
 export function ProposalBuildButton({
   location,
@@ -392,9 +394,10 @@ export function isDependenciesState(
 
 /**
  * Build, while the proposal's dependencies stand in its way (valbuild/home
- * `docs/adept.md`, step 6): they changed and the lockfile does not match
- * them -- "Build required: dependencies changed", and the button computes
- * the lockfile -- or they are being built, or they could not be.
+ * `docs/technical/builds.md`, "Computing a lockfile"): they changed and the
+ * lockfile does not match them -- "Build required: dependencies changed", and
+ * the button computes the lockfile -- or they are being built, or they could
+ * not be.
  */
 function DependenciesButton({
   code,
@@ -446,7 +449,7 @@ function DependenciesButton({
  * one -- and wears the proposal's colour rather than the site's green.
  *
  * At a published proposal's address it says so instead, and does nothing: a
- * merged proposal is finished.
+ * merged proposal is finished. A closed one says Closed.
  */
 export function ProposalPublishButton({
   location,
@@ -478,6 +481,23 @@ export function ProposalPublishButton({
       >
         <Check size={14} className="shrink-0" />
         <span className="truncate">Published</span>
+      </button>
+    );
+  }
+  if (location.proposal.status === "closed") {
+    // Closed: nothing is saved, built or published from it until it is
+    // reopened (`MergedProposalDialog` offers that).
+    return (
+      <button
+        type="button"
+        disabled
+        title={location.publishBlockedBy ?? "This proposal is closed"}
+        className={cn(
+          "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-primary px-3 text-xs font-medium text-fg-secondary",
+          className,
+        )}
+      >
+        <span className="truncate">Closed</span>
       </button>
     );
   }
@@ -529,7 +549,8 @@ export function ProposalPublishButton({
 }
 
 /**
- * Commit, in a project connected to git (valbuild/home `docs/proposals.md`):
+ * Commit, in a project connected to git (valbuild/home
+ * `docs/technical/proposals.md`, "Commit"):
  * saves are commits on the proposal's content line, and only this -- or
  * Publish -- pushes the proposal as one commit to its git branch, where a
  * developer finds it. Commit and Publish use the project's commit message
@@ -664,7 +685,10 @@ export function ProposalActionButton({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [isOpen]);
 
-  if (location.proposal.status === "merged") {
+  if (
+    location.proposal.status === "merged" ||
+    location.proposal.status === "closed"
+  ) {
     return <ProposalPublishButton location={location} onPublish={onPublish} />;
   }
   const saveAndBuild =

@@ -85,8 +85,7 @@ export type { Files as ProjectFiles } from "../proposalMerge/project";
 
 /**
  * Content written back into a project's files, for connecting a project Val
- * Build hosts to a repository (valbuild/home,
- * docs/plans/connect-with-history.md, phase 6a). See
+ * Build hosts to a repository. See
  * `proposalMerge/foldContent.ts`.
  *
  * Loaded when it is called, never with this entry: it brings the TypeScript

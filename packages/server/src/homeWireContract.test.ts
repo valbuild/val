@@ -418,6 +418,43 @@ test("a 500 from home is the service failing, not the patch", async () => {
   }
 });
 
+test("an error home explained reaches the editor in its words, and the change is kept", async () => {
+  // Any error answer may carry a `problem`: what the service wrote for the
+  // person, with where it is fixed. A 4xx with one (403 here) is the service explaining
+  // the situation, not refusing the patch -- so the change is kept.
+  const problem = {
+    code: "project-paused",
+    message: "acme/site is paused. An owner of acme can resume it.",
+    action: {
+      label: "Open project settings",
+      url: "https://admin.val.build/~/acme/site",
+    },
+    retryable: false,
+  };
+  const { ops, restore } = opsAnswering(
+    { statusCode: 403, message: "Project paused", problem },
+    403,
+  );
+  try {
+    const res = await ops.createPatch(
+      "/content/landing.val.ts" as ModuleFilePath,
+      [{ op: "replace", path: ["title"], value: "Hello" }],
+      "44444444-4444-4444-8444-444444444444" as PatchId,
+      { type: "head", headBaseSha: "base" as never },
+      null,
+      PROFILE,
+    );
+    if (!result.isErr(res) || res.error.errorType !== "service-error") {
+      throw new Error("an explained error must be a service-error");
+    }
+    expect(res.error.message).toBe(problem.message);
+    expect(res.error.problem).toEqual(problem);
+    expect(res.error.details).toContain("HTTP 403");
+  } finally {
+    restore();
+  }
+});
+
 test("a 4xx from home is still a refusal of the patch", async () => {
   // A parent the service does not hold: nothing a retry can fix.
   const { ops, restore } = opsAnswering(
@@ -1520,7 +1557,8 @@ test("a content API that does not say which changes are publishing leaves it abs
 });
 
 /**
- * A proposal's address (valbuild/home `docs/proposals.md`). The e2e mock
+ * A proposal's address (valbuild/home `docs/technical/proposals.md`,
+ * "Addresses"). The e2e mock
  * keeps a chain per branch, saves, stagings and merges now
  * (`scenarios/src/proposals.scenario.test.ts`), so what it is held to is
  * pinned here against `home`'s `Api.ts`.
@@ -1995,6 +2033,117 @@ test("the site's server neither turns a proposal's code mode, commits it, nor ta
       expect(answer.status).toBe(403);
     }
     expect(sent).toEqual([]);
+  } finally {
+    restore();
+  }
+});
+
+/**
+ * A REPOSITORY VAL BUILD CANNOT READ, and what reaches the person publishing.
+ *
+ * `PUT /files` answers a `repo` file it could not get with an entry in
+ * `errors` rather than a status: the request as a whole worked. For a long
+ * time `getSourceFile` ignored `errors` and said "Could not find file … in
+ * response", which is how a project whose GitHub app had lost access to its
+ * repository failed every publish for weeks with nothing anyone could act on.
+ *
+ * `home` now explains that case with a `problem` (`Problem` in
+ * `@valbuild/shared`): a code, a sentence for a person and the page where it
+ * is fixed. Copied from `home`'s `putFiles.ts`.
+ */
+const SOURCE_PATH = "/app/page.val.ts";
+
+const REPO_NO_ACCESS_PROBLEM = {
+  code: "repository-no-access",
+  message:
+    "Val's GitHub app cannot read acme/site. An owner of acme on GitHub has to give the app access to this repository.",
+  action: {
+    label: "Open repository settings",
+    url: "https://admin.val.build/~/acme/site/repository?check=1",
+  },
+  retryable: false,
+};
+
+const HOME_REPO_NO_ACCESS = {
+  files: [],
+  errors: [
+    {
+      filePath: SOURCE_PATH,
+      location: "repo",
+      commitSha: "commit-sha",
+      root: "/web",
+      message: REPO_NO_ACCESS_PROBLEM.message,
+      problem: REPO_NO_ACCESS_PROBLEM,
+    },
+  ],
+};
+
+test("a repository Val Build cannot read is said in home's words, with the way to fix it", async () => {
+  const { ops, restore } = opsAnswering(HOME_REPO_NO_ACCESS);
+  try {
+    const res = await ops.readProjectFile(SOURCE_PATH);
+    expect(res.error).toEqual({
+      message: REPO_NO_ACCESS_PROBLEM.message,
+      problem: REPO_NO_ACCESS_PROBLEM,
+    });
+  } finally {
+    restore();
+  }
+});
+
+test("an older content service's reason is still passed on, with the commit it read at", async () => {
+  // No `code` and no `action`: what every content service answered before.
+  const { ops, restore } = opsAnswering({
+    files: [],
+    errors: [
+      {
+        filePath: SOURCE_PATH,
+        location: "repo",
+        commitSha: "commit-sha",
+        root: "/web",
+        message:
+          "File not found at commit commit-sha: either the commit is unknown to GitHub (not pushed?) or the file does not exist at it",
+      },
+    ],
+  });
+  try {
+    const res = await ops.readProjectFile(SOURCE_PATH);
+    expect(res.error).toEqual({
+      message:
+        "Could not read /app/page.val.ts at commit commit-sha: File not found at commit commit-sha: either the commit is unknown to GitHub (not pushed?) or the file does not exist at it",
+    });
+  } finally {
+    restore();
+  }
+});
+
+test("a repository deleted or moved is a problem of its own, said with its fix", async () => {
+  const problem = {
+    code: "repository-missing",
+    message:
+      "acme/site is not on GitHub any more, or it has moved to another account. Someone who manages this project has to connect the repository again.",
+    action: {
+      label: "Open repository settings",
+      url: "https://admin.val.build/~/acme/site/repository?check=1",
+    },
+    retryable: false,
+  };
+  const { ops, restore } = opsAnswering({
+    files: [],
+    errors: [
+      {
+        filePath: SOURCE_PATH,
+        location: "repo",
+        commitSha: "commit-sha",
+        root: "/web",
+        message: problem.message,
+        problem,
+      },
+    ],
+  });
+  try {
+    const res = await ops.readProjectFile(SOURCE_PATH);
+    expect(res.error).toEqual({ message: problem.message, problem });
   } finally {
     restore();
   }

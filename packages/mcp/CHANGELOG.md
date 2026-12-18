@@ -1,5 +1,82 @@
 # @valbuild/mcp
 
+## 0.159.14
+
+### Patch Changes
+
+- Updated dependencies [[`4d20221`](https://github.com/valbuild/val/commit/4d202212e75479ea618da89bd487a6162a26852c), [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d), [`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb)]:
+  - @valbuild/shared@0.159.14
+  - @valbuild/server@0.159.14
+  - @valbuild/core@0.159.14
+
+## 0.159.13
+
+### Patch Changes
+
+- Updated dependencies [[`253737b`](https://github.com/valbuild/val/commit/253737b1480a46f5e2c13672b10b49ae4c3fae34)]:
+  - @valbuild/shared@0.159.13
+  - @valbuild/server@0.159.13
+
+## 0.159.11
+
+### Patch Changes
+
+- Updated dependencies [[`0228c16`](https://github.com/valbuild/val/commit/0228c16a4b1b6224b950d829581c7a09e0686f14)]:
+  - @valbuild/shared@0.159.11
+  - @valbuild/server@0.159.11
+
+## 0.159.10
+
+### Patch Changes
+
+- Updated dependencies [[`a3aa2c6`](https://github.com/valbuild/val/commit/a3aa2c6c7ec83314f90b8f713839283cf4e468fa)]:
+  - @valbuild/shared@0.159.10
+  - @valbuild/server@0.159.10
+
+## 0.159.9
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.159.9
+
+## 0.159.8
+
+### Patch Changes
+
+- [#1176](https://github.com/valbuild/val/pull/1176) [`d449bbc`](https://github.com/valbuild/val/commit/d449bbc9525a98f2546e3328ef4c90e5cfbd07e0) Thanks [@freekh](https://github.com/freekh)! - A merged or closed proposal is read-only in the Studio, and says so.
+
+  - At a closed proposal's address the Studio says when it was closed, with **Reopen** and **New proposal**. A merged one says when it was merged and that its changes are on the site, with **Go to the site**.
+  - A tab that was open when someone else merged or closed the proposal notices on its next save or when you come back to it, and switches to the same message. An edit you typed is kept, and it is not sent again and again.
+  - Code mode, Build and quick previews are off in a finished proposal, and the assistant does not change or build its code: it tells you what happened instead.
+  - Needs a content service that answers a finished proposal's writes with `proposal-finished`. Against an older one the Studio behaves as before.
+
+- Updated dependencies [[`d449bbc`](https://github.com/valbuild/val/commit/d449bbc9525a98f2546e3328ef4c90e5cfbd07e0)]:
+  - @valbuild/server@0.159.8
+  - @valbuild/shared@0.159.8
+
+## 0.159.7
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.159.7
+
+## 0.159.6
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.159.6
+
+## 0.159.5
+
+### Patch Changes
+
+- Updated dependencies [[`d380e49`](https://github.com/valbuild/val/commit/d380e4979021d994020114357b57933218b04408), [`b70a326`](https://github.com/valbuild/val/commit/b70a326537466b2aab39347b52bc8e77159ef5e6), [`c21f78a`](https://github.com/valbuild/val/commit/c21f78a445ec04a309bed09def35284e6925ad9e)]:
+  - @valbuild/shared@0.159.5
+  - @valbuild/server@0.159.5
+
 ## 0.159.4
 
 ### Patch Changes

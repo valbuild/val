@@ -64,7 +64,7 @@ async function reloadOnNextRead(page: Page): Promise<void> {
     Object.defineProperty(studio, "postMessage", {
       configurable: true,
       writable: true,
-      value: (message: unknown, ...rest: [string]) => {
+      value: (message: unknown, targetOrigin: string) => {
         if (
           typeof message === "object" &&
           message !== null &&
@@ -74,7 +74,7 @@ async function reloadOnNextRead(page: Page): Promise<void> {
           location.reload();
           return;
         }
-        original.call(studio, message, ...rest);
+        Reflect.apply(original, studio, [message, targetOrigin]);
       },
     });
   });
@@ -151,6 +151,12 @@ test("B3 signed out mid-turn: a code tool says signed-out", async ({
     code: "signed-out",
     retry: "ask-person",
   });
-  // Its row in the chat ends as failed, not as done.
-  await expect(page.locator("#val-shadow-root")).toContainText("1 failed");
+  // Its row in the chat ends as failed, not as done -- said quietly, on the
+  // row, and not counted in the summary: the assistant handles it.
+  const studio = page.locator("#val-shadow-root");
+  await studio.getByRole("button", { name: /changing the code/i }).click();
+  await expect(
+    studio.locator('[data-status="error"]').getByText("Did not work"),
+  ).toHaveCount(1);
+  await expect(studio).not.toContainText("1 failed");
 });

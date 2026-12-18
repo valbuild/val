@@ -22,7 +22,7 @@ export type QuickPreviewOutcome =
 
 /**
  * A quick preview made by Val Build (valbuild/home
- * `docs/plans/server-builds.md`, "Quick preview on Val Build"): the
+ * `docs/technical/builds.md`, "Quick previews"): the
  * proposal's staged files built there exactly as its Build builds them, and
  * the browser half of that build handed back for the page's worker. Nothing
  * is bundled here, so the page needs no cross-origin isolation and opens no

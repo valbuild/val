@@ -38,10 +38,12 @@ export type MergeCheckView = {
    * What clears it, when something here does. "update-from-site": the site
    * changed under the proposal -- its code (site-code), or a page the proposal
    * changes (published-since) -- and the proposal is brought up to it
-   * (valbuild/home `docs/hosted-publishing.md`, step 8). "compute-lockfile":
+   * (valbuild/home `docs/technical/proposals.md`, "The merge checks").
+   * "compute-lockfile":
    * its dependencies changed without a lockfile to match. "typecheck": it
    * has dependencies of its own and no typecheck of what it stages
-   * (valbuild/home `docs/adept.md`, step 6 and decision 20). "build":
+   * (valbuild/home `docs/technical/builds.md`, "Computing a lockfile" and
+   * "Typechecks"). "build":
    * somebody's push was taken in, and the proposal's build does not have
    * their code yet (`taken-push`).
    */
@@ -74,7 +76,7 @@ export type UpdateConflictView =
     };
 
 /**
- * Where Publish is. `docs/proposals.md`, Flow F.
+ * Where Publish is. `docs/technical/proposals.md`, "The merge".
  *
  * `blocked` is not an error: it is the merge checks saying no, and naming who
  * the editor should talk to. `failed` is the merge going wrong after it was

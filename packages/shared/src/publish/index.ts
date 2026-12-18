@@ -1,14 +1,15 @@
 /**
  * A site's build, published through content, from a browser: the deploy
  * (read what to build and on what, build it, upload it, confirm it) and the
- * publish job a tab runs (valbuild/home `docs/app-mode.md`, "Publishing is a
- * queued job").
+ * publish job a tab runs (valbuild/home `docs/technical/publishing.md`, "A
+ * publish job").
  *
  * Here rather than in the Studio because two pages run it: the Studio, which
  * is a managed project's deployer, and home's upgrade page, which builds and
  * publishes an upgrade proposal and pins this package at an exact version so
  * that a site's own Val never reaches its upgrade (valbuild/home
- * `docs/plans/upgrades-v2.md`, piece E). The builder is the caller's: see
+ * `docs/technical/upgrade-lifecycle.md`, "Nothing is built in admin's page").
+ * The builder is the caller's: see
  * `StudioBuilder`.
  */
 export type { StudioBuilder } from "./builder";

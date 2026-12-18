@@ -15,7 +15,7 @@ const { s, c, config } = initVal();
 
 /*
  * A content version: the site's content, served by a build that bundles an
- * older one. valbuild/home `docs/hosted-publishing.md`, step 2.
+ * older one. valbuild/home `docs/technical/publishing.md`, "Content versions".
  *
  * The platform hands the server the modules that differ from the bundle
  * (`VAL_CONTENT`), the way it hands a proposal's address its saved content.

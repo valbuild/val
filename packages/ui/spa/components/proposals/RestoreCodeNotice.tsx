@@ -3,9 +3,10 @@ import { cn } from "../designSystem/cn";
 
 /**
  * Bringing back the code of a point in the site's history, in the proposal a
- * "Go back to this point" opened (valbuild/home `docs/hosted-publishing.md`,
- * step 9). The content came with the proposal, as unsaved changes; the code
- * is staged here, when the Studio at the proposal's address loads.
+ * "Go back to this point" opened (valbuild/home `docs/technical/proposals.md`,
+ * "Restore and going back"). The content came with the proposal, as unsaved
+ * changes; the code is staged here, when the Studio at the proposal's address
+ * loads.
  */
 export type RestoreCodeState =
   | { kind: "restoring"; commit: string }

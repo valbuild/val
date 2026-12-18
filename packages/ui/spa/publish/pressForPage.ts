@@ -124,14 +124,14 @@ export function newestUnpublished(store: ChainOf): string | null {
 }
 
 /**
- * Whether publishing what the page has not published needs a build: one of
- * its changes adds or removes a file kept in the project. A page that cannot
- * build has to open a builder tab in the tap, before anything else knows, and
- * only then -- text, and files kept remotely, go live on the build already
- * there (valbuild/home `docs/hosted-publishing.md`, a content-only publish),
- * and a tab for them opened, did nothing, and closed. The server decides; this
- * is the page's guess at it, and a publish the server builds after all is
- * handed to a tab then, at one more tap.
+ * Whether publishing what the page has not published needs a build: one of its
+ * changes adds or removes a file kept in the project. A page that cannot build
+ * has to open a builder tab in the tap, before anything else knows, and only
+ * then -- text, and files kept remotely, go live on the build already there
+ * (valbuild/home `docs/technical/publishing.md`, "A content-only publish"), and
+ * a tab for them opened, did nothing, and closed. The server decides; this is
+ * the page's guess at it, and a publish the server builds after all is handed
+ * to a tab then, at one more tap.
  */
 export function pendingNeedsBuild(store: {
   allRecords(): readonly {
@@ -449,6 +449,17 @@ export async function pressForPage(options: {
       };
     }
     case "failed":
+      if (result.problem) {
+        // Val Build's own sentence: it names what is wrong and who can fix
+        // it, which "Could not publish" would hide.
+        return {
+          kind: "not-pressed",
+          message: result.message,
+          details:
+            "Nothing on the live site changed, and your changes are kept. Publish again once that is fixed.",
+          durable: true,
+        };
+      }
       return {
         kind: "not-pressed",
         message: "Could not publish. Nothing on the live site changed.",

@@ -3,7 +3,8 @@ import { MergedProposalDialog } from "../MergedProposalDialog";
 
 /**
  * At a merged proposal's address. A merged proposal is finished
- * (`docs/proposals.md` in valbuild/home): there is nothing more to do in it,
+ * (`docs/technical/proposals.md` in valbuild/home, "Carry-over"): there is
+ * nothing more to do in it,
  * so the Studio there says so in a dialog that does not close onto it, and
  * offers only the ways out.
  */

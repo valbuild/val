@@ -78,3 +78,48 @@ test("without the site's address, no button that cannot work", () => {
   expect(screen.queryByRole("button", { name: /Go to the site/ })).toBeNull();
   expect(screen.getByRole("button", { name: /New proposal/ })).toBeTruthy();
 });
+
+/*
+ * A closed proposal is finished too: its builds are given back to the
+ * platform. The same dialog, saying when, with Reopen as the way on.
+ */
+test("a closed one says when it was closed, and reopens it", () => {
+  const h = handlers();
+  const onReopen = jest.fn();
+  render(
+    <MergedProposalDialog
+      open
+      finished={{ status: "closed", at: "2026-12-01T10:00:00.000Z" }}
+      onReopen={onReopen}
+      displayName="Spring campaign"
+      continuedIn={null}
+      {...h}
+    />,
+  );
+  expect(screen.getByText("“Spring campaign” is closed")).toBeTruthy();
+  expect(
+    screen.getByText(/This proposal was closed on 1 December 2026/),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Reopen/ }));
+  expect(onReopen).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: /New proposal/ })).toBeTruthy();
+});
+
+test("a merged one says when it was merged", () => {
+  render(
+    <MergedProposalDialog
+      open
+      finished={{
+        status: "merged",
+        at: "2026-12-02T10:00:00.000Z",
+        continuedIn: null,
+      }}
+      displayName="Spring campaign"
+      continuedIn={null}
+      {...handlers()}
+    />,
+  );
+  expect(
+    screen.getByText(/merged on 2 December 2026: its changes are on the site/),
+  ).toBeTruthy();
+});

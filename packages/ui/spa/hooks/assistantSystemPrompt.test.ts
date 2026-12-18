@@ -168,3 +168,30 @@ describe("code mode's rule for styles", () => {
     expect(assistantSystemPrompt(editor)).not.toContain(rule);
   });
 });
+
+/*
+ * "Make these buttons red", with the hero's buttons picked: in an eval on a
+ * real model, 5 runs of 6 set the theme's brand colour instead, which
+ * recolours every brand-coloured thing on the site. What a scripted test
+ * can show is that the rule is in what the model is told; whether a model
+ * keeps to it is the eval's to say.
+ */
+describe("a change to what the person picked", () => {
+  const scope = "A change asked of what they picked stays on it";
+  const everywhere =
+    "changes only when the person asks for the change everywhere";
+
+  test("stays on that element unless they ask for the whole site, in both modes", () => {
+    for (const input of [{ ...editor, page: true }, codeMode]) {
+      const prompt = assistantSystemPrompt(input);
+      expect(prompt).toContain(scope);
+      expect(prompt).toContain(everywhere);
+    }
+  });
+
+  test("code mode's 'content when content can do it' is content that changes only what was asked", () => {
+    expect(assistantSystemPrompt(codeMode)).toContain(
+      "When a request can be done with content alone, and that content changes only what was asked for, change the content",
+    );
+  });
+});

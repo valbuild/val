@@ -135,8 +135,47 @@ export const OnHoldWithSecurityFixes: Story = {
   },
 };
 
+/**
+ * Val Build itself is failing: every update is on hold, Security fixes
+ * included, and the site's vulnerabilities wait on it.
+ */
+export const EverythingOnHold: Story = {
+  args: {
+    upgrade: settings({
+      status: "checked",
+      at: Date.now(),
+      check: {
+        state: "checked",
+        checkedAt: "2026-12-04T10:00:00Z",
+        available: false,
+        cves: {
+          vulnerable: 2,
+          fixable: 0,
+          severity: "high",
+          packages: [{ name: "vite", version: "8.1.0", severity: "high" }],
+        },
+        latest: { packages: [], val: null },
+        majors: { packages: [] },
+        held: {
+          title: "Updates are paused",
+          message:
+            "Something is wrong on Val's end, so no updates can be made right now, Security fixes included. Nothing is wrong with your site. We're working on it, and updates will be offered again once it's fixed. If they're still paused tomorrow, please get in touch with us.",
+          paths: ["cves", "latest", "majors"],
+        },
+      },
+    }),
+  },
+};
+
 export const Checking: Story = {
   args: { upgrade: settings({ status: "checking" }) },
+};
+
+/** Val Build has not answered: asked again, and not shown as a failure. */
+export const CheckRetrying: Story = {
+  args: {
+    upgrade: settings({ status: "checking", retry: { attempt: 2, of: 5 } }),
+  },
 };
 
 /** The check failed: what Val Build said, and Try again. */

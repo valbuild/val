@@ -26,7 +26,7 @@ import {
 /**
  * Where you are -- the site, or one proposal -- and the way to go somewhere
  * else. Always in the top bar, so a proposal can be opened without anything
- * prompting for it. `docs/proposals.md`, Flow B, "The switcher".
+ * prompting for it. `docs/features/proposals.md`, "Lifecycle".
  *
  * A proposal is a PLACE: choosing one navigates to its address, and in one
  * this reads its name on the proposal colour. Where you are must never be in

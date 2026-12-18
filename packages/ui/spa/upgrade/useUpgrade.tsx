@@ -8,13 +8,12 @@ import { useUpgradeCheck, type UpgradeCheckState } from "./useUpgradeCheck";
 import { upgradeLabelOf } from "./upgradeLabel";
 
 /*
- * Upgrades, as the Studio has them (valbuild/home
- * `docs/plans/upgrades-v2.md`, piece E): a notice. Val Build's admin app is
- * where a site is upgraded -- Updates, the upgrade's page, Publish -- so that
- * a Val bug never breaks the path that would fix it, and every hosted site
- * is upgraded the same way whatever Val it runs. What the Studio does is say
- * there is something to upgrade, and open the project's Updates in Val Build,
- * in a new tab.
+ * Upgrades, as the Studio has them (valbuild/home `docs/features/upgrades.md`,
+ * "Where people meet it"): a notice. Val Build's admin app is where a site is
+ * upgraded -- Updates, the upgrade's page, Publish -- so that a Val bug never
+ * breaks the path that would fix it, and every hosted site is upgraded the same
+ * way whatever Val it runs. What the Studio does is say there is something to
+ * upgrade, and open the project's Updates in Val Build, in a new tab.
  *
  * An upgrade already under way is followed there too: the Studio on the site
  * says one is running. The Studio at its proposal's address -- where Val
