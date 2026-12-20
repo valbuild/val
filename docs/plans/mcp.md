@@ -1025,6 +1025,13 @@ address serves, answers where to go and does nothing.
   reached for a verified person instead of a session cookie. A write in code
   mode is saved first, or refused, for either.
 
+**`edit_file` says what it was made from** (`basedOn`, `basedOnOf` in
+`@valbuild/shared/codeTools`, the Studio's own contract). Content checks it
+under its lock, after the save-first: a `.val.ts` the save rewrote, or a file
+somebody staged meanwhile, is refused as `file-moved` -- and the agent is told
+to read it again -- rather than overwritten with an edit of the old text.
+`write_files` sends none: it holds no read to vouch for.
+
 **Code mode.** A write turns the proposal's code mode on when nobody has ever
 set it -- the agent opened the proposal for this work -- and is refused, naming
 when, when a person turned it off: the assistant in the Studio is refused the
@@ -1052,6 +1059,16 @@ a proposal's MCP went to the site's pending changes. `platformProposal`
 reads the same `VAL_PROPOSAL`, `VAL_BRANCH`, `VAL_OVERLAY` and
 `VAL_BUILD_INPUTS` the wired file reads, from `__PLATFORM_SECRETS` first.
 
+And with the rest of what the API was given: the wired file hands
+`initValServer` the build's own source (`projectSource`), the content version
+and the dependencies too, without which the save before a code write has no
+`.val.ts` text to save into. `@valbuild/tanstack`'s `initValServer` records
+its `http` options by project (`hostedHttp.ts`), and its `initValMcp` passes
+them to `@valbuild/mcp` as `server` at the first MCP request. The wired file
+is imported with the route tree, before any request, so they are there. Same
+options, so the API and the MCP share one runtime too. `@valbuild/next` has
+no such wiring: Val's hosting builds TanStack Start.
+
 **Not built, and why.**
 
 - `quick_preview`: its answer is the browser half of a build, which the
@@ -1061,9 +1078,11 @@ reads the same `VAL_PROPOSAL`, `VAL_BRANCH`, `VAL_OVERLAY` and
   (`find_references`, `definition`, `type_at`): they run in the Studio's tab,
   over the project in the page, and nothing runs them on a server yet. Val
   Build checks a build anyway.
-- `basedOn` on a staging (refuse a file someone changed since it was read):
-  the Studio sends it from its held snapshot; the MCP holds none between
-  calls, and `edit_file` reads and stages in one call.
+- A regular expression in `search_code`: the search runs synchronously on the
+  app's server, where a pattern with catastrophic backtracking would block it
+  for everyone, and no deadline can interrupt a blocked event loop. The query
+  is plain text over MCP; the Studio, where it blocks only its own tab, keeps
+  the option.
 
 `docs/plans/admin-mcp.md` in valbuild/home (option B) has the other way: the
 CLI with a sign-in code, for coding agents with a shell. Not built yet.

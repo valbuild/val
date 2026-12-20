@@ -55,3 +55,4 @@ export {
   type TextEdit,
   type TextEditRefusal,
 } from "./editText";
+export { basedOnOf, stagedTextSha } from "./basedOn";

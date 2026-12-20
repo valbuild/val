@@ -4,6 +4,7 @@ import {
   CODE_READ_DEADLINE_MS,
   DeadlineError,
   EDIT_REFUSALS,
+  basedOnOf,
   classifyBasicError,
   codeReadToolOutcome,
   editText,
@@ -418,13 +419,25 @@ async function stage(
   name: string,
   files: Record<string, string | null>,
   message: string | undefined,
+  /**
+   * What the files were made from (`basedOnOf`), for content to check under
+   * its lock: absent for a write of nothing read.
+   */
+  basedOn?: Record<string, string | null>,
 ): Promise<ValToolResult> {
   const mode = await ensureCodeMode(api, name);
   if (mode !== null) return mode;
   const staged = await api.post(`/${name}/files`, {
     files,
     ...(message !== undefined ? { message } : {}),
+    ...(basedOn !== undefined ? { basedOn } : {}),
   });
+  if (staged.status === 409 && detailsCodeOf(staged.json) === "file-moved") {
+    return err(
+      "conflict",
+      `${messageOf(staged.json) ?? "A file changed since it was read."} Nothing was written. Read the file again (read_file) and make the change to what it holds now: pending content changes may have been saved into a .val.ts first, or someone else changed it. (file-moved)`,
+    );
+  }
   if (staged.status !== 200) return refusal(staged, "Staging the files");
   const answer = isRecord(staged.json) ? staged.json : {};
   return ok(
@@ -620,13 +633,17 @@ const readFileTool = readTool("read_file", {
 const searchCodeTool = readTool("search_code", {
   title: "Search code",
   description:
-    "Every line of the app's code that matches, as grep would: path, line number and the line. Lockfiles and minified files are not searched.",
+    "Every line of the app's code that contains the text, as grep -F would: path, line number and the line. Plain text only, not a regular expression: search for a distinctive part and read_file around it. Lockfiles and minified files are not searched.",
+  /*
+   * No `regex`, which the Studio's own search_code takes: a pattern runs
+   * synchronously over every file (`searchProject`), and here that is the
+   * app's server -- one with catastrophic backtracking would block it for
+   * everyone, and the deadline cannot interrupt a blocked event loop. In the
+   * Studio it only blocks the tab of whoever wrote it. `z.object` drops a
+   * `regex` sent anyway, so the shared search reads the query as text.
+   */
   inputSchema: z.object({
     query: z.string().min(1).describe("The text to find."),
-    regex: z
-      .boolean()
-      .optional()
-      .describe("Read query as a regular expression."),
     ignore_case: z.boolean().optional(),
     prefix: z
       .string()
@@ -736,11 +753,17 @@ const editFileTool = defineCodeTool(
         const code: FailureCode = EDIT_REFUSALS[edit.reason];
         return fromOutcome(failure(code, edit.message, { kind: "writes" }));
       }
+      /*
+       * What the edit was made from: a .val.ts the save before it rewrites,
+       * or a file somebody stages meanwhile, is then refused by content
+       * rather than overwritten with an edit of the old text.
+       */
       const staged = await stage(
         caller.api,
         at.name,
         { [filePath]: edit.text },
         message,
+        basedOnOf(own.files, [filePath]),
       );
       if (staged.status !== "ok" || !isRecord(staged.data)) return staged;
       return ok(
@@ -788,6 +811,8 @@ const buildProposalTool = defineCodeTool(
       }
       return found;
     };
+    /** Whether Val Build answered the ask: before that, nothing is known to build. */
+    let asked = false;
     const waiting = new AbortController();
     const timer = setTimeout(
       () => waiting.abort(),
@@ -798,8 +823,11 @@ const buildProposalTool = defineCodeTool(
         name: at.name,
         client: {
           get: (name) => one(api.get(`/${name}`)),
-          askBuild: (name, inputs) =>
-            one(api.post(`/${name}/build`, { inputs })),
+          askBuild: async (name, inputs) => {
+            const proposal = await one(api.post(`/${name}/build`, { inputs }));
+            asked = true;
+            return proposal;
+          },
         },
         signal: waiting.signal,
       });
@@ -829,6 +857,12 @@ const buildProposalTool = defineCodeTool(
             }),
           );
         case "failed":
+          if (outcome.cancelled === true && waiting.signal.aborted && !asked) {
+            return err(
+              "internal",
+              `No build was confirmed within ${wait_seconds ?? DEFAULT_BUILD_WAIT_SECONDS} seconds: Val Build did not answer the request for one in time, so it may not have started. Call build_proposal again -- a build already running is joined, not started twice -- or proposal_status to see whether one is (serverBuild).`,
+            );
+          }
           if (outcome.cancelled === true && waiting.signal.aborted) {
             return ok({
               status: "building",

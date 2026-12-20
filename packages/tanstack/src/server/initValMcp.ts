@@ -7,6 +7,14 @@ import {
 } from "@valbuild/mcp/metadata";
 import { keptOnce } from "@valbuild/shared/internal";
 import { VERSION } from "../version";
+import { hostedHttpOf } from "./hostedHttp";
+import type { ValHttpMode } from "./initValServer";
+
+function withHosted(http: ValHttpMode | undefined): {
+  server?: ValHttpMode;
+} {
+  return http !== undefined ? { server: http } : {};
+}
 
 /**
  * Val's tools over MCP, bound to this package.
@@ -64,6 +72,9 @@ export function initValMcp(
         initValMcpCore(valModules, config, {
           ...opts,
           versions: { next: tanstackVersion },
+          // What the API was given, read at the first MCP request: see
+          // `hostedHttp.ts`.
+          ...withHosted(hostedHttpOf(valModules)),
         }),
       ),
   );

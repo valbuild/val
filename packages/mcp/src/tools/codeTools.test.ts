@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ValProposal, ValServerConfig } from "@valbuild/server";
+import { stagedTextSha } from "@valbuild/shared/codeTools";
 import { createValTools } from "./createValTools";
 import { authorIdFromVerifiedSubject } from "./types";
 import type { ValToolContext, ValTools } from "./types";
@@ -40,7 +41,9 @@ type Call = {
 
 type Content = {
   calls: Call[];
-  answer: (call: Call) => { status: number; json: unknown } | undefined;
+  answer: (
+    call: Call,
+  ) => { status: number; json: unknown; delayMs?: number } | undefined;
 };
 
 let content: Content;
@@ -68,7 +71,11 @@ beforeEach(() => {
         headers,
       };
       content.calls.push(call);
-      const answer = content.answer(call) ?? answerDefault(call);
+      const answer: { status: number; json: unknown; delayMs?: number } =
+        content.answer(call) ?? answerDefault(call);
+      if (answer.delayMs !== undefined) {
+        await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
+      }
       return new Response(JSON.stringify(answer.json), {
         status: answer.status,
         headers: { "Content-Type": "application/json" },
@@ -422,5 +429,63 @@ describe("at the proposal's address", () => {
       (call) => call.path === `/proposals/${NAME}/build`,
     );
     expect(build?.body).toEqual({ inputs: "a".repeat(64) });
+  });
+
+  test("edit_file says what it was made from, and a file that moved is read again, not overwritten", async () => {
+    proposalState.codeMode = { on: true, changedBy: PROFILE, changedAt: null };
+    proposalState.files = { "src/Hero.tsx": "<h1>Hello</h1>\n" };
+    content.answer = (call) =>
+      call.method === "POST" && call.path === `/proposals/${NAME}/files`
+        ? {
+            status: 409,
+            json: {
+              message: "src/Hero.tsx changed since it was read.",
+              details: { code: "file-moved" },
+            },
+          }
+        : undefined;
+    const res = await tools("proposal").call(
+      "edit_file",
+      { path: "src/Hero.tsx", old_string: "Hello", new_string: "Hi" },
+      WRITER,
+    );
+    expect(res).toMatchObject({ status: "error", code: "conflict" });
+    expect(res.status === "error" && res.message).toContain("read_file");
+    const staging = content.calls.find(
+      (call) =>
+        call.method === "POST" && call.path === `/proposals/${NAME}/files`,
+    );
+    // The Studio's own contract: the sha of the proposal's text it edited.
+    expect(staging?.body).toMatchObject({
+      basedOn: {
+        "src/Hero.tsx": stagedTextSha("<h1>Hello</h1>\n"),
+      },
+    });
+  });
+
+  test("search_code reads its query as text: a regular expression is not run on the app's server", async () => {
+    const res = await tools("proposal").call(
+      "search_code",
+      { query: "Hel+o", regex: true },
+      WRITER,
+    );
+    expect(res).toMatchObject({ status: "ok", data: { total: 0 } });
+  });
+
+  test("a build not confirmed in time is not reported as building", async () => {
+    proposalState.files = { "src/New.tsx": "new\n" };
+    content.answer = (call) =>
+      call.method === "POST" && call.path === `/proposals/${NAME}/build`
+        ? { status: 200, json: { proposal: proposalJson() }, delayMs: 1500 }
+        : undefined;
+    const res = await tools("proposal").call(
+      "build_proposal",
+      { wait_seconds: 1 },
+      WRITER,
+    );
+    expect(res).toMatchObject({ status: "error" });
+    expect(res.status === "error" && res.message).toContain(
+      "build_proposal again",
+    );
   });
 });
