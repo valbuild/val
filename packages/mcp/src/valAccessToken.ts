@@ -1,4 +1,3 @@
-import { createPublicKey, verify as cryptoVerify } from "node:crypto";
 import {
   VAL_SCOPE_READ,
   authorIdFromVerifiedSubject,
@@ -25,11 +24,16 @@ import {
  * inconvenience. Adding it would also put a dependency in every install of
  * `@valbuild/next` for one function.
  *
- * The actual cryptography is still not hand-rolled — `node:crypto` does the
- * ECDSA and the JWK import. What is written here is the JWS envelope and the
- * claim checks, and the rules that keep that safe are worth stating because
- * this repository has already shipped the counterexample (`decodeJwt`: `exp`
- * never checked, a non-constant-time compare, verification skippable):
+ * The actual cryptography is still not hand-rolled — WebCrypto
+ * (`crypto.subtle`) does the ECDSA and the JWK import. Not `node:crypto`:
+ * Cloudflare's workerd, where Val Build hosts apps, refuses a `KeyObject` in
+ * `crypto.verify`'s options, so every valid signature read as invalid there.
+ * WebCrypto is the same API in Node, in workerd and in a browser.
+ *
+ * What is written here is the JWS envelope and the claim checks, and the
+ * rules that keep that safe are worth stating because this repository has
+ * already shipped the counterexample (`decodeJwt`: `exp` never checked, a
+ * non-constant-time compare, verification skippable):
  *
  * - **`alg` is pinned**, not read from the token. The header is only consulted
  *   for `kid`. A verifier that honours the token's own `alg` can be handed
@@ -41,9 +45,8 @@ import {
  *   provokes one rate-limited refetch rather than a refusal — see
  *   {@link UNKNOWN_KID_REFETCH_INTERVAL_MS}. Without that, this server's own
  *   cache turns any key rotation into an outage lasting the rest of the TTL.
- * - **ECDSA JWS signatures are raw `r||s`** (RFC 7518), not DER, which is what
- *   `dsaEncoding: "ieee-p1363"` below is for. Omit it and every valid signature
- *   is rejected — or worse, a future change makes it accept the wrong thing.
+ * - **ECDSA JWS signatures are raw `r||s`** (RFC 7518), not DER. WebCrypto's
+ *   ECDSA reads exactly that, so a DER signature is refused.
  */
 
 export type ValOAuthConfig = {
@@ -451,14 +454,20 @@ export async function verifyValAccessToken(
   if (signature === null) {
     return invalidToken("The access token's signature could not be read.");
   }
-  const signedData = Buffer.from(`${encodedHeader}.${encodedPayload}`, "ascii");
+  const signedData = new TextEncoder().encode(
+    `${encodedHeader}.${encodedPayload}`,
+  );
   // Every published key is tried when the token names no `kid`, so a rotation
   // that has not yet propagated to clients still verifies. With a `kid` the
   // filter above leaves one — or, if this process had not yet seen that key,
   // the one the refetch just found.
-  const verified = candidates.some((key) =>
-    verifyWithJwk(key, signedData, signature),
-  );
+  let verified = false;
+  for (const key of candidates) {
+    if (await verifyWithJwk(key, signedData, new Uint8Array(signature))) {
+      verified = true;
+      break;
+    }
+  }
   if (!verified) {
     return invalidToken("The access token's signature could not be verified.");
   }
@@ -583,24 +592,26 @@ function isVerifyingP256Key(key: Jwk, kid: string | null): boolean {
   return true;
 }
 
-function verifyWithJwk(
+async function verifyWithJwk(
   key: Jwk,
-  signedData: Buffer,
-  signature: Buffer,
-): boolean {
+  signedData: Uint8Array<ArrayBuffer>,
+  signature: Uint8Array<ArrayBuffer>,
+): Promise<boolean> {
   try {
-    const publicKey = createPublicKey({
-      key: { kty: "EC", crv: "P-256", x: String(key.x), y: String(key.y) },
-      format: "jwk",
-    });
-    return cryptoVerify(
-      "sha256",
-      signedData,
-      // `ieee-p1363` because a JWS ECDSA signature is the raw `r||s` pair, while
-      // node defaults to DER for EC keys. Getting this wrong rejects every
-      // valid signature.
-      { key: publicKey, dsaEncoding: "ieee-p1363" },
+    const publicKey = await crypto.subtle.importKey(
+      "jwk",
+      { kty: "EC", crv: "P-256", x: String(key.x), y: String(key.y) },
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    // The signature is the raw `r||s` pair JWS uses, which is what WebCrypto's
+    // ECDSA expects.
+    return await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      publicKey,
       signature,
+      signedData,
     );
   } catch {
     // A malformed key in an otherwise good key set should not take down
