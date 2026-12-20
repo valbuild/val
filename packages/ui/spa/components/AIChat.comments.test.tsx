@@ -9,7 +9,7 @@ import { TooltipProvider } from "./designSystem/tooltip";
 import { ValPortalProvider } from "./ValPortalProvider";
 import { ValThemeProvider } from "./ValThemeProvider";
 import { CommentsProvider, createComments } from "./comments/CommentsContext";
-import { createCommentStore } from "./comments/commentStore";
+import { createCommentStore, NEW_CHAT } from "./comments/commentStore";
 import {
   commentTargetKey,
   type AssistantComment,
@@ -36,8 +36,11 @@ const TITLE: CommentTarget = {
 function renderChat({
   failFirst = false,
   steer = false,
-}: { failFirst?: boolean; steer?: boolean } = {}) {
-  const comments = createComments(createCommentStore(null, "test"));
+  session = "test",
+}: { failFirst?: boolean; steer?: boolean; session?: string | null } = {}) {
+  const comments = createComments(
+    createCommentStore(null, session ?? NEW_CHAT),
+  );
   /** The ids of what was steered into a running turn. */
   const steerIds: string[] = [];
   const chat = createRef<AIChatHandle>();
@@ -52,13 +55,15 @@ function renderChat({
     calls++;
     return !(failFirst && calls === 1);
   });
-  render(
+  const tree = (currentSessionId: string | null) => (
     <ValThemeProvider theme="dark" setTheme={() => {}} config={undefined}>
       <ValPortalProvider>
         <TooltipProvider>
           <CommentsProvider value={comments}>
             <AIChat
               ref={chat}
+              currentSessionId={currentSessionId}
+              onCancel={() => {}}
               isConnected
               authError={false}
               mode="http"
@@ -75,9 +80,21 @@ function renderChat({
           </CommentsProvider>
         </TooltipProvider>
       </ValPortalProvider>
-    </ValThemeProvider>,
+    </ValThemeProvider>
   );
-  return { comments, onSendMessage, sent, chat, steerIds };
+  const view = render(tree(session));
+  /**
+   * Another chat on screen, as `useAI` does it: the transcript cleared, the
+   * tray moved (`onSessionBorn` / `onSessionCleared`) and the session
+   * changed, in one go.
+   */
+  const switchChat = (next: string | null) =>
+    act(() => {
+      chat.current?.clearMessages();
+      comments.store.setChat(next ?? NEW_CHAT);
+      view.rerender(tree(next));
+    });
+  return { comments, onSendMessage, sent, chat, steerIds, switchChat };
 }
 
 beforeEach(() => {
@@ -167,7 +184,7 @@ test("a queued message shows its comments, and removing it puts them back", () =
 });
 
 test("a chat's numbers continue above its sent comments when its drafts load after its messages", () => {
-  const { comments, chat } = renderChat();
+  const { comments, chat } = renderChat({ session: "opened-chat" });
   act(() =>
     chat.current?.loadMessages([
       {
@@ -316,7 +333,7 @@ test("a failed send keeps its comments' pins until it is retried", () => {
   expect(comments.store.numbersAt(TITLE_KEY)).toEqual([]);
 });
 
-test("a steer's comments leave once the server has it", () => {
+test("a steer's comments leave once it is read in its turn", () => {
   const { comments, chat, steerIds } = renderChat({ steer: true });
   act(() => chat.current?.startAssistantMessage("m1"));
   act(() => {
@@ -328,6 +345,8 @@ test("a steer's comments leave once the server has it", () => {
   expect(steerIds).toHaveLength(1);
   expect(comments.store.numbersAt(TITLE_KEY)).toEqual([1]);
   act(() => chat.current?.steerStatus(steerIds[0], "accepted"));
+  expect(comments.store.numbersAt(TITLE_KEY)).toEqual([1]);
+  act(() => chat.current?.steerStatus(steerIds[0], "delivered"));
   expect(comments.store.numbersAt(TITLE_KEY)).toEqual([]);
 });
 
@@ -359,5 +378,62 @@ test("a failed send's comments go back to their own chat, wherever the tray is",
   unmount();
   expect(comments.store.list()).toEqual([]);
   act(() => comments.store.setChat("chat-a"));
+  expect(comments.store.list().map((c) => c.text)).toEqual(["Shorter"]);
+});
+
+test("a new chat's numbers start again, whatever the chat before it sent", () => {
+  const { comments, chat, switchChat } = renderChat({ session: "chat-x" });
+  act(() =>
+    chat.current?.loadMessages([
+      {
+        id: "u1",
+        role: "user",
+        content: "Fix these",
+        status: "complete",
+        comments: [{ n: 5, text: "Shorter", targets: [TITLE] }],
+      },
+    ]),
+  );
+  switchChat(null);
+  let n: number | "full" = "full";
+  act(() => {
+    n = comments.store.add("First", [TITLE]);
+  });
+  expect(n).toBe(1);
+});
+
+test("a steer the server accepted and did not read keeps its comments", () => {
+  const { comments, chat, steerIds } = renderChat({ steer: true });
+  act(() => chat.current?.startAssistantMessage("m1"));
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  act(() => chat.current?.steerStatus(steerIds[0], "accepted"));
+  // Stopped before it was read: it waits in the queue, for the person.
+  fireEvent.click(screen.getByRole("button", { name: "Stop generating" }));
+  act(() => chat.current?.completeAssistantMessage("m1", { stopped: true }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Remove from the queue" }),
+  );
+  expect(comments.store.list().map((c) => c.text)).toEqual(["Shorter"]);
+});
+
+test("a failed send's comments go back on the tray when another chat opens", () => {
+  const { comments, switchChat } = renderChat({
+    failFirst: true,
+    session: null,
+  });
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  expect(comments.store.numbersAt(TITLE_KEY)).toEqual([1]);
+  switchChat("older-chat");
+  switchChat(null);
   expect(comments.store.list().map((c) => c.text)).toEqual(["Shorter"]);
 });

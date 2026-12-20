@@ -8,6 +8,7 @@ import {
   SentComments,
 } from "./comments/CommentTray";
 import { useCommentDrafts, useComments } from "./comments/CommentsContext";
+import { NEW_CHAT } from "./comments/commentStore";
 import { COMMENT_VIOLET } from "./comments/CommentPin";
 import { thinkingTail } from "./aiThinking";
 import { Internal } from "@valbuild/core";
@@ -1365,6 +1366,18 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   const shownSessionRef = useRef<string | null>(currentSessionId ?? null);
   shownSessionRef.current = currentSessionId ?? null;
 
+  /**
+   * The transcript is replaced (another chat, a new one): a send that failed
+   * in it goes with it, so its comments go back on the tray of their chat.
+   */
+  const unlockDropped = useCallback((dropped: readonly ChatMessage[]) => {
+    for (const message of dropped) {
+      if (message.commentBatch !== undefined) {
+        commentsRef.current?.store.unlock(message.commentBatch);
+      }
+    }
+  }, []);
+
   /** A message as it is shown in the transcript, once it is sent. */
   const userMessageOf = useCallback(
     (message: QueuedMessage, id: string, steered?: boolean): ChatMessage => ({
@@ -1782,6 +1795,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       });
     },
     clearMessages() {
+      unlockDropped(completedMessagesRef.current);
       setCompletedMessages([]);
       setCurrentMessage(null);
     },
@@ -1802,6 +1816,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
               lastActivityAt: Date.now(),
             },
       );
+      unlockDropped(completedMessagesRef.current);
       setCompletedMessages(
         live === undefined ? messages : messages.filter((m) => m !== live),
       );
@@ -1817,16 +1832,14 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       });
     },
     steerStatus(steerId: string, status: AISteerStatus, reason?: string) {
-      // The server has it: its comments are on their way, off the tray.
+      // Read in its turn: its comments are sent, off the tray. Not when it
+      // is only accepted: it can still come back to the queue, to be
+      // removed or edited.
       const steer = outboxRef.current.steers.find((s) => s.steerId === steerId);
       const message =
         steer?.message ??
         outboxRef.current.queue.find((m) => m.steered?.steerId === steerId);
-      if (
-        message?.commentBatch !== undefined &&
-        (status === "delivered" ||
-          (status === "accepted" && steer?.state !== "stranded"))
-      ) {
+      if (message?.commentBatch !== undefined && status === "delivered") {
         commentsRef.current?.store.release(message.commentBatch);
       }
       const { outbox: next, effect } = applySteerStatus(
@@ -2004,8 +2017,11 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
 
   /**
    * Comment numbers never come back in a chat: after a reload, the next
-   * draft is numbered above every comment the chat has sent.
+   * draft is numbered above every comment the chat has sent. Said for the
+   * chat these messages are in, so the store applies it to that chat and no
+   * other -- the tray can move before this renders (a new chat).
    */
+  const commentChat = currentSessionId ?? NEW_CHAT;
   useEffect(() => {
     const store = comments?.store;
     if (store === undefined) return;
@@ -2015,16 +2031,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         used = Math.max(used, comment.n);
       }
     }
-    if (used === 0) return;
-    store.noteUsed(used);
-    /*
-     * And again whenever the store moves: the surface shows this chat's
-     * drafts in an effect of its own (`setChat`), which runs AFTER this one
-     * when the chat and its messages arrive together -- and would otherwise
-     * start the chat's numbers again from 1.
-     */
-    return store.subscribe(() => store.noteUsed(used));
-  }, [messages, comments]);
+    if (used > 0) store.noteUsed(used, commentChat);
+  }, [messages, comments, commentChat]);
 
   /** The turn before ended in an error: the queue waits for the person. */
   const lastMessage = messages[messages.length - 1];
@@ -2322,8 +2330,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    * What never reached the server is this component's state, and goes when
    * it does (the panel closes): the queue, a steer stranded in a chat that
    * was left, a send that failed. So every comment still locked goes back on
-   * the tray -- except a sent steer's: the server may have it, and an answer
-   * about it may come. (One it has said yes to was released already.)
+   * the tray -- except a sent steer's: the server has it, or may have, and
+   * an answer about it may come.
    */
   useEffect(
     () => () => {
@@ -2331,7 +2339,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       if (store === undefined) return;
       for (const steer of outboxRef.current.steers) {
         if (
-          steer.state === "sending" &&
+          (steer.state === "sending" || steer.state === "accepted") &&
           steer.message.commentBatch !== undefined
         ) {
           store.release(steer.message.commentBatch);

@@ -15,6 +15,7 @@ import {
 } from "../../stores/react/useStoreValue";
 import type { AssistantComment } from "./assistantComments";
 import {
+  LOCK_RENEW_MS,
   createCommentStore,
   NEW_CHAT,
   type CommentStore,
@@ -115,7 +116,15 @@ export function CommentsFollowChat() {
     const onStorage = (event: StorageEvent) =>
       comments.store.storageChanged(event.key);
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    // This tab's locks are still held; another tab's, gone, are let go.
+    const timer = window.setInterval(
+      () => comments.store.tick(),
+      LOCK_RENEW_MS,
+    );
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.clearInterval(timer);
+    };
   }, [comments]);
   return null;
 }

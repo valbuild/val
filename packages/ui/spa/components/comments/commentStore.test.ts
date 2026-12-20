@@ -1,6 +1,11 @@
 import type { SourcePath } from "@valbuild/core";
 import { MAX_COMMENTS, type CommentTarget } from "./assistantComments";
-import { createCommentStore, NEW_CHAT } from "./commentStore";
+import {
+  createCommentStore,
+  LOCK_EXPIRES_MS,
+  LOCK_RENEW_MS,
+  NEW_CHAT,
+} from "./commentStore";
 import type { StorageLike } from "../../hooks/redeliveredWrites";
 
 function memoryStorage(): StorageLike & { map: Map<string, string> } {
@@ -120,7 +125,7 @@ test("opening another chat from history takes no drafts with it", () => {
 
 test("numbers continue above the ones already sent in the chat", () => {
   const store = createCommentStore(null, "chat");
-  store.noteUsed(9);
+  store.noteUsed(9, "chat");
   expect(store.add("next", [field("title")])).toBe(10);
 });
 
@@ -130,7 +135,7 @@ test("a draft numbered like a sent comment gets a new number", () => {
   const store = createCommentStore(null, "chat");
   store.add("a", [field("title")]);
   store.add("b", [field("body")]);
-  store.noteUsed(4);
+  store.noteUsed(4, "chat");
   expect(store.list().map((c) => [c.n, c.text])).toEqual([
     [5, "a"],
     [6, "b"],
@@ -172,15 +177,6 @@ test("the tray's limit counts the tray, not what waits to be sent", () => {
   // the comments are the same ones, never copies.
   store.unlock("m1");
   expect(store.list()).toHaveLength(MAX_COMMENTS + 1);
-});
-
-test("a lock is not stored: after a reload, its comments are drafts again", () => {
-  const storage = memoryStorage();
-  const store = createCommentStore(storage, "chat");
-  store.add("a", [field("title")]);
-  store.lock("m1");
-  const reloaded = createCommentStore(storage, "chat");
-  expect(reloaded.list().map((c) => c.text)).toEqual(["a"]);
 });
 
 test("a message sent after the tray moved to another chat clears its own", () => {
@@ -245,4 +241,112 @@ test("two tabs on one chat see each other's drafts and never share a number", ()
     [1, "from A"],
     [2, "from B"],
   ]);
+});
+
+test("a chat's sent numbers apply to that chat, not to the one on screen", () => {
+  const storage = memoryStorage();
+  const store = createCommentStore(storage, "chat-a");
+  store.setChat(NEW_CHAT);
+  store.add("for the new chat", [field("title")]);
+  // The chat that was left says what it had sent, after the tray moved.
+  store.noteUsed(5, "chat-a");
+  expect(store.list().map((c) => c.n)).toEqual([1]);
+  store.setChat("chat-a");
+  expect(store.add("next", [field("title")])).toBe(6);
+});
+
+test("a chat that gets its id takes the numbers it already sent under it", () => {
+  const store = createCommentStore(memoryStorage(), NEW_CHAT);
+  store.add("a", [field("title")]);
+  store.noteUsed(3, "minted-id");
+  store.adopt("minted-id");
+  expect(store.list().map((c) => c.n)).toEqual([4]);
+});
+
+describe("two tabs on one chat, while one has a message waiting", () => {
+  const CHAT_KEY = "val:assistant-comments:chat";
+  function tabs() {
+    const shared = memoryStorage();
+    let clock = 0;
+    const now = () => clock;
+    const tabAStorage = memoryStorage();
+    const tabA = createCommentStore(shared, "chat", tabAStorage, now);
+    const tabB = createCommentStore(shared, "chat", memoryStorage(), now);
+    return {
+      shared,
+      tabA,
+      tabB,
+      tabAStorage,
+      now,
+      advance: (ms: number) => {
+        clock += ms;
+      },
+    };
+  }
+
+  test("the other tab neither shows nor sends what is locked, but pins it", () => {
+    const { tabA, tabB } = tabs();
+    tabA.add("a", [field("title")]);
+    tabB.storageChanged(CHAT_KEY);
+    tabA.lock("m1");
+    tabB.storageChanged(CHAT_KEY);
+    expect(tabB.list()).toEqual([]);
+    expect(tabB.lock("m2")).toEqual([]);
+    expect(tabB.numbersAt(keyOf("title"))).toEqual([1]);
+  });
+
+  test("once sent, it is gone in the other tab too", () => {
+    const { tabA, tabB } = tabs();
+    tabA.add("a", [field("title")]);
+    tabA.lock("m1");
+    tabB.storageChanged(CHAT_KEY);
+    tabA.release("m1");
+    tabB.storageChanged(CHAT_KEY);
+    expect(tabB.numbersAt(keyOf("title"))).toEqual([]);
+  });
+
+  test("taken back, it is a draft in the other tab again", () => {
+    const { tabA, tabB } = tabs();
+    tabA.add("a", [field("title")]);
+    tabA.lock("m1");
+    tabB.storageChanged(CHAT_KEY);
+    tabA.unlock("m1");
+    tabB.storageChanged(CHAT_KEY);
+    expect(tabB.list().map((c) => c.text)).toEqual(["a"]);
+  });
+
+  test("a lock its tab stopped renewing is let go", () => {
+    const { tabA, tabB, advance } = tabs();
+    tabA.add("a", [field("title")]);
+    tabA.lock("m1");
+    tabB.storageChanged(CHAT_KEY);
+    advance(LOCK_RENEW_MS);
+    tabA.tick();
+    advance(LOCK_RENEW_MS);
+    tabB.tick();
+    // Still renewed in time.
+    expect(tabB.list()).toEqual([]);
+    // Tab A is closed: nobody renews it.
+    advance(LOCK_EXPIRES_MS);
+    tabB.tick();
+    expect(tabB.list().map((c) => c.text)).toEqual(["a"]);
+  });
+
+  test("the tab that locked it, reloaded, has it as a draft at once", () => {
+    const { shared, tabA, tabAStorage, now } = tabs();
+    tabA.add("a", [field("title")]);
+    tabA.lock("m1");
+    const reloaded = createCommentStore(shared, "chat", tabAStorage, now);
+    expect(reloaded.list().map((c) => c.text)).toEqual(["a"]);
+  });
+
+  test("a lock in a chat not on screen is released there", () => {
+    const { shared, tabA, now } = tabs();
+    tabA.add("a", [field("title")]);
+    tabA.lock("m1");
+    tabA.setChat("other");
+    tabA.release("m1");
+    const elsewhere = createCommentStore(shared, "chat", memoryStorage(), now);
+    expect(elsewhere.numbersAt(keyOf("title"))).toEqual([]);
+  });
 });

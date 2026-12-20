@@ -429,12 +429,18 @@ server has it. Writing a message locks the tray's drafts to it (`lock`,
 never for a suggestion): they leave the tray but keep their pins and
 numbers, and go with the message wherever it waits -- the queue, a steer,
 a failed send and its retry. When the server has it (a send that worked,
-a steer it accepted or delivered) the lock is released and they are gone.
-Taking a message back to edit, removing it, or closing the chat with it
-still unsent unlocks them, back on the tray of the chat they were written
-in. Locks live in memory only: after a reload they are drafts again. A
-queued row shows how many it carries. `useAI` sends what it is given and
-takes nothing itself.
+a steer read in its turn -- not one only accepted, which can still come
+back to the queue) the lock is released and they are gone. Taking a
+message back to edit, removing it, a failed send's transcript being
+replaced, or closing the chat with it still unsent unlocks them, back on
+the tray of the chat they were written in. A queued row shows how many it
+carries. `useAI` sends what it is given and takes nothing itself.
+
+A lock is written with the tab that holds it, so another tab on the chat
+shows those comments' pins but neither lists nor sends them. The holder
+renews it every minute; another tab lets go of one not renewed for three
+(the holding tab was closed), and the holding tab, reloaded, lets go of
+its own at once (its tab id is in `sessionStorage`).
 
 A new chat's drafts move to its id when the chat really exists -- its
 first send or upload worked, which is also when the URL learns the id
@@ -442,7 +448,9 @@ first send or upload worked, which is also when the URL learns the id
 Opening another chat takes nothing with it. Two tabs on one chat read
 each other's drafts through the `storage` event, so neither writes over
 the other or reuses a number, and a draft numbered like a comment the
-chat has already sent is renumbered above it.
+chat has already sent is renumbered above it. What a chat has sent is
+said for that chat (`noteUsed(n, chat)`), so it never renumbers the tray
+of the chat on screen when that is another.
 
 Esc belongs to comment mode only where nothing else uses it: a text
 input, a menu, a popover or a dialog keeps its own.
