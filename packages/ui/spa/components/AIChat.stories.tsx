@@ -1137,10 +1137,6 @@ export const InterleavedTurn: Story = {
   },
 };
 
-/**
- * A finished turn's thinking, as it is shown today: closed, one quiet
- * "Thought" line where it happened, which opens to all of it.
- */
 const THINKING_TURN: ChatMessage[] = [
   {
     id: "th-user",
@@ -1178,28 +1174,30 @@ const THINKING_TURN: ChatMessage[] = [
           "string or a missing import would only show up there.",
       },
       { kind: "tools", toolCallIds: ["il-6"] },
+      { kind: "thinking", text: "It renders." },
       { kind: "text", text: INTERLEAVED_TEXT[2] },
     ],
     turnStats: endTurn(startTurn(0), 14_200, { outputTokens: 1_840 }),
   },
 ];
 
-export const ThinkingCollapsed: Story = {
+/**
+ * A finished turn's thinking: each thought on one quiet line where it
+ * happened, cut off where the line ends. The "…" is what says there is more,
+ * and a click opens it in place. "It renders." fits, so it is not a button.
+ */
+export const Thinking: Story = {
   args: { initialMessages: THINKING_TURN },
 };
 
-/**
- * The same turn with every "Thought" open, to compare against
- * `ThinkingCollapsed`: what the reply would look like if thinking were shown
- * open by default.
- */
-export const ThinkingExpanded: Story = {
+/** The same turn with every thought that was cut off opened. */
+export const ThinkingOpen: Story = {
   args: { initialMessages: THINKING_TURN },
   play: async ({ canvasElement }) => {
-    for (const details of canvasElement.querySelectorAll("details")) {
-      if (details.querySelector("summary")?.textContent === "Thought") {
-        details.open = true;
-      }
+    for (const thought of canvasElement.querySelectorAll(
+      'button[data-testid="ai-thought"][aria-expanded="false"]',
+    )) {
+      if (thought instanceof HTMLElement) thought.click();
     }
   },
 };

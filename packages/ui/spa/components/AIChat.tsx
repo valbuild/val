@@ -3801,10 +3801,17 @@ function MessageParts({
 /**
  * The model's thinking, where it thought it. While it is the newest thing in
  * a reply on its way: its last line, as a sign of work (`aiThinking.ts`).
- * After that: one quiet line, "Thought", which opens to all of it.
+ * After that: the thought itself, on one quiet line, cut off where the line
+ * ends. A click opens it to all of it, in place.
+ *
+ * No chevron and no "Thought" label: the text says what it is, and the "…"
+ * at the end of the line is what says there is more. A thought short enough
+ * to fit has nothing more, so it is not a button at all (`useIsCutOff`).
  */
 function ThinkingPart({ text, live }: { text: string; live: boolean }) {
   const tail = thinkingTail(text);
+  const [open, setOpen] = useState(false);
+  const [lineRef, cutOff] = useIsCutOff(open, text);
   if (!tail) return null;
   if (live) {
     return (
@@ -3817,12 +3824,61 @@ function ThinkingPart({ text, live }: { text: string; live: boolean }) {
       </div>
     );
   }
-  return (
-    <details className="px-1 text-xs touch:text-sm text-fg-tertiary">
-      <summary className="cursor-pointer select-none">Thought</summary>
-      <p className="mt-1 whitespace-pre-wrap">{text}</p>
-    </details>
+  const line = (
+    <span
+      ref={lineRef}
+      className={cn("block", open ? "whitespace-pre-wrap" : "truncate")}
+    >
+      {text}
+    </span>
   );
+  const className =
+    "block w-full min-w-0 px-1 text-left text-xs touch:text-sm italic leading-relaxed text-fg-tertiary";
+  if (!cutOff && !open) {
+    return (
+      <div className={className} data-testid="ai-thought">
+        {line}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      data-testid="ai-thought"
+      onClick={() => setOpen((prev) => !prev)}
+      aria-expanded={open}
+      className={cn(
+        className,
+        "cursor-pointer hover:text-fg-secondary transition-colors",
+      )}
+    >
+      {line}
+    </button>
+  );
+}
+
+/**
+ * Whether a one-line element is cut off: its text is wider than the line.
+ * Measured, so it follows the width of the chat as the panel is resized. Not
+ * measured while `open`, when nothing is cut off and the answer would say so.
+ */
+function useIsCutOff(
+  open: boolean,
+  text: string,
+): [RefObject<HTMLSpanElement | null>, boolean] {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  const [cutOff, setCutOff] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const measure = () => setCutOff(el.scrollWidth > el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [open, text, cutOff]);
+  return [ref, cutOff];
 }
 
 /**

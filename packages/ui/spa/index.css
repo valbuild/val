@@ -666,6 +666,17 @@
   .prose hr {
     @apply border-border-primary my-4;
   }
+  /* The margins above separate blocks from each other, not from the box the
+     prose sits in: the first block's top and the last block's bottom would
+     otherwise land inside a chat bubble's padding, and its text would sit
+     12px above the middle. */
+  .prose > :first-child {
+    @apply mt-0;
+  }
+  .prose > :last-child,
+  .prose li:last-child {
+    @apply mb-0;
+  }
 }
 
 /*
