@@ -9,7 +9,9 @@ import type { Patch } from "@valbuild/core/patch";
 import { InMemoryPatchStore } from "@valbuild/server";
 import {
   createValRuntime,
+  draftForRequest,
   headWork,
+  type DraftToken,
   type ValRuntime,
 } from "@valbuild/server/internal";
 import { initFetchValDraft } from "./initValContent";
@@ -298,5 +300,107 @@ describe("on a site serving a content version", () => {
     const draft = await fetchValDraft();
     expect(draft).toEqual({ sources: {}, snapshot, draftMode: false });
     expect(draft?.atProposal).toBeUndefined();
+  });
+});
+
+describe("a page read with a token Val Build signed (view_draft_page)", () => {
+  // The token's check is the runtime's (`authorizeToken`, tested with real
+  // keys in `@valbuild/server`'s `valBuildToken.test.ts`); here, what the
+  // readers do with its answer. Memory mode accepts no token, so the answer
+  // is given here.
+  const SITE = "https://acme.example/";
+  const accepting = (runtime: Promise<ValRuntime>) => async () => ({
+    ...(await runtime),
+    authorizeToken: async (token: string, audience: string) =>
+      token === "signed" && audience === SITE,
+  });
+  const tokenOf = (token: string | null) => {
+    const accepted = jest.fn();
+    const draftToken: DraftToken = {
+      read: async () => (token === null ? null : { token, audience: SITE }),
+      accepted,
+    };
+    return { draftToken, accepted };
+  };
+
+  test("reads the draft without draft mode, and says it did", async () => {
+    const { runtime, edit } = runtimeOf({ authenticated: false });
+    await edit(EDITED, [{ op: "replace", path: ["text"], value: "DRAFT" }]);
+    const { draftToken, accepted } = tokenOf("signed");
+    const fetchValDraft = initFetchValDraft({
+      runtime: accepting(runtime),
+      isEnabled: async () => false,
+      getCookies: cookies(undefined),
+      token: draftToken,
+    });
+    expect(await fetchValDraft()).toEqual({
+      sources: { [EDITED]: { text: "DRAFT" } },
+      versions: await versionsOf(runtime, EDITED),
+    });
+    expect(accepted).toHaveBeenCalledTimes(1);
+  });
+
+  test("a token the runtime refuses is the published page, and says nothing", async () => {
+    const { runtime, edit } = runtimeOf({ authenticated: false });
+    await edit(EDITED, [{ op: "replace", path: ["text"], value: "DRAFT" }]);
+    const { draftToken, accepted } = tokenOf("made-up");
+    const fetchValDraft = initFetchValDraft({
+      runtime: accepting(runtime),
+      isEnabled: async () => false,
+      getCookies: cookies(undefined),
+      token: draftToken,
+    });
+    expect(await fetchValDraft()).toBeNull();
+    expect(accepted).not.toHaveBeenCalled();
+  });
+
+  test("a visitor, with no token, builds no runtime", async () => {
+    const runtime = jest.fn(() =>
+      Promise.reject(new Error("not for a visitor")),
+    );
+    const { draftToken } = tokenOf(null);
+    const fetchValDraft = initFetchValDraft({
+      runtime,
+      isEnabled: async () => false,
+      getCookies: cookies(undefined),
+      token: draftToken,
+    });
+    expect(await fetchValDraft()).toBeNull();
+    expect(
+      await draftForRequest({
+        runtime,
+        isEnabled: async () => false,
+        getCookies: cookies(undefined),
+        token: draftToken,
+      }),
+    ).toEqual({ enabled: false, draft: null });
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  test("fetchVal's source reads the draft for an accepted token, with no session", async () => {
+    const { runtime, edit } = runtimeOf({ authenticated: false });
+    await edit(EDITED, [{ op: "replace", path: ["text"], value: "DRAFT" }]);
+    const { draftToken, accepted } = tokenOf("signed");
+    const { enabled, draft } = await draftForRequest({
+      runtime: accepting(runtime),
+      isEnabled: async () => false,
+      getCookies: async () => {
+        throw new Error("the cookies are not asked for");
+      },
+      modules: {
+        getHeaders: async () => ({
+          get: (name: string) => (name === "host" ? "acme.example" : null),
+        }),
+      },
+      token: draftToken,
+    });
+    expect(enabled).toBe(true);
+    expect(accepted).toHaveBeenCalledTimes(1);
+    let read = draft?.module(EDITED);
+    if (read?.status === "pending") {
+      await read.ready;
+      read = draft?.module(EDITED);
+    }
+    expect(read).toMatchObject({ status: "ready", source: { text: "DRAFT" } });
   });
 });

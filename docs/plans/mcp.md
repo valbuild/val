@@ -627,8 +627,13 @@ re-implementing them per deployment.
 - **401 with `WWW-Authenticate`** carrying `resource_metadata` and `scope`, and
   **403 on insufficient scope** — the distinction RFC 6750 section 3.1 draws,
   and the one that tells a client whether to authorize again or to give up.
-- **Token validation** in `packages/next/src/server/valAccessToken.ts`, over
-  `node:crypto`. The rules that keep it safe are worth stating, because each is
+- **Token validation** in `@valbuild/server`'s `valBuildToken.ts`
+  (`verifyValBuildToken`), over WebCrypto, which `@valbuild/mcp`'s
+  `verifyValAccessToken` wraps with the endpoint's own URL as the audience. The
+  draft readers check the token admin.val.build reads a page with
+  (`view_draft_page`) by the same code. Not `node:crypto`: Cloudflare's workerd
+  refuses a `KeyObject` in `crypto.verify`'s options, so every valid token read
+  as invalid on a site Val Build hosts. The rules that keep it safe are worth stating, because each is
   there for a reason this repository has already met (D.8 is the
   counterexample it shipped):
   - **`alg` is pinned to ES256**, never read from the token; the header is
@@ -657,11 +662,10 @@ re-implementing them per deployment.
 version 6 is ESM-only, and this package is built by preconstruct and `require`d
 by Next.js server code, so an ESM-only dependency here is a runtime failure in
 consumers' apps rather than a build inconvenience. The cryptography is still not
-hand-rolled — `node:crypto` does the ECDSA and the JWK import — but the JWS
-envelope is written out. One thing to know before touching it: **ECDSA JWS
-signatures are raw `r||s`** (RFC 7518), not DER, which is what
-`dsaEncoding: "ieee-p1363"` is for. Omit it and every valid signature is
-rejected.
+hand-rolled — WebCrypto (`crypto.subtle`) does the ECDSA and the JWK import —
+but the JWS envelope is written out. One thing to know before touching it:
+**ECDSA JWS signatures are raw `r||s`** (RFC 7518), not DER, which is what
+WebCrypto's ECDSA reads; a DER signature is refused.
 
 **On this path the app's API key is the backend credential, and the verified
 `sub` travels as `authorId`** — which is the shape D.6 rejects. The difference is

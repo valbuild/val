@@ -43,6 +43,62 @@ type Headers = { get(name: string): string | null };
  */
 export type ReaderRuntime = () => Promise<ValRuntime>;
 
+/**
+ * A page read with a token Val Build signed for this site, rather than with
+ * an editor's session: admin.val.build's `view_draft_page`, which reads a
+ * page for an agent so it can check an edit it made. The runtime checks the
+ * token (`ValRuntime.authorizeToken`): Val Build's signature, this project,
+ * the site's root as its audience, and `val:read`. Such a request reads the
+ * draft as an editor's does, draft mode or not.
+ *
+ * A framework passes one where it can say so in the response (TanStack);
+ * without one, a bearer token is ignored, as it always was.
+ */
+export type DraftToken = {
+  /**
+   * The request's bearer token, and the audience it has to be for: the site's
+   * root, `<origin>/`. `null` when the request has none, which costs a visitor
+   * one header lookup and never builds the runtime.
+   */
+  read: () => Promise<{ token: string; audience: string } | null>;
+  /**
+   * The token was accepted and this request reads the draft. The framework
+   * says so in the response (`x-val-draft: shown`), which is how Val Build
+   * tells a page with the drafts from a published one, and keeps it out of
+   * shared caches. Called at most once a read.
+   */
+  accepted: () => void | Promise<void>;
+};
+
+/**
+ * Whether this request reads the draft, and the runtime to read it through:
+ * an editor's session in draft mode, or a token Val Build signed
+ * ({@link DraftToken}). `null` builds no runtime unless there was something
+ * to check.
+ */
+async function draftAccess(opts: {
+  runtime: ReaderRuntime;
+  enabled: boolean;
+  session: () => Promise<string | undefined>;
+  token?: DraftToken;
+}): Promise<ValRuntime | null> {
+  if (opts.enabled) {
+    // Possibly absent: a local `fs` server answers without one. The runtime
+    // decides, as the API does.
+    const session = await opts.session();
+    const runtime = await opts.runtime();
+    if (runtime.authorize(session)) return runtime;
+  }
+  const token = await opts.token?.read();
+  if (token === undefined || token === null) return null;
+  const runtime = await opts.runtime();
+  if (!(await runtime.authorizeToken(token.token, token.audience))) {
+    return null;
+  }
+  await opts.token?.accepted();
+  return runtime;
+}
+
 /** One module {@link readDraftChanges} read: what a reader's `reads` record. */
 export type DraftModuleRead = {
   path: ModuleFilePath;
@@ -60,8 +116,9 @@ const PASS: ModuleRead & EntryRead = { status: "pass" };
  * frameworks add only where draft mode and the cookies come from (and, in
  * TanStack, a proposal's snapshot).
  *
- * `null` -- and no read at all -- unless draft mode is on: a visitor pays one
- * cookie lookup. Otherwise the head's modules a patch touches or a publish
+ * `null` -- and no read at all -- unless draft mode is on or the request
+ * carries a token Val Build signed ({@link DraftToken}): a visitor pays one
+ * cookie lookup and one header lookup. Otherwise the head's modules a patch touches or a publish
  * wrote and the host has not rebuilt since, with the `.jsonValues()` entries
  * the draft changes in place of their markers, and the version of each (so
  * the page compares versions with what the Studio relays, not content).
@@ -75,20 +132,21 @@ export async function readDraftChanges(opts: {
   runtime: ReaderRuntime;
   isEnabled: () => Promise<boolean>;
   getCookies: () => Promise<Cookies>;
+  token?: DraftToken;
 }): Promise<{
   sources: Record<ModuleFilePath, Json>;
   versions: Record<ModuleFilePath, ModuleVersion>;
   reads: DraftModuleRead[];
 } | null> {
   try {
-    if (!(await opts.isEnabled())) {
-      return null;
-    }
-    // Possibly absent: a local `fs` server answers without one. The runtime
-    // decides, as the API does.
-    const session = (await opts.getCookies()).get(VAL_SESSION_COOKIE)?.value;
-    const runtime = await opts.runtime();
-    if (!runtime.authorize(session)) {
+    const runtime = await draftAccess({
+      runtime: opts.runtime,
+      enabled: await opts.isEnabled(),
+      session: async () =>
+        (await opts.getCookies()).get(VAL_SESSION_COOKIE)?.value,
+      token: opts.token,
+    });
+    if (runtime === null) {
       return null;
     }
     // One chain for the whole answer: asked "has it moved?" once.
@@ -156,6 +214,11 @@ type Loading<T> =
 export function serverDraftSource(opts: {
   runtime: ReaderRuntime;
   session: string | undefined;
+  /**
+   * The request was let in another way already (a token Val Build signed:
+   * {@link DraftToken}), so the session is not asked.
+   */
+  verified?: boolean;
   modules: boolean;
 }): ContentSource {
   const drafts = new Map<ModuleFilePath, Loading<Draft | null>>();
@@ -169,7 +232,9 @@ export function serverDraftSource(opts: {
   const runtime = (): Promise<Pinned | null> => {
     allowed ??= opts.runtime().then(
       async (runtime) => {
-        if (!runtime.authorize(opts.session)) return null;
+        if (opts.verified !== true && !runtime.authorize(opts.session)) {
+          return null;
+        }
         const synced = await runtime.ops.head.sync();
         if ("error" in synced) {
           Internal.log.error("could not read the draft", synced.error);
@@ -299,8 +364,10 @@ async function readEntry(
  * Whether this request reads the draft, and the source to read it from.
  *
  * `enabled` is draft mode; it decides edit tags whether or not the draft can
- * be read. The draft is `null` when draft mode is off, or the request's
- * cookies cannot be read (outside a request: published content).
+ * be read. A request with a token Val Build signed ({@link DraftToken}) is in
+ * draft mode when the token is accepted, and only then. The draft is `null`
+ * when draft mode is off, or the request's cookies cannot be read (outside a
+ * request: published content).
  *
  * `where` names where these readers may be called, for the errors a misuse
  * gets; without it (the single-entry readers) they stay quiet, as they were.
@@ -315,6 +382,8 @@ export async function draftForRequest(opts: {
    * the draft.
    */
   modules?: { getHeaders: () => Promise<Headers> };
+  /** See {@link DraftToken}. */
+  token?: DraftToken;
   where?: string;
 }): Promise<{ enabled: boolean; draft: ContentSource | null }> {
   const fail = (what: string, err: unknown) => {
@@ -331,6 +400,24 @@ export async function draftForRequest(opts: {
       err,
     );
   }
+  let verified = false;
+  if (!enabled && opts.token !== undefined) {
+    // Checked now rather than at the first read, as a session is: the
+    // signature is a request to nobody once the keys are cached, and whether
+    // the page shows the draft decides its edit tags.
+    try {
+      const runtime = await draftAccess({
+        runtime: opts.runtime,
+        enabled: false,
+        session: async () => undefined,
+        token: opts.token,
+      });
+      verified = runtime !== null;
+    } catch (err) {
+      fail("could not check the request's token!", err);
+    }
+    enabled = verified;
+  }
   if (!enabled) {
     return { enabled, draft: null };
   }
@@ -346,18 +433,21 @@ export async function draftForRequest(opts: {
       fail("could not read headers!", err);
     }
   }
-  let cookies: Cookies;
-  try {
-    cookies = await opts.getCookies();
-  } catch (err) {
-    fail("could not read cookies!", err);
-    return { enabled, draft: null };
+  let session: string | undefined;
+  if (!verified) {
+    try {
+      session = (await opts.getCookies()).get(VAL_SESSION_COOKIE)?.value;
+    } catch (err) {
+      fail("could not read cookies!", err);
+      return { enabled, draft: null };
+    }
   }
   return {
     enabled,
     draft: serverDraftSource({
       runtime: opts.runtime,
-      session: cookies.get(VAL_SESSION_COOKIE)?.value,
+      session,
+      verified,
       modules: opts.modules !== undefined && host !== null,
     }),
   };
