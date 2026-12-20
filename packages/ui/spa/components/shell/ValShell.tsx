@@ -2447,19 +2447,19 @@ const ValShellBody = memo(function ValShellBody({
                 })}
                 historyActive={navigation.isHistoryView}
                 onOpenHistory={() => navigation.navigate(VAL_HISTORY_ROUTE)}
-              /*
-               * Checks run on the developer's machine in local development,
-               * and on Val's platform for a hosted app. Not in the demo, whose
-               * server runs in the tab.
-               */
-              checks={
-                (mode === "fs" || mode === "http") && demo === null
-                  ? {
-                      active: navigation.isChecksView,
-                      onOpen: () => navigation.navigate(VAL_CHECKS_ROUTE),
-                    }
-                  : undefined
-              }
+                /*
+                 * Checks run on the developer's machine in local development,
+                 * and on Val's platform for a hosted app. Not in the demo, whose
+                 * server runs in the tab.
+                 */
+                checks={
+                  (mode === "fs" || mode === "http") && demo === null
+                    ? {
+                        active: navigation.isChecksView,
+                        onOpen: () => navigation.navigate(VAL_CHECKS_ROUTE),
+                      }
+                    : undefined
+                }
                 // In the demo the page has only the Studio's own errors to show (its
                 // server has no full check), so the button is there while it has some.
                 onOpenValidate={

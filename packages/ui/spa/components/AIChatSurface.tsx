@@ -298,9 +298,9 @@ function ConnectedChat({ className }: { className?: string }) {
                 retryPageCheck={checks.retryPageCheck}
                 pageCheckCanRun={checks.pageCheckCanRun}
                 retryChecks={checks.retryChecks}
-              onKeepAsCheck={(summary) =>
-                chatRef.current?.sendUserMessage(keepAsCheckMessage(summary))
-              }
+                onKeepAsCheck={(summary) =>
+                  chatRef.current?.sendUserMessage(keepAsCheckMessage(summary))
+                }
               />
             </>
           ) : undefined

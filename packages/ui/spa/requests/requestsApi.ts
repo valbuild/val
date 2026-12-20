@@ -227,12 +227,7 @@ export function createRequestsApi(
     dismiss: (id) =>
       call("POST", `/asks/${encodeURIComponent(id)}/dismiss`, {}, answered),
     withdraw: (id) =>
-      call(
-        "DELETE",
-        `/asks/${encodeURIComponent(id)}`,
-        undefined,
-        answered,
-      ),
+      call("DELETE", `/asks/${encodeURIComponent(id)}`, undefined, answered),
     people: (roles) =>
       call("GET", "/members", undefined, (json) => {
         const parsed = MembersResponse.safeParse(json);
