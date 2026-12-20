@@ -332,12 +332,35 @@ describe("two tabs on one chat, while one has a message waiting", () => {
     expect(tabB.list().map((c) => c.text)).toEqual(["a"]);
   });
 
-  test("the tab that locked it, reloaded, has it as a draft at once", () => {
+  test("a page that closes or reloads lets go of its locks at once", () => {
     const { shared, tabA, tabAStorage, now } = tabs();
     tabA.add("a", [field("title")]);
     tabA.lock("m1");
+    // `pagehide`, as `CommentsFollowChat` handles it.
+    tabA.unlockAll();
     const reloaded = createCommentStore(shared, "chat", tabAStorage, now);
     expect(reloaded.list().map((c) => c.text)).toEqual(["a"]);
+  });
+
+  test("one that crashed is let go of once it stops renewing", () => {
+    const { shared, tabA, tabAStorage, now, advance } = tabs();
+    tabA.add("a", [field("title")]);
+    tabA.lock("m1");
+    const reloaded = createCommentStore(shared, "chat", tabAStorage, now);
+    expect(reloaded.list()).toEqual([]);
+    advance(LOCK_EXPIRES_MS);
+    reloaded.tick();
+    expect(reloaded.list().map((c) => c.text)).toEqual(["a"]);
+  });
+
+  test("a duplicated tab does not take the original's locks", () => {
+    const { shared, tabA, tabAStorage, now } = tabs();
+    tabA.add("a", [field("title")]);
+    tabA.lock("m1");
+    // Duplicating a tab copies its sessionStorage.
+    const copy = createCommentStore(shared, "chat", tabAStorage, now);
+    expect(copy.list()).toEqual([]);
+    expect(copy.numbersAt(keyOf("title"))).toEqual([1]);
   });
 
   test("a lock in a chat not on screen is released there", () => {
@@ -349,4 +372,69 @@ describe("two tabs on one chat, while one has a message waiting", () => {
     const elsewhere = createCommentStore(shared, "chat", memoryStorage(), now);
     expect(elsewhere.numbersAt(keyOf("title"))).toEqual([]);
   });
+});
+
+describe("a tab that slept past its lock", () => {
+  const CHAT_KEY = "val:assistant-comments:chat";
+  function asleep() {
+    const shared = memoryStorage();
+    let clock = 0;
+    const now = () => clock;
+    const tabA = createCommentStore(shared, "chat", memoryStorage(), now);
+    const tabB = createCommentStore(shared, "chat", memoryStorage(), now);
+    tabA.add("a", [field("title")]);
+    tabA.add("b", [field("body")]);
+    tabA.lock("m1");
+    tabB.storageChanged(CHAT_KEY);
+    // Tab A is frozen: no tick for longer than a lock lasts.
+    clock += LOCK_EXPIRES_MS;
+    tabB.tick();
+    return { tabA, tabB };
+  }
+
+  test("does not send what another tab took meanwhile", () => {
+    const { tabA, tabB } = asleep();
+    expect(tabB.lock("m2").map((c) => c.n)).toEqual([1, 2]);
+    // Tab A wakes.
+    tabA.tick();
+    expect(tabA.claim("m1")).toEqual([]);
+    // And never takes it back from tab B.
+    tabB.storageChanged(CHAT_KEY);
+    expect(tabB.claim("m2")?.map((c) => c.n)).toEqual([1, 2]);
+  });
+
+  test("sends what nobody took, and the other tab stops showing it", () => {
+    const { tabA, tabB } = asleep();
+    expect(tabB.list()).toHaveLength(2);
+    expect(tabA.claim("m1")?.map((c) => c.n)).toEqual([1, 2]);
+    tabB.storageChanged(CHAT_KEY);
+    expect(tabB.list()).toEqual([]);
+  });
+
+  test("does not send what another tab sent meanwhile", () => {
+    const { tabA, tabB } = asleep();
+    tabB.lock("m2");
+    tabB.release("m2");
+    expect(tabA.claim("m1")).toEqual([]);
+  });
+});
+
+test("a lock that is not there claims nothing", () => {
+  const store = createCommentStore(null);
+  expect(store.claim("m1")).toBeNull();
+});
+
+test("with storage refusing writes, the drafts stay on screen", () => {
+  const full: StorageLike = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error("QuotaExceededError");
+    },
+    removeItem: () => {},
+  };
+  const store = createCommentStore(full, "chat", memoryStorage());
+  store.add("a", [field("title")]);
+  store.tick();
+  store.storageChanged(null);
+  expect(store.list().map((c) => c.text)).toEqual(["a"]);
 });

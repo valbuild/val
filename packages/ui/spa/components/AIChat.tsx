@@ -1378,6 +1378,25 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     }
   }, []);
 
+  /**
+   * The comments to send with a message, as it goes: those of its lock that
+   * are still this tab's (`CommentStore.claim`) -- another tab may have
+   * taken some while this one slept. Without a lock, what it carries.
+   */
+  const commentsToSend = useCallback(
+    (message: {
+      comments?: AssistantComment[];
+      commentBatch?: string;
+    }): AssistantComment[] => {
+      const claimed =
+        message.commentBatch === undefined
+          ? null
+          : (commentsRef.current?.store.claim(message.commentBatch) ?? null);
+      return claimed ?? message.comments ?? [];
+    },
+    [],
+  );
+
   /** A message as it is shown in the transcript, once it is sent. */
   const userMessageOf = useCallback(
     (message: QueuedMessage, id: string, steered?: boolean): ChatMessage => ({
@@ -1966,11 +1985,23 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   const deliver = useCallback(
     (message: QueuedMessage): boolean => {
       const { attachments } = message;
+      const comments = commentsToSend(message);
+      if (
+        message.commentBatch !== undefined &&
+        comments.length === 0 &&
+        message.displayText.trim() === "" &&
+        (attachments?.length ?? 0) === 0 &&
+        (message.doc === undefined ||
+          collectImageKeysFromDoc(message.doc).length === 0)
+      ) {
+        // Comments alone, and another tab has sent them all meanwhile:
+        // nothing is left to send.
+        return true;
+      }
       const msgId = nextId();
-      const userMsg = userMessageOf(message, msgId);
+      const userMsg = userMessageOf({ ...message, comments }, msgId);
       setCompletedMessages((prev) => [...prev, userMsg]);
 
-      const comments = message.comments ?? [];
       const sent = onSendMessage
         ? comments.length > 0
           ? onSendMessage(
@@ -2006,7 +2037,13 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       }
       return sent;
     },
-    [userMessageOf, onSendMessage, setAwaitingSince, armForSend],
+    [
+      userMessageOf,
+      onSendMessage,
+      setAwaitingSince,
+      armForSend,
+      commentsToSend,
+    ],
   );
 
   /**
@@ -2158,7 +2195,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
               queued.attachments,
               queued.context,
               steerId,
-              queued.comments,
+              commentsToSend(queued),
             )
           ) {
             updateOutbox((prev) =>
@@ -2477,7 +2514,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           errorMsg.userDoc ?? getTextContent(errorMsg.content);
         // With the comments it was written with, not whatever is on the
         // tray now: those are for the next message.
-        const retryComments = errorMsg.comments ?? [];
+        const retryComments = commentsToSend(errorMsg);
         const sent = onSendMessage
           ? retryComments.length > 0
             ? onSendMessage(

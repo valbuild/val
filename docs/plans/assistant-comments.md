@@ -436,11 +436,16 @@ replaced, or closing the chat with it still unsent unlocks them, back on
 the tray of the chat they were written in. A queued row shows how many it
 carries. `useAI` sends what it is given and takes nothing itself.
 
-A lock is written with the tab that holds it, so another tab on the chat
-shows those comments' pins but neither lists nor sends them. The holder
-renews it every minute; another tab lets go of one not renewed for three
-(the holding tab was closed), and the holding tab, reloaded, lets go of
-its own at once (its tab id is in `sessionStorage`).
+A lock is written with the page that holds it (an id new on every page
+load, so a duplicated tab is not taken for the original), so another tab
+on the chat shows those comments' pins but neither lists nor sends them.
+The holder renews it every minute and whenever the page is shown again; a
+page that closes or reloads lets go of its locks (`pagehide`), and another
+tab lets go of one not renewed for three minutes (the page crashed, or is
+asleep). A page that slept past that claims its comments again just before
+it sends (`claim`), and sends only those no other tab has taken or sent
+meanwhile. While storage refuses writes, the drafts on screen are kept in
+memory and not read back over.
 
 A new chat's drafts move to its id when the chat really exists -- its
 first send or upload worked, which is also when the URL learns the id

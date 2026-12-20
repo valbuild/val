@@ -55,8 +55,19 @@ export type CommentStore = {
   release(batch: string): void;
   /** The message was taken back or dropped: its comments are drafts again. */
   unlock(batch: string): void;
-  /** Every lock undone: the messages that held them are gone (unmount). */
+  /**
+   * Every lock undone: the messages that held them are gone (the chat
+   * unmounted, or the page is closing or reloading).
+   */
   unlockAll(): void;
+  /**
+   * Just before a locked message is sent: the comments of `batch` that are
+   * still this tab's to send, held afresh. One another tab has since taken
+   * (this tab was asleep past {@link LOCK_EXPIRES_MS}, and it locked it to
+   * a message of its own, or sent it) is dropped from the lock. `null` if
+   * there is no such lock.
+   */
+  claim(batch: string): AssistantComment[] | null;
   /**
    * Show this chat's drafts, and no other's. A chat not yet started is
    * {@link NEW_CHAT}.
@@ -83,8 +94,9 @@ export type CommentStore = {
    */
   storageChanged(key: string | null): void;
   /**
-   * Once in a while ({@link LOCK_RENEW_MS}): this tab's locks are still
-   * held, and another tab's that were not renewed in time are let go.
+   * Once in a while ({@link LOCK_RENEW_MS}), and when the page is shown
+   * again: this tab's locks are still held, and another tab's that were not
+   * renewed in time are let go.
    */
   tick(): void;
 };
@@ -92,8 +104,6 @@ export type CommentStore = {
 /** The key of a chat before its first message, which is when it gets an id. */
 export const NEW_CHAT = "new";
 const PREFIX = "val:assistant-comments:";
-/** Where this tab's id is kept, in the tab's own storage. */
-const TAB_KEY = "val:assistant-comments-tab";
 
 /**
  * How often a tab says its locks are still held, and how long another tab
@@ -178,7 +188,7 @@ function write(
   chat: string,
   state: Stored,
   heldBy: (batch: string) => Held | undefined,
-) {
+): boolean {
   try {
     if (state.drafts.length === 0 && state.next === 1) {
       storage.removeItem(PREFIX + chat);
@@ -197,8 +207,10 @@ function write(
         }),
       );
     }
+    return true;
   } catch {
     // Storage full or blocked: the drafts live as long as the tab.
+    return false;
   }
 }
 
@@ -209,19 +221,6 @@ function inMemory(): StorageLike {
     setItem: (key, value) => void items.set(key, value),
     removeItem: (key) => void items.delete(key),
   };
-}
-
-/** This tab's id: the same after a reload of the tab, and no other tab's. */
-function tabIdOf(storage: StorageLike): string {
-  try {
-    const existing = storage.getItem(TAB_KEY);
-    if (existing !== null) return existing;
-    const id = randomUUID();
-    storage.setItem(TAB_KEY, id);
-    return id;
-  } catch {
-    return randomUUID();
-  }
 }
 
 /** Renumber the free drafts at or below `n`, above it. */
@@ -253,12 +252,14 @@ export function createCommentStore(
    */
   const kept = storage ?? inMemory();
   const keptForTab = tabStorage ?? kept;
-  // Only a tab's own storage can say which tab this is after a reload; where
-  // there is none, every store is a tab of its own.
-  const tab =
-    tabStorage !== null && tabStorage !== storage
-      ? tabIdOf(tabStorage)
-      : randomUUID();
+  /*
+   * This page's: new on every load. Not kept in the tab's storage, which a
+   * duplicated tab is given a copy of -- the copy would take the original's
+   * locks for its own. A page that is closing or reloading lets go of its
+   * locks (`unlockAll`, on `pagehide`); one that crashed is let go of when
+   * it stops renewing them.
+   */
+  const tab = randomUUID();
   /** Where a chat's drafts are kept. */
   const storeOf = (key: string) => (key === NEW_CHAT ? keptForTab : kept);
   /** Which chat each locked batch is in, its numbers, and when it was said. */
@@ -270,8 +271,16 @@ export function createCommentStore(
     const lock = locks.get(batch);
     return lock === undefined ? undefined : { tab, at: lock.at };
   };
-  const save = (key: string, state: Stored) =>
-    write(storeOf(key), key, state, heldBy);
+  /**
+   * Whether the chat on screen is in memory only: its last write failed, so
+   * reading it back would lose what storage would not take.
+   */
+  let unsaved = false;
+  let current = chat;
+  const save = (key: string, state: Stored) => {
+    const saved = write(storeOf(key), key, state, heldBy);
+    if (key === current) unsaved = !saved;
+  };
   /** The highest number each chat has sent, as far as this tab knows. */
   const usedIn = new Map<string, number>();
   /**
@@ -281,6 +290,8 @@ export function createCommentStore(
    * renewed in time is let go the same way.
    */
   const load = (key: string): Stored => {
+    // The chat on screen whose last write failed: storage is behind it.
+    if (key === current && unsaved) return state;
     const stored = read(storeOf(key), key) ?? { next: 1, drafts: [] };
     const batchOf = new Map<number, string>();
     for (const [batch, lock] of locks) {
@@ -291,12 +302,21 @@ export function createCommentStore(
       next: stored.next,
       drafts: stored.drafts.map((d) => {
         const batch = batchOf.get(d.n);
-        if (batch !== undefined) return { ...commentOf(d), batch };
-        if (
+        const foreign =
           d.held !== undefined &&
           d.held.tab !== tab &&
-          now() - d.held.at < LOCK_EXPIRES_MS
-        ) {
+          now() - d.held.at < LOCK_EXPIRES_MS;
+        if (batch !== undefined && !foreign) {
+          return { ...commentOf(d), batch };
+        }
+        if (batch !== undefined) {
+          // Let go while this tab was asleep, and another has it now.
+          const lock = locks.get(batch);
+          if (lock !== undefined) {
+            lock.numbers = lock.numbers.filter((n) => n !== d.n);
+          }
+        }
+        if (foreign && d.held !== undefined) {
           return { ...commentOf(d), held: d.held };
         }
         return commentOf(d);
@@ -306,7 +326,6 @@ export function createCommentStore(
     return (used === undefined ? null : aboveUsed(loaded, used)) ?? loaded;
   };
 
-  let current = chat;
   let state: Stored = load(chat);
   /**
    * What this tab's new chat held when the tray moved off it: what `adopt`
@@ -485,6 +504,7 @@ export function createCommentStore(
       if (chat === current) return;
       if (current === NEW_CHAT) leftNew = state;
       current = chat;
+      unsaved = false;
       state = load(chat);
       changed();
     },
@@ -539,6 +559,22 @@ export function createCommentStore(
       // Never below what this tab has handed out already.
       state = { ...fresh, next: Math.max(fresh.next, state.next) };
       changed();
+    },
+    claim(batch) {
+      const lock = locks.get(batch);
+      if (lock === undefined) return null;
+      lock.at = now();
+      // `load` drops from the lock what another tab has taken meanwhile.
+      const fresh = load(lock.chat);
+      if (lock.chat === current) {
+        state = { ...fresh, next: Math.max(fresh.next, state.next) };
+        changed();
+      } else {
+        rewrite(lock.chat, (drafts) => drafts);
+      }
+      const theirs = fresh.drafts.filter((d) => d.batch === batch);
+      if (theirs.length === 0) locks.delete(batch);
+      return theirs.map(commentOf);
     },
     tick() {
       const at = now();

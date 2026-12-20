@@ -117,13 +117,27 @@ export function CommentsFollowChat() {
       comments.store.storageChanged(event.key);
     window.addEventListener("storage", onStorage);
     // This tab's locks are still held; another tab's, gone, are let go.
-    const timer = window.setInterval(
-      () => comments.store.tick(),
-      LOCK_RENEW_MS,
-    );
+    const tick = () => comments.store.tick();
+    const timer = window.setInterval(tick, LOCK_RENEW_MS);
+    // Timers sleep in a hidden or frozen page: say so again on waking.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    // A page closing or reloading takes its waiting messages with it: their
+    // comments are drafts again, for the next page and for other tabs. One
+    // kept for going back to (`persisted`) keeps them.
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) comments.store.unlockAll();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", tick);
+    window.addEventListener("pagehide", onPageHide);
     return () => {
       window.removeEventListener("storage", onStorage);
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", tick);
+      window.removeEventListener("pagehide", onPageHide);
     };
   }, [comments]);
   return null;
