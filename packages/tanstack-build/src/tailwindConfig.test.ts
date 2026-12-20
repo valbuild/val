@@ -21,6 +21,8 @@ let probe: Record<
   | "fromAnImportedSheet"
   | "missingFile"
   | "missingPackage"
+  | "absoluteMissing"
+  | "inAString"
   | "noLoader",
   Outcome
 >;
@@ -78,4 +80,17 @@ test("a build that cannot load modules points at what the stylesheet can say ins
   expect(error).toContain("@theme");
   expect(error).toContain("@utility");
   expect(error).toContain("@custom-variant");
+});
+
+test("an absolute path to nothing says the file does not exist, not to install it", () => {
+  const error = errorOf(probe.absoluteMissing);
+  expect(error).toContain("/nowhere/tailwind.config.js");
+  expect(error).toContain("does not exist");
+  expect(error).not.toContain("package.json");
+});
+
+test("a directive inside a CSS string is left as the page shows it", () => {
+  const css = cssOf(probe.inAString);
+  expect(css).toContain(`content: "@config '../label'"`);
+  expect(css).toMatch(/\.bg-brand\s*\{\s*background-color: #abcdef/);
 });

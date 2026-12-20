@@ -1716,19 +1716,36 @@ export function packageOf(specifier: string) {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!;
 }
 
-/** Bare specifiers imported anywhere in the project's own source. */
+/**
+ * A build tool's own config: `vite.config.ts`, `tailwind.config.js` and the
+ * like. Read by the build in CI, never loaded by the site, so what it imports
+ * is not something the site imports. Without this, the `vite.config.ts` every
+ * TanStack Start project has imports `vite` and `@tailwindcss/vite`, and both
+ * counted as the app's own imports and were layered.
+ */
+const BUILD_CONFIG =
+  /(^|\/)(vite|vitest|tailwind|postcss|rollup|rolldown)\.config\.[cm]?[jt]sx?$/;
+
+/**
+ * Bare specifiers imported anywhere in the project's own source, except a
+ * build tool's config (`BUILD_CONFIG`).
+ */
 function importedSpecifiers(files: Record<string, string>) {
   const found = new Set<string>();
   // A regex rather than a parse: this runs over every file in the project and
   // only needs the specifier, which is unambiguous in both forms. A false
   // positive costs one unused chunk; the builder's own resolver is what
   // actually decides, and it reports anything this missed.
+  //
+  // `require("x")` too: a `.cjs` file the app imports loads its dependencies
+  // that way, and they are as much the app's as an `import` is.
   const IMPORT =
-    /(?:from|import)\s*["']([^"'.][^"']*)["']|import\s*\(\s*["']([^"'.][^"']*)["']/g;
+    /(?:from|import)\s*["']([^"'.][^"']*)["']|import\s*\(\s*["']([^"'.][^"']*)["']|\brequire\s*\(\s*["']([^"'.][^"']*)["']\s*\)/g;
   for (const [path, code] of Object.entries(files)) {
     if (!/\.(tsx?|jsx?|mjs|cjs)$/.test(path)) continue;
+    if (BUILD_CONFIG.test(path)) continue;
     for (const match of code.matchAll(IMPORT)) {
-      const specifier = match[1] ?? match[2];
+      const specifier = match[1] ?? match[2] ?? match[3];
       if (specifier && !specifier.startsWith("#")) found.add(specifier);
     }
   }

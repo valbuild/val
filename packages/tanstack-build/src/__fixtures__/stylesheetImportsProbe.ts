@@ -111,11 +111,29 @@ async function main() {
         "date-fns": "4.0.0",
       },
     };
-    const layerDepsWithBuildTools = layerDepsOf(tooling, files);
-    const layerDepsImportingVite = layerDepsOf(tooling, {
+    // Every TanStack Start project's vite.config.ts imports both: the build
+    // reads it, the site never loads it.
+    const withViteConfig = {
       ...files,
+      "vite.config.ts":
+        'import { defineConfig } from "vite";\n' +
+        'import tailwindcss from "@tailwindcss/vite";\n' +
+        "export default defineConfig({ plugins: [tailwindcss()] });\n",
+    };
+    const layerDepsWithBuildTools = layerDepsOf(tooling, withViteConfig);
+    const layerDepsImportingVite = layerDepsOf(tooling, {
+      ...withViteConfig,
       "src/server.ts": 'import { createServer } from "vite";\n',
     });
+    // A build tool's name, loaded at runtime by a CommonJS file the app has.
+    const layerDepsRequiringPostcss = layerDepsOf(
+      { dependencies: { ...tooling.dependencies, postcss: "8.0.0" } },
+      {
+        ...withViteConfig,
+        "src/legacy.cjs":
+          'const postcss = require("postcss");\nmodule.exports = postcss;\n',
+      },
+    );
 
     const built = await buildUserApp({
       files,
@@ -129,6 +147,7 @@ async function main() {
         layerDeps,
         layerDepsWithBuildTools,
         layerDepsImportingVite,
+        layerDepsRequiringPostcss,
         assetNames: Object.keys(assets),
         assetBase64: Object.values(assets),
         fontBase64: FONT_BYTES.toString("base64"),

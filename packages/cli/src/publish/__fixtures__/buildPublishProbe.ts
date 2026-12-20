@@ -235,6 +235,11 @@ const BUILD_TOOLS: Record<string, string> = {
       "unused-and-unbuildable": "^1.0.0",
     },
   }),
+  // As every TanStack Start project has it: what the build reads, not the site.
+  "vite.config.ts":
+    'import { defineConfig } from "vite";\n' +
+    'import tailwindcss from "@tailwindcss/vite";\n' +
+    "export default defineConfig({ plugins: [tailwindcss()] });\n",
 };
 
 function writeProject(extra: Record<string, string> = {}): string {

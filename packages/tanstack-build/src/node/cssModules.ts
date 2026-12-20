@@ -9,7 +9,7 @@
 // and its version is whatever the project's lockfile pinned, exactly like the
 // vendor layer.
 import { createRequire } from "node:module";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { CssModuleLoader, LoadedCssModule } from "../build";
 import { dynamicImport } from "./dynamicImport";
@@ -27,6 +27,8 @@ export function cssModuleLoader(dir: string): CssModuleLoader {
     // DISK -- is how `@config "../tailwind.config.js"` could never be found.
     const from = join(root, base);
     const isRelative = id.startsWith("./") || id.startsWith("../");
+    // A path on the disk, written as one: a file, never a package.
+    const isAbsolutePath = isAbsolute(id);
     let resolved: string;
     try {
       resolved = require.resolve(id, { paths: [from] });
@@ -39,7 +41,11 @@ export function cssModuleLoader(dir: string): CssModuleLoader {
             `Tailwind's @${hint} names a file that does not exist: there is no ` +
               `'${relative(root, join(from, id))}' in the project. A path in @${hint} is ` +
               `relative to the stylesheet it is written in; fix the path, or remove the directive.`
-          : `Tailwind's '@${hint} "${id}"' names a package that is not installed in the project. ` +
+          : isAbsolutePath
+            ? `Tailwind's '@${hint} "${id}"' names a file that does not exist. ` +
+              `Fix the path -- a relative one, from the stylesheet, works on every machine -- ` +
+              `or remove the directive.`
+            : `Tailwind's '@${hint} "${id}"' names a package that is not installed in the project. ` +
               `Add '${packageName(id)}' to package.json and install, or remove the directive.`,
       );
     }

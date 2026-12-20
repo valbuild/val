@@ -92,6 +92,15 @@ async function main() {
     missingPackage: await build({
       "src/styles.css": `@import "tailwindcss";\n@plugin "@acme/tailwind-plugin/extra";\n`,
     }),
+    absoluteMissing: await build({
+      "src/styles.css": `@import "tailwindcss";\n@config "/nowhere/tailwind.config.js";\n`,
+    }),
+    // A directive written in a CSS string is text the page shows.
+    inAString: await build({
+      "src/styles.css":
+        `@import "tailwindcss";\n@config "../tailwind.config.js";\n` +
+        `.label::before { content: "@config '../label'"; }\n`,
+    }),
     noLoader: await build(
       {
         "src/styles.css": `@import "tailwindcss";\n@config "../tailwind.config.js";\n`,

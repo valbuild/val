@@ -89,9 +89,15 @@ function wrap(css: string, conditions: string) {
   return out;
 }
 
-/** `@config "x"` / `@plugin 'x'`, with the quote and the id captured. */
-const MODULE_DIRECTIVE_OR_COMMENT =
-  /\/\*[\s\S]*?\*\/|(@(?:config|plugin)\s+)(["'])([^"']+)\2/g;
+/**
+ * `@config "x"` / `@plugin 'x'`, with the quote and the id captured -- or a
+ * comment or a quoted string, matched so it can be skipped. A directive in
+ * either is text, not a directive: `content: "@config '../x'"` is what a page
+ * shows, and rewriting it would change that. A string starts before any `@`
+ * inside it, so it is consumed whole before the directive could match.
+ */
+const MODULE_DIRECTIVE_OR_SKIPPED =
+  /\/\*[\s\S]*?\*\/|(@(?:config|plugin)\s+)(["'])([^"']+)\2|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g;
 
 /**
  * `@config` / `@plugin` ids, made relative to the project root rather than to
@@ -116,7 +122,7 @@ const MODULE_DIRECTIVE_OR_COMMENT =
 export function rebaseModuleDirectives(path: string, css: string): string {
   const from = dirname(path).split("/").filter(Boolean);
   return css.replace(
-    MODULE_DIRECTIVE_OR_COMMENT,
+    MODULE_DIRECTIVE_OR_SKIPPED,
     (
       match,
       directive: string | undefined,
