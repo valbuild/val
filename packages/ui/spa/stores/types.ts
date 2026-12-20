@@ -425,6 +425,19 @@ export type SystemEvent =
       refusal: { message: string; error: PlanRefusalErrorT };
     }
   /**
+   * The proposal this Studio is at was merged or closed: these are held and
+   * never sent. Once, when content first says so.
+   */
+  | {
+      type: "patch:save-finished";
+      patches: PatchId[];
+      finished: {
+        status: "merged" | "closed";
+        at: string | null;
+        continuedIn: string | null;
+      };
+    }
+  /**
    * Something the editor should be told changed: an error, the network,
    * held edits. One event for all of them because a UI shows them
    * together — see `StatusStore`.

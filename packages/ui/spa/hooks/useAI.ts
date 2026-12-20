@@ -1,3 +1,6 @@
+import type { CommentStore } from "../components/comments/commentStore";
+import type { AssistantComment } from "../components/comments/assistantComments";
+import { finishedHere } from "../proposals/finishedProposal";
 import React, {
   useCallback,
   useEffect,
@@ -9,7 +12,6 @@ import type { Json, PatchId, ValidationErrors } from "@valbuild/core";
 import { applyPatch, JSONOps, type JSONValue } from "@valbuild/core/patch";
 import { result } from "@valbuild/core/fp";
 import type { ParentRef } from "@valbuild/shared/internal";
-import { CODE_READ_TOOLS } from "@valbuild/shared/codeTools";
 
 /**
  * The JSON patch applier, shared by every speculative validation below.
@@ -96,7 +98,6 @@ import {
   needsWebSearchConfirmation,
   webSearchConfirmationOf,
   webSearchConfirmationQuestions,
-  withWebSearchWaits,
 } from "./webSearchGate";
 import {
   pageSubmitConfirmationOf,
@@ -110,14 +111,12 @@ import {
   webSearchRequestOutcome,
   webSearchRequestQuestions,
   webSearchSettingOps,
-  withWebSearchRequest,
   hasAssistantSection,
   type WebSearchRequestOutcome,
   type WebSearchAsk,
 } from "./webSearchSetting";
 import type { ChatDocument } from "../components/AIChatEditor";
 import {
-  type AITool,
   SessionImageToPatchError,
   useAIModelSelection,
   useAvailableAIModel,
@@ -141,7 +140,6 @@ import { useSketchpadsState } from "../components/sketchpad/SketchpadsState";
 import {
   isSketchpadToolName,
   runSketchpadTool,
-  SKETCHPAD_TOOLS,
 } from "../components/sketchpad/sketchpadTools";
 import { useGetDirectFileUploadSettings } from "../components/ValFieldProvider";
 import type {
@@ -158,6 +156,7 @@ import {
   promptContentBlocks,
   routeSteerStatus,
   steerContentBlocks,
+  withComments,
   createSteerLedger,
 } from "./steerWire";
 import {
@@ -168,6 +167,11 @@ import {
 } from "./assistantSettings";
 import { useAISearch } from "./useAISearch";
 import { randomUUID } from "../utils/randomUUID";
+import {
+  conversationThread,
+  noteThreadSessionBorn,
+  promptThreadFields,
+} from "./conversationThread";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAIValidation } from "./useAIValidation";
@@ -180,6 +184,7 @@ import type {
 } from "@valbuild/core";
 import { getSourcePathFromRoute, Internal } from "@valbuild/core";
 import { Patch } from "@valbuild/shared/internal";
+import { localeWriteCheck } from "../components/access/localeWrite";
 import { useNavigation } from "../components/ValRouter";
 import { getNavPathFromAll } from "../components/getNavPath";
 import { filterBlockingValidationErrors } from "@valbuild/shared/internal";
@@ -208,12 +213,10 @@ import {
   type SessionKeyRemoteNamer,
 } from "./expandSessionKeysInPatch";
 import { useProjectLocales } from "./useProjectLocales";
+import { useAccess } from "./useAccess";
 import {
-  assistantCodeTools,
   stagedCode,
   isCodeTool,
-  QUICK_PREVIEW_TOOL,
-  REQUEST_CODE_MODE_TOOL,
   runCodeTool,
   runQuickPreviewTool,
 } from "../proposals/proposalCode";
@@ -222,7 +225,6 @@ import {
   NO_PREVIEW,
   READ_PAGE_LOG_TOOL,
   INTERACT_PAGE_TOOL,
-  READ_PAGE_TOOL,
   runReadPage,
   runReadPageLog,
   runScreenshotPage,
@@ -255,7 +257,6 @@ import {
 } from "../proposals/codeMode";
 import type { CodeModeRequest } from "../components/CodeModeRequestCard";
 import {
-  SHOW_GUIDE_TOOL,
   ShowGuideArgs,
   createGuideCall,
   guideResult,
@@ -272,538 +273,23 @@ import {
   readProjectContext,
   type ProjectContext,
 } from "../proposals/projectContext";
+import { codeIntelFor } from "../proposals/codeIntelForProject";
 import { createDirectoryInstructionsGiven } from "../proposals/directoryInstructions";
 import {
-  pickedElementFiles,
-  pickedElementSources,
+  pickedElementContext,
   type PickedSources,
 } from "../proposals/projectMap";
 import { assistantSystemPrompt } from "./assistantSystemPrompt";
 import { capToolResult, cappedToolResult } from "./capToolResult";
 import { patchPathHint, valueAtPath } from "./sourceAtPath";
 import { allSchemaAnswer } from "./allSchemaAnswer";
+import {
+  assistantTools,
+  createOfferedTools,
+  SERVER_TOOLS,
+} from "./assistantTools";
 
-const GET_ALL_SCHEMA_TOOL: AITool = {
-  name: "get_all_schema",
-  description:
-    "Get all val schemas — returns the complete schema definitions for all val modules. " +
-    "In a very large project the answer can be cut, naming the modules left out: ask for those with module_file_paths.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_paths: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Only these modules' schemas, e.g. ['/content/homepage.val.ts']. Without it, every module's.",
-      },
-    },
-    required: [],
-  },
-};
-const GET_SOURCE_TOOL: AITool = {
-  name: "get_source",
-  description:
-    "Get the current source content of a Val module by its file path. " +
-    "The 'module_file_path' must exactly match one of the keys returned by get_all_schema.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description:
-          "The Val module file path, e.g. '/content/homepage.val.ts'. Can be obtained from the keys of get_all_schema.",
-      },
-      path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Only the value at this path in the module, as create_patch's path, e.g. ['posts', '3']. Use it to read part of a module too big to read whole.",
-      },
-    },
-    required: ["module_file_path"],
-  },
-};
-const SEARCH_CONTENT_TOOL: AITool = {
-  name: "search_content",
-  description:
-    "Search content — accepts a query and returns matching content items. Returns { results, total } where total is the number of matches found. Use offset to page through results if total exceeds the returned results count.",
-  parameters: {
-    type: "object",
-    properties: {
-      query: { type: "string", description: "The search query" },
-      limit: {
-        type: "number",
-        description: "Max results to return (default 50)",
-      },
-      offset: {
-        type: "number",
-        description: "Number of results to skip for pagination (default 0)",
-      },
-    },
-    required: ["query"],
-  },
-};
-const VALIDATE_CONTENT_TOOL: AITool = {
-  name: "validate_content",
-  description:
-    "Get all current validation errors — returns a list of modules with their validation errors, grouped by module path",
-  parameters: {
-    type: "object",
-    properties: {},
-    required: [],
-  },
-};
-const CREATE_PATCH_TOOL: AITool = {
-  name: "create_patch",
-  description: `Create a Val patch — applies JSON Patch operations to a Val module.
-    Supports string, number, boolean, null, object, array, date (ISO 8601), image, file, and richtext fields.
-    Supported ops: 'replace', 'add', 'remove'.
-    The 'path' must be a JSON Pointer AS AN ARRAY: (e.g. ['title'], ['items', '0', 'name']).
-    NOTE: If it is a record, the key might be a url ('/foo/bar'), in this case it should be represented as ['foo/bar'] in the path array, not ['foo', 'bar'].
-
-    The 'module_file_path' must exactly match a key returned by get_all_schema.
-    After applying a patch, always call validate_content to check for validation errors and fix them if found.
-    If you cannot, ask user for clarification instead of reverting content.
-
-    Example replacing a title:
-    {"patch":[{"op":"replace","path":["/blogs/blog-10","title"],"value":"Test"}]}
-
-    SESSION-UPLOADED FILES (images / files the user attached in the chat):
-    Wherever you would normally write an image/file source, write a "session key" object instead:
-      { "key": "<image_key from [Attached images]>", "filePath": "/public/val/images/foo.png", "_type": "ai_session_file", "_tag": "image" }
-    Use "_tag": "image" for image fields and image-typed richtext img nodes; "_tag": "file" for s.file() fields.
-    Optional: "alt" (string) and "hotspot" ({x,y} 0–1) inside the session key — image only.
-    "filePath" is where the file should be saved on disk (must start with the module's file directory, e.g. /public/val/images/...).
-
-    Image field example:
-    {"patch":[{"op":"replace","path":["hero"],"value":{"key":"abc","filePath":"/public/val/images/hero.png","_type":"ai_session_file","_tag":"image","alt":"Our team"}}]}
-
-    File field example:
-    {"patch":[{"op":"replace","path":["brochure"],"value":{"key":"abc","filePath":"/public/val/files/brochure.pdf","_type":"ai_session_file","_tag":"file"}}]}
-
-    Richtext inline image example (richtext schema must have options.img enabled):
-    {"patch":[{"op":"add","path":["body","0","children","2"],"value":{"tag":"img","src":{"key":"abc","filePath":"/public/val/images/inline.png","_type":"ai_session_file","_tag":"image"}}}]}
-
-    Multiple session keys can appear in a single patch.
-    For images-gallery modules (s.imagedir()) you must use add_session_image_to_gallery instead — galleries don't fit this pattern.
-    `,
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description:
-          "The Val module file path, e.g. '/content/homepage.val.ts'",
-      },
-      patch: {
-        type: "array",
-        description:
-          "Array of patch operations, except that path is array of strings. Each item: { op, path, value? }. Use a session-key object as the value for image/file/richtext-inline-img — see the tool description.",
-        items: {
-          type: "object",
-          properties: {
-            op: { type: "string", enum: ["replace", "add", "remove"] },
-            path: { type: "array", items: { type: "string" } },
-            value: {},
-          },
-          required: ["op", "path"],
-        },
-      },
-    },
-    required: ["module_file_path", "patch"],
-  },
-};
-const IMAGE_KEY_DESCRIPTION =
-  "The exact image_key string shown in the user's [Attached images] list in their message. " +
-  "Do NOT use any internal vision-system file id (e.g. 'file-...' or 'image-N') — " +
-  "only use the key string from that list verbatim.";
-const HOTSPOT_DESCRIPTION =
-  "Optional focal point in the image (numbers between 0 and 1). Provide only if the user asked for a specific crop/focal point.";
-const ADD_SESSION_IMAGE_TO_GALLERY_TOOL: AITool = {
-  name: "add_session_image_to_gallery",
-  description:
-    "Use when the user wants a session-uploaded image added to an images gallery (a module defined with s.imagedir(), where each entry's key is the file path and the value is the image's metadata).",
-  parameters: {
-    type: "object",
-    properties: {
-      image_key: { type: "string", description: IMAGE_KEY_DESCRIPTION },
-      module_file_path: {
-        type: "string",
-        description:
-          "The images-gallery module file path, e.g. '/content/media.val.ts'.",
-      },
-      file_path: {
-        type: "string",
-        description:
-          "Where the image file should live on disk. This is also used as the entry key in the gallery.",
-      },
-      alt: { type: "string", description: "Optional alt text." },
-      hotspot: {
-        type: "object",
-        description: HOTSPOT_DESCRIPTION,
-        properties: {
-          x: { type: "number" },
-          y: { type: "number" },
-        },
-        required: ["x", "y"],
-      },
-    },
-    required: ["image_key", "module_file_path", "file_path"],
-  },
-};
-const REMOVE_IMAGE_GALLERY_ENTRY_TOOL: AITool = {
-  name: "remove_image_gallery_entry",
-  description:
-    "Remove an existing image entry from an images gallery (a module defined with s.imagedir()). " +
-    "The system records the deletion as a 'file' patch op with value: null and removes the corresponding gallery record entry.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description:
-          "The images-gallery module file path, e.g. '/content/media.val.ts'.",
-      },
-      file_path: {
-        type: "string",
-        description:
-          "The exact entry key in the gallery (the image's file path or remote ref). Use get_source on the gallery module to list available keys.",
-      },
-    },
-    required: ["module_file_path", "file_path"],
-  },
-};
-const NAVIGATE_TO_TOOL: AITool = {
-  name: "navigate_to",
-  description:
-    "Navigate the user's view to a specific location in the content tree. " +
-    "Use ONLY when the user explicitly asks to be shown or navigated to something, " +
-    "or immediately after creating/modifying content when navigating there is clearly the expected next step. " +
-    "Do NOT call this tool during normal information gathering." +
-    "AVOIDING USING THIS TOOL IF USER IS NOT ON A BROWSER PATHNAME THAT STARTS WITH /val",
-  parameters: {
-    type: "object",
-    properties: {
-      source_path: {
-        type: "string",
-        description:
-          "The SourcePath to navigate to. " +
-          "Format: '/path/to/file.val.ts' for a module root, or '/path/to/file.val.ts?p=key.\"subkey\"' for a specific field. " +
-          'String keys in the ModulePath are JSON-quoted (e.g. "title"), array indices are plain numbers (e.g. 0).',
-      },
-    },
-    required: ["source_path"],
-  },
-};
-const GET_CURRENT_CONTEXT_TOOL: AITool = {
-  name: "get_current_context",
-  description:
-    "Get the current context: logged-in author, date/time, the val source path the user is viewing, and the browser pathname. " +
-    "If the browser is on a page tracked by val (a Next.js app-router route), the matching source path is included.",
-  parameters: {
-    type: "object",
-    properties: {},
-    required: [],
-  },
-};
-const GET_PATCHES_TOOL: AITool = {
-  name: "get_patches",
-  description:
-    "List pending (unpublished) patches — changes that have been made but not yet published. " +
-    "Returns patches sorted by date descending (newest first), paginated. " +
-    "Each patch includes the module it affects, when it was made, and the author's name and email if available. " +
-    "Use this to answer questions like 'what changed recently', 'who made changes', or 'what is waiting to be published'.",
-  parameters: {
-    type: "object",
-    properties: {
-      limit: {
-        type: "number",
-        description: "Max patches to return (default 20)",
-      },
-      offset: {
-        type: "number",
-        description: "Number of patches to skip for pagination (default 0)",
-      },
-    },
-    required: [],
-  },
-};
-const GET_SOURCE_PATH_FROM_ROUTE_TOOL: AITool = {
-  name: "get_source_path_from_route",
-  description:
-    "Given a URL pathname (e.g. '/blogs/blog-1'), find the val module and source path " +
-    "that contains the content for that page. Only works for Next.js app router pages. " +
-    "Returns moduleFilePath (use with get_source) and sourcePath (use with navigate_to or create_patch).",
-  parameters: {
-    type: "object",
-    properties: {
-      pathname: {
-        type: "string",
-        description: "The URL pathname, e.g. '/blogs/blog-1' or '/'",
-      },
-    },
-    required: ["pathname"],
-  },
-};
-const SET_SESSION_NAME_TOOL: AITool = {
-  name: "set_session_name",
-  description:
-    "Give the current chat session a short, descriptive name once the topic is clear. " +
-    "Call this exactly once per session, early in the conversation when the topic becomes clear. " +
-    "Max 5 words, plain language (e.g. 'Update homepage hero text').",
-  parameters: {
-    type: "object",
-    properties: {
-      name: {
-        type: "string",
-        description: "Short session name, max 60 characters",
-      },
-    },
-    required: ["name"],
-  },
-};
-/**
- * The Studio tools the content server may run itself (valbuild/home#455,
- * `ai_prompt.serverTools`): those that need nothing of this tab. Run there,
- * they go on while the tab reloads, and cost no round trip to it. A server
- * that does not run one sends it here as before, and it is run here.
- *
- * The code tools that only read (valbuild/home#460) run there with this
- * Studio's own code (`runCodeReadTool`, `@valbuild/shared/codeTools`), and
- * only in a proposal of the project: on the site they are still run here.
- */
-const SERVER_TOOLS: readonly string[] = [
-  "set_session_name",
-  ...CODE_READ_TOOLS,
-];
-
-const SHOW_COMPARE_VIEW_TOOL: AITool = {
-  name: "show_compare_view",
-  description:
-    "Navigate the user to the compare view to show pending changes (patches that have not yet been published). " +
-    "Use when the user wants to review, inspect, or compare their unpublished changes.",
-  parameters: {
-    type: "object",
-    properties: {},
-    required: [],
-  },
-};
-const ASK_USER_QUESTION_TOOL: AITool = {
-  name: "ask_user_question",
-  description:
-    "Ask the user 1-4 structured clarification questions at once and wait for their answers. " +
-    "Use ONLY when the request is ambiguous and a small set of concrete options would resolve it. " +
-    "Prefer this over open-ended follow-up text. Group related clarifications into one call rather than asking sequentially. " +
-    "Each question is single-select by default; set multiSelect: true on a question to let the user pick multiple options. " +
-    "Each question may set defaults (indices of options to pre-select). The user can also type a free-text 'Other' answer per question. " +
-    "Returns { answers: Array<{ question: string; selectedOptions: number[]; customAnswer: string | null }> } in the same order as the input questions. " +
-    "selectedOptions holds the indices of options the user kept selected (length 0 or 1 for single-select; 0..N for multi-select). " +
-    "customAnswer is the user's free-text 'Other' input for that question (null if they didn't type one). " +
-    "The user may also cancel: in that case the tool result is an error and you should follow up in plain text instead.",
-  parameters: {
-    type: "object",
-    properties: {
-      questions: {
-        type: "array",
-        description:
-          "1-4 questions to ask the user, all shown together in a single card.",
-        items: {
-          type: "object",
-          properties: {
-            question: {
-              type: "string",
-              description:
-                "The full question shown to the user. One sentence, plain language.",
-            },
-            header: {
-              type: "string",
-              description:
-                "Optional short label (1-4 words) shown above the question, e.g. 'Which page?'",
-            },
-            options: {
-              type: "array",
-              description: "2-4 distinct answer options.",
-              items: {
-                type: "object",
-                properties: {
-                  label: {
-                    type: "string",
-                    description: "Short button label (max ~40 chars)",
-                  },
-                  description: {
-                    type: "string",
-                    description: "Optional one-line elaboration",
-                  },
-                },
-                required: ["label"],
-              },
-            },
-            multiSelect: {
-              type: "boolean",
-              description:
-                "If true, the user can select multiple options for this question. Defaults to false (single-select).",
-            },
-            defaults: {
-              type: "array",
-              description:
-                "Optional indices of options to pre-select. For single-select questions only the first entry is honored. Out-of-range indices are ignored.",
-              items: { type: "number" },
-            },
-          },
-          required: ["question", "options"],
-        },
-      },
-    },
-    required: ["questions"],
-  },
-  // The tool blocks on user interaction — disable the server-side default
-  // 30s timeout so the call doesn't get aborted while the user is deciding.
-  timeoutMs: null,
-};
 type AskUserQuestions = z.infer<typeof AskUserQuestionArgs>["questions"];
-
-const PATH_ARRAY_DESCRIPTION =
-  "JSON Pointer AS AN ARRAY (e.g. ['posts', 'blog-1'] or ['items', '0', 'title']). " +
-  "Array indices are numeric strings. Record keys that contain slashes stay as a single segment, e.g. ['/foo/bar'].";
-const DUPLICATE_SOURCE_TOOL: AITool = {
-  name: "duplicate_source",
-  description:
-    "Duplicate the value at 'source_path' to 'destination_path' within the same Val module. " +
-    "Use the op rule: if the destination's parent is an array or record, the patch uses 'add' (creating a new entry); " +
-    "if the destination's parent is an object, the patch uses 'replace'; if destination_path is empty, replaces the whole module. " +
-    "PREFER this tool over empty_at_path when there is an existing similar entry to copy — copying preserves nested structure, " +
-    "optional fields, and image references correctly, while emptying often produces nulls the model would have to fill in. " +
-    "For richtext destinations or images-gallery destinations, use create_patch or add_session_image_to_gallery instead.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description: "The Val module file path, e.g. '/content/blog.val.ts'.",
-      },
-      source_path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Path within the module to read FROM. " + PATH_ARRAY_DESCRIPTION,
-      },
-      destination_path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Path within the SAME module to write TO. " + PATH_ARRAY_DESCRIPTION,
-      },
-    },
-    required: ["module_file_path", "source_path", "destination_path"],
-  },
-};
-const EMPTY_AT_PATH_TOOL: AITool = {
-  name: "empty_at_path",
-  description:
-    "Create an empty value (built from the schema via emptyOf) at 'destination_path' in a Val module. " +
-    "Same op rule as duplicate_source (array/record parent → 'add', object parent → 'replace', empty path → 'replace'). " +
-    "Use this ONLY when there is no good donor to duplicate from — duplicate_source is almost always better when something similar exists, " +
-    "because empty values for optional fields become null and image/file fields become null (which then need a follow-up upload). " +
-    "For richtext destinations or images-gallery destinations, use create_patch or add_session_image_to_gallery instead.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description: "The Val module file path, e.g. '/content/blog.val.ts'.",
-      },
-      destination_path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Path within the module to write to. " + PATH_ARRAY_DESCRIPTION,
-      },
-    },
-    required: ["module_file_path", "destination_path"],
-  },
-};
-const COUNT_ENTRIES_TOOL: AITool = {
-  name: "count_entries",
-  description:
-    "Count the entries of the value at 'path' in a Val module — record or gallery keys, object keys, array indices, or richtext top-level blocks. " +
-    "Use this before paging through a large record/array or to answer 'how many X are there?' without pulling the entire module. " +
-    "Returns { kind: 'array' | 'record' | 'object' | 'gallery' | 'richtext', count: number }. " +
-    "Fails for anything that is not a container - primitives, and image/file/union values (which are objects at runtime but hold no entries).",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description: "The Val module file path, e.g. '/content/blog.val.ts'.",
-      },
-      path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Path within the module pointing at the collection to count. " +
-          "Pass [] for the module root. " +
-          PATH_ARRAY_DESCRIPTION,
-      },
-    },
-    required: ["module_file_path", "path"],
-  },
-};
-const GET_RECORD_KEYS_TOOL: AITool = {
-  name: "get_record_keys",
-  description:
-    "List the keys of the record (or object) at 'path' in a Val module, with pagination. " +
-    "Use this to enumerate entries without pulling their contents — e.g. to find which slug to operate on next. " +
-    "Returns { kind: 'record' | 'object', keys: string[], total: number }. " +
-    "Fails on arrays, primitives, richtext and galleries - use count_entries for array/richtext sizes and get_source to read a gallery.",
-  parameters: {
-    type: "object",
-    properties: {
-      module_file_path: {
-        type: "string",
-        description: "The Val module file path, e.g. '/content/blog.val.ts'.",
-      },
-      path: {
-        type: "array",
-        items: { type: "string" },
-        description:
-          "Path within the module pointing at the record/object. " +
-          "Pass [] for the module root. " +
-          PATH_ARRAY_DESCRIPTION,
-      },
-      limit: {
-        type: "number",
-        description: "Max keys to return (default 100).",
-      },
-      offset: {
-        type: "number",
-        description: "Number of keys to skip for pagination (default 0).",
-      },
-    },
-    required: ["module_file_path", "path"],
-  },
-};
-const ALL_TOOLS: AITool[] = [
-  GET_ALL_SCHEMA_TOOL,
-  GET_SOURCE_TOOL,
-  SEARCH_CONTENT_TOOL,
-  VALIDATE_CONTENT_TOOL,
-  CREATE_PATCH_TOOL,
-  ADD_SESSION_IMAGE_TO_GALLERY_TOOL,
-  CONVERT_SESSION_IMAGE_TOOL,
-  REMOVE_IMAGE_GALLERY_ENTRY_TOOL,
-  NAVIGATE_TO_TOOL,
-  GET_CURRENT_CONTEXT_TOOL,
-  GET_PATCHES_TOOL,
-  GET_SOURCE_PATH_FROM_ROUTE_TOOL,
-  SET_SESSION_NAME_TOOL,
-  SHOW_COMPARE_VIEW_TOOL,
-  ASK_USER_QUESTION_TOOL,
-  DUPLICATE_SOURCE_TOOL,
-  EMPTY_AT_PATH_TOOL,
-  COUNT_ENTRIES_TOOL,
-  GET_RECORD_KEYS_TOOL,
-];
 
 export type UseAIOptions = {
   /** Initial session id to load on mount (e.g. read from URL). When null, the chat starts in an unborn state. */
@@ -818,6 +304,13 @@ export type UseAIOptions = {
    * Absent outside the Studio.
    */
   page?: AssistantPage | null;
+  /**
+   * The comments for the assistant, written around the Studio. A message
+   * carries its own (taken off the tray by the chat when it was written);
+   * this is only told when a new chat gets its id, so the drafts written
+   * for it move with it. Absent outside the Studio.
+   */
+  comments?: CommentStore | null;
 };
 
 /**
@@ -894,6 +387,11 @@ export function useAI(
     },
     [aiGetSessionMessages, aiGetSessionTranscript],
   );
+  const readChatMessages = useCallback(
+    async (sessionId: string): Promise<ChatMessage[]> =>
+      (await readChat(sessionId)).shown,
+    [readChat],
+  );
   const valSystem = useValSystem();
   // For the socket's handlers, which outlive a render: the system as it is now.
   const valSystemRef = useRef(valSystem);
@@ -927,9 +425,9 @@ export function useAI(
     [sketchpadsState, chatRef],
   );
   /*
-   * The code tools (valbuild/home `docs/hosted-publishing.md`, step 7): the
-   * proposal this Studio is in, its build, and the two APIs they read. Refs,
-   * because the message handler below is subscribed once.
+   * The code tools (valbuild/home `docs/technical/proposals.md`, "Staged
+   * files"): the proposal this Studio is in, its build, and the two APIs they
+   * read. Refs, because the message handler below is subscribed once.
    */
   const studioProposal = useCurrentProposal();
   const currentProposal = studioProposal;
@@ -948,6 +446,8 @@ export function useAI(
   const sessionFilesRef = useRef(new Map<string, File>());
   const pageRef = useRef(opts?.page ?? null);
   pageRef.current = opts?.page ?? null;
+  const commentStoreRef = useRef(opts?.comments ?? null);
+  commentStoreRef.current = opts?.comments ?? null;
   /**
    * The element the last message carried. The pick is cleared once it is
    * sent, and the turn that message starts is when `read_page`'s `picked` is
@@ -991,14 +491,56 @@ export function useAI(
    * needs: a tool call answers about the project as it is at that moment, not as
    * it was when the socket handler was created.
    */
+  const { asSeenAll, access } = useAccess();
   const valReads = useMemo(() => {
     const system = valSystem?.system ?? null;
     return {
+      /**
+       * As this person sees them: the assistant acts for the person at the
+       * keyboard, so a field read-only for them is read-only for it.
+       */
       getAllSchemasSnapshot(): Record<ModuleFilePath, SerializedSchema> {
-        return system?.schemaStore.all() ?? {};
+        return system === null ? {} : asSeenAll(system.schemaStore.all());
       },
       getAllSourcesSnapshot(): Record<ModuleFilePath, Json> {
         return system?.sourceStore.allSources() ?? {};
+      },
+      /**
+       * The paths a patch writes that are in a language this person may not
+       * write (`localeWriteCheck`): for them, the assistant is a pair of hands
+       * that keeps to the same languages.
+       */
+      pathsOutsideLocaleScope(
+        moduleFilePath: ModuleFilePath,
+        patch: readonly { op: string; path: string[]; from?: string[] }[],
+      ): SourcePath[] {
+        if (system === null) return [];
+        const mayWrite = localeWriteCheck(
+          access,
+          projectLocales,
+          system.schemaStore.all(),
+          system.sourceStore.allSources(),
+        );
+        if (mayWrite === null) return [];
+        const refused: SourcePath[] = [];
+        for (const op of patch) {
+          // A move takes from one place as well as writing another; a copy
+          // only reads where it copies from.
+          const written =
+            op.op === "move" && op.from !== undefined
+              ? [op.from, op.path]
+              : [op.path];
+          for (const patchPath of written) {
+            const path = Internal.joinModuleFilePathAndModulePath(
+              moduleFilePath,
+              Internal.patchPathToModulePath(patchPath),
+            );
+            if (!mayWrite(path) && !refused.includes(path)) {
+              refused.push(path);
+            }
+          }
+        }
+        return refused;
       },
       /**
        * The project's own settings for the assistant.
@@ -1148,7 +690,7 @@ export function useAI(
         return patches;
       },
     };
-  }, [valSystem]);
+  }, [valSystem, asSeenAll, access, projectLocales]);
   /**
    * An AI write, through the store.
    *
@@ -1334,33 +876,17 @@ export function useAI(
     (pointedAt: PickedElement | null): PickedSources => {
       const context = projectContextNow();
       if (pointedAt === null || context === null) return {};
-      const sources = pickedElementSources(
-        pointedAt,
-        context.project,
-        context.map,
-      );
       const inCodeMode = isInCodeMode(
         hostedRef.current,
         currentProposalRef.current?.name ?? null,
         codeModeState().proposal,
       );
-      if (!inCodeMode) return sources;
-      const withFiles = pickedElementFiles(
+      return pickedElementContext(
         pointedAt,
-        sources,
         context.project,
         context.map,
+        inCodeMode ? { given: directoryInstructionsGiven } : null,
       );
-      const instructions = directoryInstructionsGiven.take(
-        [
-          ...(withFiles.files ?? []).map((file) => file.path),
-          ...(withFiles.notIncluded ?? []),
-        ],
-        context.project,
-      );
-      return instructions.length > 0
-        ? { ...withFiles, instructions }
-        : withFiles;
     },
     [projectContextNow, directoryInstructionsGiven],
   );
@@ -1530,6 +1056,25 @@ export function useAI(
     onSessionBornRef.current = opts?.onSessionBorn;
     onSessionClearedRef.current = opts?.onSessionCleared;
   });
+  /**
+   * The chat the URL was last told about (`onSessionBorn`). An id minted
+   * for a first message is not one until the server has something under
+   * it: a send or an upload that worked.
+   */
+  const reportedSessionRef = useRef<string | null>(
+    opts?.initialSessionId ?? null,
+  );
+  /**
+   * A minted id has something under it now: the URL learns it, and the
+   * drafts written for the chat before it had one move to it -- with it,
+   * never before, so a failed first send leaves them where the URL says.
+   */
+  const bornNow = useCallback((sid: string) => {
+    if (reportedSessionRef.current === sid) return;
+    reportedSessionRef.current = sid;
+    commentStoreRef.current?.adopt(sid);
+    onSessionBornRef.current?.(sid);
+  }, []);
   // Track active streaming ID — startAssistantMessage always appends a new
   // message (NOT idempotent), so we must only call it once per message ID.
   const activeIdRef = useRef<string | null>(null);
@@ -1537,10 +1082,20 @@ export function useAI(
   // a successful send and cleared by whichever of response/error/cancelled
   // settles it.
   const inFlightPromptIdRef = useRef<string | null>(null);
+  /**
+   * Whether that prompt is running, as state: from the send, not from its
+   * first event, as `isStreaming` is. What says a chat must not be moved
+   * under its turn (`useThreadInChat`). Set with the ref, always.
+   */
+  const [promptInFlight, setPromptInFlight] = useState(false);
+  const setInFlightPrompt = useCallback((id: string | null) => {
+    inFlightPromptIdRef.current = id;
+    setPromptInFlight(id !== null);
+  }, []);
 
   /*
    * A proposal's chats are everyone's on the project (valbuild/home
-   * `docs/proposals.md`, Flow H).
+   * `docs/technical/proposals.md`, "Chats in a proposal").
    */
   const sharedProposalName = studioProposal?.name ?? null;
   const sharedProposalNameRef = useRef(sharedProposalName);
@@ -1638,6 +1193,8 @@ export function useAI(
   // assistant message that opened the card. Needed to reject them on session
   // change, and to fail that specific turn if the result cannot be delivered.
   const pendingQuestionsRef = useRef<Map<string, string>>(new Map());
+  // The tools each prompt this tab sent offered: see `createOfferedTools`.
+  const offeredToolsRef = useRef(createOfferedTools());
   // The `request_code_mode` cards shown, by tool call: what each asked.
   const codeModeRequestsRef = useRef<Map<string, CodeModeRequest>>(new Map());
   /**
@@ -1900,7 +1457,7 @@ export function useAI(
           // it is ours now. Its snapshot comes next; until it is drawn, the
           // turn's events wait (`resumeRef`).
           ownedPromptIdsRef.current.add(resumed);
-          inFlightPromptIdRef.current = resumed;
+          setInFlightPrompt(resumed);
           activeIdRef.current = resumed;
           setIsStreaming(true);
           const taken = {
@@ -2036,7 +1593,7 @@ export function useAI(
         });
         activeIdRef.current = null;
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
@@ -2150,6 +1707,39 @@ export function useAI(
         );
         webSearchRequestsRef.current.set(message.toolCallId, message.id);
         pendingQuestionsRef.current.set(message.toolCallId, message.id);
+      } else if (
+        message.type === "ai_tool_call" &&
+        offeredToolsRef.current.refusal(message.id, message.name) !== null
+      ) {
+        // A tool this turn did not offer: refused, naming the ones it did,
+        // before anything runs. See `createOfferedTools`.
+        const refused = offeredToolsRef.current.refusal(
+          message.id,
+          message.name,
+        );
+        if (refused === null) return;
+        Internal.log.debug(
+          "The assistant called a tool its turn did not offer",
+          message.name,
+        );
+        sendToolResult({
+          type: "ai_tool_result",
+          toolCallId: message.toolCallId,
+          result: refused.result,
+          isError: true,
+        });
+        if (!chatRef.current) return;
+        if (activeIdRef.current !== message.id) {
+          activeIdRef.current = message.id;
+          chatRef.current.startAssistantMessage(message.id);
+          setIsStreaming(true);
+        }
+        chatRef.current.addToolCall(
+          message.id,
+          message.toolCallId,
+          message.name,
+        );
+        chatRef.current.errorToolCall(message.id, message.toolCallId);
       } else if (
         message.type === "ai_tool_call" &&
         !allowedCallsRef.current.has(message.toolCallId) &&
@@ -2524,6 +2114,23 @@ export function useAI(
               moduleSourceSnap.status === "success"
                 ? (moduleSourceSnap.data as Source | undefined)
                 : undefined;
+            const outsideScope = valReads.pathsOutsideLocaleScope(
+              moduleFilePath,
+              inputPatch,
+            );
+            if (outsideScope.length > 0) {
+              sendToolResult({
+                type: "ai_tool_result",
+                toolCallId: message.toolCallId,
+                result: {
+                  success: false,
+                  error: `The person you are working for may not change content in this language, so neither may you: ${outsideScope.join(", ")}. Tell them, and that the project's admins can give them access to it.`,
+                },
+                isError: true,
+              });
+              chatRef.current?.errorToolCall(message.id, message.toolCallId);
+              return;
+            }
             if (answeredAsStaged(message)) return;
             const patchId = valReads.createPatchId();
             rememberWrite(tabStorage(), message.toolCallId, patchId);
@@ -3349,26 +2956,27 @@ export function useAI(
           const toolCallId = message.toolCallId;
           const messageId = message.id;
           const proposalName = currentProposalRef.current?.name ?? null;
-          void runQuickPreviewTool(quickPreviewRunner()).then(
-            async ({ result, isError }) => {
-              // The quick preview of what is staged: see `proposals/renders.ts`.
-              const renderId =
-                proposalName !== null && !isError
-                  ? mintRender({
-                      inputs: await codeClients.proposals
-                        .get(proposalName)
-                        .then((proposal) => proposal.staged?.inputs ?? null)
-                        .catch(() => null),
-                      seq: null,
-                    })
-                  : null;
-              answerToolCall(messageId, toolCallId, {
-                result:
-                  renderId === null ? result : { ...Object(result), renderId },
-                isError,
-              });
-            },
-          );
+          void runQuickPreviewTool(
+            quickPreviewRunner(),
+            proposalName === null ? null : finishedHere(proposalName),
+          ).then(async ({ result, isError }) => {
+            // The quick preview of what is staged: see `proposals/renders.ts`.
+            const renderId =
+              proposalName !== null && !isError
+                ? mintRender({
+                    inputs: await codeClients.proposals
+                      .get(proposalName)
+                      .then((proposal) => proposal.staged?.inputs ?? null)
+                      .catch(() => null),
+                    seq: null,
+                  })
+                : null;
+            answerToolCall(messageId, toolCallId, {
+              result:
+                renderId === null ? result : { ...Object(result), renderId },
+              isError,
+            });
+          });
         } else if (isCodeTool(message.name)) {
           const toolCallId = message.toolCallId;
           const messageId = message.id;
@@ -3383,6 +2991,9 @@ export function useAI(
           const build = proposalBuildControl(proposalBuildRef.current);
           void runCodeTool(toolName, message.arguments, {
             directoryInstructions: directoryInstructionsOf,
+            // find_references, definition, type_at: TypeScript in a worker,
+            // opened on the first question and kept for this proposal.
+            codeIntel: codeIntelFor(proposalName ?? "site"),
             build:
               proposalName === null
                 ? build
@@ -3953,7 +3564,13 @@ export function useAI(
           });
         }
       } else if (message.type === "ai_error") {
-        Internal.log.error("Received AI error message", message);
+        if (message.code === "credits_exhausted") {
+          // Expected, and shown in the chat with what to do about it: nothing
+          // for the site's developer to act on in their console.
+          Internal.log.debug("Free AI is used up", message);
+        } else {
+          Internal.log.error("Received AI error message", message);
+        }
         if (!chatRef.current) return;
         if (activeIdRef.current !== message.id) {
           chatRef.current.startAssistantMessage(message.id);
@@ -3967,7 +3584,7 @@ export function useAI(
         );
         activeIdRef.current = null;
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
@@ -4022,7 +3639,7 @@ export function useAI(
         // A late settle for an abandoned turn must not clear the tracking of a
         // newer one, or its streamed text is orphaned and Stop goes inert.
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
           setIsStreaming(false);
         }
         ownedPromptIdsRef.current.delete(message.id);
@@ -4039,6 +3656,9 @@ export function useAI(
       } else if (message.type === "ai_step_timing") {
         // The turn trace reads the timings at the socket (`aiTurnTrace.ts`):
         // named so that the exhaustive check below still fails for a new type.
+      } else if (message.type === "ai_credits") {
+        // Kept at the socket (`useAIWebSocket`), read through `useAICredits`:
+        // the pill and the composer's notices, not the chat, show it.
       } else {
         const _exhaustiveCheck: never = message;
         Internal.log.error(
@@ -4088,7 +3708,6 @@ export function useAI(
       // Uploading an image attaches binary data to the session on the server,
       // so it counts as "using" the session — mint the id now if still unborn.
       let sid = sessionIdRef.current;
-      const wasUnborn = sid == null;
       if (sid == null) {
         sid = randomUUID();
         sessionIdRef.current = sid;
@@ -4127,9 +3746,9 @@ export function useAI(
         throw new Error(`Upload failed: ${res.status} ${res.statusText}`);
       }
       const body = (await res.json()) as { key: string };
-      if (wasUnborn) {
-        onSessionBornRef.current?.(sid);
-      }
+      // Not if another chat was opened while it uploaded: the URL and the
+      // tray are that chat's now.
+      if (sessionIdRef.current === sid) bornNow(sid);
       sessionFilesRef.current.set(body.key, file);
       // A Sketchpad's box can show it, and name it, from now on.
       sketchpadsStateRef.current?.addSessionImage({
@@ -4139,7 +3758,7 @@ export function useAI(
       });
       return body;
     },
-    [getDirectFileUploadSettings],
+    [getDirectFileUploadSettings, bornNow],
   );
   uploadAiImageRef.current = uploadAiImage;
   // A file put in a Sketchpad's box goes into this chat's session first.
@@ -4164,6 +3783,8 @@ export function useAI(
        * queue: its picked element, rather than whatever is picked now.
        */
       context?: SendContext,
+      /** The comments written for this message, taken off the tray. */
+      comments: readonly AssistantComment[] = [],
     ): boolean => {
       // No reachable provider means no key is configured for any of them. Refuse
       // here rather than send a prompt the server will refuse: this way the chat
@@ -4184,7 +3805,6 @@ export function useAI(
       // Lazily mint the session id on the first send so unborn sessions don't
       // appear in the URL or on the server until the user actually says something.
       let sid = sessionIdRef.current;
-      const wasUnborn = sid == null;
       if (sid == null) {
         sid = randomUUID();
         sessionIdRef.current = sid;
@@ -4205,11 +3825,14 @@ export function useAI(
           ? followUp.rideAlong(checksProposal)
           : null;
       const contentBlocks = withRideAlong(
-        promptContentBlocks(
-          content,
-          attachments,
-          pointedAt,
-          pickedSourcesOf(pointedAt),
+        withComments(
+          promptContentBlocks(
+            content,
+            attachments,
+            pointedAt,
+            pickedSourcesOf(pointedAt),
+          ),
+          comments,
         ),
         rideAlong?.text ?? null,
       );
@@ -4233,6 +3856,15 @@ export function useAI(
       }
       /** Whether a page check reads the preview after this turn's changes. */
       const pageChecked = inCodeMode && pageCheckRef.current.canCheck();
+      const phase = inCodeMode ? "code" : "content";
+      /*
+       * A new session in a conversation carried on from the setup on
+       * val.build (`conversationThread.ts`): its first prompt names the
+       * setup, or the session it carries on, and content seeds it from
+       * their summaries. Not "unborn": an image attached first mints the
+       * session's id at its upload, and the first prompt is still its first.
+       */
+      const threadFields = promptThreadFields(conversationThread(), sid, phase);
       const message: AIPromptMessage = {
         type: "ai_prompt",
         message: contentBlocks,
@@ -4244,6 +3876,13 @@ export function useAI(
         // service that does not know them drops the fields.
         reportToolCallProgress: true,
         reportThinking: true,
+        // The free AI pill moves with each step, and on free AI the phase
+        // picks Val's model for the turn (valbuild/home
+        // `docs/plans/free-ai-credits.md`). On a key of one's own the phase
+        // is only recorded.
+        reportCredits: true,
+        phase,
+        ...threadFields,
         // What the server may run itself: it goes on while the tab reloads.
         serverTools: [...SERVER_TOOLS],
         // Makes a new chat the proposal's; ignored for one that exists.
@@ -4281,39 +3920,24 @@ export function useAI(
               projectInstructions: projectContext?.instructions ?? null,
               projectMap: projectContext?.mapText ?? null,
             }),
-            tools: withWebSearchRequest(
-              withWebSearchWaits(
-                [
-                  ...ALL_TOOLS,
-                  // Only where there is a tour to run it in: the shell.
-                  ...(shellTourRef.current !== null ? [SHOW_GUIDE_TOOL] : []),
-                  ...(sketchpadsOn ? SKETCHPAD_TOOLS : []),
-                  // In the Studio: the page in its preview. Without
-                  // `screenshot_page` for now: see `SCREENSHOT_PAGE_TOOL`.
-                  ...(pageRef.current !== null
-                    ? [READ_PAGE_TOOL, READ_PAGE_LOG_TOOL, INTERACT_PAGE_TOOL]
-                    : []),
-                  // Hosted only: see `hostedRef`.
-                  ...(hostedRef.current
-                    ? [...assistantCodeTools(), REQUEST_CODE_MODE_TOOL]
-                    : []),
-                  // A quick preview is shown in a proposal's preview.
-                  ...(hostedRef.current && currentProposalRef.current !== null
-                    ? [QUICK_PREVIEW_TOOL]
-                    : []),
-                  // The page check reads that preview, in code mode.
-                  ...(pageChecked ? [VERIFY_TOOL, MESSAGE_VERIFIER_TOOL] : []),
-                ],
-                valReads.getAssistantSettings().webSearch === true,
-              ),
-              valReads.getWebSearchSetting(),
-            ),
+            tools: assistantTools({
+              guides: shellTourRef.current !== null,
+              sketchpads: sketchpadsOn,
+              page: pageRef.current !== null,
+              hosted: hostedRef.current,
+              inProposal: currentProposalRef.current !== null,
+              pageCheck: pageChecked,
+              webSearch: valReads.getAssistantSettings().webSearch === true,
+              webSearchSetting: valReads.getWebSearchSetting(),
+            }),
           },
         ],
       };
+      // What a call in this turn is held against: see `createOfferedTools`.
+      offeredToolsRef.current.offer(message.id, message.agents[0]?.tools ?? []);
       const sent = sendWsMessage(message);
       if (sent) {
-        inFlightPromptIdRef.current = message.id;
+        setInFlightPrompt(message.id);
         ownedPromptIdsRef.current.add(message.id);
         if (inCodeModeRef.current) turnTimer.start(message.id);
         rideAlong?.sent();
@@ -4323,13 +3947,26 @@ export function useAI(
         }
       }
       // Notify the session was "born" only after a successful send so a failed
-      // first send doesn't leak an empty session id into the URL.
-      if (sent && wasUnborn) {
-        onSessionBornRef.current?.(sid);
+      // first send doesn't leak an empty session id into the URL. A retry
+      // of it, under the same id, is what tells it.
+      if (
+        sent &&
+        (threadFields.setup !== undefined ||
+          threadFields.continues !== undefined)
+      ) {
+        noteThreadSessionBorn(sid, phase);
       }
+      if (sent) bornNow(sid);
       return sent;
     },
-    [chatModel, chatRef, sendWsMessage, lockModel, refreshProjectContext],
+    [
+      chatModel,
+      chatRef,
+      sendWsMessage,
+      lockModel,
+      refreshProjectContext,
+      bornNow,
+    ],
   );
 
   /**
@@ -4344,17 +3981,22 @@ export function useAI(
       attachments: ChatMessageAttachment[] | undefined,
       context: SendContext | undefined,
       steerId: string,
+      /** The comments written for this message, taken off the tray. */
+      comments: readonly AssistantComment[] = [],
     ): boolean => {
       const promptId = inFlightPromptIdRef.current;
       const sessionId = sessionIdRef.current;
       if (promptId === null || sessionId === null) return false;
       const steeredAt = takePointedAt(context, pageRef.current);
       const blocks = steerContentBlocks(
-        promptContentBlocks(
-          content,
-          attachments,
-          steeredAt,
-          pickedSourcesOf(steeredAt),
+        withComments(
+          promptContentBlocks(
+            content,
+            attachments,
+            steeredAt,
+            pickedSourcesOf(steeredAt),
+          ),
+          comments,
         ),
       );
       // Nothing to say: the server refuses an empty steer.
@@ -4460,7 +4102,7 @@ export function useAI(
         });
       }
       chatRef.current?.completeAssistantMessage(id, { stopped: true });
-      inFlightPromptIdRef.current = null;
+      setInFlightPrompt(null);
       activeIdRef.current = null;
       setIsStreaming(false);
     }
@@ -4811,7 +4453,7 @@ export function useAI(
     sendWsMessage({ type: "ai_cancel", id });
     turnTimer.end(id);
     ownedPromptIdsRef.current.delete(id);
-    inFlightPromptIdRef.current = null;
+    setInFlightPrompt(null);
     if (activeIdRef.current === id) activeIdRef.current = null;
     setIsStreaming(false);
   }, [sendWsMessage, turnTimer]);
@@ -4826,6 +4468,7 @@ export function useAI(
     setServerMessages([]);
     setTurnBy(null);
     chatRef.current?.clearMessages();
+    reportedSessionRef.current = null;
     onSessionClearedRef.current?.();
   }, [chatRef, rejectPendingQuestions, lockModel, leaveRunningTurn]);
 
@@ -4881,6 +4524,7 @@ export function useAI(
         const res = await readChat(sessionId);
         chatRef.current?.loadMessages(res.shown);
         takeServerMessages(sessionId, res.messages);
+        reportedSessionRef.current = sessionId;
         onSessionBornRef.current?.(sessionId);
         return res.messages;
       } catch (err) {
@@ -4888,6 +4532,7 @@ export function useAI(
         sessionIdRef.current = null;
         setCurrentSessionId(null);
         chatRef.current?.clearMessages();
+        reportedSessionRef.current = null;
         onSessionClearedRef.current?.();
         return null;
       } finally {
@@ -5007,7 +4652,7 @@ export function useAI(
     takeServerMessages,
   ]);
 
-  /** Everyone in the open chat, and in each listed chat: Flow H's `together`. */
+  /** Everyone in the open chat, and in each listed chat: `together`. */
   const shared = useMemo<SharedChat | null>(() => {
     if (sharedProposalName === null || viewerId === null) return null;
     const ids = new Set<string>([viewerId]);
@@ -5099,10 +4744,20 @@ export function useAI(
 
   return {
     sendMessage,
+    /**
+     * A chat as it is shown when opened (`readChat`), without opening it: an
+     * earlier session of a thread, drawn as it was (`useThreadInChat`).
+     */
+    readChatMessages,
     steerMessage,
     captureSendContext,
     uploadAiImage,
     isStreaming,
+    /**
+     * A turn runs in the open chat: this tab's, from the moment it is sent,
+     * or someone else's in a proposal's shared chat.
+     */
+    turnRunning: promptInFlight || turnBy !== null,
     /** Stop the running prompt. False when there is nothing running. */
     cancel,
     isLoadingSession,
@@ -5120,7 +4775,7 @@ export function useAI(
     enableCodeMode,
     declineCodeMode,
     guideActions,
-    /** In a proposal: who is in the chat, and whose turn runs. See Flow H. */
+    /** In a proposal: who is in the chat, and whose turn runs. */
     shared,
     /**
      * The model the open chat is held to, or null before it has started. Show
@@ -5158,7 +4813,8 @@ export function useAI(
 }
 
 // ---------------------------------------------------------------------------
-// A proposal's chat, shared (valbuild/home `docs/proposals.md`, Flow H)
+// A proposal's chat, shared (valbuild/home `docs/technical/proposals.md`,
+// "Chats in a proposal")
 // ---------------------------------------------------------------------------
 
 type ServerMessage = AIMessagesResponse["messages"][number];

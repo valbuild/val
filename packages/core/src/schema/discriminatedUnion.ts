@@ -22,6 +22,12 @@ import {
   ValidationError,
   ValidationErrors,
 } from "./validation/ValidationError";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 export type SerializedDiscriminatedUnionSchema = {
   type: "discriminated-union";
@@ -34,6 +40,10 @@ export type SerializedDiscriminatedUnionSchema = {
   customValidate?: boolean;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -84,8 +94,8 @@ export class DiscriminatedUnionSchema<
     private readonly items: T,
     private readonly opt: boolean = false,
     private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
   ) {
@@ -432,7 +442,10 @@ export class DiscriminatedUnionSchema<
     );
   }
 
-  readonly(isReadonly: boolean = true): DiscriminatedUnionSchema<Key, T, Src> {
+  readonly(
+    flag: AccessFlagInput = true,
+  ): DiscriminatedUnionSchema<Key, T, Src> {
+    const isReadonly = toAccessFlag(flag);
     return new DiscriminatedUnionSchema(
       this.key,
       this.items,
@@ -445,7 +458,8 @@ export class DiscriminatedUnionSchema<
     );
   }
 
-  hidden(isHidden: boolean = true): DiscriminatedUnionSchema<Key, T, Src> {
+  hidden(flag: AccessFlagInput = true): DiscriminatedUnionSchema<Key, T, Src> {
+    const isHidden = toAccessFlag(flag);
     return new DiscriminatedUnionSchema(
       this.key,
       this.items,
@@ -603,8 +617,7 @@ export class DiscriminatedUnionSchema<
       customValidate:
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     };
   }

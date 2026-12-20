@@ -113,11 +113,14 @@ describe("the code tools", () => {
     });
   };
 
-  test("are thirteen, and known by name", () => {
+  test("are sixteen, and known by name", () => {
     expect(CODE_TOOLS.map((tool) => tool.name)).toEqual([
       "list_files",
       "read_file",
       "search_code",
+      "find_references",
+      "definition",
+      "type_at",
       "edit_file",
       "write_files",
       "format_files",

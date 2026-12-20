@@ -44,7 +44,7 @@ describe("the content editor's prompt", () => {
     // the content editor's prompt in passing: if this fails and you meant
     // to change what a content editor's assistant is told, update the hash.
     expect(createHash("sha256").update(prompt).digest("hex")).toBe(
-      "b2970bd2c86622a0b9e57ee6a8f5923713b8c3706bae99eef3371fa2e736a0b8",
+      "7101ddfc10e61f8610ba953b48a8febe87e1d865d127eea14b0f2fbdc0ee305f",
     );
   });
 
@@ -166,5 +166,32 @@ describe("code mode's rule for styles", () => {
     const rule = "never an inline `style` for something a class can say";
     expect(assistantSystemPrompt(codeMode)).toContain(rule);
     expect(assistantSystemPrompt(editor)).not.toContain(rule);
+  });
+});
+
+/*
+ * "Make these buttons red", with the hero's buttons picked: in an eval on a
+ * real model, 5 runs of 6 set the theme's brand colour instead, which
+ * recolours every brand-coloured thing on the site. What a scripted test
+ * can show is that the rule is in what the model is told; whether a model
+ * keeps to it is the eval's to say.
+ */
+describe("a change to what the person picked", () => {
+  const scope = "A change asked of what they picked stays on it";
+  const everywhere =
+    "changes only when the person asks for the change everywhere";
+
+  test("stays on that element unless they ask for the whole site, in both modes", () => {
+    for (const input of [{ ...editor, page: true }, codeMode]) {
+      const prompt = assistantSystemPrompt(input);
+      expect(prompt).toContain(scope);
+      expect(prompt).toContain(everywhere);
+    }
+  });
+
+  test("code mode's 'content when content can do it' is content that changes only what was asked", () => {
+    expect(assistantSystemPrompt(codeMode)).toContain(
+      "When a request can be done with content alone, and that content changes only what was asked for, change the content",
+    );
   });
 });

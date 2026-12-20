@@ -1,5 +1,8 @@
 import type { PublishResult } from "../stores/PublishSeam";
-import type { TransientErrorAction } from "../stores/StatusStore";
+import {
+  problemAction,
+  type TransientErrorAction,
+} from "../stores/StatusStore";
 
 type Refusal = Extract<PublishResult, { status: "refused" }>;
 
@@ -35,6 +38,21 @@ export function describePublishRefusal(refusal: Refusal): {
           message:
             "Cannot publish: Val Build is not saving this project's latest changes, because of its plan.",
           details: `${refusal.planRefusal}\n\nNothing was published, and your changes are kept.`,
+        };
+      }
+      if (refusal.saveProblem !== undefined) {
+        // The content service explained why it could not take them. Its
+        // sentence says who can fix it, and its link goes where they do;
+        // Save again is offered only when asking again can help.
+        const problem = refusal.saveProblem;
+        const retryable = problem.retryable !== false;
+        return {
+          message: problem.message,
+          details: retryable
+            ? "Nothing was published, so no work is lost: your changes are kept in this tab. Save them again, then publish."
+            : "Nothing was published, so no work is lost: your changes are kept in this tab, and saved once that is fixed. Keep the tab open until then.",
+          action:
+            problemAction(problem) ?? (retryable ? "retry-save" : undefined),
         };
       }
       if (refusal.saveFailure !== undefined) {

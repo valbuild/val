@@ -44,6 +44,8 @@ export function canvasTextFields(
   sources: Record<ModuleFilePath, Source>,
   schemas: Record<ModuleFilePath, SerializedSchema> | undefined,
   editing: boolean,
+  /** See `inlineEditCandidates`. */
+  mayWriteLocale: ((path: SourcePath) => boolean) | null = null,
 ): CanvasTextFields {
   if (schemas === undefined) return NO_CANVAS_TEXT_FIELDS;
   const empty: SourcePath[] = [];
@@ -71,7 +73,9 @@ export function canvasTextFields(
   }
   return {
     editing,
-    editable: editing ? inlineEditCandidates(paths, sources, schemas) : [],
+    editable: editing
+      ? inlineEditCandidates(paths, sources, schemas, mayWriteLocale)
+      : [],
     empty,
   };
 }

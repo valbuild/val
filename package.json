@@ -52,6 +52,7 @@
     "jest": "30.5.0",
     "prettier": "~3.8.5",
     "tsx": "^4.23.12",
+    "typescript": "^6.0.3",
     "ws": "^8.21.3"
   },
   "preconstruct": {

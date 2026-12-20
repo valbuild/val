@@ -90,6 +90,7 @@ export function retryOf(code: FailureCode, kind: CallKind): Retry {
       return "now";
     case "unknown-tool":
     case "read-only":
+    case "proposal-finished":
     case "quick-preview-off":
     case "build-failed":
     case "internal":

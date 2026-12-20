@@ -6,15 +6,19 @@ import {
   someoneElseAdded,
   storedToolActivities,
   toChatMessages,
+  watchedQuestion,
   watchedQuestionText,
   type WatchedChat,
 } from "./sharedChat";
+import { withComments } from "./steerWire";
+import type { AssistantComment } from "../components/comments/assistantComments";
+import type { ModuleFilePath } from "@valbuild/core";
 import { AIServerMessage, type AIWatchedMessage } from "./useAIWebSocket";
 
 /**
  * A proposal's chat, read again every few seconds (valbuild/home
- * `docs/proposals.md`, Flow H): whose question is running, and when the
- * screen has to show the chat again.
+ * `docs/technical/proposals.md`, "Chats in a proposal"): whose question is
+ * running, and when the screen has to show the chat again.
  */
 
 const ME = "p-fredrik";
@@ -319,6 +323,20 @@ describe("watchedQuestionText", () => {
       ]),
     ).toBe("Use this one");
     expect(watchedQuestionText("Plain")).toBe("Plain");
+  });
+
+  test("someone else's comments show as comments, not as their block", () => {
+    const comments: AssistantComment[] = [
+      {
+        n: 1,
+        text: "Shorter",
+        targets: [
+          { kind: "module", module: "/content/home.val.ts" as ModuleFilePath },
+        ],
+      },
+    ];
+    const blocks = withComments([{ type: "text", text: "Tidy up" }], comments);
+    expect(watchedQuestion(blocks)).toEqual({ content: "Tidy up", comments });
   });
 });
 

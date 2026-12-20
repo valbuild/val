@@ -8,7 +8,7 @@ import { schemaErrorsOf, type Evaluated } from "@valbuild/shared/internal";
  * the errors of `sourceOf`'s content under that schema -- found here, on the
  * schema instance the tree's own code made, so a custom `.validate(...)` takes
  * part. Update from the site with code (valbuild/home
- * `docs/hosted-publishing.md` step 8.2, slice 1b).
+ * `docs/technical/proposals.md`, "Update from the site").
  *
  * The modules were made by the site's copy of `@valbuild/core`, read here with
  * the Studio's: the symbols a module carries are `Symbol.for`, shared by both

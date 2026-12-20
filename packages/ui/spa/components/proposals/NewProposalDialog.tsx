@@ -19,7 +19,7 @@ export type NewProposalProblem =
   | { kind: "error"; message: string };
 
 /**
- * New proposal. `docs/proposals.md`, Flow B.
+ * New proposal. `docs/features/proposals.md`, "Lifecycle".
  *
  * Starts from the site as it is now, and from nothing else yet: carrying
  * staged changes or an AI session into one arrives with the flows that need

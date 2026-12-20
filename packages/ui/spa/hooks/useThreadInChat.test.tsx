@@ -1,0 +1,582 @@
+/**
+ * @jest-environment jsdom
+ */
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { useThreadInChat } from "./useThreadInChat";
+import {
+  conversationThread,
+  registerThreadRequester,
+  reportProposalFacts,
+  setConversationThread,
+  type ConversationThread,
+  type SetupForStudio,
+  type StudioPhase,
+  type ThreadQuery,
+} from "./conversationThread";
+import type { ChatMessage } from "../components/AIChat";
+
+/**
+ * The chat in a conversation carried on from the setup on val.build
+ * (`docs/plans/onboarding-one-conversation.md`): it finds its thread, sends
+ * the brief for the person once, moves between the thread's sessions as
+ * code mode goes on and off, and shows what came before -- the brief, the
+ * setup's progress lines, the earlier sessions and where the site went
+ * live. With content that knows nothing of threads, it is an ordinary chat.
+ */
+
+const S1 = "11111111-1111-4111-8111-111111111111";
+const S2 = "22222222-2222-4222-8222-222222222222";
+const OTHER = "33333333-3333-4333-8333-333333333333";
+/** Its own, since earlier parts are kept for the tab. */
+const CODE = "44444444-4444-4444-8444-444444444444";
+
+const BRIEF = "A site for my bakery in Bergen";
+
+function setup(over: Partial<SetupForStudio> = {}): SetupForStudio {
+  return {
+    id: "setup-1",
+    brief: BRIEF,
+    picture: null,
+    summary: "A bakery in Bergen.",
+    features: [],
+    progress: [
+      {
+        kind: "preset",
+        text: "Starting from Shop",
+        change: null,
+        preset: { id: "shop", name: "Shop" },
+      },
+      {
+        kind: "name",
+        text: "Calling it Bergen Bakery",
+        change: { label: "Rename", say: "Call the site " },
+        name: "Bergen Bakery",
+        applied: true,
+        reason: null,
+      },
+      {
+        kind: "building",
+        text: "Building your site",
+        change: null,
+        proposal: "p1",
+        status: "building",
+        reason: null,
+      },
+    ],
+    proposal: { name: "p1", status: "building", reason: null, removing: [] },
+    ...over,
+  };
+}
+
+function thread(
+  segments: ConversationThread["segments"] = [],
+  over: Partial<SetupForStudio> = {},
+): ConversationThread {
+  return { setup: setup(over), segments };
+}
+
+/** The code session as `useAI` reads a chat it opens. */
+const CODE_SESSION: ChatMessage[] = [
+  { id: "u1", role: "user", content: BRIEF, status: "complete" },
+  {
+    id: "a1",
+    role: "assistant",
+    content: "I made it warm, and left out the blog.",
+    status: "complete",
+  },
+];
+
+function at(url: string) {
+  window.history.replaceState(null, "", url);
+}
+
+function content(answer: (query: ThreadQuery) => ConversationThread | null) {
+  const asked: ThreadQuery[] = [];
+  registerThreadRequester(async (query) => {
+    asked.push(query);
+    return answer(query);
+  });
+  return asked;
+}
+
+type Props = {
+  phase: StudioPhase | null;
+  currentSessionId: string | null;
+  busy: boolean;
+  canSendBrief?: boolean;
+};
+
+function chat(initial: Props) {
+  const loadSession = jest.fn<void, [string]>();
+  const newSession = jest.fn<void, []>();
+  const readChat = jest.fn(async (_sessionId: string) => CODE_SESSION);
+  const sendBrief = jest.fn<void, [SetupForStudio]>();
+  const hook = renderHook(
+    ({ canSendBrief = true, ...props }: Props) =>
+      useThreadInChat({
+        ...props,
+        canSendBrief,
+        loadSession,
+        newSession,
+        readChat,
+        sendBrief,
+      }),
+    { initialProps: initial },
+  );
+  return { ...hook, loadSession, newSession, readChat, sendBrief };
+}
+
+const storage = new Map<string, string>();
+beforeEach(() => {
+  storage.clear();
+  Object.defineProperty(window, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    },
+  });
+});
+
+afterEach(() => {
+  registerThreadRequester(null);
+  setConversationThread(null);
+  reportProposalFacts(new Map(), { url: null, domainsUrl: null });
+  at("/val");
+});
+
+test("arriving from the setup: the brief, its progress, and the brief sent once for the person", async () => {
+  at("/val?setup=setup-1&panel=ai");
+  const asked = content(() => thread());
+  const { result, loadSession, newSession, sendBrief, rerender } = chat({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+  });
+  await waitFor(() => expect(result.current.view).not.toBe(null));
+  expect(asked).toEqual([{ setupId: "setup-1" }]);
+  const view = result.current.view;
+  expect(view?.brief).toMatchObject({ role: "user", content: BRIEF });
+  expect(view?.progress.map((line) => [line.text, line.state])).toEqual([
+    ["Starting from Shop", "done"],
+    ["Calling it Bergen Bakery", "done"],
+    ["Building your site", "working"],
+  ]);
+  expect(view?.progress[1].change).toEqual({
+    label: "Rename",
+    say: "Call the site ",
+  });
+  // Nothing was talked about: no welcome, and no phase line for the start.
+  expect(view?.welcome).toBe(null);
+  expect(view?.current.phaseLine).toBe(null);
+  expect(view?.liveStartsWithBrief).toBe(true);
+  expect(sendBrief).toHaveBeenCalledTimes(1);
+  expect(sendBrief.mock.calls[0][0]).toMatchObject({ brief: BRIEF });
+  rerender({ phase: "code", currentSessionId: null, busy: false });
+  expect(sendBrief).toHaveBeenCalledTimes(1);
+  expect(loadSession).not.toHaveBeenCalled();
+  expect(newSession).not.toHaveBeenCalled();
+});
+
+test("the brief waits for code mode and for the assistant", async () => {
+  at("/val?setup=setup-1");
+  content(() => thread());
+  const { result, sendBrief, rerender } = chat({
+    phase: null,
+    currentSessionId: null,
+    busy: false,
+    canSendBrief: false,
+  });
+  await waitFor(() => expect(result.current.view).not.toBe(null));
+  rerender({
+    phase: "content",
+    currentSessionId: null,
+    busy: false,
+    canSendBrief: true,
+  });
+  rerender({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+    canSendBrief: false,
+  });
+  expect(sendBrief).not.toHaveBeenCalled();
+  rerender({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+    canSendBrief: true,
+  });
+  expect(sendBrief).toHaveBeenCalledTimes(1);
+});
+
+test("a reload does not send the brief again: before content links it, and after", async () => {
+  at("/val?setup=setup-1");
+  content(() => thread());
+  const first = chat({ phase: "code", currentSessionId: null, busy: false });
+  await waitFor(() => expect(first.sendBrief).toHaveBeenCalledTimes(1));
+  first.unmount();
+  setConversationThread(null);
+
+  // Reloaded before content linked the session: the tab remembers.
+  const again = chat({ phase: "code", currentSessionId: null, busy: false });
+  await waitFor(() => expect(again.result.current.view).not.toBe(null));
+  expect(again.sendBrief).not.toHaveBeenCalled();
+  again.unmount();
+  setConversationThread(null);
+
+  // A new tab, once content has: the thread's segment says so.
+  storage.clear();
+  content(() => thread([{ phase: "code", sessionId: S1 }]));
+  const later = chat({ phase: "code", currentSessionId: null, busy: false });
+  await waitFor(() => expect(later.loadSession).toHaveBeenCalledWith(S1));
+  expect(later.sendBrief).not.toHaveBeenCalled();
+});
+
+test("arriving from a setup whose conversation has begun opens where it is, and the address loses the setup", async () => {
+  at("/val?setup=setup-1");
+  content(() => thread([{ phase: "code", sessionId: S1 }]));
+  const { result, loadSession, rerender } = chat({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+  });
+  await waitFor(() => expect(loadSession).toHaveBeenCalledWith(S1));
+  rerender({ phase: "code", currentSessionId: S1, busy: false });
+  expect(result.current.view?.welcome).toBe(null);
+  expect(result.current.view?.liveStartsWithBrief).toBe(true);
+  expect(window.location.search).toBe("");
+  expect(loadSession).toHaveBeenCalledTimes(1);
+});
+
+test("a setup answer with another chat open leaves it, once nothing runs in it", async () => {
+  at(`/val?setup=setup-1&session=${OTHER}`);
+  content(() => thread());
+  const { newSession, rerender } = chat({
+    phase: "code",
+    currentSessionId: OTHER,
+    busy: true,
+  });
+  await waitFor(() => expect(conversationThread()).not.toBe(null));
+  expect(newSession).not.toHaveBeenCalled();
+  rerender({ phase: "code", currentSessionId: OTHER, busy: false });
+  expect(newSession).toHaveBeenCalledTimes(1);
+});
+
+test("code mode turned off: a new session, with the code session above it in the chat's own style", async () => {
+  setConversationThread(thread([{ phase: "code", sessionId: CODE }]));
+  content(() => null);
+  const { result, newSession, rerender, readChat } = chat({
+    phase: "code",
+    currentSessionId: CODE,
+    busy: false,
+  });
+  expect(newSession).not.toHaveBeenCalled();
+  rerender({ phase: "content", currentSessionId: CODE, busy: false });
+  expect(newSession).toHaveBeenCalledTimes(1);
+  rerender({ phase: "content", currentSessionId: null, busy: false });
+  await waitFor(() => {
+    const part = result.current.view?.earlier[0];
+    expect(part?.kind === "part" && part.messages.kind).toBe("ready");
+  });
+  expect(readChat).toHaveBeenCalledWith(CODE);
+  const view = result.current.view;
+  expect(view?.earlier).toEqual([
+    {
+      kind: "part",
+      key: CODE,
+      phaseLine: null,
+      startsWithBrief: true,
+      messages: { kind: "ready", list: CODE_SESSION },
+    },
+  ]);
+  expect(view?.current.phaseLine).toBe("Content");
+  expect(view?.liveStartsWithBrief).toBe(false);
+  expect(view?.welcome).toMatch(/^Code mode is off/);
+});
+
+test("not while a turn runs: the move waits for it to end", () => {
+  setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+  content(() => null);
+  const { newSession, rerender } = chat({
+    phase: "content",
+    currentSessionId: S1,
+    busy: true,
+  });
+  expect(newSession).not.toHaveBeenCalled();
+  rerender({ phase: "content", currentSessionId: S1, busy: false });
+  expect(newSession).toHaveBeenCalledTimes(1);
+});
+
+test("code mode on again before anything was said goes back to the code session", () => {
+  setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+  content(() => null);
+  const { loadSession, rerender } = chat({
+    phase: "content",
+    currentSessionId: null,
+    busy: false,
+  });
+  rerender({ phase: "code", currentSessionId: null, busy: false });
+  expect(loadSession).toHaveBeenCalledWith(S1);
+});
+
+test("nothing moves while the phase is not known: a restored code session stays", () => {
+  setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+  content(() => null);
+  const { newSession, loadSession, rerender } = chat({
+    phase: null,
+    currentSessionId: S1,
+    busy: false,
+  });
+  rerender({ phase: "code", currentSessionId: S1, busy: false });
+  expect(newSession).not.toHaveBeenCalled();
+  expect(loadSession).not.toHaveBeenCalled();
+});
+
+test("a reload finds the thread by its session", async () => {
+  at(`/val?session=${S2}`);
+  const asked = content((query) =>
+    "sessionId" in query && query.sessionId === S2
+      ? thread([
+          { phase: "code", sessionId: S1 },
+          { phase: "content", sessionId: S2 },
+        ])
+      : null,
+  );
+  const { result, loadSession, newSession, sendBrief } = chat({
+    phase: "content",
+    currentSessionId: S2,
+    busy: false,
+  });
+  await waitFor(() =>
+    expect(result.current.view?.earlier.map((item) => item.key)).toEqual([S1]),
+  );
+  expect(asked).toEqual([{ sessionId: S2 }]);
+  expect(result.current.view?.current.phaseLine).toBe("Content");
+  expect(result.current.view?.welcome).toBe(null);
+  expect(loadSession).not.toHaveBeenCalled();
+  expect(newSession).not.toHaveBeenCalled();
+  expect(sendBrief).not.toHaveBeenCalled();
+});
+
+test("code mode off before anything is sent: the address names the setup, and a reload finds the thread by it", async () => {
+  at(`/val?session=${S1}`);
+  setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+  content(() => thread([{ phase: "code", sessionId: S1 }]));
+  const first = chat({ phase: "code", currentSessionId: S1, busy: false });
+  expect(new URL(window.location.href).searchParams.get("setup")).toBe(null);
+  first.rerender({ phase: "content", currentSessionId: S1, busy: false });
+  expect(first.newSession).toHaveBeenCalledTimes(1);
+  // `newSession` takes `?session=` out (`onSessionCleared`).
+  at("/val");
+  first.rerender({ phase: "content", currentSessionId: null, busy: false });
+  expect(new URL(window.location.href).searchParams.get("setup")).toBe(
+    "setup-1",
+  );
+  first.unmount();
+
+  // The reload.
+  setConversationThread(null);
+  const again = chat({ phase: "content", currentSessionId: null, busy: false });
+  await waitFor(() =>
+    expect(again.result.current.view?.earlier.map((item) => item.key)).toEqual([
+      S1,
+    ]),
+  );
+  expect(again.loadSession).not.toHaveBeenCalled();
+  expect(again.sendBrief).not.toHaveBeenCalled();
+  expect(again.result.current.view?.welcome).toMatch(/^Code mode is off/);
+});
+
+test("content without threads: an ordinary chat", async () => {
+  at(`/val?setup=setup-1`);
+  const asked = content(() => null);
+  const { result, sendBrief } = chat({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+  });
+  await waitFor(() => expect(asked).toHaveLength(1));
+  expect(result.current.view).toBe(null);
+  expect(sendBrief).not.toHaveBeenCalled();
+});
+
+test("New chat, or another chat from the list, leaves the thread", () => {
+  setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+  content(() => null);
+  const { result, newSession, loadSession } = chat({
+    phase: "code",
+    currentSessionId: S1,
+    busy: false,
+  });
+  act(() => result.current.onLoadSession(S1));
+  expect(conversationThread()).not.toBe(null);
+  act(() => result.current.onLoadSession(OTHER));
+  expect(conversationThread()).toBe(null);
+  expect(loadSession).toHaveBeenLastCalledWith(OTHER);
+  setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+  act(() => result.current.onNewSession());
+  expect(conversationThread()).toBe(null);
+  expect(newSession).toHaveBeenCalled();
+});
+
+test("New chat before the first message takes the setup out, and a late answer does not bring the thread back", async () => {
+  at("/val?setup=setup-1");
+  let answer: (found: ConversationThread | null) => void = () => {};
+  registerThreadRequester(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  const { result, sendBrief } = chat({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+  });
+  act(() => result.current.onNewSession());
+  expect(new URL(window.location.href).searchParams.get("setup")).toBe(null);
+  await act(async () => answer(thread()));
+  expect(conversationThread()).toBe(null);
+  expect(result.current.view).toBe(null);
+  expect(sendBrief).not.toHaveBeenCalled();
+});
+
+test("a session that was current again is read again once it is earlier", async () => {
+  const AGAIN = "55555555-5555-4555-8555-555555555555";
+  setConversationThread(thread([{ phase: "code", sessionId: AGAIN }]));
+  content(() => null);
+  const { result, rerender, readChat } = chat({
+    phase: "content",
+    currentSessionId: null,
+    busy: false,
+  });
+  await waitFor(() => {
+    const part = result.current.view?.earlier[0];
+    expect(part?.kind === "part" && part.messages.kind).toBe("ready");
+  });
+  expect(readChat).toHaveBeenCalledTimes(1);
+  // Code mode on again: back in that session, which can change now.
+  rerender({ phase: "code", currentSessionId: AGAIN, busy: false });
+  rerender({ phase: "content", currentSessionId: null, busy: false });
+  await waitFor(() => expect(readChat).toHaveBeenCalledTimes(2));
+});
+
+test("the building line turns to a tick when the proposal's first version is built", () => {
+  setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+  content(() => null);
+  const { result } = chat({ phase: "code", currentSessionId: S1, busy: false });
+  act(() =>
+    reportProposalFacts(new Map([["p1", { built: false, published: false }]]), {
+      url: null,
+      domainsUrl: null,
+    }),
+  );
+  expect(result.current.view?.progress[2].state).toBe("working");
+  act(() =>
+    reportProposalFacts(new Map([["p1", { built: true, published: false }]]), {
+      url: null,
+      domainsUrl: null,
+    }),
+  );
+  expect(result.current.view?.progress[2].state).toBe("done");
+});
+
+test("published: a line with the site's address and the way to a domain of its own, after the code session that published it", async () => {
+  setConversationThread(
+    thread([
+      { phase: "code", sessionId: CODE },
+      { phase: "content", sessionId: S2 },
+    ]),
+  );
+  content(() => null);
+  const { result, rerender } = chat({
+    phase: "code",
+    currentSessionId: CODE,
+    busy: false,
+  });
+  // Still in the code session: after its messages.
+  setConversationThread(thread([{ phase: "code", sessionId: CODE }]));
+  act(() =>
+    reportProposalFacts(new Map([["p1", { built: true, published: true }]]), {
+      url: "https://f3a9c21.valstart.dev",
+      domainsUrl: "https://admin.val.build/~/acme/bakery/domains",
+    }),
+  );
+  expect(result.current.view?.after).toEqual([
+    {
+      kind: "published",
+      key: "published",
+      address: "https://f3a9c21.valstart.dev",
+      domainsUrl: "https://admin.val.build/~/acme/bakery/domains",
+    },
+  ]);
+  // Then in content: between the code session and the content line.
+  act(() =>
+    setConversationThread(
+      thread([
+        { phase: "code", sessionId: CODE },
+        { phase: "content", sessionId: S2 },
+      ]),
+    ),
+  );
+  rerender({ phase: "content", currentSessionId: S2, busy: false });
+  await waitFor(() =>
+    expect(result.current.view?.earlier.map((item) => item.kind)).toEqual([
+      "part",
+      "published",
+    ]),
+  );
+  expect(result.current.view?.after).toEqual([]);
+  expect(result.current.view?.current.phaseLine).toBe("Content");
+});
+
+test("a choice that could not be made says why; a build that could not start says so", () => {
+  setConversationThread(
+    thread([], {
+      progress: [
+        {
+          kind: "look",
+          text: "Warm colours",
+          change: { label: "Change", say: "Change the colours to " },
+          swatches: ["#fff8f0", "#b5542c", "#2c6cb5"],
+          applied: false,
+          reason: "The site has no theme to set.",
+        },
+        {
+          kind: "building",
+          text: "Building your site",
+          change: null,
+          proposal: null,
+          status: "failed",
+          reason: "Code mode is off for this site.",
+        },
+      ],
+    }),
+  );
+  content(() => null);
+  const { result } = chat({
+    phase: "content",
+    currentSessionId: null,
+    busy: false,
+  });
+  expect(result.current.view?.progress).toEqual([
+    {
+      key: "look-0",
+      text: "Warm colours",
+      state: "skipped",
+      detail: "The site has no theme to set.",
+      swatches: ["#fff8f0", "#b5542c", "#2c6cb5"],
+      change: { label: "Change", say: "Change the colours to " },
+    },
+    {
+      key: "building-1",
+      text: "Building your site",
+      state: "failed",
+      detail: "Code mode is off for this site.",
+      swatches: [],
+      change: null,
+    },
+  ]);
+});

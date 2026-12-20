@@ -19,7 +19,7 @@ import { callJson, publishApiOf } from "./publishClient";
 /**
  * Publishing as a queued job, as a Studio tab speaks it.
  *
- * valbuild/home's docs/app-mode.md, "Publishing is a queued job", is the
+ * valbuild/home's docs/technical/publishing.md, "A publish job", is the
  * design: a press is a REQUEST that returns at once; the tab that pressed runs
  * the job it is given -- prepare, build, upload -- and content runs verify and
  * the seal. Everything goes through this deployment: the job routes through
@@ -88,7 +88,8 @@ export type PreparedJob = {
   /**
    * What to build against, when it is not the site's: a merge of a proposal
    * that changed its dependencies builds on the proposal's own framework and
-   * layer (valbuild/home `docs/adept.md`, step 6). Absent, the deploy asks
+   * layer (valbuild/home `docs/technical/builds.md`, "The proposal's layer").
+   * Absent, the deploy asks
    * the site's, as it always did.
    */
   target?: BuildTargetResponse;
@@ -230,10 +231,10 @@ export const MergePrepareAnswer = z.object({
       base: z.string().nullable(),
       patches: z.array(z.string()),
       /*
-       * A merge that changes only content goes live on the live build, and
-       * this tab builds nothing (valbuild/home `docs/hosted-publishing.md`,
-       * step 8). Dropped by an object that did not name it, and the tab then
-       * read a job nobody builds as one it had lost.
+       * A merge that changes only content goes live on the live build, and this
+       * tab builds nothing (valbuild/home `docs/technical/proposals.md`, "How
+       * the merge job is built"). Dropped by an object that did not name it,
+       * and the tab then read a job nobody builds as one it had lost.
        */
       contentOnly: z.literal(true).optional(),
     })

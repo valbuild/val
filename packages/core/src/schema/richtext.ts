@@ -22,6 +22,12 @@ import {
   ValidationError,
   ValidationErrors,
 } from "./validation/ValidationError";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 type ValidationOptions = {
   maxLength?: number;
@@ -36,6 +42,10 @@ export type SerializedRichTextSchema = {
   customValidate?: boolean;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -47,8 +57,8 @@ export class RichTextSchema<
     private readonly options: O & ValidationOptions,
     private readonly opt: boolean = false,
     private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
     /**
@@ -738,7 +748,8 @@ export class RichTextSchema<
     );
   }
 
-  readonly(isReadonly: boolean = true): RichTextSchema<O, Src> {
+  readonly(flag: AccessFlagInput = true): RichTextSchema<O, Src> {
+    const isReadonly = toAccessFlag(flag);
     return new RichTextSchema(
       this.options,
       this.opt,
@@ -751,7 +762,8 @@ export class RichTextSchema<
     );
   }
 
-  hidden(isHidden: boolean = true): RichTextSchema<O, Src> {
+  hidden(flag: AccessFlagInput = true): RichTextSchema<O, Src> {
+    const isHidden = toAccessFlag(flag);
     return new RichTextSchema(
       this.options,
       this.opt,
@@ -862,8 +874,7 @@ export class RichTextSchema<
       customValidate:
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     };
   }

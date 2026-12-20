@@ -1,13 +1,13 @@
 /**
  * A build, from the Studio, handed to content.
  *
- * Two callers. A publish JOB's tab builds the job's content and stops once
- * its artifacts are confirmed (`until: "confirmed"`): content verifies and
- * seals it, and mints the commit then (valbuild/home, docs/app-mode.md,
- * "Publishing is a queued job"). An UPDATE builds the live content against a
- * new dependency layer and takes it live itself. Either way what is here is
- * the part a managed project has nobody else to do -- read what to build and
- * what to build it from, build it, and hand the result to content.
+ * Two callers. A publish JOB's tab builds the job's content and stops once its
+ * artifacts are confirmed (`until: "confirmed"`): content verifies and seals
+ * it, and mints the commit then (valbuild/home, docs/technical/publishing.md,
+ * "The seal"). An UPDATE builds the live content against a new dependency layer
+ * and takes it live itself. Either way what is here is the part a managed
+ * project has nobody else to do -- read what to build and what to build it
+ * from, build it, and hand the result to content.
  *
  * ## Everything it cannot do itself is a parameter
  *
@@ -109,8 +109,8 @@ export interface StudioDeployOptions {
    * For a publish job's tab: stop once the artifacts are confirmed, and
    * answer with the publish id. Content runs verify and the seal itself, and
    * `commit` is `null` -- a job's build is wired at no commit, because its
-   * commit is minted at the seal (valbuild/home, docs/app-mode.md: "A
-   * platform build bakes nothing and asks content").
+   * commit is minted at the seal (valbuild/home,
+   * docs/technical/publishing.md, "The seal").
    */
   until?: "confirmed";
   /**
@@ -472,12 +472,12 @@ export async function runStudioDeploy(
       extraInputs,
     };
     /*
-     * Named before it is built, because the name is all content needs to find
-     * a build it already holds (`docs/hosted-publishing.md` in valbuild/home,
-     * step 3): the same inputs are the same build, so publishing them again
-     * -- a retry, a change that put a file back -- is declaring the build by
-     * name, with nothing built and nothing uploaded. A name that cannot be
-     * worked out is a build, as it always was.
+     * Named before it is built, because the name is all content needs to find a
+     * build it already holds (`docs/technical/publishing.md` in valbuild/home,
+     * "Builds named by their inputs"): the same inputs are the same build, so
+     * publishing them again -- a retry, a change that put a file back -- is
+     * declaring the build by name, with nothing built and nothing uploaded. A
+     * name that cannot be worked out is a build, as it always was.
      */
     const name = await builder.buildInputId(input).catch(() => null);
     if (name !== null) {

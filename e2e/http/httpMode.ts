@@ -100,7 +100,7 @@ function sessionCookieFor(
     {
       sub: USERS[user].profileId,
       exp: getExpire(),
-      token: "mock-val-build-token",
+      token: `mock-val-build-token:${USERS[user].profileId}`,
       org,
       project,
     },
@@ -405,8 +405,14 @@ export type MockAiState = {
     hidden: boolean;
     /** The system prompt it went with. */
     systemPrompt: string | null;
+    /** Its `phase`, `setup` and `continues`, when it sent them. */
+    phase: string | null;
+    setup: string | null;
+    continues: string | null;
     /** The tools the Studio lets the server run (`ai_prompt.serverTools`). */
     serverTools: string[];
+    /** The names of the tools the prompt offered the model. */
+    tools: string[];
   }[];
   toolCalls: MockAiToolCall[];
   sessions: { id: string; name: string | null }[];
@@ -430,6 +436,25 @@ export type MockAiState = {
     waitingOn: { name: string; onPerson: boolean } | null;
   }[];
   queuedHiddenScripts: number;
+};
+
+/** A setup on val.build, for `mock.setup`. */
+export type MockSetupInput = {
+  id: string;
+  /** What the person wrote on val.build: the thread's first message. */
+  brief: string;
+  picture: { name: string; dataUrl: string } | null;
+  summary: string;
+  features: string[];
+  /** Progress lines, as home sends them (`types/src/setup/progress.ts`). */
+  progress: unknown[];
+  /** As D's setup sends it: `name` is `null` when `status` is `failed`. */
+  proposal: {
+    name: string | null;
+    status: "building" | "failed";
+    reason?: string;
+    removing: string[];
+  } | null;
 };
 
 async function control<T>(
@@ -480,12 +505,35 @@ function mockOf(target: HttpTarget) {
     /**
      * A proposal that already exists on content, with nothing saved in it:
      * for a spec that starts at the address of one (`e2e/proposal/`).
+     * `finished`: merged or closed at `at`, as home has a finished one.
      */
-    async proposal(name: string): Promise<void> {
+    async proposal(
+      name: string,
+      finished?: { status: "merged" | "closed"; at: string },
+    ): Promise<void> {
       await control(target, "proposals", {
         method: "POST",
-        body: { name, branch: `val/p/${name}` },
+        body: { name, branch: `val/p/${name}`, ...finished },
       });
+    },
+
+    /** The site's address, as home answers it beside the proposals: none until a spec sets one. */
+    /**
+     * A proposal's own build on Val Build: asked for and not served yet
+     * (`pending`), and whether it serves one (`built`).
+     */
+    async proposalBuild(
+      name: string,
+      build: { pending: boolean; built: boolean },
+    ): Promise<void> {
+      await control(target, "proposal-build", {
+        method: "POST",
+        body: { name, ...build },
+      });
+    },
+
+    async siteUrl(url: string | null): Promise<void> {
+      await control(target, "site-url", { method: "POST", body: { url } });
     },
 
     /**
@@ -708,6 +756,30 @@ function mockOf(target: HttpTarget) {
      */
     async aiScript(script: AiScript): Promise<void> {
       await control(target, "ai-script", { method: "POST", body: script });
+    },
+
+    /**
+     * A setup on val.build, as content answers `ai_get_thread` for it: the
+     * conversation the Studio carries on after `?setup=<id>`. The sessions
+     * that carry it on are linked by the prompts that create them.
+     */
+    async setup(setup: MockSetupInput): Promise<void> {
+      await control(target, "setup", { method: "POST", body: setup });
+    },
+
+    /** The setups, with the sessions linked to each so far. */
+    async setups(): Promise<
+      (MockSetupInput & {
+        segments: { phase: "code" | "content"; sessionId: string }[];
+      })[]
+    > {
+      return (
+        await control<{
+          setups: (MockSetupInput & {
+            segments: { phase: "code" | "content"; sessionId: string }[];
+          })[];
+        }>(target, "setup")
+      ).setups;
     },
 
     /**
