@@ -1,8 +1,10 @@
+import type { ModuleFilePath } from "@valbuild/core";
 /**
  * @jest-environment jsdom
  */
 import {
   promptContentBlocks,
+  withComments,
   routeSteerStatus,
   steerContentBlocks,
   createSteerLedger,
@@ -173,5 +175,44 @@ describe("createSteerLedger", () => {
     ledger.status("waiting", "accepted");
     ledger.status("waiting", "delivered");
     expect(ledger.toResend()).toEqual([]);
+  });
+});
+
+describe("withComments", () => {
+  const comment = {
+    n: 1,
+    text: "Shorter",
+    targets: [
+      {
+        kind: "module" as const,
+        module: "/content/home.val.ts" as ModuleFilePath,
+      },
+    ],
+  };
+
+  test("goes after the person's text, as a block of its own", () => {
+    const blocks = withComments(
+      promptContentBlocks("Tidy up", undefined, null),
+      [comment],
+    );
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toEqual({ type: "text", text: "Tidy up" });
+    expect(blocks[1]).toMatchObject({ type: "text" });
+    expect(blocks[1].type === "text" && blocks[1].text).toContain(
+      '<comment n="1">',
+    );
+  });
+
+  test("takes the place of an empty text, which a provider refuses", () => {
+    const blocks = withComments(promptContentBlocks("", undefined, null), [
+      comment,
+    ]);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].type === "text" && blocks[0].text).toMatch(/^<comments>/);
+  });
+
+  test("no comments, nothing added", () => {
+    const blocks = promptContentBlocks("Hi", undefined, null);
+    expect(withComments(blocks, [])).toBe(blocks);
   });
 });

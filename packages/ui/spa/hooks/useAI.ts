@@ -1,3 +1,5 @@
+import type { CommentStore } from "../components/comments/commentStore";
+import type { AssistantComment } from "../components/comments/assistantComments";
 import { finishedHere } from "../proposals/finishedProposal";
 import React, {
   useCallback,
@@ -154,6 +156,7 @@ import {
   promptContentBlocks,
   routeSteerStatus,
   steerContentBlocks,
+  withComments,
   createSteerLedger,
 } from "./steerWire";
 import {
@@ -301,6 +304,13 @@ export type UseAIOptions = {
    * Absent outside the Studio.
    */
   page?: AssistantPage | null;
+  /**
+   * The comments for the assistant, written around the Studio. A message
+   * carries its own (taken off the tray by the chat when it was written);
+   * this is only told when a new chat gets its id, so the drafts written
+   * for it move with it. Absent outside the Studio.
+   */
+  comments?: CommentStore | null;
 };
 
 /**
@@ -436,6 +446,8 @@ export function useAI(
   const sessionFilesRef = useRef(new Map<string, File>());
   const pageRef = useRef(opts?.page ?? null);
   pageRef.current = opts?.page ?? null;
+  const commentStoreRef = useRef(opts?.comments ?? null);
+  commentStoreRef.current = opts?.comments ?? null;
   /**
    * The element the last message carried. The pick is cleared once it is
    * sent, and the turn that message starts is when `read_page`'s `picked` is
@@ -1044,6 +1056,25 @@ export function useAI(
     onSessionBornRef.current = opts?.onSessionBorn;
     onSessionClearedRef.current = opts?.onSessionCleared;
   });
+  /**
+   * The chat the URL was last told about (`onSessionBorn`). An id minted
+   * for a first message is not one until the server has something under
+   * it: a send or an upload that worked.
+   */
+  const reportedSessionRef = useRef<string | null>(
+    opts?.initialSessionId ?? null,
+  );
+  /**
+   * A minted id has something under it now: the URL learns it, and the
+   * drafts written for the chat before it had one move to it -- with it,
+   * never before, so a failed first send leaves them where the URL says.
+   */
+  const bornNow = useCallback((sid: string) => {
+    if (reportedSessionRef.current === sid) return;
+    reportedSessionRef.current = sid;
+    commentStoreRef.current?.adopt(sid);
+    onSessionBornRef.current?.(sid);
+  }, []);
   // Track active streaming ID — startAssistantMessage always appends a new
   // message (NOT idempotent), so we must only call it once per message ID.
   const activeIdRef = useRef<string | null>(null);
@@ -3677,7 +3708,6 @@ export function useAI(
       // Uploading an image attaches binary data to the session on the server,
       // so it counts as "using" the session — mint the id now if still unborn.
       let sid = sessionIdRef.current;
-      const wasUnborn = sid == null;
       if (sid == null) {
         sid = randomUUID();
         sessionIdRef.current = sid;
@@ -3716,9 +3746,9 @@ export function useAI(
         throw new Error(`Upload failed: ${res.status} ${res.statusText}`);
       }
       const body = (await res.json()) as { key: string };
-      if (wasUnborn) {
-        onSessionBornRef.current?.(sid);
-      }
+      // Not if another chat was opened while it uploaded: the URL and the
+      // tray are that chat's now.
+      if (sessionIdRef.current === sid) bornNow(sid);
       sessionFilesRef.current.set(body.key, file);
       // A Sketchpad's box can show it, and name it, from now on.
       sketchpadsStateRef.current?.addSessionImage({
@@ -3728,7 +3758,7 @@ export function useAI(
       });
       return body;
     },
-    [getDirectFileUploadSettings],
+    [getDirectFileUploadSettings, bornNow],
   );
   uploadAiImageRef.current = uploadAiImage;
   // A file put in a Sketchpad's box goes into this chat's session first.
@@ -3753,6 +3783,8 @@ export function useAI(
        * queue: its picked element, rather than whatever is picked now.
        */
       context?: SendContext,
+      /** The comments written for this message, taken off the tray. */
+      comments: readonly AssistantComment[] = [],
     ): boolean => {
       // No reachable provider means no key is configured for any of them. Refuse
       // here rather than send a prompt the server will refuse: this way the chat
@@ -3773,7 +3805,6 @@ export function useAI(
       // Lazily mint the session id on the first send so unborn sessions don't
       // appear in the URL or on the server until the user actually says something.
       let sid = sessionIdRef.current;
-      const wasUnborn = sid == null;
       if (sid == null) {
         sid = randomUUID();
         sessionIdRef.current = sid;
@@ -3794,11 +3825,14 @@ export function useAI(
           ? followUp.rideAlong(checksProposal)
           : null;
       const contentBlocks = withRideAlong(
-        promptContentBlocks(
-          content,
-          attachments,
-          pointedAt,
-          pickedSourcesOf(pointedAt),
+        withComments(
+          promptContentBlocks(
+            content,
+            attachments,
+            pointedAt,
+            pickedSourcesOf(pointedAt),
+          ),
+          comments,
         ),
         rideAlong?.text ?? null,
       );
@@ -3913,7 +3947,8 @@ export function useAI(
         }
       }
       // Notify the session was "born" only after a successful send so a failed
-      // first send doesn't leak an empty session id into the URL.
+      // first send doesn't leak an empty session id into the URL. A retry
+      // of it, under the same id, is what tells it.
       if (
         sent &&
         (threadFields.setup !== undefined ||
@@ -3921,12 +3956,17 @@ export function useAI(
       ) {
         noteThreadSessionBorn(sid, phase);
       }
-      if (sent && wasUnborn) {
-        onSessionBornRef.current?.(sid);
-      }
+      if (sent) bornNow(sid);
       return sent;
     },
-    [chatModel, chatRef, sendWsMessage, lockModel, refreshProjectContext],
+    [
+      chatModel,
+      chatRef,
+      sendWsMessage,
+      lockModel,
+      refreshProjectContext,
+      bornNow,
+    ],
   );
 
   /**
@@ -3941,17 +3981,22 @@ export function useAI(
       attachments: ChatMessageAttachment[] | undefined,
       context: SendContext | undefined,
       steerId: string,
+      /** The comments written for this message, taken off the tray. */
+      comments: readonly AssistantComment[] = [],
     ): boolean => {
       const promptId = inFlightPromptIdRef.current;
       const sessionId = sessionIdRef.current;
       if (promptId === null || sessionId === null) return false;
       const steeredAt = takePointedAt(context, pageRef.current);
       const blocks = steerContentBlocks(
-        promptContentBlocks(
-          content,
-          attachments,
-          steeredAt,
-          pickedSourcesOf(steeredAt),
+        withComments(
+          promptContentBlocks(
+            content,
+            attachments,
+            steeredAt,
+            pickedSourcesOf(steeredAt),
+          ),
+          comments,
         ),
       );
       // Nothing to say: the server refuses an empty steer.
@@ -4423,6 +4468,7 @@ export function useAI(
     setServerMessages([]);
     setTurnBy(null);
     chatRef.current?.clearMessages();
+    reportedSessionRef.current = null;
     onSessionClearedRef.current?.();
   }, [chatRef, rejectPendingQuestions, lockModel, leaveRunningTurn]);
 
@@ -4478,6 +4524,7 @@ export function useAI(
         const res = await readChat(sessionId);
         chatRef.current?.loadMessages(res.shown);
         takeServerMessages(sessionId, res.messages);
+        reportedSessionRef.current = sessionId;
         onSessionBornRef.current?.(sessionId);
         return res.messages;
       } catch (err) {
@@ -4485,6 +4532,7 @@ export function useAI(
         sessionIdRef.current = null;
         setCurrentSessionId(null);
         chatRef.current?.clearMessages();
+        reportedSessionRef.current = null;
         onSessionClearedRef.current?.();
         return null;
       } finally {

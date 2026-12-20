@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useRef } from "react";
+import { useComments } from "./comments/CommentsContext";
+import { NEW_CHAT } from "./comments/commentStore";
+import type { CommentTarget } from "./comments/assistantComments";
+import { useGetNavPath } from "./ValFieldProvider";
 import { VAL_AI_SESSION_STORAGE_KEY } from "@valbuild/shared/internal";
 import { AIChat, type AIChatHandle } from "./AIChat";
 import { useAI } from "../hooks/useAI";
@@ -11,7 +15,7 @@ import {
   useCurrentProposal,
   useValMode,
 } from "./ValProvider";
-import { useSessionParam } from "./ValRouter";
+import { useNavigation, useSessionParam } from "./ValRouter";
 import { useThreadInChat } from "../hooks/useThreadInChat";
 import {
   pictureFile,
@@ -93,6 +97,9 @@ function ConnectedChat({ className }: { className?: string }) {
   const { sessionParam, setSessionParam } = useSessionParam();
   /** The page in the Studio's preview, when there is one. */
   const page = useAssistantPage();
+  const comments = useComments();
+  const navigation = useNavigation();
+  const getNavPath = useGetNavPath();
   // Read once, on the first render. Later URL changes — a navigation rewriting
   // the query, a `popstate` — must not reach in and swap the conversation the
   // user is in the middle of.
@@ -125,7 +132,10 @@ function ConnectedChat({ className }: { className?: string }) {
   } = useAI(chatRef, {
     initialSessionId: initialSessionIdRef.current,
     page,
+    comments: comments?.store ?? null,
     onSessionBorn: (id) => {
+      // The tray shows the chat on screen: the one the URL names.
+      comments?.store.setChat(id);
       setSessionParam(id, { replace: true });
       try {
         sessionStorage.setItem(VAL_AI_SESSION_STORAGE_KEY, id);
@@ -134,6 +144,7 @@ function ConnectedChat({ className }: { className?: string }) {
       }
     },
     onSessionCleared: () => {
+      comments?.store.setChat(NEW_CHAT);
       setSessionParam(null, { replace: true });
       try {
         sessionStorage.removeItem(VAL_AI_SESSION_STORAGE_KEY);
@@ -192,6 +203,29 @@ function ConnectedChat({ className }: { className?: string }) {
     canSendBrief: isConnected && !authError && availableModel !== null,
     sendBrief,
   });
+
+  /** While this is mounted, it decides that, not the URL. */
+  useEffect(() => {
+    if (comments === null) return;
+    comments.assistantOpen.set(true);
+    return () => comments.assistantOpen.set(false);
+  }, [comments]);
+
+  /** A tray row: go to where its target is shown. */
+  const goToCommentTarget = useCallback(
+    (target: CommentTarget) => {
+      if (target.kind === "module") {
+        navigation.navigate(target.module);
+      } else {
+        const navPath = getNavPath(target.path) ?? target.path;
+        navigation.navigate(navPath, {
+          scrollToPath: navPath !== target.path ? target.path : undefined,
+        });
+      }
+      comments?.wentTo.set(comments.wentTo.get() + 1);
+    },
+    [navigation, getNavPath, comments],
+  );
 
   /**
    * Deliver any field mentioned while this surface was not on screen.
@@ -267,6 +301,9 @@ function ConnectedChat({ className }: { className?: string }) {
             </>
           ) : undefined
         }
+        onGoToCommentTarget={goToCommentTarget}
+        // One way of pointing at a time: comment mode stops the Select.
+        onCommentModeOn={() => page?.setSelecting(false)}
         pointedAt={page?.pointedAt ?? null}
         onClearPointedAt={page ? () => page.setPointedAt(null) : undefined}
         onCancel={cancel}
