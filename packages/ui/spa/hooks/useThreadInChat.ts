@@ -30,6 +30,12 @@ import {
   type SiteLinks,
   type StudioPhase,
 } from "./conversationThread";
+import {
+  noteFirstTurnSent,
+  setupTabState,
+  useSetupMode,
+  type SetupMode,
+} from "./setupMode";
 
 /**
  * The chat's half of a thread (`conversationThread.ts`): finding it, moving
@@ -223,14 +229,38 @@ export function useThreadInChat({
     if (thread.setup.brief.trim() === "") return;
     briefAskedRef.current = id;
     markBriefSent(id);
+    // Its turn builds the first version, and how it ends decides when that
+    // is done (`setupMode.ts`).
+    if (thread.setup.firstVersion !== null) noteFirstTurnSent();
     sendBriefRef.current(thread.setup);
   }, [thread, busy, phase, canSendBrief, currentSessionId]);
+
+  /*
+   * The first version's steps, after a reload: read from the session that
+   * built it, once. `useAI` reads them from any chat it reads of that
+   * session; this is for when it read the chat before the thread was known.
+   */
+  const firstSession =
+    thread !== null && thread.setup.firstVersion !== null
+      ? (thread.segments[0]?.sessionId ?? null)
+      : null;
+  const stepsReadRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (firstSession === null || stepsReadRef.current === firstSession) return;
+    const tab = setupTabState();
+    if (tab.plan !== null || tab.awaitingFirstTurn) return;
+    stepsReadRef.current = firstSession;
+    readChat(firstSession).catch((error) => {
+      Internal.log.debug("Could not read the first version's steps", error);
+    });
+  }, [firstSession, readChat]);
 
   const parts = useEarlierParts(thread, currentSessionId, readChat);
   const proposalFacts = useProposalFacts(
     thread === null ? null : setupProposalName(thread.setup),
   );
   const site = useSiteLinks();
+  const build = useSetupMode();
 
   const view = useMemo<ChatThreadView | null>(
     () =>
@@ -242,8 +272,9 @@ export function useThreadInChat({
             parts.of,
             proposalFacts,
             site,
+            build,
           ),
-    [thread, phase, parts, proposalFacts, site],
+    [thread, phase, parts, proposalFacts, site, build],
   );
 
   const leave = useCallback(() => {
@@ -290,6 +321,8 @@ export function threadView(
   ) => Extract<ChatThreadItem, { kind: "part" }>["messages"],
   proposal: ProposalFacts | null,
   site: SiteLinks,
+  /** Setup mode, for a setup whose first version the Studio builds. */
+  build: SetupMode = { kind: "off" },
 ): ChatThreadView {
   const { setup, segments } = thread;
   const position = threadPosition(thread, phase);
@@ -345,7 +378,14 @@ export function threadView(
           }
         : {}),
     },
-    progress: progressLines(setup, proposal, segments.length > 0),
+    prompt:
+      setup.firstVersion === null
+        ? null
+        : { brief: setup.brief, picture: setup.picture, build },
+    progress:
+      setup.firstVersion === null
+        ? progressLines(setup, proposal, segments.length > 0)
+        : [],
     earlier,
     current: { phase, phaseLine: phaseLineAt(shownIndex, phase) },
     liveStartsWithBrief: shownIndex === 0,

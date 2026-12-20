@@ -217,6 +217,14 @@ const SetupForStudioJson = z.object({
       }),
     ),
   proposal: SetupProposal.nullish().catch(null),
+  card: z.object({ closed: z.boolean() }).nullish().catch(null),
+  firstVersion: z
+    .object({
+      status: z.enum(["building", "ready"]),
+      proposal: z.string().nullable().catch(null),
+    })
+    .nullish()
+    .catch(null),
 });
 
 /**
@@ -244,6 +252,23 @@ export type SetupForStudio = {
     reason: string | null;
     /** What the setup meant to take out of the site, by name. */
     removing: string[];
+  } | null;
+  /**
+   * The prompt card over the preview, while the first version is built:
+   * closed once the person closed it, on any tab (`ai_setup_update`).
+   * `null` from content that does not keep it.
+   */
+  card: { closed: boolean } | null;
+  /**
+   * The first version, built by the Studio's assistant from the brief in
+   * the proposal the setup opened (`setupMode.ts`). `null` from content that
+   * does not know it: then there is no setup mode, and the Studio opens as
+   * it did before.
+   */
+  firstVersion: {
+    status: "building" | "ready";
+    /** The proposal it is built in. */
+    proposal: string | null;
   } | null;
 };
 
@@ -285,29 +310,40 @@ export function parseConversationThread(
     .safeParse(value);
   if (!parsed.success) return null;
   const { setup, segments } = parsed.data;
+  return { setup: setupForStudioOf(setup), segments };
+}
+
+/** A setup as content sends it, in `ai_thread` and `ai_setup`. */
+function parseSetupForStudio(value: unknown): SetupForStudio | null {
+  const parsed = SetupForStudioJson.safeParse(value);
+  return parsed.success ? setupForStudioOf(parsed.data) : null;
+}
+
+function setupForStudioOf(
+  setup: z.infer<typeof SetupForStudioJson>,
+): SetupForStudio {
   const proposal = setup.proposal ?? null;
   return {
-    setup: {
-      id: setup.id,
-      brief: setup.brief,
-      picture: setup.picture ?? null,
-      summary: setup.summary,
-      features: setup.features,
-      progress: setup.progress,
-      proposal:
-        proposal === null
-          ? null
-          : {
-              name: proposal.name,
-              status:
-                proposal.status === "building" || proposal.status === "failed"
-                  ? proposal.status
-                  : "other",
-              reason: proposal.reason ?? null,
-              removing: proposal.removing,
-            },
-    },
-    segments,
+    id: setup.id,
+    brief: setup.brief,
+    picture: setup.picture ?? null,
+    summary: setup.summary,
+    features: setup.features,
+    progress: setup.progress,
+    proposal:
+      proposal === null
+        ? null
+        : {
+            name: proposal.name,
+            status:
+              proposal.status === "building" || proposal.status === "failed"
+                ? proposal.status
+                : "other",
+            reason: proposal.reason ?? null,
+            removing: proposal.removing,
+          },
+    card: setup.card ?? null,
+    firstVersion: setup.firstVersion ?? null,
   };
 }
 
@@ -355,15 +391,39 @@ const AIThreadAnswer = z.object({
   thread: z.unknown(),
 });
 
+/**
+ * What the Studio tells content about the setup, forward only
+ * (`setupMode.ts`): the prompt card was closed, or the first version is
+ * ready. Content keeps it for the setup's owner and ignores anyone else.
+ */
+export type SetupUpdate = { closed?: true; firstVersion?: "ready" };
+
+/** The update, as it goes on the socket. */
+export type AISetupUpdateMessage = {
+  type: "ai_setup_update";
+  id: string;
+  setupId: string;
+} & SetupUpdate;
+
+/** Content's answer: the setup as it is now, or `null` (not theirs). */
+const AISetupAnswer = z.object({
+  type: z.literal("ai_setup"),
+  id: z.string(),
+  setup: z.unknown(),
+});
+
 /** An error content sent for a request, by its id. */
 const AIErrorAnswer = z.object({ type: z.literal("ai_error"), id: z.string() });
 
+/** What the socket sends for {@link createThreadRequests}. */
+export type ThreadSocketMessage = AIGetThreadMessage | AISetupUpdateMessage;
+
 /**
- * The socket's side of `ai_get_thread`: questions asked and not answered
- * yet, by id. `useAIWebSocket` holds one, sends through it while connected,
- * and hands it every message first.
+ * The socket's side of `ai_get_thread` and `ai_setup_update`: questions
+ * asked and not answered yet, by id. `useAIWebSocket` holds one, sends
+ * through it while connected, and hands it every message first.
  *
- * Each question settles once: with the thread, or `null` for an error (a
+ * Each question settles once: with the answer, or `null` for an error (a
  * content service that does not know the message), for no answer in time,
  * and for a socket that closed.
  */
@@ -373,6 +433,12 @@ export function createThreadRequests(newId: () => string): {
     query: ThreadQuery,
     timeoutMs: number,
   ) => Promise<ConversationThread | null>;
+  update: (
+    send: (message: AISetupUpdateMessage) => boolean,
+    setupId: string,
+    update: SetupUpdate,
+    timeoutMs: number,
+  ) => Promise<SetupForStudio | null>;
   /**
    * A message from content. `true` when it answered a question here, and
    * nothing else should see it.
@@ -381,28 +447,51 @@ export function createThreadRequests(newId: () => string): {
   /** The socket closed: nothing asked will be answered. */
   settleAll: () => void;
 } {
-  const pending = new Map<
-    string,
-    (thread: ConversationThread | null) => void
-  >();
+  /** By id: what reads the answer, and settles the question with it. */
+  const pending = new Map<string, (answer: unknown) => void>();
+  function ask<T>(
+    prefix: string,
+    timeoutMs: number,
+    send: (id: string) => boolean,
+    read: (answer: unknown) => T | null,
+  ): Promise<T | null> {
+    return new Promise((resolve) => {
+      const id = `${prefix}-${newId()}`;
+      const timer = setTimeout(() => settle(null), timeoutMs);
+      function settle(answer: T | null) {
+        clearTimeout(timer);
+        if (pending.delete(id)) resolve(answer);
+      }
+      pending.set(id, (answer) =>
+        settle(answer === null ? null : read(answer)),
+      );
+      if (!send(id)) settle(null);
+    });
+  }
   return {
     request: (send, query, timeoutMs) =>
-      new Promise((resolve) => {
-        const id = `thread-${newId()}`;
-        const timer = setTimeout(() => settle(null), timeoutMs);
-        function settle(thread: ConversationThread | null) {
-          clearTimeout(timer);
-          if (pending.delete(id)) resolve(thread);
-        }
-        pending.set(id, settle);
-        if (!send({ type: "ai_get_thread", id, ...query })) settle(null);
-      }),
+      ask(
+        "thread",
+        timeoutMs,
+        (id) => send({ type: "ai_get_thread", id, ...query }),
+        parseConversationThread,
+      ),
+    update: (send, setupId, update, timeoutMs) =>
+      ask(
+        "setup",
+        timeoutMs,
+        (id) => send({ type: "ai_setup_update", id, setupId, ...update }),
+        parseSetupForStudio,
+      ),
     receive: (message) => {
-      const answer = AIThreadAnswer.safeParse(message);
-      if (answer.success) {
-        pending.get(answer.data.id)?.(
-          parseConversationThread(answer.data.thread),
-        );
+      const thread = AIThreadAnswer.safeParse(message);
+      if (thread.success) {
+        pending.get(thread.data.id)?.(thread.data.thread ?? null);
+        return true;
+      }
+      const setup = AISetupAnswer.safeParse(message);
+      if (setup.success) {
+        pending.get(setup.data.id)?.(setup.data.setup ?? null);
         return true;
       }
       const error = AIErrorAnswer.safeParse(message);
@@ -454,6 +543,64 @@ export function readThread(
       resolve(null);
     }, timeoutMs);
     requesterWaiters.add(waiter);
+  });
+}
+
+/**
+ * Tells content about the setup over the AI socket (`ai_setup_update`),
+ * registered by `useAIWebSocket` while it is connected. Resolves with the
+ * setup as content keeps it now, or `null`: not the person's setup, an older
+ * content service that does not know the message, or no answer.
+ */
+export type SetupWriter = (
+  setupId: string,
+  update: SetupUpdate,
+  timeoutMs: number,
+) => Promise<SetupForStudio | null>;
+
+let writer: SetupWriter | null = null;
+const writerWaiters = new Set<() => void>();
+
+export function registerSetupWriter(impl: SetupWriter | null): void {
+  writer = impl;
+  if (impl === null) return;
+  for (const waiter of [...writerWaiters]) waiter();
+}
+
+/**
+ * Tell content about setup `setupId`, within `timeoutMs` in all, waiting for
+ * the socket to connect included. What content answers replaces the thread's
+ * setup, so every reader sees what it keeps. Never rejects: what the Studio
+ * decided holds for this tab either way (`setupMode.ts`).
+ */
+export function writeSetup(
+  setupId: string,
+  update: SetupUpdate,
+  timeoutMs: number = THREAD_TIMEOUT_MS,
+): Promise<SetupForStudio | null> {
+  const deadline = Date.now() + timeoutMs;
+  const ask = (impl: SetupWriter) =>
+    impl(setupId, update, Math.max(0, deadline - Date.now()))
+      .catch(() => null)
+      .then((setup) => {
+        if (setup !== null && current?.setup.id === setup.id) {
+          setConversationThread({ ...current, setup });
+        }
+        return setup;
+      });
+  if (writer !== null) return ask(writer);
+  return new Promise((resolve) => {
+    const waiter = () => {
+      if (writer === null) return;
+      clearTimeout(timer);
+      writerWaiters.delete(waiter);
+      void ask(writer).then(resolve);
+    };
+    const timer = setTimeout(() => {
+      writerWaiters.delete(waiter);
+      resolve(null);
+    }, timeoutMs);
+    writerWaiters.add(waiter);
   });
 }
 
@@ -578,6 +725,11 @@ export function setupProposalName(setup: SetupForStudio): string | null {
 let current: ConversationThread | null = null;
 const listeners = new Set<() => void>();
 
+/** Listen for the thread changing: for stores derived from it. */
+export function subscribeConversationThread(listener: () => void): () => void {
+  return subscribe(listener);
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -639,7 +791,9 @@ const NO_SITE_LINKS: SiteLinks = { url: null, domainsUrl: null };
 let facts: {
   byName: ReadonlyMap<string, ProposalFacts>;
   site: SiteLinks;
-} = { byName: new Map(), site: NO_SITE_LINKS };
+  /** The proposal whose code is being built now, as the top bar knows. */
+  updating: string | null;
+} = { byName: new Map(), site: NO_SITE_LINKS, updating: null };
 const factListeners = new Set<() => void>();
 
 export function reportProposalFacts(
@@ -664,8 +818,36 @@ export function reportProposalFacts(
     }
   }
   if (!moved) return;
-  facts = { byName: next, site: siteMoved ? site : facts.site };
+  facts = { ...facts, byName: next, site: siteMoved ? site : facts.site };
   for (const listener of factListeners) listener();
+}
+
+/**
+ * The proposal this Studio is in is being built now (`proposalCodeState`
+ * says `building`: this tab's build, or Val Build's), or `null`. What says
+ * whether a first version that was built is the one with the assistant's
+ * changes (`setupMode.ts`).
+ */
+export function reportProposalUpdating(name: string | null): void {
+  if (facts.updating === name) return;
+  facts = { ...facts, updating: name };
+  for (const listener of factListeners) listener();
+}
+
+/** What is known of proposal `name` now, for code outside React. */
+export function proposalFactsNow(name: string): {
+  facts: ProposalFacts | null;
+  updating: boolean;
+} {
+  return {
+    facts: facts.byName.get(name) ?? null,
+    updating: facts.updating === name,
+  };
+}
+
+/** Listen for the proposals' facts changing: for derived stores. */
+export function subscribeProposalFacts(listener: () => void): () => void {
+  return subscribeFacts(listener);
 }
 
 function subscribeFacts(listener: () => void): () => void {

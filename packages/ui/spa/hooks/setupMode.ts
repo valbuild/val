@@ -1,0 +1,530 @@
+import { useSyncExternalStore } from "react";
+import { z } from "zod";
+import { codeModeState, subscribeCodeMode } from "../proposals/codeMode";
+import type { AITool } from "./useAIWebSocket";
+import {
+  conversationThread,
+  proposalFactsNow,
+  setupProposalName,
+  subscribeConversationThread,
+  subscribeProposalFacts,
+  writeSetup,
+  type SetupForStudio,
+} from "./conversationThread";
+
+/**
+ * Setup mode (`docs/plans/onboarding-setup-mode.md`): the Studio, opened at
+ * the proposal a setup on val.build opened, while the assistant builds the
+ * first version from the person's prompt.
+ *
+ * - **Only the preview**, with the prompt card over it: the brief, its
+ *   picture, and how far the build has come. Closing the card opens the
+ *   assistant, where the prompt is the first message, and the Studio's
+ *   chrome comes back. Closed is the setup's, kept by content, so a reload
+ *   does not open it again.
+ * - **Nothing can be changed** until the first version is done: fields are
+ *   read-only and say why, Publish is off and says why. The chat stays open:
+ *   what is asked waits behind the build.
+ * - **Ready** when the first turn ended without an error and the proposal's
+ *   own build has landed. The Studio decides it and tells content once
+ *   (`ai_setup_update`), so the next open is a normal one.
+ *
+ * The build's steps are the assistant's own work: it plans them with
+ * `report_build_steps` and marks each done with it. Content stores nothing
+ * of them: the Studio reads them from the tool calls, live, and from the
+ * transcript after a reload. Nothing here is the server's, apart from
+ * `card.closed` and `firstVersion`, and older content that keeps neither is
+ * told nothing: what this tab decided holds for it.
+ */
+
+/** One step of the build, as the assistant planned it. */
+export type BuildStep = {
+  id: string;
+  /** While it runs: "Writing the hero". */
+  doing: string;
+  /** Once it is done: "Hero". */
+  done: string;
+  /** Under the done line, quietly: "Your shop photo, warm colours". */
+  detail: string | null;
+};
+
+/** A step as it is shown: done, the one being worked on, or still to do. */
+export type BuildStepView = BuildStep & { state: "done" | "doing" | "todo" };
+
+/** What this tab knows of the setup that content does not keep. */
+export type SetupTabState = {
+  /** The steps, once the assistant planned them; `null` before. */
+  plan: BuildStep[] | null;
+  /** The steps marked done, by id, with what was said of each. */
+  finished: ReadonlyMap<string, string | null>;
+  /**
+   * How the first turn (the brief) went, as this tab saw it end; `null`
+   * when it did not see it -- after a reload, before it ended.
+   */
+  firstTurn: { status: "ok" } | { status: "failed"; reason: string } | null;
+  /** The card was closed here, whether or not content heard of it. */
+  closedHere: boolean;
+  /** The first version was found ready here. */
+  readyHere: boolean;
+  /**
+   * The brief went out from this tab (or Try again did), and its turn has
+   * not ended: the next turn of this tab's to end is the first one.
+   */
+  awaitingFirstTurn: boolean;
+  /** A turn runs in the chat, this tab's or not. */
+  turnRunning: boolean;
+};
+
+const EMPTY: SetupTabState = {
+  plan: null,
+  finished: new Map(),
+  firstTurn: null,
+  closedHere: false,
+  readyHere: false,
+  awaitingFirstTurn: false,
+  turnRunning: false,
+};
+
+let tab: SetupTabState = EMPTY;
+const listeners = new Set<() => void>();
+
+function set(next: SetupTabState): void {
+  if (next === tab) return;
+  tab = next;
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function snapshot(): SetupTabState {
+  return tab;
+}
+
+/** What this tab knows now, for code outside React. */
+export function setupTabState(): SetupTabState {
+  return tab;
+}
+
+export function useSetupTab(): SetupTabState {
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+/** For tests and stories: forget everything this tab knew. */
+export function resetSetupTab(state: Partial<SetupTabState> = {}): void {
+  set({ ...EMPTY, ...state });
+}
+
+const StepJson = z.object({
+  id: z.string().min(1),
+  doing: z.string().min(1),
+  done: z.string().min(1),
+  detail: z.string().nullish(),
+});
+
+/** What `report_build_steps` is called with: the plan, or one step done. */
+const ReportJson = z.union([
+  z.object({ steps: z.array(StepJson).min(1).max(12) }),
+  z.object({ done: z.string().min(1), detail: z.string().nullish() }),
+]);
+
+/** What `report_build_steps` answers the model. */
+export type BuildStepsAnswer =
+  | { success: true; note: string }
+  | { success: false; error: string };
+
+/**
+ * A `report_build_steps` call: the plan, which replaces any plan before it,
+ * or a step done. Called live by the tool, and again for each call in the
+ * transcript when a chat is read after a reload, so it must not care
+ * whether it saw a call before.
+ */
+export function reportBuildSteps(args: unknown): BuildStepsAnswer {
+  const parsed = ReportJson.safeParse(args);
+  if (!parsed.success) {
+    return {
+      success: false,
+      error:
+        'Call it with the plan, { "steps": [{ "id", "doing", "done", "detail"? }] } (one to twelve steps), or with one step done, { "done": "<id>", "detail"? }.',
+    };
+  }
+  const report = parsed.data;
+  if ("steps" in report) {
+    set({
+      ...tab,
+      plan: report.steps.map((step) => ({
+        id: step.id,
+        doing: step.doing,
+        done: step.done,
+        detail: step.detail ?? null,
+      })),
+      finished: new Map(),
+    });
+    return {
+      success: true,
+      note: `The person sees the ${report.steps.length} steps. Call report_build_steps with { "done": "<id>" } as each one is finished.`,
+    };
+  }
+  const plan = tab.plan;
+  if (plan === null) {
+    return {
+      success: false,
+      error:
+        'There is no plan yet: call report_build_steps with { "steps": [...] } first.',
+    };
+  }
+  if (!plan.some((step) => step.id === report.done)) {
+    return {
+      success: false,
+      error: `There is no step "${report.done}". The steps are: ${plan.map((step) => step.id).join(", ")}.`,
+    };
+  }
+  const finished = new Map(tab.finished);
+  finished.set(report.done, report.detail ?? null);
+  set({ ...tab, finished });
+  const left = plan.filter((step) => !finished.has(step.id)).length;
+  return {
+    success: true,
+    note:
+      left === 0
+        ? "Every step is done. Finish with a short message for the person: what the site has now, and that they can edit it."
+        : `${left} step${left === 1 ? "" : "s"} left.`,
+  };
+}
+
+/**
+ * The steps again, from a chat read after a reload: each `report_build_steps`
+ * call in it, in order. Only for the thread's first session, which is the
+ * one that built the first version.
+ */
+export function replayBuildSteps(
+  entries: readonly { kind: string; name?: string; arguments?: unknown }[],
+): void {
+  for (const entry of entries) {
+    if (
+      entry.kind === "tool_call" &&
+      entry.name === REPORT_BUILD_STEPS_TOOL.name
+    ) {
+      reportBuildSteps(entry.arguments);
+    }
+  }
+}
+
+/**
+ * The brief was sent from this tab, or sent again by Try again: the next
+ * turn of this tab's to end is the first one, and how it ends decides.
+ */
+export function noteFirstTurnSent(): void {
+  set({ ...tab, firstTurn: null, awaitingFirstTurn: true });
+}
+
+/**
+ * A turn this tab sent ended: `useAI`, for every one. Only the first one
+ * after {@link noteFirstTurnSent} counts.
+ */
+export function noteTurnEnded(
+  outcome: { status: "ok" } | { status: "failed"; reason: string },
+): void {
+  if (!tab.awaitingFirstTurn) return;
+  set({ ...tab, firstTurn: outcome, awaitingFirstTurn: false });
+}
+
+/** Whether a turn runs in the chat: `useAI`, as it changes. */
+export function reportSetupTurnRunning(running: boolean): void {
+  if (tab.turnRunning !== running) set({ ...tab, turnRunning: running });
+}
+
+/** The prompt card was closed: here at once, and on every tab after. */
+export function closeSetupCard(setupId: string): void {
+  if (!tab.closedHere) set({ ...tab, closedHere: true });
+  void writeSetup(setupId, { closed: true });
+}
+
+/** The first version is ready: here at once, and for content, once. */
+export function noteSetupReady(setupId: string): void {
+  if (tab.readyHere) return;
+  set({ ...tab, readyHere: true });
+  void writeSetup(setupId, { firstVersion: "ready" });
+}
+
+/** What the Studio shows, in setup mode or not. */
+export type SetupMode =
+  | { kind: "off" }
+  | {
+      kind: "on";
+      setupId: string;
+      /** The proposal the first version is built in: where the Studio is. */
+      proposal: string;
+      brief: string;
+      picture: { name: string; dataUrl: string } | null;
+      /** The prompt card is over the preview. */
+      cardOpen: boolean;
+      /**
+       * `failed`: the first turn ended with an error. The person can try
+       * again; nothing of it is the server's.
+       */
+      status: "building" | "ready" | "failed";
+      steps: BuildStepView[];
+      /** The step being worked on, and where it is in the plan. */
+      current: { index: number; total: number; doing: string } | null;
+      /** Why the first turn failed, in the assistant's words. */
+      failure: string | null;
+      /**
+       * Ready by what this tab saw, and content not told yet: the Studio
+       * tells it (`noteSetupReady`).
+       */
+      tellReady: boolean;
+      /** Found ready by this tab, which told content. */
+      readyHere: boolean;
+    };
+
+export type SetupModeInput = {
+  setup: SetupForStudio | null;
+  /** The proposal this Studio is in; `null` on the site. */
+  here: string | null;
+  tab: SetupTabState;
+  /** The proposal's first version is built, as the top bar knows it. */
+  built: boolean;
+  /** The proposal is being built now. */
+  updating: boolean;
+};
+
+/**
+ * Setup mode, from what content keeps of the setup and what this tab saw:
+ * on at the setup's proposal while content says the setup has a first
+ * version (`firstVersion`), and off everywhere else -- on the site, at
+ * another proposal, and for content that does not know first versions,
+ * where the Studio opens as it did before.
+ */
+export function setupModeOf(input: SetupModeInput): SetupMode {
+  const { setup, here, tab: state } = input;
+  if (setup === null || setup.firstVersion === null || here === null) {
+    return { kind: "off" };
+  }
+  const proposal = setup.firstVersion.proposal ?? setupProposalName(setup);
+  if (proposal !== here) return { kind: "off" };
+  const plan = state.plan ?? [];
+  const allDone =
+    plan.length > 0 && plan.every((step) => state.finished.has(step.id));
+  const landed = input.built && !input.updating;
+  const readyOnServer = setup.firstVersion.status === "ready";
+  const readySeen =
+    state.firstTurn?.status === "ok"
+      ? landed
+      : state.firstTurn === null &&
+        !state.awaitingFirstTurn &&
+        allDone &&
+        landed &&
+        !state.turnRunning;
+  const status: "building" | "ready" | "failed" =
+    readyOnServer || state.readyHere || readySeen
+      ? "ready"
+      : state.firstTurn?.status === "failed"
+        ? "failed"
+        : "building";
+  const doingIndex =
+    status === "ready"
+      ? -1
+      : plan.findIndex((step) => !state.finished.has(step.id));
+  const steps = plan.map(
+    (step, index): BuildStepView => ({
+      ...step,
+      detail: state.finished.get(step.id) ?? step.detail,
+      state:
+        status === "ready" || state.finished.has(step.id)
+          ? "done"
+          : index === doingIndex
+            ? "doing"
+            : "todo",
+    }),
+  );
+  const doing = doingIndex >= 0 ? plan[doingIndex] : undefined;
+  return {
+    kind: "on",
+    setupId: setup.id,
+    proposal,
+    brief: setup.brief,
+    picture: setup.picture,
+    cardOpen: !(setup.card?.closed === true || state.closedHere),
+    status,
+    steps,
+    current:
+      doing === undefined
+        ? null
+        : { index: doingIndex, total: plan.length, doing: doing.doing },
+    failure:
+      status === "failed" && state.firstTurn?.status === "failed"
+        ? state.firstTurn.reason
+        : null,
+    tellReady: status === "ready" && !readyOnServer && !state.readyHere,
+    readyHere: state.readyHere,
+  };
+}
+
+let last: {
+  setup: SetupForStudio | null;
+  here: string | null;
+  tab: SetupTabState;
+  built: boolean;
+  updating: boolean;
+  mode: SetupMode;
+} | null = null;
+
+/**
+ * Setup mode now, from the stores it is made of: the thread, this tab, the
+ * proposal's facts and code mode. The same object while it says the same,
+ * so a reader renders only when its answer moves.
+ */
+export function setupModeNow(): SetupMode {
+  const setup = conversationThread()?.setup ?? null;
+  const here = codeModeState().proposal?.name ?? null;
+  const proposal =
+    setup === null || setup.firstVersion === null
+      ? null
+      : (setup.firstVersion.proposal ?? setupProposalName(setup));
+  const known = proposal === null ? null : proposalFactsNow(proposal);
+  const built =
+    known?.facts != null && (known.facts.built || known.facts.published);
+  const updating = known?.updating === true;
+  if (
+    last !== null &&
+    last.setup === setup &&
+    last.here === here &&
+    last.tab === tab &&
+    last.built === built &&
+    last.updating === updating
+  ) {
+    return last.mode;
+  }
+  const next = setupModeOf({ setup, here, tab, built, updating });
+  const mode =
+    last !== null && sameSetupMode(last.mode, next) ? last.mode : next;
+  last = { setup, here, tab, built, updating, mode };
+  return mode;
+}
+
+function subscribeSetupMode(listener: () => void): () => void {
+  const stops = [
+    subscribe(listener),
+    subscribeConversationThread(listener),
+    subscribeProposalFacts(listener),
+    subscribeCodeMode(listener),
+  ];
+  return () => {
+    for (const stop of stops) stop();
+  };
+}
+
+/**
+ * Setup mode, for whatever shows it: the shell, the prompt card, the chat.
+ * Every store it reads moves at the pace of the build -- a step done, the
+ * card closed, the proposal built -- never with a field write.
+ */
+export function useSetupMode(): SetupMode {
+  return useSyncExternalStore(subscribeSetupMode, setupModeNow, setupModeNow);
+}
+
+/**
+ * One fact of setup mode, for a reader that renders only when it moves --
+ * the top bar's hook, which renders the whole Studio.
+ */
+export function useSetupModeFact<T extends string | number | boolean | null>(
+  select: (mode: SetupMode) => T,
+): T {
+  const read = () => select(setupModeNow());
+  return useSyncExternalStore(subscribeSetupMode, read, read);
+}
+
+/** Whether the first version is being built here: setup mode, not ready. */
+export function firstVersionBuilding(mode: SetupMode): boolean {
+  return mode.kind === "on" && mode.status !== "ready";
+}
+
+function sameSetupMode(a: SetupMode, b: SetupMode): boolean {
+  if (a.kind === "off" || b.kind === "off") return a.kind === b.kind;
+  // The picture by reference: it is the setup's, and can be large.
+  return (
+    a.picture === b.picture &&
+    JSON.stringify({ ...a, picture: null }) ===
+      JSON.stringify({ ...b, picture: null })
+  );
+}
+
+/**
+ * The assistant's build steps, as the person sees them: on the prompt card,
+ * in the canvas's header and in the chat. Offered while the first version
+ * is built, with {@link SETUP_BUILD_PROMPT_SECTION}.
+ */
+export const REPORT_BUILD_STEPS_TOOL: AITool = {
+  name: "report_build_steps",
+  description:
+    "Show the person how far the first version of their site has come. " +
+    'First call it with the plan: { "steps": [{ "id", "doing", "done", "detail"? }] }, three to six steps in the order you will do them. ' +
+    'Then, as you finish each step, call it with { "done": "<id>", "detail"? }, in the same reply as that step\'s last change.',
+  parameters: {
+    type: "object",
+    properties: {
+      steps: {
+        type: "array",
+        description:
+          "The plan, before any change. Each step is a section of a page's body, or a whole page: never the header, the footer or the navigation.",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "Short and unique: 'hero'." },
+            doing: {
+              type: "string",
+              description:
+                "What the person reads while you work on it: 'Writing the hero'.",
+            },
+            done: {
+              type: "string",
+              description: "What it became, once done: 'Hero'.",
+            },
+            detail: {
+              type: "string",
+              description:
+                "Optional: a few quiet words about it, 'Your shop photo, warm colours'.",
+            },
+          },
+          required: ["id", "doing", "done"],
+        },
+      },
+      done: {
+        type: "string",
+        description: "The id of the step you just finished.",
+      },
+      detail: {
+        type: "string",
+        description:
+          "Optional, with done: what you made, in a few words: '4 bakes with prices'.",
+      },
+    },
+  },
+};
+
+/**
+ * What the assistant is told while the first version is built: the brief
+ * is a prompt for a new site, the person can only watch until it is done,
+ * and the steps go through {@link REPORT_BUILD_STEPS_TOOL}.
+ */
+export const SETUP_BUILD_PROMPT_SECTION = `
+
+## Building the first version
+This conversation started on val.build. The person's first message is their prompt for a new site, and the site in this proposal is a pre-made starting point that was picked, named and coloured for it. Your first job is to make it the site they asked for: its first version. Until it is done the person can only watch -- nothing can be edited and Publish is off -- so build it in one go, without asking questions: where the prompt says nothing, choose what suits the site.
+- Plan first. Before any change, call report_build_steps with the plan: three to six steps, in the order you will do them. Each step is a section of a page's body, or a whole page -- "Writing the hero", "Adding the menu", "Writing the wedding cakes page" -- never the header, the footer or the navigation, which the starting point has. \`doing\` is what the person reads while you work on it, \`done\` is what it became ("Hero"), and \`detail\` is a few quiet words about it.
+- As you finish each step, call report_build_steps with { "done": "<id>" } in the same reply as the step's last change, with a \`detail\` that says what you made if it helps.
+- When every step is done, end your turn with a short message: what the site has now, and that they can change anything by clicking it, or by asking you. The Studio updates the preview by itself when you are done, and nothing is live until they press Publish.
+- The person can write while you build. What they ask is for after the first version, unless it changes what you are building: then build it in.`;
+
+/**
+ * Whether the first version is being built here now, for what the assistant
+ * is offered and told: setup mode, and not ready.
+ */
+export function setupBuildingNow(): boolean {
+  return firstVersionBuilding(setupModeNow());
+}

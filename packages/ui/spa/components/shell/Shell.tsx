@@ -137,6 +137,18 @@ import {
   type WorkspacePane as PhonePane,
 } from "./workspace/workspaceLayout";
 import { ColumnDivider } from "./workspace/ColumnDivider";
+import { useSetupModeFact } from "../../hooks/setupMode";
+import {
+  BeingBuiltNote,
+  SetupBuildPill,
+  SetupHold,
+  SetupModeDriver,
+  SetupPromptCard,
+  SetupStatusNotice,
+  SetupTopBar,
+  setupChromeOf,
+  type SetupChrome,
+} from "../setup/SetupMode";
 import { useColumnWidths } from "./workspace/useColumnWidths";
 
 /** The panes right of the preview, whose left edge can be dragged. */
@@ -970,6 +982,16 @@ const ShellFrame = memo(function ShellFrame({
   onOpenSearchResult,
 }: Omit<ShellProps, ShellLiveProps>) {
   const breakpoint = useShellBreakpoint();
+  /**
+   * Setup mode (`hooks/setupMode.ts`): what the shell draws around the
+   * preview while the first version of a new site is built. Moves a handful
+   * of times in a visit -- the card closed, the site ready -- never with a
+   * write.
+   */
+  const setupChrome = useSetupModeFact(setupChromeOf);
+  const setupChromeRef = useRef<SetupChrome>(setupChrome);
+  /** Nothing can be written while the first version is built. */
+  const setupLocked = setupChrome === "card" || setupChrome === "building";
   // Changes once or twice per page at most: when the browser offers to
   // install the Studio, and when it has been.
   const install = useStudioInstall();
@@ -2041,17 +2063,19 @@ const ShellFrame = memo(function ShellFrame({
         progress={pendingChangesProgress ?? noProgress}
         fetchError={pendingChangesError}
       >
-        {renderEditor ? (
-          renderEditor(selection)
-        ) : (
-          <PageEditor
-            title={selection.title}
-            urlPath={selection.urlPath}
-            sourcePath={selection.sourcePath}
-            isDevMode={isDevMode}
-            hasDraft={selection.hasDraft}
-          />
-        )}
+        <SetupHold held={setupLocked}>
+          {renderEditor ? (
+            renderEditor(selection)
+          ) : (
+            <PageEditor
+              title={selection.title}
+              urlPath={selection.urlPath}
+              sourcePath={selection.sourcePath}
+              isDevMode={isDevMode}
+              hasDraft={selection.hasDraft}
+            />
+          )}
+        </SetupHold>
       </PendingChangesGate>
     );
   /**
@@ -2176,8 +2200,38 @@ const ShellFrame = memo(function ShellFrame({
     if (hasStage) setStageOpen(true);
   }, [hasStage]);
   useEffect(() => {
+    // Under the prompt card there is the preview, and nothing else.
+    if (setupChromeRef.current === "card") return;
     setContentOpen(true);
   }, [selectionId]);
+  /*
+   * Setup mode, as it moves. The card over the preview: the page alone. The
+   * card closed, there and then or before a reload: the assistant beside
+   * the preview, with the prompt as its first message, and Content behind
+   * its switch until the person opens it.
+   */
+  useEffect(() => {
+    const before = setupChromeRef.current;
+    setupChromeRef.current = setupChrome;
+    if (before === setupChrome) return;
+    if (setupChrome === "card") {
+      setContentOpen(false);
+      setOpenPanelState(null);
+      setChatOpen(false);
+      if (canCanvas) setIsCanvasOpen(true);
+      return;
+    }
+    const closed = before === "card";
+    const arrivedClosed = before === "off" && setupChrome === "building";
+    if (!closed && !arrivedClosed) return;
+    setContentOpen(false);
+    setOpenPanelState(null);
+    if (canCanvas) setIsCanvasOpen(true);
+    if (aiEnabled) {
+      setChatOpen(true);
+      if (breakpointRef.current === "mobile") setPhonePane("chat");
+    }
+  }, [setupChrome, canCanvas, aiEnabled, setPhonePane]);
   const openPanes = useMemo(
     () => ({
       content: contentOpen,
@@ -2389,6 +2443,7 @@ const ShellFrame = memo(function ShellFrame({
       {notice === undefined || notice === null ? null : (
         <div className="mb-6">{notice}</div>
       )}
+      {setupLocked && <BeingBuiltNote />}
       {editorBody}
     </HeadingToolsProvider>
   );
@@ -2491,6 +2546,13 @@ const ShellFrame = memo(function ShellFrame({
                   : undefined
               }
               codeMode={assistantSelect?.codeMode === true}
+              setup={
+                setupChrome === "card"
+                  ? { kind: "bare" }
+                  : setupChrome === "building" || setupChrome === "ready"
+                    ? { kind: "pill", pill: <SetupBuildPill /> }
+                    : undefined
+              }
               onUseContent={() => usePane("content")}
               // A pick opened a field in Content: switched off, it is switched
               // on, and folded, it is used, which is what unfolds it.
@@ -2644,7 +2706,7 @@ const ShellFrame = memo(function ShellFrame({
             />
           ))}
 
-          {breakpoint === "desktop" && (
+          {breakpoint === "desktop" && setupChrome !== "card" && (
             <LiveLeftRail
               openPanel={openPanel}
               onSelect={togglePanel}
@@ -2657,10 +2719,18 @@ const ShellFrame = memo(function ShellFrame({
             />
           )}
 
+          {setupChrome === "card" && (
+            <SetupTopBar
+              projectName={data.projectName}
+              user={data.user}
+              logo={data.logo}
+            />
+          )}
           {/* Full screen on a phone is the pane without the bars around it. */}
-          {!phoneFullScreen && (
+          {!phoneFullScreen && setupChrome !== "card" && (
             <LiveTopBar
               breakpoint={breakpoint}
+              firstVersionBuilding={setupChrome === "building"}
               projectName={data.projectName}
               projectHref={data.admin?.project}
               webComponentsUrl={data.webComponentsUrl}
@@ -2739,7 +2809,7 @@ const ShellFrame = memo(function ShellFrame({
             />
           )}
 
-          {breakpoint === "mobile" ? (
+          {setupChrome === "card" ? null : breakpoint === "mobile" ? (
             <PhonePaneBar
               panes={phonePanes}
               shown={phonePane}
@@ -2765,7 +2835,9 @@ const ShellFrame = memo(function ShellFrame({
               deploymentsOpen={deploymentsOpen}
               onDeploymentsOpenChange={setDeploymentsOpen}
               notice={
-                statusNotice === undefined && foldedNotices.length === 0 ? (
+                setupChrome === "building" ? (
+                  <SetupStatusNotice />
+                ) : statusNotice === undefined && foldedNotices.length === 0 ? (
                   statusNotice
                 ) : (
                   <>
@@ -2782,7 +2854,7 @@ const ShellFrame = memo(function ShellFrame({
               }
             />
           )}
-          {breakpoint !== "mobile" && (
+          {breakpoint !== "mobile" && setupChrome !== "card" && (
             <FloatingNotices
               notices={openNotices}
               onDismiss={(id) => toggleNotice(id, true)}
@@ -3087,6 +3159,9 @@ const ShellFrame = memo(function ShellFrame({
               {aiSlot ?? <NoAssistantConfigured />}
             </AIChatPanel>
           )}
+          {/* Setup mode: the person's prompt, over the preview. */}
+          {setupChrome === "card" && <SetupPromptCard />}
+          <SetupModeDriver />
 
           {openPanel === "notifications" &&
             (breakpoint === "mobile" ? (

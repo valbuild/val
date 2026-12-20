@@ -73,6 +73,8 @@ function thread(segments: ConversationThread["segments"]): ConversationThread {
         },
       ],
       proposal: { name: "p1", status: "building", reason: null, removing: [] },
+      card: null,
+      firstVersion: null,
     },
     segments,
   };

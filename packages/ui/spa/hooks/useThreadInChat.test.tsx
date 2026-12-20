@@ -64,6 +64,8 @@ function setup(over: Partial<SetupForStudio> = {}): SetupForStudio {
       },
     ],
     proposal: { name: "p1", status: "building", reason: null, removing: [] },
+    card: null,
+    firstVersion: null,
     ...over,
   };
 }
