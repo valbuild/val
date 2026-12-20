@@ -37,7 +37,7 @@
     ],
     "exports": true
   },
-  "version": "0.163.0",
+  "version": "0.164.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "jest",
