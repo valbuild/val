@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Image as ImageIcon, Link2, Paperclip, Type } from "lucide-react";
+import {
+  ArrowUpRight,
+  Image as ImageIcon,
+  Link2,
+  Paperclip,
+  Type,
+} from "lucide-react";
 import { cn } from "../../designSystem/cn";
 import { PanelFilterInput } from "../PanelPrimitives";
 import { CanvasField, CanvasPageData } from "./types";
@@ -23,6 +29,7 @@ export function FieldsPanel({
   onAttachField,
   attachedFieldIds,
   isDevMode,
+  onOpenInContent,
 }: {
   page: CanvasPageData;
   selectedFieldId: string | null;
@@ -32,6 +39,11 @@ export function FieldsPanel({
   onAttachField: (fieldId: string) => void;
   attachedFieldIds: readonly string[];
   isDevMode?: boolean;
+  /**
+   * A field's name was clicked: open it in Content, by its source path. See
+   * `CanvasFields`, which the app's column is; this is Storybook's.
+   */
+  onOpenInContent?: (sourcePath: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
@@ -82,9 +94,9 @@ export function FieldsPanel({
   return (
     <div className="flex h-full flex-col bg-bg-float">
       {/*
-       * No title row: the switch above the column already says Fields, and
-       * carries the count. A second heading saying the same word twice in
-       * 40 pixels is noise.
+       * No title row: the heading above the column already says On this
+       * page, and carries the count. A second heading saying the same words
+       * twice in 40 pixels is noise.
        */}
       <div className="shrink-0 border-b border-border-float px-3 py-2">
         <PanelFilterInput
@@ -117,6 +129,11 @@ export function FieldsPanel({
                 onChange={(value) => onChangeField(field.id, value)}
                 onAttach={() => onAttachField(field.id)}
                 isDevMode={isDevMode}
+                onOpenInContent={
+                  onOpenInContent
+                    ? () => onOpenInContent(field.sourcePath)
+                    : undefined
+                }
               />
             ))}
           </section>
@@ -142,6 +159,7 @@ function FieldRow({
   onChange,
   onAttach,
   isDevMode,
+  onOpenInContent,
 }: {
   field: CanvasField;
   selected: boolean;
@@ -150,6 +168,7 @@ function FieldRow({
   onChange: (value: string) => void;
   onAttach: () => void;
   isDevMode?: boolean;
+  onOpenInContent?: () => void;
 }) {
   const Icon = FIELD_ICON[field.type];
   return (
@@ -166,7 +185,26 @@ function FieldRow({
     >
       <div className="mb-1.5 flex items-center gap-1.5">
         <Icon size={12} className="shrink-0 text-fg-secondary-alt" />
-        <span className="text-[0.8125rem] font-medium">{field.label}</span>
+        {onOpenInContent ? (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenInContent();
+            }}
+            title={`Open in Content: ${field.sourcePath}`}
+            className="group/name flex min-w-0 items-center gap-1 rounded-sm text-left text-[0.8125rem] font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
+          >
+            <span className="truncate">{field.label}</span>
+            <ArrowUpRight
+              size={13}
+              aria-hidden
+              className="shrink-0 text-fg-secondary-alt group-hover/name:text-fg-primary"
+            />
+          </button>
+        ) : (
+          <span className="text-[0.8125rem] font-medium">{field.label}</span>
+        )}
         {attached && (
           <span
             title="Attached to the assistant"

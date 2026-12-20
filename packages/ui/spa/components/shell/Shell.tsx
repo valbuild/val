@@ -426,6 +426,11 @@ export type ShellProps = {
   onLocaleChange?: (locale: string | null) => void;
   /** Open the canvas on mount. */
   initialCanvasOpen?: boolean;
+  /**
+   * @deprecated Ignored. What the column holds follows the preview: On this
+   * page while it is open, Content while it is closed. Still accepted so a
+   * link that carries `canvas-view` keeps working.
+   */
   initialCanvasView?: CanvasView;
   /**
    * A view state to ADOPT, from outside. The back button, and nothing else.
@@ -913,7 +918,6 @@ const ShellFrame = memo(function ShellFrame({
   initialCanvasTransform,
   onViewStateChange,
   initialCanvasOpen = false,
-  initialCanvasView = "normal",
   locales,
   locale = null,
   onLocaleChange,
@@ -1205,7 +1209,28 @@ const ShellFrame = memo(function ShellFrame({
   useEffect(() => {
     if (canvasPinned) setIsCanvasOpen(true);
   }, [canvasPinned]);
-  const [canvasView, setCanvasView] = useState<CanvasView>(initialCanvasView);
+  /**
+   * Whether the canvas is on offer.
+   *
+   * Wherever there is something to put on it, and nothing about the selection.
+   * The canvas is a browser pointed at a URL: it does not need a page selected
+   * any more than a browser needs one, and with the route bar it can be pointed
+   * anywhere. Gating it on the selection meant a project of pure content files
+   * could never see its own site, and that editing a settings module — which is
+   * exactly when you want to watch a page react — closed the canvas.
+   *
+   * What a page selection adds is a starting URL and the content on it; both of
+   * those degrade on their own, to `/` and to an empty fields view.
+   */
+  const canCanvas = renderCanvas !== undefined || canvasPage !== undefined;
+  /**
+   * What the column holds, from the preview alone: On this page while it is
+   * open, Content (the module's structure) while it is closed. There is no
+   * switch between them -- with the page in front of you, what is on it is
+   * what you are working on.
+   */
+  const canvasView: CanvasView =
+    isCanvasOpen && canCanvas ? "fields" : "normal";
   /**
    * The phone's two panes as `PageWorkspace` knows them: the editor and the
    * page. The other two -- Sketch and the Assistant -- are `Shell`'s own;
@@ -1265,7 +1290,6 @@ const ShellFrame = memo(function ShellFrame({
     const restore = restoreRef.current;
     if (restore === undefined) return;
     setIsCanvasOpen(restore.canvasOpen);
-    setCanvasView(restore.canvasView);
     // The pane is not in the URL — it is which of two things a phone happens to
     // be showing, not where you are — so it follows the canvas the same way a
     // fresh load does.
@@ -1738,20 +1762,6 @@ const ShellFrame = memo(function ShellFrame({
     [],
   );
 
-  /**
-   * Whether the canvas is on offer.
-   *
-   * Wherever there is something to put on it, and nothing about the selection.
-   * The canvas is a browser pointed at a URL: it does not need a page selected
-   * any more than a browser needs one, and with the route bar it can be pointed
-   * anywhere. Gating it on the selection meant a project of pure content files
-   * could never see its own site, and that editing a settings module — which is
-   * exactly when you want to watch a page react — closed the canvas.
-   *
-   * What a page selection adds is a starting URL and the content on it; both of
-   * those degrade on their own, to `/` and to an empty fields view.
-   */
-  const canCanvas = renderCanvas !== undefined || canvasPage !== undefined;
   /** Whether there is a preview for the Assistant's Select to pick on. */
   // Not while History is in the preview's place: no page to pick on.
   const canPointAssistant =
@@ -1838,9 +1848,37 @@ const ShellFrame = memo(function ShellFrame({
   // in started rather than on whichever view you happened to end on.
   const closeCanvas = useCallback(() => {
     setIsCanvasOpen(false);
-    setCanvasView("normal");
     setWorkspacePane("editor");
   }, []);
+  /**
+   * Review closes the preview: it takes the place of what you were looking
+   * at, and coming back from it lands on Content rather than on a page you
+   * had left behind.
+   */
+  const compare = useMemo(
+    () =>
+      onCompare === undefined
+        ? undefined
+        : () => {
+            closeCanvas();
+            onCompare();
+          },
+    [onCompare, closeCanvas],
+  );
+  /**
+   * A field's name in On this page: go to where it lives.
+   *
+   * The editor moves to the field and the preview closes, so the column
+   * turns from what is on the page to the module's own structure, at that
+   * field. `ValShell` scrolls to it once the column is Content again.
+   */
+  const openInContent = useCallback(
+    (path: SourcePath) => {
+      onSelectCanvasPath?.(path);
+      closeCanvas();
+    },
+    [onSelectCanvasPath, closeCanvas],
+  );
   // Picking a field on the canvas mentions it in the assistant. It is the same
   // act as the mention button on a field in the editor, so it goes through the
   // same seam — which also means it opens the assistant rather than silently
@@ -1913,7 +1951,6 @@ const ShellFrame = memo(function ShellFrame({
       return;
     }
     setIsCanvasOpen(false);
-    setCanvasView("normal");
     setWorkspacePane("editor");
   }, [isLoading, selection?.kind]);
 
@@ -1951,8 +1988,14 @@ const ShellFrame = memo(function ShellFrame({
       }
       onSelectionChange?.(next);
       if (breakpoint === "mobile") setOpenPanel(null);
+      // Anything but a route closes the preview. A route is something the
+      // preview can show, so it stays and goes there; a gallery, a data module
+      // or a file is a decision to work on THAT, and the preview was showing
+      // something else. Picking on the page does not come through here, so a
+      // footer picked on the page still opens beside it.
+      if (next.kind !== "page" && next.kind !== "external") closeCanvas();
     },
-    [breakpoint, isControlled, onSelectionChange],
+    [breakpoint, isControlled, onSelectionChange, closeCanvas],
   );
 
   // A search result can be any kind of item, so it resolves through the same
@@ -2522,7 +2565,9 @@ const ShellFrame = memo(function ShellFrame({
                 isCanvasOpen={isCanvasOpen && canCanvas}
                 onCloseCanvas={closeCanvas}
                 view={canvasView}
-                onViewChange={setCanvasView}
+                onOpenInContent={
+                  onSelectCanvasPath !== undefined ? openInContent : undefined
+                }
                 pane={workspacePane}
                 onPaneChange={setWorkspacePane}
                 isDevMode={isDevMode}
@@ -2814,7 +2859,7 @@ const ShellFrame = memo(function ShellFrame({
                 accountDot={activityCount > 0}
                 onPublish={onPublish ?? (() => undefined)}
                 publishSlot={publishSlot}
-                onCompare={onCompare}
+                onCompare={compare}
                 publishState={
                   publishState === "idle" && validationErrorCount > 0
                     ? "blocked"
@@ -3099,7 +3144,7 @@ const ShellFrame = memo(function ShellFrame({
                 onUploadMedia={() => setOpenPanel("media")}
                 destinations={destinations}
                 onOpenAI={aiEnabled ? () => setOpenPanel("ai") : undefined}
-                onCompare={onCompare}
+                onCompare={compare}
                 // The tour's permanent home, whatever the project's setting says —
                 // but not until the destinations it is built from are the real ones.
                 onStartTour={canStartTour ? startTour : undefined}
@@ -3220,7 +3265,7 @@ const ShellFrame = memo(function ShellFrame({
               <LiveChangesSheet
                 breakpoint={breakpoint}
                 proposals={proposals}
-                onCompare={onCompare}
+                onCompare={compare}
                 portalContainer={portalContainer}
                 onClose={closePanel}
               />

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Internal, SourcePath } from "@valbuild/core";
 import { replayKeysIntoField, type HeldKey } from "@valbuild/shared/internal";
-import { Search } from "lucide-react";
+import { ArrowUpRight, Search } from "lucide-react";
 import { useValSystem } from "../../../stores/react/SystemContext";
 import { noOpSourcePathsOf } from "../../ValProvider";
 import { useLateStoreValue } from "../../../stores/react/useStoreValue";
@@ -92,6 +92,7 @@ export function CanvasFields({
   focusRequest,
   selectedPath,
   onSelect,
+  onOpenInContent,
 }: {
   paths: readonly SourcePath[];
   /**
@@ -118,6 +119,11 @@ export function CanvasFields({
   /** The field the editor is on, highlighted here to match. */
   selectedPath?: SourcePath | null;
   onSelect?: (path: SourcePath) => void;
+  /**
+   * A field's name was clicked: open it in Content, the module's structure.
+   * Without it the name only selects, as focusing the field does.
+   */
+  onOpenInContent?: (path: SourcePath) => void;
 }) {
   const [query, setQuery] = useState("");
   const changedPaths = useChangedPaths(paths);
@@ -464,6 +470,7 @@ export function CanvasFields({
                     changed={changedPaths.has(path)}
                     offPage={offPagePaths?.has(path) ?? false}
                     onSelect={onSelect}
+                    onOpenInContent={onOpenInContent}
                   />
                 ))}
               </div>
@@ -494,6 +501,7 @@ const CanvasFieldRow = memo(function CanvasFieldRow({
   changed,
   offPage,
   onSelect,
+  onOpenInContent,
 }: {
   path: SourcePath;
   selected: boolean;
@@ -506,6 +514,7 @@ const CanvasFieldRow = memo(function CanvasFieldRow({
    */
   offPage: boolean;
   onSelect?: (path: SourcePath) => void;
+  onOpenInContent?: (path: SourcePath) => void;
 }) {
   const schemaAtPath = useSchemaAtPath(path);
   const missingIsSettled = useLasted(
@@ -539,13 +548,27 @@ const CanvasFieldRow = memo(function CanvasFieldRow({
       <div className="mb-1.5 flex items-center gap-1.5">
         <button
           type="button"
-          onClick={() => onSelect?.(path)}
-          title={path}
+          onClick={() =>
+            onOpenInContent ? onOpenInContent(path) : onSelect?.(path)
+          }
+          // The name is where the field LIVES, one click away; the field
+          // below it is for editing here. So the name says where it goes.
+          title={onOpenInContent ? `Open in Content: ${path}` : path}
           // Its own ring, because the row's accent steps aside for it: a
           // keyboard focus on the label would otherwise show nothing at all.
-          className="block min-w-0 truncate rounded-sm text-left text-[0.8125rem] font-medium text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
+          className={cn(
+            "group/name flex min-w-0 items-center gap-1 rounded-sm text-left text-[0.8125rem] font-medium text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus",
+            onOpenInContent && "hover:underline",
+          )}
         >
-          {fieldLabel(path)}
+          <span className="truncate">{fieldLabel(path)}</span>
+          {onOpenInContent && (
+            <ArrowUpRight
+              size={13}
+              aria-hidden
+              className="shrink-0 text-fg-secondary-alt group-hover/name:text-fg-primary"
+            />
+          )}
         </button>
         {changed && (
           <span
