@@ -459,9 +459,15 @@ export function stegaEncode(
       );
       // `url` carries the edit tag, so a click on an image reaches its field.
       // `path` must stay raw: it is what the URL was derived from.
+      // The declared ratios, as numbers only: the descriptions are for
+      // editors, and the page has no use for them.
+      const aspectRatios = isImageSchema(recOpts.schema)
+        ? Internal.media.aspectRatioValues(recOpts.schema.options?.aspectRatios)
+        : undefined;
       return {
         ...src,
         url: rec(Internal.mediaUrl(src), recOpts),
+        ...(aspectRatios ? { aspectRatios } : {}),
       };
     }
 

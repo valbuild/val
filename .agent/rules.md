@@ -649,7 +649,10 @@ language a URL is in; `.jsonValues()` with `c.json()`; `tanstackRouter` and
 HLS stream (`stream: { type: "hls" }`), rendered with `ValVideo`, and
 `s.videodir()` with an `s.video(videosVal)` field that picks from it, the set's
 entries holding default posters, times, focal point and captions that the field
-partly overrides, and an image gallery entry with a default focal point; and `s.fontdir()` with an
+partly overrides, and an image gallery entry with a default focal point; and
+`s.image({ aspectRatios })` (`media.val.ts`'s `cover`, with `description` and
+`minWidth`) rendered at each shape with `<ValImage ratio>`, and
+`s.image(galleryVal, { aspectRatios })` on an author's portrait; and `s.fontdir()` with an
 `s.font(fontsVal)` field whose font the showcase sets its sample in; and
 content analytics, switched on by `VAL_ANALYTICS=true` in its `.env.development`
 (on a hosted site it is a project setting, so there is no `val.config.ts`

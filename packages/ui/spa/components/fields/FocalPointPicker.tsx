@@ -1,6 +1,7 @@
 import { PointerEvent, useEffect, useState } from "react";
 import { cn } from "../designSystem/cn";
 import { HotspotMarker } from "./HotspotMarker";
+import { coverCropRect } from "./AspectRatioPreviews";
 
 type Hotspot = { x: number; y: number };
 
@@ -32,6 +33,12 @@ type Hotspot = { x: number; y: number };
  * With no focal point yet it sits, invisible until focused, in the middle —
  * the point an unset focal point already means — so the first arrow press
  * starts from there.
+ *
+ * With `outline`, the crop a box of that ratio makes is drawn on the picture,
+ * and what falls outside it is dimmed: the image field passes the declared
+ * aspect ratio an editor is hovering, so "what does the hero cut off" is
+ * answered on the picture they are dragging on. It follows the drag, and so
+ * do the previews, which hear about the point in flight through `onDrag`.
  */
 export function FocalPointPicker({
   url,
@@ -40,6 +47,9 @@ export function FocalPointPicker({
   readonly,
   id,
   checkerboard,
+  outline,
+  size,
+  onDrag,
   onChange,
 }: {
   url: string;
@@ -50,15 +60,42 @@ export function FocalPointPicker({
   id?: string;
   /** Draw a checkerboard behind a picture that may be transparent. */
   checkerboard?: boolean;
+  /** A crop to draw on the picture: a declared aspect ratio, by its label. */
+  outline?: { ratio: number; label: string } | null;
+  /** The file's size, when known, until the picture has loaded and says. */
+  size?: { width: number; height: number };
+  /** The point while it is dragged, and `null` once it no longer is. */
+  onDrag?: (hotspot: Hotspot | null) => void;
   onChange: (hotspot: Hotspot) => void;
 }) {
   /** The point being dragged, before it is written. */
-  const [dragging, setDragging] = useState<Hotspot | null>(null);
+  const [dragging, setDraggingState] = useState<Hotspot | null>(null);
+  const setDragging = (point: Hotspot | null) => {
+    setDraggingState(point);
+    onDrag?.(point);
+  };
   // A new image, or an undo from elsewhere, ends any drag in flight.
   useEffect(() => {
-    setDragging(null);
+    setDraggingState(null);
+    onDrag?.(null);
+    // Not on `onDrag`: it is the caller's, and a new one each render.
   }, [url, hotspot?.x, hotspot?.y]);
   const shown = dragging ?? hotspot;
+  /** The picture's own size, for the outline's shape. */
+  const [natural, setNatural] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const pictureSize = natural ?? size;
+  const crop =
+    outline && pictureSize
+      ? coverCropRect(
+          pictureSize.width,
+          pictureSize.height,
+          outline.ratio,
+          shown,
+        )
+      : null;
 
   const pointAt = (ev: PointerEvent<HTMLElement>): Hotspot => {
     const { width, height, left, top } =
@@ -101,11 +138,39 @@ export function FocalPointPicker({
           src={url}
           alt={alt ?? ""}
           draggable={false}
+          onLoad={(ev) =>
+            setNatural({
+              width: ev.currentTarget.naturalWidth,
+              height: ev.currentTarget.naturalHeight,
+            })
+          }
           className={cn(
             "block h-auto max-h-[500px] w-auto max-w-full rounded",
             checkerboard && "val-checkerboard",
           )}
         />
+        {crop && outline && (
+          <div
+            aria-hidden
+            data-crop-outline={outline.label}
+            className="pointer-events-none absolute inset-0 overflow-hidden rounded"
+          >
+            <div
+              className="absolute border-2 border-white"
+              style={{
+                left: `${crop.left * 100}%`,
+                top: `${crop.top * 100}%`,
+                width: `${crop.width * 100}%`,
+                height: `${crop.height * 100}%`,
+                boxShadow: "0 0 0 9999px rgb(0 0 0 / 0.55)",
+              }}
+            >
+              <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[0.625rem] font-medium text-white">
+                {outline.label}
+              </span>
+            </div>
+          </div>
+        )}
         {shown && <HotspotMarker hotspot={shown} />}
         <button
           type="button"

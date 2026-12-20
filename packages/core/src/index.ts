@@ -26,6 +26,12 @@ export type {
   ImageEncodeOption,
   ImageEncodeOptions,
 } from "./schema/image";
+export type {
+  AspectRatio,
+  AspectRatioOption,
+  AspectRatios,
+  ResolvedAspectRatio,
+} from "./schema/aspectRatio";
 export type { FileMetadata } from "./schema/file";
 export type {
   GalleryVideoOptions,
@@ -221,6 +227,13 @@ import {
   resizeQuality,
   resizeWidth,
 } from "./source/resizedImage";
+import {
+  aspectRatioValues,
+  coverCropSize,
+  namedAspectRatio,
+  parseAspectRatio,
+  resolveAspectRatios,
+} from "./schema/aspectRatio";
 import {
   fillFromGallery,
   GALLERY_DEFAULT_GROUPS,
@@ -549,6 +562,12 @@ const Internal = {
   resolveVideo,
   isRemoteMediaPath,
   media: {
+    // `aspectRatios` on `s.image(...)`: see `schema/aspectRatio.ts`.
+    parseAspectRatio,
+    resolveAspectRatios,
+    aspectRatioValues,
+    namedAspectRatio,
+    coverCropSize,
     fillFromGallery,
     galleriesOf,
     galleryEntryOf,

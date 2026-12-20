@@ -41,6 +41,7 @@ import { useMediaUrl } from "../../utils/mediaUrl";
 import { isJsonArray } from "../../utils/isJsonArray";
 import { HotspotMarker } from "./HotspotMarker";
 import { FocalPointPicker } from "./FocalPointPicker";
+import { AspectRatioPreviews } from "./AspectRatioPreviews";
 import { InheritedNote, type Inheritance } from "./InheritedNote";
 import { Dialog, DialogContent, DialogTitle } from "../designSystem/dialog";
 
@@ -86,6 +87,13 @@ export function ImageField({
    * field mounts with no value — which is every empty image field.
    */
   const [previewOpen, setPreviewOpen] = useState(false);
+  /** The declared aspect ratio being hovered, outlined on the focal point. */
+  const [highlightedRatio, setHighlightedRatio] = useState<string | null>(null);
+  /** The focal point while it is being dragged, which the previews follow. */
+  const [draggedHotspot, setDraggedHotspot] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
   /** Why the last file was refused, until the next upload. */
   const [fileError, setFileError] = useState<string | null>(null);
   const portalContainer = useValPortal();
@@ -153,6 +161,12 @@ export function ImageField({
       ? schemaAtPath.data
       : undefined;
   const referencedModule = imageSchema?.referencedModule;
+  /** `s.image({ aspectRatios })`: the shapes the site shows this image at. */
+  const aspectRatios = useMemo(
+    () =>
+      Internal.media.resolveAspectRatios(imageSchema?.options?.aspectRatios),
+    [imageSchema],
+  );
   const referencedModuleFilePath = referencedModule as
     | ModuleFilePath
     | undefined;
@@ -328,6 +342,10 @@ export function ImageField({
     if (typeof mimeType === "string") parts.push(mimeType);
     return {
       mimeType,
+      imageSize:
+        typeof width === "number" && typeof height === "number"
+          ? { width, height }
+          : undefined,
       fileDetail: parts.length > 0 ? parts.join(" · ") : null,
       // What the image is DRAWN with. The field's own description wins, then
       // the gallery's — the same order as `fillFromGallery` — because a
@@ -565,6 +583,10 @@ export function ImageField({
           ? "overridden"
           : "inherited";
     const shownHotspot = hotspot ?? galleryHotspot;
+    const { imageSize } = metadataOf(entry);
+    const highlighted = aspectRatios.find(
+      (ratio) => ratio.name === highlightedRatio,
+    );
     return (
       <div id={path}>
         {missingModules.length > 0 && (
@@ -646,6 +668,7 @@ export function ImageField({
             emptyActions={actions}
             actions={actions}
             compact={compact}
+            aspectRatio={aspectRatios[0]?.ratio}
           />
           {fileError && (
             // An alert, so a refused file is announced: the message appears
@@ -701,9 +724,31 @@ export function ImageField({
               />
             </Section>
           )}
+          {source && url && aspectRatios.length > 0 && (
+            <Section
+              label="Where it is shown"
+              hint="How the site crops this image, around its focal point. Hover one to outline it on the focal point."
+            >
+              <AspectRatioPreviews
+                url={url}
+                hotspot={draggedHotspot ?? shownHotspot}
+                ratios={aspectRatios}
+                imageSize={imageSize}
+                checkerboard={mayBeTransparent(mimeType)}
+                highlighted={highlightedRatio}
+                onHighlight={setHighlightedRatio}
+                onReplace={
+                  !hideUpload && !readonly && !referencedModule
+                    ? () => fileInputRef.current?.click()
+                    : undefined
+                }
+              />
+            </Section>
+          )}
           {source && url && (
             <Section
               label="Focal point"
+              defaultOpen={aspectRatios.length > 0}
               hint="Click or drag on the image to say what must stay in frame when the page crops it."
               aside={
                 <InheritedNote
@@ -745,6 +790,16 @@ export function ImageField({
                   readonly || loading || hotspotInheritance === "inherited"
                 }
                 id={hotspotPath}
+                outline={
+                  highlighted
+                    ? {
+                        ratio: highlighted.ratio,
+                        label: `${highlighted.name} · ${highlighted.label}`,
+                      }
+                    : null
+                }
+                size={imageSize}
+                onDrag={setDraggedHotspot}
                 onChange={(hotspot) => {
                   addPatch(
                     [

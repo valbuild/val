@@ -41,8 +41,14 @@ export const authorSchema = s
       .from("2000-01-01")
       .to("2030-12-31")
       .describe("When they first wrote something here"),
-    /** A gallery-backed image: the path is all that is stored here. */
-    portrait: s.image(galleryVal).nullable(),
+    /**
+     * A gallery-backed image: the path is all that is stored here. Its
+     * `aspectRatios` are this field's own, and the gallery's inspector lists
+     * them under "Used as" for every image an author picks.
+     */
+    portrait: s
+      .image(galleryVal, { aspectRatios: { avatar: "1:1" } })
+      .nullable(),
     bio: s.richtext({ bold: true, italic: true, a: true }).nullable(),
   })
   /**

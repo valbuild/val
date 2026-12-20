@@ -16,6 +16,9 @@ import kbVal from "../content/kb.val";
 import translatedVal from "../content/translated.val";
 import accessVal from "../content/access.val";
 
+/** The shapes `media.val.ts` declares for its `cover`, by name. */
+const coverRatios = ["hero", "card", "social", "story"];
+
 export const Route = createFileRoute("/_site/showcase")({
   component: Showcase,
 });
@@ -174,6 +177,36 @@ function Showcase() {
         <h2>s.image() and s.file()</h2>
         <p>{page.notes.media}</p>
         <ValImage src={media.hero} style={{ maxWidth: "8rem" }} />
+        {/*
+         * One image, every shape its schema declares. `ratio` gives the box
+         * that shape and crops around the focal point; the width is the
+         * layout's.
+         */}
+        <div
+          data-testid="aspect-ratios"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "flex-start",
+            gap: "1rem",
+          }}
+        >
+          {coverRatios.map((ratio) => (
+            <figure key={ratio} style={{ margin: 0 }}>
+              <ValImage
+                src={media.cover}
+                ratio={ratio}
+                sizes="16rem"
+                style={{
+                  width: ratio === "story" ? "7rem" : "16rem",
+                  display: "block",
+                  borderRadius: "0.5rem",
+                }}
+              />
+              <figcaption>{ratio}</figcaption>
+            </figure>
+          ))}
+        </div>
         {media.fromGallery && (
           <ValImage src={media.fromGallery} style={{ maxWidth: "8rem" }} />
         )}

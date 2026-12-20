@@ -321,3 +321,90 @@ test("getValImageProps gives the attributes for a <picture>", () => {
   expect(props.width).toBe(4000);
   expect(props.height).toBe(2000);
 });
+
+describe("`ratio`: one of the shapes the schema declares", () => {
+  const coverVal = c.define(
+    "/cover.val.ts",
+    s.object({
+      cover: s.image({
+        aspectRatios: {
+          hero: { ratio: "21:9", description: "Top of the post" },
+          story: "9:16",
+        },
+      }),
+      plain: s.image(),
+    }),
+    {
+      cover: {
+        path: "/public/val/lighthouse.jpg",
+        width: 2400,
+        height: 1600,
+        mimeType: "image/jpeg",
+        hotspot: { x: 0.72, y: 0.3 },
+      },
+      plain: {
+        path: "/public/val/lighthouse.jpg",
+        width: 2400,
+        height: 1600,
+        mimeType: "image/jpeg",
+      },
+    },
+  );
+  const content: ResolvedVal<typeof coverVal> = stegaEncode(coverVal, {
+    disabled: true,
+  });
+
+  test("the reader hands over the declared ratios, and nothing for editors", () => {
+    expect(content.cover.aspectRatios).toEqual({ hero: 21 / 9, story: 9 / 16 });
+    expect(content.plain.aspectRatios).toBeUndefined();
+  });
+
+  test("covers a box of that shape, cropped around the focal point", () => {
+    const el = img(<ValImage src={content.cover} ratio="hero" />);
+    expect(el.style.aspectRatio).toBe(`${21 / 9}`);
+    expect(el.style.objectFit).toBe("cover");
+    expect(el.style.objectPosition).toBe("72% 30%");
+    // A width set by the layout decides the height, not the attribute.
+    expect(el.style.height).toBe("auto");
+    // The size the browser reserves is the size of that crop of the image.
+    expect(el.getAttribute("width")).toBe("2400");
+    expect(el.getAttribute("height")).toBe("1029");
+  });
+
+  test("a portrait shape keeps the image's height and narrows", () => {
+    const el = img(<ValImage src={content.cover} ratio="story" />);
+    expect(el.getAttribute("width")).toBe("900");
+    expect(el.getAttribute("height")).toBe("1600");
+  });
+
+  test("a width alone gets its height from the ratio", () => {
+    const el = img(<ValImage src={content.cover} ratio="hero" width={420} />);
+    expect(el.getAttribute("width")).toBe("420");
+    expect(el.getAttribute("height")).toBe("180");
+  });
+
+  test("the caller's style still wins", () => {
+    const el = img(
+      <ValImage
+        src={content.cover}
+        ratio="hero"
+        style={{ objectFit: "contain" }}
+      />,
+    );
+    expect(el.style.objectFit).toBe("contain");
+  });
+
+  test("a name the schema does not declare warns, and shows the image's own shape", () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const el = img(<ValImage src={content.plain} ratio="hero" />);
+      expect(el.style.aspectRatio).toBe("");
+      expect(el.getAttribute("height")).toBe("1600");
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/^\[val\] .*declares no aspect ratios/),
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});

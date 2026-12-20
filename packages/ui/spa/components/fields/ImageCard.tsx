@@ -6,7 +6,8 @@ import { MediaThumbnail, mayBeTransparent } from "../MediaThumbnail";
 /**
  * The image an image field holds, shown the way a page would show it.
  *
- * A 16:9 crop centred on the focal point, as big as the field allows, with the
+ * A crop centred on the focal point, as big as the field allows -- at the
+ * first shape the schema declares (`aspectRatio`), else 16:9 -- with the
  * file's particulars under it. It replaced a 120px thumbnail beside the file
  * name: that answered "which file" and left "what does the page get" to the
  * large preview, and the second question is the one an editor is asking.
@@ -29,6 +30,9 @@ import { MediaThumbnail, mayBeTransparent } from "../MediaThumbnail";
  * and the controls BESIDE it rather than over it, because at that size a
  * toolbar on the picture would cover most of it.
  */
+/** How tall a card with a portrait `aspectRatio` may get. */
+const MAX_CARD_HEIGHT = 360;
+
 export function ImageCard({
   url,
   alt,
@@ -47,6 +51,7 @@ export function ImageCard({
   media,
   emptyLabel,
   emptyIcon,
+  aspectRatio,
 }: {
   /** Resolved URL of the image, or null when the field is empty. */
   url: string | null;
@@ -78,6 +83,13 @@ export function ImageCard({
   /** The empty card's words, for a field that does not hold an image. */
   emptyLabel?: { drop: string; none: string };
   emptyIcon?: ReactNode;
+  /**
+   * The first shape the schema declares (`s.image({ aspectRatios })`), width
+   * divided by height: the card is the image as THIS site shows it, rather
+   * than a 16:9 guess. A portrait shape is capped in height, so it narrows
+   * instead of filling the panel.
+   */
+  aspectRatio?: number;
 }) {
   const [dragOver, setDragOver] = useState(false);
   const canDrop = !!onDropFile && !dropDisabled;
@@ -249,9 +261,21 @@ export function ImageCard({
     <div {...dropHandlers} className="flex w-full max-w-xl flex-col gap-2">
       <div
         className={cn(
-          "group relative aspect-video w-full overflow-hidden rounded-lg",
+          "group relative w-full overflow-hidden rounded-lg",
+          aspectRatio === undefined && "aspect-video",
           "border border-border-primary bg-bg-secondary",
         )}
+        style={
+          aspectRatio !== undefined
+            ? {
+                aspectRatio: `${aspectRatio}`,
+                maxWidth:
+                  aspectRatio < 1
+                    ? `${Math.round(MAX_CARD_HEIGHT * aspectRatio)}px`
+                    : undefined,
+              }
+            : undefined
+        }
       >
         {picture}
         <div

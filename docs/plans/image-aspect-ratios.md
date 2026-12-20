@@ -1,6 +1,27 @@
 # Image aspect ratios
 
-> **Status: proposal.** Nothing below is implemented yet.
+> **Status: implemented, in part.** What shipped:
+>
+> - `s.image({ aspectRatios })` and `s.image(galleryVal, { aspectRatios })`,
+>   checked when the schema is built (`core/src/schema/aspectRatio.ts`) and
+>   left out of the remote validation hash.
+> - `img.aspectRatios` on the read side, and `<ValImage ratio="hero">` in both
+>   `@valbuild/tanstack` and `@valbuild/next`.
+> - The Studio: "Where it is shown" in the image field, an outline of the
+>   hovered crop on the focal point picker, the card at the first ratio, and
+>   "Used as" in the gallery entry inspector, collected from every field that
+>   picks from that gallery.
+> - `minWidth` as a warning in the Studio only, beside the preview, with a
+>   "Replace image" button.
+>
+> Not built yet:
+>
+> - `s.imagedir(dir, { aspectRatios })`. A field's ratios are its own, and
+>   nothing is merged from a gallery.
+> - Typed ratio names. `ratio` is a `string`, and a name the schema does not
+>   declare logs a warning once and shows the image in its own shape.
+> - `minWidth` as a validation warning, which waits for
+>   `docs/plans/validation-warnings.md`.
 
 The ask: `s.image(...)` takes the aspect ratios the site will show the image at,
 so an editor can see how the image will look in each place it is used, and

@@ -43,7 +43,7 @@ export default c.define(
         fonts:
           "s.fontdir(): a directory of typefaces, which the Studio previews set in themselves. The sample below is in the font media.val.ts picks.",
         media:
-          "Single s.image() and s.file() fields, both plain and gallery-backed.",
+          "Single s.image() and s.file() fields, both plain and gallery-backed. The lighthouse is one image with four declared aspect ratios, each shown with ValImage's ratio prop.",
         video:
           "s.video(): an mp4 with a poster, captions, a start time and a focal point, and the same video as an HLS stream the Studio converted in the browser.",
         links:

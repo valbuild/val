@@ -153,6 +153,7 @@ export function Section({
   hint,
   summary,
   collapsible,
+  defaultOpen,
   aside,
   children,
 }: {
@@ -161,6 +162,8 @@ export function Section({
   /** Shown beside the label when folded, e.g. "50%, 50%" or "Not set". */
   summary?: string;
   collapsible?: boolean;
+  /** A collapsible section that starts open. */
+  defaultOpen?: boolean;
   /**
    * At the end of the heading, always shown: where the value comes from
    * (`InheritedNote`), which matters whether or not the section is open.
@@ -168,7 +171,7 @@ export function Section({
   aside?: ReactNode;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen ?? false);
   if (!collapsible) {
     return (
       <section>

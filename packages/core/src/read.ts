@@ -191,6 +191,12 @@ export type Image = {
   readonly mimeType?: string;
   readonly alt?: string;
   readonly hotspot?: MediaHotspot;
+  /**
+   * The shapes the schema says the site shows this image at, by name, as
+   * width / height: `s.image({ aspectRatios })`. Generated at resolve time,
+   * like `url`. `ValImage` takes a name from here as its `ratio`.
+   */
+  readonly aspectRatios?: Readonly<Record<string, number>>;
 };
 
 export type File = {

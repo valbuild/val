@@ -18,6 +18,9 @@ import { ContentLoadError, ContentLoadProgress } from "../ContentLoadStatus";
 import type { PendingPatch, Profile } from "../ValProvider";
 import { useNavigation } from "../ValRouter";
 import { FocalPointPicker } from "./FocalPointPicker";
+import { AspectRatioPreviews } from "./AspectRatioPreviews";
+import { useGalleryAspectRatios } from "../useGalleryAspectRatios";
+import { prettyModuleName } from "../MediaPicker/GalleryUploadTarget";
 import { VideoPlayer } from "./VideoPlayer";
 import {
   effectiveChoices,
@@ -106,6 +109,20 @@ export function GalleryEntryInspector({
   );
   const hasPatches = Object.keys(patchesByAuthorIds).length > 0;
 
+  /**
+   * The shapes the fields picking from this gallery show its images at. This
+   * entry's focal point is their default, so they are previewed here.
+   */
+  const usedAs = useGalleryAspectRatios(moduleFilePath, kind === "images");
+  const [highlightedRatio, setHighlightedRatio] = React.useState<string | null>(
+    null,
+  );
+  const [draggedHotspot, setDraggedHotspot] = React.useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const highlighted = usedAs.find((ratio) => ratio.name === highlightedRatio);
+
   const own = videoChoicesOf(entry);
   const shown = effectiveChoices(own, null);
 
@@ -175,6 +192,20 @@ export function GalleryEntryInspector({
         url={item.url}
         hotspot={item.hotspot}
         alt={item.description ?? undefined}
+        outline={
+          highlighted
+            ? {
+                ratio: highlighted.ratio,
+                label: `${highlighted.name} · ${highlighted.label}`,
+              }
+            : null
+        }
+        size={
+          item.width && item.height
+            ? { width: item.width, height: item.height }
+            : undefined
+        }
+        onDrag={setDraggedHotspot}
         onChange={(hotspot) =>
           write([
             {
@@ -212,25 +243,55 @@ export function GalleryEntryInspector({
           onError={setError}
         />
       </>
-    ) : kind === "images" && item.hotspot && !readonly ? (
-      <div className="flex items-center justify-between gap-2 text-xs text-fg-secondary">
-        <span>
-          Focal point {Math.round(item.hotspot.x * 100)}%,{" "}
-          {Math.round(item.hotspot.y * 100)}% — the default for every field
-          using this image.
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            const hotspotPath = entryPatchPath.concat("hotspot");
-            if (array.isNonEmpty(hotspotPath)) {
-              write([{ op: "remove", path: hotspotPath }]);
-            }
-          }}
-        >
-          Clear
-        </Button>
+    ) : kind === "images" &&
+      (usedAs.length > 0 || (item.hotspot && !readonly)) ? (
+      <div className="flex flex-col gap-3">
+        {usedAs.length > 0 && (
+          <section className="flex flex-col gap-2">
+            <h3 className="text-xs font-medium text-fg-primary">Used as</h3>
+            <AspectRatioPreviews
+              url={item.url}
+              hotspot={draggedHotspot ?? item.hotspot}
+              ratios={usedAs.map((ratio) => ({
+                ...ratio,
+                description: [
+                  ratio.description,
+                  `in ${ratio.modules.map(prettyModuleName).join(", ")}`,
+                ]
+                  .filter(Boolean)
+                  .join(", "),
+              }))}
+              imageSize={
+                item.width && item.height
+                  ? { width: item.width, height: item.height }
+                  : undefined
+              }
+              highlighted={highlightedRatio}
+              onHighlight={setHighlightedRatio}
+            />
+          </section>
+        )}
+        {item.hotspot && !readonly && (
+          <div className="flex items-center justify-between gap-2 text-xs text-fg-secondary">
+            <span>
+              Focal point {Math.round(item.hotspot.x * 100)}%,{" "}
+              {Math.round(item.hotspot.y * 100)}% — the default for every field
+              using this image.
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                const hotspotPath = entryPatchPath.concat("hotspot");
+                if (array.isNonEmpty(hotspotPath)) {
+                  write([{ op: "remove", path: hotspotPath }]);
+                }
+              }}
+            >
+              Clear
+            </Button>
+          </div>
+        )}
       </div>
     ) : null;
 

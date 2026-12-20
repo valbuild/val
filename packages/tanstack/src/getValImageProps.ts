@@ -86,6 +86,14 @@ export type ValImageProps = Omit<
   overrideSrc?: string;
   /** Ignore the image's hotspot instead of applying it as object-position. */
   disableHotspot?: boolean;
+  /**
+   * One of the shapes the image's schema declares
+   * (`s.image({ aspectRatios: { card: "4:3" } })`), by name. The image is
+   * shown at that ratio, covering its box and cropped around its focal point:
+   * what the Studio previews under the focal point. A name the schema does
+   * not declare warns, and shows the image in its own shape.
+   */
+  ratio?: string;
 };
 
 /** The attributes of the `<img>`: what `getValImageProps` gives back. */
@@ -155,6 +163,7 @@ export function valImageAttributes(props: ValImageProps): ValImageAttributes {
     loader,
     overrideSrc,
     disableHotspot,
+    ratio: ratioName,
     // Not attributes of an `<img>`: `ValImage` draws these.
     placeholder: _placeholder,
     blurDataURL: _blurDataURL,
@@ -181,9 +190,13 @@ export function valImageAttributes(props: ValImageProps): ValImageAttributes {
     return Internal.media.resizedImageUrl(url, { width, quality });
   };
 
+  const ratio =
+    ratioName !== undefined
+      ? Internal.media.namedAspectRatio(src?.aspectRatios, ratioName)
+      : undefined;
   const { width, height } = fill
     ? { width: undefined, height: undefined }
-    : renderedSize(toInt(widthProp), toInt(heightProp), src);
+    : renderedSize(toInt(widthProp), toInt(heightProp), src, ratio);
 
   let srcSet: string | undefined;
   let sizes: string | undefined;
@@ -211,6 +224,13 @@ export function valImageAttributes(props: ValImageProps): ValImageAttributes {
   const hotspot = src?.hotspot;
   const imageStyle: React.CSSProperties = {
     ...(fill ? FILL_STYLE : {}),
+    ...(ratio !== undefined
+      ? fill
+        ? { objectFit: "cover" }
+        : // `height: auto` so a width set by the layout (`w-full`) gives the
+          // box this shape, rather than the height attribute fixing it.
+          { aspectRatio: `${ratio}`, objectFit: "cover", height: "auto" }
+      : {}),
     ...(hotspot && !disableHotspot
       ? { objectPosition: `${hotspot.x * 100}% ${hotspot.y * 100}%` }
       : {}),
@@ -262,14 +282,21 @@ const FILL_STYLE: React.CSSProperties = {
 /**
  * The `width`/`height` attributes: what the caller gave, else the image's own,
  * so the browser can reserve the space before the bytes arrive. One given
- * alone gets the other from the image's aspect ratio.
+ * alone gets the other from the image's aspect ratio -- or from `ratio`, the
+ * declared shape it is shown at, which is then the shape of its own size too.
  */
 function renderedSize(
   width: number | undefined,
   height: number | undefined,
   src: Image | undefined,
+  ratio: number | undefined,
 ): { width?: number; height?: number } {
-  const own = { width: src?.width, height: src?.height };
+  const own =
+    ratio !== undefined && src?.width && src?.height
+      ? Internal.media.coverCropSize(src.width, src.height, ratio)
+      : ratio !== undefined && width !== undefined
+        ? { width, height: Math.round(width / ratio) }
+        : { width: src?.width, height: src?.height };
   if (width === undefined && height === undefined) return own;
   if (width !== undefined && height !== undefined) return { width, height };
   if (!own.width || !own.height) return { width, height };

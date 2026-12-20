@@ -30,6 +30,9 @@ export function getValidationBasis(
   // directory instead of one file), and every file it made is validated on its
   // own merits.
   delete options.stream;
+  // `aspectRatios` is how the site SHOWS the image, and says nothing about
+  // the bytes. Adding a ratio must not re-validate every remote image.
+  delete options.aspectRatios;
   const schemaValidationBasis = {
     type: schema.type,
     opt: schema.opt,

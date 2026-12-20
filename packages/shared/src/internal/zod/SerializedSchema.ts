@@ -223,12 +223,32 @@ const readLegacyDirectoryAsDir = (value: unknown): unknown => {
   return { ...rest, dir: directory };
 };
 
+/** `"16:9"`: checked here, because zod's own string is wider than the type. */
+const AspectRatioString = z.custom<`${number}:${number}`>(
+  (value) =>
+    typeof value === "string" &&
+    /^\s*\d+(\.\d+)?\s*:\s*\d+(\.\d+)?\s*$/.test(value),
+);
+const AspectRatio = z.union([AspectRatioString, z.number()]);
+/** `aspectRatios` on `s.image(...)`. See `core/src/schema/aspectRatio.ts`. */
+const AspectRatios = z.record(
+  z.string(),
+  z.union([
+    AspectRatio,
+    z.object({
+      ratio: AspectRatio,
+      description: z.string().optional(),
+      minWidth: z.number().optional(),
+    }),
+  ]),
+);
 export const ImageOptions = z.preprocess(
   readLegacyDirectoryAsDir,
   z.object({
     dir: z.string().optional(),
     accept: z.string().optional(),
     encode: ImageEncodeOption.optional(),
+    aspectRatios: AspectRatios.optional(),
   }),
 );
 export const SerializedImageSchema: z.ZodType<SerializedImageSchemaT> =

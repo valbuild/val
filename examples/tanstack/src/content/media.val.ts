@@ -25,6 +25,36 @@ export default c.define(
   s.object({
     /** The plain case. Uploads land in the project's file directory. */
     hero: s.image().describe("An image that belongs to this field alone"),
+    /**
+     * `aspectRatios`: the shapes the site shows this image at, by name.
+     *
+     * Val does not crop the file. The Studio previews each shape around the
+     * focal point (so an editor sees what each place cuts off), and the page
+     * asks for one by name: `<ValImage src={media.cover} ratio="card" />`.
+     * `minWidth` makes the Studio warn when the image is too small for that
+     * shape: this one is, for `story`, on purpose.
+     */
+    cover: s
+      .image({
+        aspectRatios: {
+          hero: {
+            ratio: "21:9",
+            description: "Full width at the top of a page",
+          },
+          card: { ratio: "4:3", description: "The cards in a list" },
+          social: {
+            ratio: "1.91:1",
+            description: "Shared on social media",
+            minWidth: 1200,
+          },
+          story: {
+            ratio: "9:16",
+            description: "A story on a phone",
+            minWidth: 1080,
+          },
+        },
+      })
+      .describe("An image shown at four declared shapes"),
     /** A field that stores its uploads somewhere of its own. */
     diagram: s
       .image({ dir: "/public/val/diagrams", accept: "image/png,image/webp" })
@@ -74,6 +104,14 @@ export default c.define(
       alt: "The Val logo",
       // A hotspot says what must stay in frame when the image is cropped.
       hotspot: { x: 0.5, y: 0.5 },
+    },
+    cover: {
+      path: "/public/val/lighthouse_fb50b.jpg",
+      width: 2400,
+      height: 1600,
+      mimeType: "image/jpeg",
+      alt: "A striped lighthouse at sunset",
+      hotspot: { x: 0.72, y: 0.3 },
     },
     diagram: null,
     optimised: null,

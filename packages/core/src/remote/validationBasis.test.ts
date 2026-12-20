@@ -20,6 +20,26 @@ describe("getValidationBasis", () => {
    * a schema — or nudging a quality setting — would invalidate every remote
    * file in the project.
    */
+  /**
+   * `aspectRatios` is how the site SHOWS the image. Declaring a ratio, or
+   * renaming one, says nothing about the bytes, and must not re-validate
+   * every remote image that is already published.
+   */
+  test("ignores the aspectRatios option entirely", () => {
+    expect(
+      basisOf({
+        type: "image",
+        opt: false,
+        options: {
+          aspectRatios: {
+            hero: { ratio: "21:9", description: "Top", minWidth: 1600 },
+            avatar: "1:1",
+          },
+        },
+      }),
+    ).toBe(basisOf(plain));
+  });
+
   test("ignores the encode option entirely", () => {
     expect(
       basisOf({ type: "image", opt: false, options: { encode: false } }),

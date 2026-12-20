@@ -16,6 +16,7 @@ import { ItemPreviewInput, PreviewItem } from "../preview";
 import { AltSource, ImagedirEntryMetadata } from "./imagedir";
 import { getSource } from "../module";
 import { mimeTypeMatchesAccept } from "../mimeType";
+import { AspectRatios, assertValidAspectRatios } from "./aspectRatio";
 import {
   AccessFlag,
   AccessFlagInput,
@@ -58,12 +59,33 @@ export type ImageEncodeOption = false | ImageEncodeOptions;
  */
 export type GalleryImageOptions = {
   encode?: ImageEncodeOption;
+  /**
+   * The shapes the site shows this image at, by name. The field's own: a
+   * gallery's entries are shared by fields that show them differently.
+   * See `aspectRatio.ts`.
+   */
+  aspectRatios?: AspectRatios;
 };
 
 export type ImageOptions = {
   dir?: string;
   accept?: string;
   encode?: ImageEncodeOption;
+  /**
+   * The shapes the site shows this image at, by name. The Studio previews
+   * each one next to the focal point, and `ValImage` takes the name as its
+   * `ratio`.
+   *
+   * @example
+   * s.image({
+   *   aspectRatios: {
+   *     hero: { ratio: "21:9", description: "Top of the post" },
+   *     card: { ratio: "4:3", description: "Blog list", minWidth: 800 },
+   *     avatar: "1:1",
+   *   },
+   * });
+   */
+  aspectRatios?: AspectRatios;
 };
 
 export type SerializedImageSchema = {
@@ -721,15 +743,27 @@ function imageOf(
         ImagedirEntryMetadata<AltSource>
       >;
     }
+    if (galleryOptions?.aspectRatios) {
+      assertValidAspectRatios(galleryOptions.aspectRatios);
+    }
     return new ImageSchema<GalleryImageSource>(
-      galleryOptions?.encode !== undefined
-        ? { encode: galleryOptions.encode }
-        : {},
+      {
+        ...(galleryOptions?.encode !== undefined
+          ? { encode: galleryOptions.encode }
+          : {}),
+        ...(galleryOptions?.aspectRatios !== undefined
+          ? { aspectRatios: galleryOptions.aspectRatios }
+          : {}),
+      },
       false,
       remote,
       [],
       allModules,
     );
   }
-  return new ImageSchema(options as ImageOptions, false, remote);
+  const imageOptions = options as ImageOptions | undefined;
+  if (imageOptions?.aspectRatios) {
+    assertValidAspectRatios(imageOptions.aspectRatios);
+  }
+  return new ImageSchema(imageOptions, false, remote);
 }

@@ -13,6 +13,31 @@ const serialize = (schema: Schema<SelectorSource>) =>
   schema["executeSerialize"]();
 
 describe("SerializedSchema round-trips", () => {
+  test("an image keeps its aspect ratios", () => {
+    const aspectRatios = {
+      hero: { ratio: "21:9" as const, description: "Top", minWidth: 1600 },
+      og: 1.91,
+      avatar: "1:1" as const,
+    };
+    const parsed = SerializedSchema.safeParse(
+      serialize(s.image({ aspectRatios })),
+    );
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data).toMatchObject({
+      type: "image",
+      options: { aspectRatios },
+    });
+  });
+
+  test("an aspect ratio that is not one is refused", () => {
+    const parsed = SerializedSchema.safeParse({
+      type: "image",
+      opt: false,
+      options: { aspectRatios: { hero: "wide" } },
+    });
+    expect(parsed.success).toBe(false);
+  });
+
   test("richtext keeps its options", () => {
     const parsed = SerializedSchema.safeParse(
       serialize(s.richtext({ bold: true, ul: true, a: true })),
