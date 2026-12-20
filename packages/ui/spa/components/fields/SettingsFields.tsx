@@ -1,4 +1,5 @@
 import { LabeledField } from "../LabeledField";
+import { StagedField, isHiddenByAccess } from "../access/StagedField";
 import { SourcePath } from "@valbuild/core";
 import { sourcePathOfItem } from "../../utils/sourcePathOfItem";
 import { FieldLoading } from "../../components/FieldLoading";
@@ -82,7 +83,20 @@ export function SettingsFields({
       <div className={`flex flex-col ${compact ? "gap-3" : "gap-6"}`}>
         {Object.entries(schema.items).map(([key, itemSchema]) => {
           if (itemSchema.hidden) {
-            return null;
+            // Hidden from this person by a permission: drawn only while an
+            // unpublished change is in it, read-only (`StagedField`).
+            return isHiddenByAccess(itemSchema) ? (
+              <StagedField
+                key={sourcePathOfItem(path, key)}
+                label={fixCapitalization(key)}
+                description={itemSchema.description}
+                path={sourcePathOfItem(path, key)}
+                schema={itemSchema}
+                compact={compact}
+                inline={inline}
+                errorDisplay={errorDisplay}
+              />
+            ) : null;
           }
           if (source === null || !(key in source)) {
             return null;

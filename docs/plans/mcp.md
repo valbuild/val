@@ -644,8 +644,9 @@ re-implementing them per deployment.
     `kid` comes from the token: without it, unknown key ids are a way to make
     the app call its issuer once per request.
   - **Every claim that bounds the token is checked**: `iss`, `aud`, `exp`
-    (required) and `nbf`, with a clock-skew allowance, plus a non-empty `sub`
-    and a `scope` containing `val:read`.
+    (required) and `nbf`, with a clock-skew allowance, plus a non-empty `sub`,
+    a `scope` containing `val:read`, and `val_project` equal to the app's own
+    `project` (val.config or `VAL_PROJECT`).
 - **Scopes enforced before a tool runs** — `val:read` for every call, `val:write`
   in addition for any tool not marked `readOnlyHint`. Enforced here as well as by
   the backend, deliberately: this check can refuse a write before it is
@@ -714,6 +715,14 @@ The properties that the code in this repository depends on:
    authorization server resolves it and stamps it as `aud`, and the app refuses
    any token whose `aud` is not its own configured `resource`. A token minted for
    one Val site is not accepted by another.
+
+   The audience is not enough on its own, and the app also checks the token's
+   `val_project`. The authorization server ties a project to an endpoint by the
+   address the project names, and anyone can make a project that names an
+   address nobody else names: a site's, say, that is not theirs. Their token
+   would carry that site's endpoint as its audience, so the site compares
+   `val_project` with its own `project` and refuses a token for another
+   project, or for none (`verifyValAccessToken`).
 
 2. **Clients register themselves; there is no pre-registration.** This plan put
    dynamic client registration last, behind Client ID Metadata Documents and

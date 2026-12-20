@@ -39,6 +39,7 @@ import {
   CodeModeRequestCard,
   type CodeModeRequest,
 } from "./CodeModeRequestCard";
+import { useCodeModeNoAccess } from "./access/codeModeAccess";
 import { GuideRequestCard } from "./GuideRequestCard";
 import type { GuideRequest } from "./shell/assistantGuide";
 
@@ -425,6 +426,8 @@ export function ToolActivities({
   const codeModeRequests = activities.filter(
     (a) => a.codeModeRequest !== undefined,
   );
+  // Before any early return below: a hook.
+  const codeModeNoAccess = useCodeModeNoAccess();
   if (activities.length === 0) {
     return null;
   }
@@ -476,6 +479,7 @@ export function ToolActivities({
             request={activity.codeModeRequest}
             onEnable={() => onEnableCodeMode?.(activity.toolCallId)}
             onDecline={() => onDeclineCodeMode?.(activity.toolCallId)}
+            noAccess={codeModeNoAccess}
           />
         ) : null,
       )}
@@ -527,37 +531,42 @@ function ToolCallGroup({
   const headIcon = toolDisplay(
     (running ?? activities[activities.length - 1]).name,
   ).icon;
+  // A quiet line, like the thinking beside it, not a box: what the assistant
+  // did is there for whoever wants to know, and nothing in it asks anything
+  // of the person. The cards that do (a question, code mode, a guide) are
+  // drawn by `ToolActivities`, not here. The chevron comes after the label,
+  // where "Used 3 tools ›" reads as "open for the 3".
   return (
-    <div className="rounded-md border border-border-primary bg-bg-secondary overflow-hidden">
+    <div className="min-w-0">
       <button
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
         aria-controls={listId}
         className={cn(
-          "flex w-full items-center gap-2 px-2.5 py-1.5 text-left",
-          "text-xs touch:text-sm hover:bg-bg-secondary-hover transition-colors",
+          "flex max-w-full items-center gap-1.5 px-1 py-0.5 text-left",
+          "text-xs touch:text-sm text-fg-tertiary hover:text-fg-secondary transition-colors",
         )}
       >
-        <ChevronRight
-          className={cn(
-            "h-3 w-3 shrink-0 text-fg-tertiary transition-transform",
-            expanded && "rotate-90",
-          )}
-        />
-        <span className="shrink-0 text-fg-tertiary">{headIcon}</span>
+        <span className="shrink-0">{headIcon}</span>
         {/* The shimmer is on an INNER inline span: its background box is the
             text box, so the sweep is sized to the label rather than to the
             width of the row, where it would spend most of the cycle off the
             glyphs entirely. */}
-        <span className="min-w-0 flex-1 truncate text-fg-secondary">
+        <span className="min-w-0 truncate">
           <span className={cn(running && "val-shimmer-text")}>{label}</span>
         </span>
+        <ChevronRight
+          className={cn(
+            "h-3 w-3 shrink-0 transition-transform",
+            expanded && "rotate-90",
+          )}
+        />
       </button>
       {expanded && (
         <ul
           id={listId}
-          className="flex flex-col gap-1 border-t border-border-primary px-2.5 py-1.5"
+          className="ml-[11px] mt-0.5 flex flex-col gap-1 border-l border-border-primary py-0.5 pl-3"
         >
           {activities.map((activity) => {
             const display = toolDisplay(activity.name);

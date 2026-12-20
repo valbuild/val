@@ -272,12 +272,14 @@ export function ProposalSheet({
             {proposal.displayName}
           </SheetRow>
         ))}
-        <SheetRow
-          icon={<Plus size={16} />}
-          onClick={choose(proposals.onNewProposal)}
-        >
-          New proposal
-        </SheetRow>
+        {proposals.onNewProposal !== undefined && (
+          <SheetRow
+            icon={<Plus size={16} />}
+            onClick={choose(proposals.onNewProposal)}
+          >
+            New proposal
+          </SheetRow>
+        )}
         <SheetRow
           icon={<List size={16} />}
           onClick={choose(proposals.onShowAllProposals)}

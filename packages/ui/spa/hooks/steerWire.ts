@@ -6,6 +6,10 @@ import {
   type ChatDocument,
 } from "../components/AIChatEditor";
 import { pickedElementPrompt } from "../proposals/proposalCode";
+import {
+  commentsBlock,
+  type AssistantComment,
+} from "../components/comments/assistantComments";
 import type { PickedSources } from "../proposals/projectMap";
 import {
   AISteerStatus,
@@ -106,6 +110,32 @@ export function routeSteerStatus(
   // Someone else's, in a chat this socket watches: its turn is shown whole
   // when it ends, with what they sent where it was delivered.
   return watching ? { to: "watched" } : { to: "nobody" };
+}
+
+/**
+ * A message's blocks with its comments for the assistant: a text block of
+ * their own, after the person's text, so a chat read back can take them out
+ * whole (`withoutComments`). It is text, and goes the same way into a prompt
+ * and into a steer, because the server reads the comment numbers from it.
+ * A message of comments alone has no text of its own: the block takes the
+ * empty one's place, since a provider refuses an empty text block.
+ */
+export function withComments(
+  blocks: AIMessageContentBlock[],
+  comments: readonly AssistantComment[],
+): AIMessageContentBlock[] {
+  if (comments.length === 0) return blocks;
+  const block: AIMessageContentBlock = {
+    type: "text",
+    text: commentsBlock(comments),
+  };
+  const at = blocks.findIndex((b) => b.type === "text");
+  if (at === -1) return [block, ...blocks];
+  const first = blocks[at];
+  if (first.type === "text" && first.text.trim() === "") {
+    return blocks.map((b, i) => (i === at ? block : b));
+  }
+  return [...blocks.slice(0, at + 1), block, ...blocks.slice(at + 1)];
 }
 
 /**

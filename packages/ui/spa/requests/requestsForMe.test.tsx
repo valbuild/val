@@ -99,7 +99,7 @@ test("a request shows who asked, what, their note as text, and the button", asyn
   expect(screen.getByRole("button", { name: /Apply the fix/ })).toBeTruthy();
   expect(calls[0]).toEqual({
     method: "GET",
-    path: `${PROJECT}/requests?for=me`,
+    path: `${PROJECT}/asks?for=me`,
     body: undefined,
   });
 });
@@ -113,7 +113,7 @@ test("following it marks it seen, then goes to its address", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /Apply the fix/ }));
   await waitFor(() => expect(go).toHaveBeenCalledWith(URL_OF));
   expect(calls.map((c) => `${c.method} ${c.path}`)).toContain(
-    `POST ${PROJECT}/requests/${request().id}/seen`,
+    `POST ${PROJECT}/asks/${request().id}/seen`,
   );
   expect(screen.queryByText(/apply a fix/)).toBeNull();
 });
@@ -131,13 +131,13 @@ test("No thanks says no to the asker, and the notice goes", async () => {
   await waitFor(() => expect(screen.queryByText(/apply a fix/)).toBeNull());
   expect(calls.at(-1)).toMatchObject({
     method: "POST",
-    path: `${PROJECT}/requests/${request().id}/dismiss`,
+    path: `${PROJECT}/asks/${request().id}/dismiss`,
   });
 });
 
 test("when saying no fails, it says why and offers to try again", async () => {
   const { client, answers } = fakeValBuild([request()]);
-  answers[`POST ${PROJECT}/requests/${request().id}/dismiss`] = {
+  answers[`POST ${PROJECT}/asks/${request().id}/dismiss`] = {
     status: 500,
     json: { code: "unreachable", message: "Could not reach Val Build." },
   };
@@ -152,7 +152,7 @@ test("when saying no fails, it says why and offers to try again", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe(
     "Could not reach Val Build.",
   );
-  delete answers[`POST ${PROJECT}/requests/${request().id}/dismiss`];
+  delete answers[`POST ${PROJECT}/asks/${request().id}/dismiss`];
   fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
   await waitFor(() => expect(screen.queryByText(/apply a fix/)).toBeNull());
 });
@@ -172,7 +172,7 @@ test("arriving at a request's link marks it seen, and it is not shown", async ()
   );
   await waitFor(() =>
     expect(calls.map((c) => `${c.method} ${c.path}`)).toContain(
-      `POST ${PROJECT}/requests/${request().id}/seen`,
+      `POST ${PROJECT}/asks/${request().id}/seen`,
     ),
   );
   expect(screen.queryByText(/apply a fix/)).toBeNull();

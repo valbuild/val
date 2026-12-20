@@ -41,6 +41,12 @@ import {
   validatePoster,
   validateTimes,
 } from "./videoDefaults";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 /**
  * The route parameter names that say "this segment is a language".
@@ -205,6 +211,10 @@ export type SerializedRecordSchema = {
   external?: string;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -251,8 +261,8 @@ export class RecordSchema<
     private readonly currentRouter: ValRouter | null = null,
     private readonly keySchema: Schema<string> | null = null,
     private readonly mediaOptions?: MediaOptions,
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     /** When true, entry values are lazily loaded {@link JsonSource} thunks. */
     private readonly isJsonValues: boolean = false,
@@ -1045,9 +1055,20 @@ export class RecordSchema<
    * export default c.define("/example.val.ts", schema, { en: "Read more" });
    */
   readonly<B extends boolean = true>(
-    isReadonly: B = true as B,
-  ): RecordSchema<T, K, Src, B> {
-    return new RecordSchema(
+    isReadonly?: B,
+  ): RecordSchema<T, K, Src, B>;
+  /**
+   * Read-only for everyone except holders of one of these permissions.
+   *
+   * Writable in the TYPE: someone can write, so an `.external()` adapter must
+   * implement `put` and `delete`.
+   */
+  readonly(flag: {
+    unless: string | readonly string[];
+  }): RecordSchema<T, K, Src, false>;
+  readonly(flag: AccessFlagInput = true): RecordSchema<T, K, Src, boolean> {
+    const isReadonly = toAccessFlag(flag);
+    return new RecordSchema<T, K, Src, boolean>(
       this.item,
       this.opt,
       this.customValidateFunctions,
@@ -1065,7 +1086,8 @@ export class RecordSchema<
     );
   }
 
-  hidden(isHidden: boolean = true): RecordSchema<T, K, Src> {
+  hidden(flag: AccessFlagInput = true): RecordSchema<T, K, Src> {
+    const isHidden = toAccessFlag(flag);
     return new RecordSchema(
       this.item,
       this.opt,
@@ -1631,8 +1653,7 @@ export class RecordSchema<
         this.customValidateFunctions?.length > 0,
       jsonValues: this.isJsonValues ? true : undefined,
       external: this.externalLabel ?? undefined,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     };
     if (this.mediaOptions) {

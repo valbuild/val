@@ -1,5 +1,51 @@
 # @valbuild/next
 
+## 0.161.2
+
+### Patch Changes
+
+- Updated dependencies [[`73841e3`](https://github.com/valbuild/val/commit/73841e37ea4e7ad8ed38b003760fe537d491f552)]:
+  - @valbuild/ui@0.161.2
+  - @valbuild/react@0.161.2
+  - @valbuild/server@0.161.2
+  - @valbuild/language-server@0.161.2
+  - @valbuild/mcp@0.161.2
+
+## 0.161.1
+
+### Patch Changes
+
+- Updated dependencies [[`dc89327`](https://github.com/valbuild/val/commit/dc893277d81a6079917494b73801bb2f5763db9f)]:
+  - @valbuild/ui@0.161.1
+  - @valbuild/react@0.161.1
+  - @valbuild/server@0.161.1
+  - @valbuild/language-server@0.161.1
+  - @valbuild/mcp@0.161.1
+
+## 0.161.0
+
+### Patch Changes
+
+- Updated dependencies [[`eb882a0`](https://github.com/valbuild/val/commit/eb882a0a033ddf207395b78d35ec733553491bb7)]:
+  - @valbuild/core@0.161.0
+  - @valbuild/shared@0.161.0
+  - @valbuild/ui@0.161.0
+  - @valbuild/language-server@0.161.0
+  - @valbuild/mcp@0.161.0
+  - @valbuild/react@0.161.0
+  - @valbuild/server@0.161.0
+
+## 0.160.0
+
+### Patch Changes
+
+- Updated dependencies [[`b28cee0`](https://github.com/valbuild/val/commit/b28cee07dc8a07a8377755c9c9ecea97d0e5eea4), [`1bcd389`](https://github.com/valbuild/val/commit/1bcd389e3688b73f2c3b6cf033f81cdc2d8d9dda)]:
+  - @valbuild/ui@0.160.0
+  - @valbuild/react@0.160.0
+  - @valbuild/server@0.160.0
+  - @valbuild/language-server@0.160.0
+  - @valbuild/mcp@0.160.0
+
 ## 0.159.14
 
 ### Patch Changes

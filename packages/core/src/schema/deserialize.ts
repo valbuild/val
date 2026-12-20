@@ -26,17 +26,22 @@ import { StringSchema } from "./string";
 import { DiscriminatedUnionSchema } from "./discriminatedUnion";
 import { EnumSchema } from "./enum";
 import { ValRouter } from "../router";
+import { accessFlagOf } from "../access/accessFlag";
 import { isPageRouter, routePatternOf } from "../getSourcePathFromRoute";
 
 export function deserializeSchema(
   serialized: SerializedSchema,
 ): Schema<SelectorSource> {
   let schema = deserializeSchemaImpl(serialized);
-  if (serialized.readonly) {
-    schema = schema.readonly();
+  // `hidden` and `readonly` mean "for everyone"; `{ unless }` travels beside
+  // them (see `serializeAccessFlags`). Read back as the one value it was.
+  const readonly = accessFlagOf(serialized, "readonly");
+  if (readonly !== false) {
+    schema = schema.readonly(readonly);
   }
-  if (serialized.hidden) {
-    schema = schema.hidden();
+  const hidden = accessFlagOf(serialized, "hidden");
+  if (hidden !== false) {
+    schema = schema.hidden(hidden);
   }
   return schema;
 }
@@ -358,8 +363,8 @@ function deserializeSchemaImpl(
         // No module: this schema came off the wire. The Studio navigates to a
         // view rather than resolving one, so nothing here needs it.
         undefined,
-        serialized.readonly ?? false,
-        serialized.hidden ?? false,
+        accessFlagOf(serialized, "readonly"),
+        accessFlagOf(serialized, "hidden"),
         serialized.description,
       );
     default: {

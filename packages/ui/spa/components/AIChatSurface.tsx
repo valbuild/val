@@ -1,15 +1,33 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
+import { useComments } from "./comments/CommentsContext";
+import { NEW_CHAT } from "./comments/commentStore";
+import type { CommentTarget } from "./comments/assistantComments";
+import { useGetNavPath } from "./ValFieldProvider";
 import { VAL_AI_SESSION_STORAGE_KEY } from "@valbuild/shared/internal";
 import { AIChat, type AIChatHandle } from "./AIChat";
 import { useAI } from "../hooks/useAI";
 import { useAIChatActions } from "./AIChatActionsContext";
 import {
+  useAICredits,
   useAIConnectionError,
   useAIModelSelection,
   useAvailableAIModel,
+  useCurrentProposal,
   useValMode,
 } from "./ValProvider";
-import { useSessionParam } from "./ValRouter";
+import { useNavigation, useSessionParam } from "./ValRouter";
+import { useThreadInChat } from "../hooks/useThreadInChat";
+import {
+  pictureFile,
+  studioPhase,
+  type SetupForStudio,
+} from "../hooks/conversationThread";
+import { hasPermission, Internal } from "@valbuild/core";
+import { useAccess } from "../hooks/useAccess";
+import { CodeModeAccessContext } from "./access/codeModeAccess";
+import { useWhoCanGrant, whoCanGiveIt } from "./access/whoCanGrant";
+import type { ChatMessageAttachment } from "./AIChat";
+import { useCodeModeState } from "../proposals/codeMode";
 import { useAssistantAvailability } from "../hooks/useAssistantAvailability";
 import { EnableAssistantPrompt } from "./EnableAssistantPrompt";
 import { AiSetup } from "./shell/AiSetup";
@@ -75,19 +93,25 @@ function ConnectedChat({ className }: { className?: string }) {
   const { chatEditorRef, flushPendingFieldRefs, setAskAssistantImpl } =
     useAIChatActions();
   const aiModels = useAIModelSelection();
+  const credits = useAICredits();
   const availableModel = useAvailableAIModel();
   const { sessionParam, setSessionParam } = useSessionParam();
   /** The page in the Studio's preview, when there is one. */
   const page = useAssistantPage();
+  const comments = useComments();
+  const navigation = useNavigation();
+  const getNavPath = useGetNavPath();
   // Read once, on the first render. Later URL changes — a navigation rewriting
   // the query, a `popstate` — must not reach in and swap the conversation the
   // user is in the middle of.
   const initialSessionIdRef = useRef(sessionParam);
   const {
     sendMessage,
+    readChatMessages,
     captureSendContext,
     steerMessage,
     uploadAiImage,
+    turnRunning,
     isConnected,
     authError,
     newSession,
@@ -109,7 +133,10 @@ function ConnectedChat({ className }: { className?: string }) {
   } = useAI(chatRef, {
     initialSessionId: initialSessionIdRef.current,
     page,
+    comments: comments?.store ?? null,
     onSessionBorn: (id) => {
+      // The tray shows the chat on screen: the one the URL names.
+      comments?.store.setChat(id);
       setSessionParam(id, { replace: true });
       try {
         sessionStorage.setItem(VAL_AI_SESSION_STORAGE_KEY, id);
@@ -118,6 +145,7 @@ function ConnectedChat({ className }: { className?: string }) {
       }
     },
     onSessionCleared: () => {
+      comments?.store.setChat(NEW_CHAT);
       setSessionParam(null, { replace: true });
       try {
         sessionStorage.removeItem(VAL_AI_SESSION_STORAGE_KEY);
@@ -126,6 +154,79 @@ function ConnectedChat({ className }: { className?: string }) {
       }
     },
   });
+
+  /**
+   * A conversation carried on from the setup on val.build: its earlier parts
+   * above, and a session of its own per phase underneath. See
+   * `useThreadInChat`.
+   */
+  const codeMode = useCodeModeState().proposal;
+  const currentProposal = useCurrentProposal();
+  /*
+   * The brief, as the person's first message: content cannot start the
+   * conversation, so the Studio sends it, with the setup's picture attached
+   * when there is one. A picture that cannot be attached does not hold the
+   * brief back.
+   */
+  const sendBrief = useCallback(
+    (setup: SetupForStudio) => {
+      void (async () => {
+        const attachments: ChatMessageAttachment[] = [];
+        if (setup.picture !== null) {
+          try {
+            const file = pictureFile(setup.picture);
+            const { key } = await uploadAiImage(file);
+            attachments.push({
+              key,
+              name: setup.picture.name,
+              mimeType: file.type,
+              previewUrl: setup.picture.dataUrl,
+            });
+          } catch (error) {
+            Internal.log.warn(
+              "The picture from val.build could not be attached to the first message",
+              error,
+            );
+          }
+        }
+        chatRef.current?.sendUserMessage(setup.brief, attachments);
+      })();
+    },
+    [uploadAiImage],
+  );
+  const thread = useThreadInChat({
+    phase: studioPhase(mode, currentProposal, codeMode),
+    currentSessionId,
+    busy: turnRunning || isLoadingSession,
+    loadSession,
+    newSession,
+    readChat: readChatMessages,
+    canSendBrief: isConnected && !authError && availableModel !== null,
+    sendBrief,
+  });
+
+  /** While this is mounted, it decides that, not the URL. */
+  useEffect(() => {
+    if (comments === null) return;
+    comments.assistantOpen.set(true);
+    return () => comments.assistantOpen.set(false);
+  }, [comments]);
+
+  /** A tray row: go to where its target is shown. */
+  const goToCommentTarget = useCallback(
+    (target: CommentTarget) => {
+      if (target.kind === "module") {
+        navigation.navigate(target.module);
+      } else {
+        const navPath = getNavPath(target.path) ?? target.path;
+        navigation.navigate(navPath, {
+          scrollToPath: navPath !== target.path ? target.path : undefined,
+        });
+      }
+      comments?.wentTo.set(comments.wentTo.get() + 1);
+    },
+    [navigation, getNavPath, comments],
+  );
 
   /**
    * Deliver any field mentioned while this surface was not on screen.
@@ -163,95 +264,113 @@ function ConnectedChat({ className }: { className?: string }) {
     return () => setAskAssistantImpl(null);
   }, [setAskAssistantImpl, sendMessage]);
 
+  /*
+   * Someone without code mode still sees a request that needs code, and who
+   * can give them code mode, rather than a switch that is not theirs.
+   */
+  const mayUseCodeMode = hasPermission(
+    useAccess().access,
+    "val:assistant:code-mode",
+  );
+  const admins = useWhoCanGrant();
+  const codeModeNoAccess = mayUseCodeMode ? null : whoCanGiveIt(admins);
+
   return (
-    <AIChat
-      ref={chatRef}
-      className={className}
-      chatEditorRef={chatEditorRef}
-      onSendMessage={sendMessage}
-      onSteerMessage={steerMessage}
-      onCaptureSendContext={captureSendContext}
-      aboveComposer={
-        checks !== null ? (
-          <>
-            <DependencyProgressBar
-              onFixIt={() =>
-                chatRef.current?.sendUserMessage(FIX_DEPENDENCIES_MESSAGE)
-              }
-            />
-            <ChecksBar
-              proposalName={checks.proposalName}
-              onFixIt={() => chatRef.current?.sendUserMessage(FIX_IT_MESSAGE)}
-              retryPageCheck={checks.retryPageCheck}
-              pageCheckCanRun={checks.pageCheckCanRun}
-              retryChecks={checks.retryChecks}
+    <CodeModeAccessContext.Provider value={codeModeNoAccess}>
+      <AIChat
+        ref={chatRef}
+        className={className}
+        chatEditorRef={chatEditorRef}
+        onSendMessage={sendMessage}
+        onSteerMessage={steerMessage}
+        onCaptureSendContext={captureSendContext}
+        aboveComposer={
+          checks !== null ? (
+            <>
+              <DependencyProgressBar
+                onFixIt={() =>
+                  chatRef.current?.sendUserMessage(FIX_DEPENDENCIES_MESSAGE)
+                }
+              />
+              <ChecksBar
+                proposalName={checks.proposalName}
+                onFixIt={() => chatRef.current?.sendUserMessage(FIX_IT_MESSAGE)}
+                retryPageCheck={checks.retryPageCheck}
+                pageCheckCanRun={checks.pageCheckCanRun}
+                retryChecks={checks.retryChecks}
               onKeepAsCheck={(summary) =>
                 chatRef.current?.sendUserMessage(keepAsCheckMessage(summary))
               }
+              />
+            </>
+          ) : undefined
+        }
+        onGoToCommentTarget={goToCommentTarget}
+        // One way of pointing at a time: comment mode stops the Select.
+        onCommentModeOn={() => page?.setSelecting(false)}
+        pointedAt={page?.pointedAt ?? null}
+        onClearPointedAt={page ? () => page.setPointedAt(null) : undefined}
+        onCancel={cancel}
+        models={aiModels.models}
+        selectedModel={sessionModel ?? aiModels.selected}
+        onSelectModel={aiModels.select}
+        modelLocked={sessionModel !== null}
+        onUploadFile={uploadAiImage}
+        onNewSession={thread.onNewSession}
+        isConnected={isConnected}
+        authError={authError}
+        unavailable={
+          unavailable
+            ? { message: unavailable.message, onRetry: unavailable.retry }
+            : undefined
+        }
+        credits={credits}
+        mode={mode}
+        sessions={sessions}
+        currentSessionId={currentSessionId}
+        onLoadSession={thread.onLoadSession}
+        thread={thread.view}
+        onFetchSessions={getSessions}
+        onSetSessionName={setSessionName}
+        isLoadingSession={isLoadingSession}
+        onAnswerToolQuestions={answerToolQuestions}
+        onCancelToolQuestion={cancelToolQuestion}
+        onEnableCodeMode={enableCodeMode}
+        onDeclineCodeMode={declineCodeMode}
+        guideActions={guideActions}
+        // In a proposal its chats are everyone's on the project (valbuild/home
+        // `docs/technical/proposals.md`, "Chats in a proposal"): names on
+        // messages, whose question runs, and who is in each chat.
+        together={
+          shared
+            ? {
+                viewerId: shared.viewerId,
+                people: shared.people,
+                turnBy: shared.turnBy,
+                header: <ShareChatLink people={shared.people} />,
+                sessionList: {
+                  title: "Chats in this proposal",
+                  people: shared.sessionPeople,
+                },
+              }
+            : undefined
+        }
+        emptyStateOverride={
+          // Connected and still no model means no key reaches one: offer to add
+          // it here rather than let the first message fail with "no key". Not
+          // before the socket is up, or the setup would flash while it loads.
+          isConnected && availableModel === null ? (
+            <AiSetup
+              className="block p-1"
+              unavailable={
+                <p className="py-12 text-center text-sm text-fg-secondary">
+                  No AI key is set up for this project yet.
+                </p>
+              }
             />
-          </>
-        ) : undefined
-      }
-      pointedAt={page?.pointedAt ?? null}
-      onClearPointedAt={page ? () => page.setPointedAt(null) : undefined}
-      onCancel={cancel}
-      models={aiModels.models}
-      selectedModel={sessionModel ?? aiModels.selected}
-      onSelectModel={aiModels.select}
-      modelLocked={sessionModel !== null}
-      onUploadFile={uploadAiImage}
-      onNewSession={newSession}
-      isConnected={isConnected}
-      authError={authError}
-      unavailable={
-        unavailable
-          ? { message: unavailable.message, onRetry: unavailable.retry }
-          : undefined
-      }
-      mode={mode}
-      sessions={sessions}
-      currentSessionId={currentSessionId}
-      onLoadSession={loadSession}
-      onFetchSessions={getSessions}
-      onSetSessionName={setSessionName}
-      isLoadingSession={isLoadingSession}
-      onAnswerToolQuestions={answerToolQuestions}
-      onCancelToolQuestion={cancelToolQuestion}
-      onEnableCodeMode={enableCodeMode}
-      onDeclineCodeMode={declineCodeMode}
-      guideActions={guideActions}
-      // In a proposal its chats are everyone's on the project (valbuild/home
-      // `docs/technical/proposals.md`, "Chats in a proposal"): names on
-      // messages, whose question runs, and who is in each chat.
-      together={
-        shared
-          ? {
-              viewerId: shared.viewerId,
-              people: shared.people,
-              turnBy: shared.turnBy,
-              header: <ShareChatLink people={shared.people} />,
-              sessionList: {
-                title: "Chats in this proposal",
-                people: shared.sessionPeople,
-              },
-            }
-          : undefined
-      }
-      emptyStateOverride={
-        // Connected and still no model means no key reaches one: offer to add
-        // it here rather than let the first message fail with "no key". Not
-        // before the socket is up, or the setup would flash while it loads.
-        isConnected && availableModel === null ? (
-          <AiSetup
-            className="block p-1"
-            unavailable={
-              <p className="py-12 text-center text-sm text-fg-secondary">
-                No AI key is set up for this project yet.
-              </p>
-            }
-          />
-        ) : undefined
-      }
-    />
+          ) : undefined
+        }
+      />
+    </CodeModeAccessContext.Provider>
   );
 }

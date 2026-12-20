@@ -413,6 +413,9 @@ function oauthHarness(): {
           iss: issuer,
           aud: resource,
           sub: "profile-123",
+          // As the authorization server signs it: the project served at the
+          // endpoint's address, which is `httpModeEnv`'s VAL_PROJECT.
+          val_project: "test/project",
           exp: nowSeconds + 600,
           scope: "val:read val:write",
           ...claims,
@@ -497,6 +500,29 @@ describe("oauth mode", () => {
       ),
     );
 
+    expect(res.status).toBe("refused");
+    if (res.status !== "refused") {
+      return;
+    }
+    expect(res.response.status).toBe(401);
+    expect(res.response.headers.get("www-authenticate")).toContain(
+      'error="invalid_token"',
+    );
+  });
+
+  test("a token for another project is 401, though its audience is this endpoint", async () => {
+    // Someone made a project that named this site's address and was given a
+    // token for this endpoint. It names their project, not this one.
+    const harness = oauthHarness();
+    const res = await withEnv(httpModeEnv(), () =>
+      initValMcp({ config, modules: [] }, config, {
+        oauth: harness,
+      }).valMcpAuthorize(
+        request({
+          authorization: `Bearer ${harness.signToken({ val_project: "mallory/site" })}`,
+        }),
+      ),
+    );
     expect(res.status).toBe("refused");
     if (res.status !== "refused") {
       return;

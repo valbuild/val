@@ -219,10 +219,13 @@ export const AIChatEditor = forwardRef<ChatEditorRef | null, AIChatEditorProps>(
           const view = viewRef.current;
           if (!view) return;
           const next = parseChatDocument(newDoc, schema);
+          // The caret at the end: what is set is for the person to go on
+          // writing -- a queued message taken back, a change to finish.
           const state = EditorState.create({
             doc: next,
             schema,
             plugins: view.state.plugins,
+            selection: Selection.atEnd(next),
           });
           view.updateState(state);
         },

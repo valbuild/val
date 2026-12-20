@@ -1,4 +1,5 @@
-import type { Components } from "react-markdown";
+import type { Components, Options } from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 /**
  * How the assistant's own text is turned into elements.
@@ -97,3 +98,10 @@ function textShowsHost(
       href.replace(/^https?:\/\//, "").replace(/\/$/, "")
   );
 }
+
+/**
+ * GitHub's markdown, which is what the model writes: without it a table comes
+ * out as a paragraph of pipes. It also brings strikethrough, task lists and
+ * bare URLs as links, which `AssistantLink` names the host of like any other.
+ */
+export const assistantRemarkPlugins: Options["remarkPlugins"] = [remarkGfm];

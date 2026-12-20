@@ -1,3 +1,5 @@
+import type { CommentStore } from "../components/comments/commentStore";
+import type { AssistantComment } from "../components/comments/assistantComments";
 import { finishedHere } from "../proposals/finishedProposal";
 import React, {
   useCallback,
@@ -160,6 +162,7 @@ import {
   promptContentBlocks,
   routeSteerStatus,
   steerContentBlocks,
+  withComments,
   createSteerLedger,
 } from "./steerWire";
 import {
@@ -170,6 +173,11 @@ import {
 } from "./assistantSettings";
 import { useAISearch } from "./useAISearch";
 import { randomUUID } from "../utils/randomUUID";
+import {
+  conversationThread,
+  noteThreadSessionBorn,
+  promptThreadFields,
+} from "./conversationThread";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAIValidation } from "./useAIValidation";
@@ -182,6 +190,7 @@ import type {
 } from "@valbuild/core";
 import { getSourcePathFromRoute, Internal } from "@valbuild/core";
 import { Patch } from "@valbuild/shared/internal";
+import { localeWriteCheck } from "../components/access/localeWrite";
 import { useNavigation } from "../components/ValRouter";
 import { getNavPathFromAll } from "../components/getNavPath";
 import { filterBlockingValidationErrors } from "@valbuild/shared/internal";
@@ -210,6 +219,7 @@ import {
   type SessionKeyRemoteNamer,
 } from "./expandSessionKeysInPatch";
 import { useProjectLocales } from "./useProjectLocales";
+import { useAccess } from "./useAccess";
 import {
   stagedCode,
   isCodeTool,
@@ -300,6 +310,13 @@ export type UseAIOptions = {
    * Absent outside the Studio.
    */
   page?: AssistantPage | null;
+  /**
+   * The comments for the assistant, written around the Studio. A message
+   * carries its own (taken off the tray by the chat when it was written);
+   * this is only told when a new chat gets its id, so the drafts written
+   * for it move with it. Absent outside the Studio.
+   */
+  comments?: CommentStore | null;
 };
 
 /**
@@ -376,6 +393,11 @@ export function useAI(
     },
     [aiGetSessionMessages, aiGetSessionTranscript],
   );
+  const readChatMessages = useCallback(
+    async (sessionId: string): Promise<ChatMessage[]> =>
+      (await readChat(sessionId)).shown,
+    [readChat],
+  );
   const valSystem = useValSystem();
   // For the socket's handlers, which outlive a render: the system as it is now.
   const valSystemRef = useRef(valSystem);
@@ -430,6 +452,8 @@ export function useAI(
   const sessionFilesRef = useRef(new Map<string, File>());
   const pageRef = useRef(opts?.page ?? null);
   pageRef.current = opts?.page ?? null;
+  const commentStoreRef = useRef(opts?.comments ?? null);
+  commentStoreRef.current = opts?.comments ?? null;
   /**
    * The element the last message carried. The pick is cleared once it is
    * sent, and the turn that message starts is when `read_page`'s `picked` is
@@ -473,14 +497,56 @@ export function useAI(
    * needs: a tool call answers about the project as it is at that moment, not as
    * it was when the socket handler was created.
    */
+  const { asSeenAll, access } = useAccess();
   const valReads = useMemo(() => {
     const system = valSystem?.system ?? null;
     return {
+      /**
+       * As this person sees them: the assistant acts for the person at the
+       * keyboard, so a field read-only for them is read-only for it.
+       */
       getAllSchemasSnapshot(): Record<ModuleFilePath, SerializedSchema> {
-        return system?.schemaStore.all() ?? {};
+        return system === null ? {} : asSeenAll(system.schemaStore.all());
       },
       getAllSourcesSnapshot(): Record<ModuleFilePath, Json> {
         return system?.sourceStore.allSources() ?? {};
+      },
+      /**
+       * The paths a patch writes that are in a language this person may not
+       * write (`localeWriteCheck`): for them, the assistant is a pair of hands
+       * that keeps to the same languages.
+       */
+      pathsOutsideLocaleScope(
+        moduleFilePath: ModuleFilePath,
+        patch: readonly { op: string; path: string[]; from?: string[] }[],
+      ): SourcePath[] {
+        if (system === null) return [];
+        const mayWrite = localeWriteCheck(
+          access,
+          projectLocales,
+          system.schemaStore.all(),
+          system.sourceStore.allSources(),
+        );
+        if (mayWrite === null) return [];
+        const refused: SourcePath[] = [];
+        for (const op of patch) {
+          // A move takes from one place as well as writing another; a copy
+          // only reads where it copies from.
+          const written =
+            op.op === "move" && op.from !== undefined
+              ? [op.from, op.path]
+              : [op.path];
+          for (const patchPath of written) {
+            const path = Internal.joinModuleFilePathAndModulePath(
+              moduleFilePath,
+              Internal.patchPathToModulePath(patchPath),
+            );
+            if (!mayWrite(path) && !refused.includes(path)) {
+              refused.push(path);
+            }
+          }
+        }
+        return refused;
       },
       /**
        * The project's own settings for the assistant.
@@ -630,7 +696,7 @@ export function useAI(
         return patches;
       },
     };
-  }, [valSystem]);
+  }, [valSystem, asSeenAll, access, projectLocales]);
   /**
    * An AI write, through the store.
    *
@@ -996,6 +1062,25 @@ export function useAI(
     onSessionBornRef.current = opts?.onSessionBorn;
     onSessionClearedRef.current = opts?.onSessionCleared;
   });
+  /**
+   * The chat the URL was last told about (`onSessionBorn`). An id minted
+   * for a first message is not one until the server has something under
+   * it: a send or an upload that worked.
+   */
+  const reportedSessionRef = useRef<string | null>(
+    opts?.initialSessionId ?? null,
+  );
+  /**
+   * A minted id has something under it now: the URL learns it, and the
+   * drafts written for the chat before it had one move to it -- with it,
+   * never before, so a failed first send leaves them where the URL says.
+   */
+  const bornNow = useCallback((sid: string) => {
+    if (reportedSessionRef.current === sid) return;
+    reportedSessionRef.current = sid;
+    commentStoreRef.current?.adopt(sid);
+    onSessionBornRef.current?.(sid);
+  }, []);
   // Track active streaming ID — startAssistantMessage always appends a new
   // message (NOT idempotent), so we must only call it once per message ID.
   const activeIdRef = useRef<string | null>(null);
@@ -1003,6 +1088,16 @@ export function useAI(
   // a successful send and cleared by whichever of response/error/cancelled
   // settles it.
   const inFlightPromptIdRef = useRef<string | null>(null);
+  /**
+   * Whether that prompt is running, as state: from the send, not from its
+   * first event, as `isStreaming` is. What says a chat must not be moved
+   * under its turn (`useThreadInChat`). Set with the ref, always.
+   */
+  const [promptInFlight, setPromptInFlight] = useState(false);
+  const setInFlightPrompt = useCallback((id: string | null) => {
+    inFlightPromptIdRef.current = id;
+    setPromptInFlight(id !== null);
+  }, []);
 
   /*
    * A proposal's chats are everyone's on the project (valbuild/home
@@ -1368,7 +1463,7 @@ export function useAI(
           // it is ours now. Its snapshot comes next; until it is drawn, the
           // turn's events wait (`resumeRef`).
           ownedPromptIdsRef.current.add(resumed);
-          inFlightPromptIdRef.current = resumed;
+          setInFlightPrompt(resumed);
           activeIdRef.current = resumed;
           setIsStreaming(true);
           const taken = {
@@ -1504,7 +1599,7 @@ export function useAI(
         });
         activeIdRef.current = null;
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
@@ -2025,6 +2120,23 @@ export function useAI(
               moduleSourceSnap.status === "success"
                 ? (moduleSourceSnap.data as Source | undefined)
                 : undefined;
+            const outsideScope = valReads.pathsOutsideLocaleScope(
+              moduleFilePath,
+              inputPatch,
+            );
+            if (outsideScope.length > 0) {
+              sendToolResult({
+                type: "ai_tool_result",
+                toolCallId: message.toolCallId,
+                result: {
+                  success: false,
+                  error: `The person you are working for may not change content in this language, so neither may you: ${outsideScope.join(", ")}. Tell them, and that the project's admins can give them access to it.`,
+                },
+                isError: true,
+              });
+              chatRef.current?.errorToolCall(message.id, message.toolCallId);
+              return;
+            }
             if (answeredAsStaged(message)) return;
             const patchId = valReads.createPatchId();
             rememberWrite(tabStorage(), message.toolCallId, patchId);
@@ -3479,7 +3591,13 @@ export function useAI(
           });
         }
       } else if (message.type === "ai_error") {
-        Internal.log.error("Received AI error message", message);
+        if (message.code === "credits_exhausted") {
+          // Expected, and shown in the chat with what to do about it: nothing
+          // for the site's developer to act on in their console.
+          Internal.log.debug("Free AI is used up", message);
+        } else {
+          Internal.log.error("Received AI error message", message);
+        }
         if (!chatRef.current) return;
         if (activeIdRef.current !== message.id) {
           chatRef.current.startAssistantMessage(message.id);
@@ -3493,7 +3611,7 @@ export function useAI(
         );
         activeIdRef.current = null;
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
@@ -3548,7 +3666,7 @@ export function useAI(
         // A late settle for an abandoned turn must not clear the tracking of a
         // newer one, or its streamed text is orphaned and Stop goes inert.
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
           setIsStreaming(false);
         }
         ownedPromptIdsRef.current.delete(message.id);
@@ -3565,6 +3683,9 @@ export function useAI(
       } else if (message.type === "ai_step_timing") {
         // The turn trace reads the timings at the socket (`aiTurnTrace.ts`):
         // named so that the exhaustive check below still fails for a new type.
+      } else if (message.type === "ai_credits") {
+        // Kept at the socket (`useAIWebSocket`), read through `useAICredits`:
+        // the pill and the composer's notices, not the chat, show it.
       } else {
         const _exhaustiveCheck: never = message;
         Internal.log.error(
@@ -3614,7 +3735,6 @@ export function useAI(
       // Uploading an image attaches binary data to the session on the server,
       // so it counts as "using" the session — mint the id now if still unborn.
       let sid = sessionIdRef.current;
-      const wasUnborn = sid == null;
       if (sid == null) {
         sid = randomUUID();
         sessionIdRef.current = sid;
@@ -3631,9 +3751,9 @@ export function useAI(
         height: readRes.height || 0,
         mimeType: readRes.mimeType || file.type || "application/octet-stream",
       });
-      if (wasUnborn) {
-        onSessionBornRef.current?.(sid);
-      }
+      // Not if another chat was opened while it uploaded: the URL and the
+      // tray are that chat's now.
+      if (sessionIdRef.current === sid) bornNow(sid);
       sessionFilesRef.current.set(body.key, file);
       // A Sketchpad's box can show it, and name it, from now on.
       sketchpadsStateRef.current?.addSessionImage({
@@ -3643,7 +3763,7 @@ export function useAI(
       });
       return body;
     },
-    [getDirectFileUploadSettings],
+    [getDirectFileUploadSettings, bornNow],
   );
   uploadAiImageRef.current = uploadAiImage;
   // A file put in a Sketchpad's box goes into this chat's session first.
@@ -3668,6 +3788,8 @@ export function useAI(
        * queue: its picked element, rather than whatever is picked now.
        */
       context?: SendContext,
+      /** The comments written for this message, taken off the tray. */
+      comments: readonly AssistantComment[] = [],
     ): boolean => {
       // No reachable provider means no key is configured for any of them. Refuse
       // here rather than send a prompt the server will refuse: this way the chat
@@ -3688,7 +3810,6 @@ export function useAI(
       // Lazily mint the session id on the first send so unborn sessions don't
       // appear in the URL or on the server until the user actually says something.
       let sid = sessionIdRef.current;
-      const wasUnborn = sid == null;
       if (sid == null) {
         sid = randomUUID();
         sessionIdRef.current = sid;
@@ -3709,11 +3830,14 @@ export function useAI(
           ? followUp.rideAlong(checksProposal)
           : null;
       const contentBlocks = withRideAlong(
-        promptContentBlocks(
-          content,
-          attachments,
-          pointedAt,
-          pickedSourcesOf(pointedAt),
+        withComments(
+          promptContentBlocks(
+            content,
+            attachments,
+            pointedAt,
+            pickedSourcesOf(pointedAt),
+          ),
+          comments,
         ),
         rideAlong?.text ?? null,
       );
@@ -3737,6 +3861,15 @@ export function useAI(
       }
       /** Whether a page check reads the preview after this turn's changes. */
       const pageChecked = inCodeMode && pageCheckRef.current.canCheck();
+      const phase = inCodeMode ? "code" : "content";
+      /*
+       * A new session in a conversation carried on from the setup on
+       * val.build (`conversationThread.ts`): its first prompt names the
+       * setup, or the session it carries on, and content seeds it from
+       * their summaries. Not "unborn": an image attached first mints the
+       * session's id at its upload, and the first prompt is still its first.
+       */
+      const threadFields = promptThreadFields(conversationThread(), sid, phase);
       const message: AIPromptMessage = {
         type: "ai_prompt",
         message: contentBlocks,
@@ -3748,6 +3881,13 @@ export function useAI(
         // service that does not know them drops the fields.
         reportToolCallProgress: true,
         reportThinking: true,
+        // The free AI pill moves with each step, and on free AI the phase
+        // picks Val's model for the turn (valbuild/home
+        // `docs/plans/free-ai-credits.md`). On a key of one's own the phase
+        // is only recorded.
+        reportCredits: true,
+        phase,
+        ...threadFields,
         // What the server may run itself: it goes on while the tab reloads.
         serverTools: [...SERVER_TOOLS],
         // Makes a new chat the proposal's; ignored for one that exists.
@@ -3802,7 +3942,7 @@ export function useAI(
       offeredToolsRef.current.offer(message.id, message.agents[0]?.tools ?? []);
       const sent = sendWsMessage(message);
       if (sent) {
-        inFlightPromptIdRef.current = message.id;
+        setInFlightPrompt(message.id);
         ownedPromptIdsRef.current.add(message.id);
         if (inCodeModeRef.current) turnTimer.start(message.id);
         rideAlong?.sent();
@@ -3812,13 +3952,26 @@ export function useAI(
         }
       }
       // Notify the session was "born" only after a successful send so a failed
-      // first send doesn't leak an empty session id into the URL.
-      if (sent && wasUnborn) {
-        onSessionBornRef.current?.(sid);
+      // first send doesn't leak an empty session id into the URL. A retry
+      // of it, under the same id, is what tells it.
+      if (
+        sent &&
+        (threadFields.setup !== undefined ||
+          threadFields.continues !== undefined)
+      ) {
+        noteThreadSessionBorn(sid, phase);
       }
+      if (sent) bornNow(sid);
       return sent;
     },
-    [chatModel, chatRef, sendWsMessage, lockModel, refreshProjectContext],
+    [
+      chatModel,
+      chatRef,
+      sendWsMessage,
+      lockModel,
+      refreshProjectContext,
+      bornNow,
+    ],
   );
 
   /**
@@ -3833,17 +3986,22 @@ export function useAI(
       attachments: ChatMessageAttachment[] | undefined,
       context: SendContext | undefined,
       steerId: string,
+      /** The comments written for this message, taken off the tray. */
+      comments: readonly AssistantComment[] = [],
     ): boolean => {
       const promptId = inFlightPromptIdRef.current;
       const sessionId = sessionIdRef.current;
       if (promptId === null || sessionId === null) return false;
       const steeredAt = takePointedAt(context, pageRef.current);
       const blocks = steerContentBlocks(
-        promptContentBlocks(
-          content,
-          attachments,
-          steeredAt,
-          pickedSourcesOf(steeredAt),
+        withComments(
+          promptContentBlocks(
+            content,
+            attachments,
+            steeredAt,
+            pickedSourcesOf(steeredAt),
+          ),
+          comments,
         ),
       );
       // Nothing to say: the server refuses an empty steer.
@@ -3949,7 +4107,7 @@ export function useAI(
         });
       }
       chatRef.current?.completeAssistantMessage(id, { stopped: true });
-      inFlightPromptIdRef.current = null;
+      setInFlightPrompt(null);
       activeIdRef.current = null;
       setIsStreaming(false);
     }
@@ -4300,7 +4458,7 @@ export function useAI(
     sendWsMessage({ type: "ai_cancel", id });
     turnTimer.end(id);
     ownedPromptIdsRef.current.delete(id);
-    inFlightPromptIdRef.current = null;
+    setInFlightPrompt(null);
     if (activeIdRef.current === id) activeIdRef.current = null;
     setIsStreaming(false);
   }, [sendWsMessage, turnTimer]);
@@ -4315,6 +4473,7 @@ export function useAI(
     setServerMessages([]);
     setTurnBy(null);
     chatRef.current?.clearMessages();
+    reportedSessionRef.current = null;
     onSessionClearedRef.current?.();
   }, [chatRef, rejectPendingQuestions, lockModel, leaveRunningTurn]);
 
@@ -4370,6 +4529,7 @@ export function useAI(
         const res = await readChat(sessionId);
         chatRef.current?.loadMessages(res.shown);
         takeServerMessages(sessionId, res.messages);
+        reportedSessionRef.current = sessionId;
         onSessionBornRef.current?.(sessionId);
         return res.messages;
       } catch (err) {
@@ -4377,6 +4537,7 @@ export function useAI(
         sessionIdRef.current = null;
         setCurrentSessionId(null);
         chatRef.current?.clearMessages();
+        reportedSessionRef.current = null;
         onSessionClearedRef.current?.();
         return null;
       } finally {
@@ -4588,10 +4749,20 @@ export function useAI(
 
   return {
     sendMessage,
+    /**
+     * A chat as it is shown when opened (`readChat`), without opening it: an
+     * earlier session of a thread, drawn as it was (`useThreadInChat`).
+     */
+    readChatMessages,
     steerMessage,
     captureSendContext,
     uploadAiImage,
     isStreaming,
+    /**
+     * A turn runs in the open chat: this tab's, from the moment it is sent,
+     * or someone else's in a proposal's shared chat.
+     */
+    turnRunning: promptInFlight || turnBy !== null,
     /** Stop the running prompt. False when there is nothing running. */
     cancel,
     isLoadingSession,

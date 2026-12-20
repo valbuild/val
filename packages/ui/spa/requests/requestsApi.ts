@@ -12,6 +12,9 @@ import { VAL_STUDIO_HEADER, type ValClient } from "@valbuild/shared/internal";
  * credential and works wherever the Studio is connected to Val Build. Where
  * it is not (the demo, a local Studio without `val login`), there is no
  * `RequestsApi` at all, and nothing offers to ask (`useRequestsApi`).
+ *
+ * Under `.../asks`: `.../requests` is the access requests of
+ * `components/access/requests.ts`, a separate feature built at the same time.
  */
 
 export type ProjectRole = "owner" | "developer" | "editor";
@@ -78,7 +81,7 @@ export type AskPerson = {
   avatarUrl: string | null;
 };
 
-/** What `POST .../requests` takes. See valbuild/home `StudioRequestBody`. */
+/** What `POST .../asks` takes. See valbuild/home `StudioRequestBody`. */
 export type AskBody = {
   to: string[];
   /** What is asked, in the Studio's words: at most 500 characters. */
@@ -206,27 +209,27 @@ export function createRequestsApi(
   };
   const answered = (): true => true;
   return {
-    listForMe: () => call("GET", "/requests?for=me", undefined, list),
+    listForMe: () => call("GET", "/asks?for=me", undefined, list),
     listFromMe: (about) =>
       call(
         "GET",
-        `/requests?from=me&about=${encodeURIComponent(`${about.kind}:${about.key}`)}`,
+        `/asks?from=me&about=${encodeURIComponent(`${about.kind}:${about.key}`)}`,
         undefined,
         list,
       ),
     ask: (body) =>
-      call("POST", "/requests", body, (json) => {
+      call("POST", "/asks", body, (json) => {
         const parsed = AskResponse.safeParse(json);
         return parsed.success ? parsed.data : null;
       }),
     seen: (id) =>
-      call("POST", `/requests/${encodeURIComponent(id)}/seen`, {}, answered),
+      call("POST", `/asks/${encodeURIComponent(id)}/seen`, {}, answered),
     dismiss: (id) =>
-      call("POST", `/requests/${encodeURIComponent(id)}/dismiss`, {}, answered),
+      call("POST", `/asks/${encodeURIComponent(id)}/dismiss`, {}, answered),
     withdraw: (id) =>
       call(
         "DELETE",
-        `/requests/${encodeURIComponent(id)}`,
+        `/asks/${encodeURIComponent(id)}`,
         undefined,
         answered,
       ),

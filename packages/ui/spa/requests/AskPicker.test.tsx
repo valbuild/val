@@ -72,7 +72,7 @@ function fakeValBuild(
       return { status: 200, json: MEMBERS };
     }
     if (method === "GET") return { status: 200, json: { requests: [] } };
-    if (method === "POST" && req.path === `${PROJECT}/requests`) {
+    if (method === "POST" && req.path === `${PROJECT}/asks`) {
       const to = (req.body as { to: string[] }).to;
       return {
         status: 200,
@@ -160,7 +160,7 @@ test("pick by typing and Enter or by a click, remove with Backspace, and send wi
   );
   expect(calls.find((c) => c.method === "POST")).toEqual({
     method: "POST",
-    path: `${PROJECT}/requests`,
+    path: `${PROJECT}/asks`,
     body: {
       to: ["per", "kari"],
       message: PROPS.message,
@@ -183,7 +183,7 @@ test("when only one person can, they are already picked", async () => {
 
 test("asked already about this, it opens on who was asked and who has seen it", async () => {
   const { api, calls } = fakeValBuild({
-    [`GET /requests?from=me&about=${encodeURIComponent("apply-fix:r1")}`]: {
+    [`GET /asks?from=me&about=${encodeURIComponent("apply-fix:r1")}`]: {
       status: 200,
       json: {
         requests: [
@@ -235,13 +235,13 @@ test("asked already about this, it opens on who was asked and who has seen it", 
   await screen.findByRole("combobox");
   expect(calls.at(-1)).toMatchObject({
     method: "DELETE",
-    path: `${PROJECT}/requests/r1`,
+    path: `${PROJECT}/asks/r1`,
   });
 });
 
 test("a refusal says what to do, marks what was refused, and the button tries again", async () => {
   const { api } = fakeValBuild({
-    "POST /requests": {
+    "POST /asks": {
       status: 400,
       json: {
         code: "not-a-member",

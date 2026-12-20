@@ -14,7 +14,7 @@ import {
   planScenario,
   type PlanScenario,
 } from "../planLimits/fixtures/planScenarios";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   closeStudioInstallGuide,
   openStudioInstallGuide,
@@ -59,6 +59,12 @@ import {
   type PickedElement,
 } from "@valbuild/shared/internal";
 import { AIChat } from "../../AIChat";
+import {
+  CommentsProvider,
+  createComments,
+} from "../../comments/CommentsContext";
+import { createCommentStore } from "../../comments/commentStore";
+import { isModuleFilePath } from "../../comments/assistantComments";
 
 /** What the Assistant's Select picked, in the stories that show one. */
 const STORY_PICK: PickedElement = {
@@ -233,6 +239,8 @@ const meta: Meta<typeof ShellHarness> = {
 export default meta;
 
 type HarnessProps = {
+  /** Comment mode on, with two comments waiting. */
+  commenting?: boolean;
   openPanel: ShellPanel | null;
   /**
    * A site Val Build hosts: the account panel has Logs, and `open` shows the
@@ -417,6 +425,7 @@ function MockSettingsSections() {
 }
 
 function ShellHarness({
+  commenting = false,
   openPanel,
   logs,
   selectionId,
@@ -449,6 +458,20 @@ function ShellHarness({
   installFrom = "here",
   installGuideOpen = false,
 }: HarnessProps) {
+  const commentingStory = useMemo(() => {
+    const comments = createComments(createCommentStore(null, "story"));
+    const notes = [
+      ["Shorter", "/content/pages.val.ts"],
+      ["Is this still needed?", "/content/authors.val.ts"],
+    ];
+    for (const [text, module] of notes) {
+      if (isModuleFilePath(module)) {
+        comments.store.add(text, [{ kind: "module", module }]);
+      }
+    }
+    comments.mode.set(true);
+    return comments;
+  }, []);
   useEffect(() => {
     if (installGuideOpen) openStudioInstallGuide();
     return () => closeStudioInstallGuide();
@@ -511,7 +534,7 @@ function ShellHarness({
     // URL. Absent leaves Val's own mark, which is the resting state.
     logo: logo === "none" ? undefined : mockProjectLogo[logo],
   };
-  return (
+  const shell = (
     <Shell
       renderSettings={() => <MockSettingsSections />}
       onOpenLogs={logs !== undefined ? () => setLogsOpen(true) : undefined}
@@ -641,6 +664,11 @@ function ShellHarness({
         console.log("Rename page", moduleFilePath, fromUrlPath, toUrlPath)
       }
     />
+  );
+  return commenting ? (
+    <CommentsProvider value={commentingStory}>{shell}</CommentsProvider>
+  ) : (
+    shell
   );
 }
 
@@ -795,6 +823,16 @@ export const UtilityPanelOpen: Story = {
 };
 
 /** The assistant, floating over the editor rather than resizing it. */
+/** Comment mode on a phone: the bar above the pane bar, the panes shorter. */
+export const CommentingOnMobile: Story = {
+  args: {
+    ...Default.args,
+    commenting: true,
+    openPanel: "ai",
+    selectionId: mockSelectionIds.home,
+  },
+};
+
 export const AIChatOpen: Story = {
   args: {
     ...Default.args,

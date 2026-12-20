@@ -1,5 +1,82 @@
 # @valbuild/ui
 
+## 0.161.2
+
+### Patch Changes
+
+- [#1202](https://github.com/valbuild/val/pull/1202) [`73841e3`](https://github.com/valbuild/val/commit/73841e37ea4e7ad8ed38b003760fe537d491f552) Thanks [@freekh](https://github.com/freekh)! - **Comment on your content for the assistant.** Press the comment button beside the paperclip in the assistant's composer, then click a field, a module heading or a file in the Explorer to leave a numbered comment on it. Shift-click puts several things under one comment, Alt-click uses the thing as normal, and Esc ends comment mode. Comments wait above the composer, seen only by you in this browser, and all go with your next message (up to 25 per message), so the assistant gets every note with the exact place it is about.
+
+  On a phone, comment mode is a bar above the tabs, with Browse for tapping things as normal, and a long-press on a field starts it.
+
+## 0.161.1
+
+### Patch Changes
+
+- [#1204](https://github.com/valbuild/val/pull/1204) [`dc89327`](https://github.com/valbuild/val/commit/dc893277d81a6079917494b73801bb2f5763db9f) Thanks [@freekh](https://github.com/freekh)! - **The assistant's replies are easier to read.**
+
+  - **Thinking is shown while the assistant thinks, then gets out of the way.** It streams in as it happens, held to five lines with the newest at the bottom, and closes to a single quiet line once the assistant starts answering or using a tool. That line is the thought itself, not a "Thought" label, so you can tell what it was about without opening it. Click it to read all of it. A thought short enough to fit on one line is just shown.
+  - **Tool calls no longer look like replies.** A run of tool calls was a bordered box as heavy as the answer, for what is only a record of what the assistant did. It is now one quiet line, like "Used 3 tools ›", which opens to the list of calls. Questions the assistant asks you, and its requests to turn on code mode, look the same as before.
+  - **Tables in a reply are shown as tables.** They used to come out as a paragraph of `|` characters. Strikethrough, checklists and bare links work too.
+  - **The text in a reply's bubble is no longer pushed up by extra space at the bottom.**
+
+## 0.161.0
+
+### Minor Changes
+
+- [#1187](https://github.com/valbuild/val/pull/1187) [`eb882a0`](https://github.com/valbuild/val/commit/eb882a0a033ddf207395b78d35ec733553491bb7) Thanks [@freekh](https://github.com/freekh)! - Roles and permissions: decide in the settings module who may do what in the Studio.
+
+  ```ts
+  export default c.define("/settings.val.ts", s.settings(), {
+    access: {
+      roles: {
+        editor: ["val:main:write"],
+        admin: ["val:settings:read", "val:settings:write"],
+      },
+      members: {
+        "ola@company.com": {
+          roles: ["editor"],
+          locales: { "en-US": "read", "nb-NO": "write" },
+        },
+      },
+      default: ["editor"],
+    },
+  });
+  ```
+
+  - `roles` are sets of permissions. Val's own are `val:main:write`,
+    `val:proposal:write`, `val:proposal:merge`, `val:publish`,
+    `val:assistant:use`, `val:assistant:code-mode`, `val:settings:read` and
+    `val:settings:write`. A project can add its own.
+  - `members` are keyed by profile id or email, and can be limited to reading or
+    writing some languages.
+  - `default` is given to everyone, on top of their own roles.
+  - `.hidden({ unless: "permission" })` and `.readonly({ unless: "permission" })`
+    work on every schema, so a field can be shown or editable only to some
+    people.
+
+  In the Studio, what someone may not change is read-only, with a lock that says
+  why and who can change it. Settings has an **Access** tab for managing roles
+  and members. In a project on Val Build, anyone who lacks something can
+  **Request access** from the people who can give it to them. The request is
+  emailed, and the people asked see it in their Studio, where they can open
+  Access on that person or decline. The person who asked is told when it is
+  granted or declined.
+
+  Access is checked in the Studio only. It decides what the Studio offers, not
+  what the server accepts.
+
+## 0.160.0
+
+### Minor Changes
+
+- [#1166](https://github.com/valbuild/val/pull/1166) [`b28cee0`](https://github.com/valbuild/val/commit/b28cee07dc8a07a8377755c9c9ecea97d0e5eea4) Thanks [@freekh](https://github.com/freekh)! - **The assistant shows free AI from Val.** Someone with no OpenAI or Anthropic key of their own can use the assistant on Val's free allowance. The model picker then reads "Auto" with how much is left, in percent, and clicking it shows what setup, code mode and content have used. Below 15% a notice above the composer offers **Upgrade to Pro** and **Use your own OpenAI or Anthropic key**; once it is used up, the same two sit above the composer, which keeps what you were writing but cannot send until there is a way on, and editing and publishing by hand carry on as before. A turn still running when it runs out can still be stopped. Prompts now say whether they come from code mode or content, which picks the model on free AI.
+
+- [#1168](https://github.com/valbuild/val/pull/1168) [`1bcd389`](https://github.com/valbuild/val/commit/1bcd389e3688b73f2c3b6cf033f81cdc2d8d9dda) Thanks [@freekh](https://github.com/freekh)! - **From one prompt on val.build to the Studio, in one conversation.** `/val?mode=code` opens code mode, as `</>` does. With `&setup=<id>`, as val.build sends a new site's owner, it opens the proposal the setup made, in code mode, before its first version is built: the preview shows the site as it is, the main button reads "Updating…", and Publish comes as soon as the first version is built. If the setup could not open a proposal for the changes (code mode is off for the site, say), the site opens as it was made, with a notice that says why, what is still on the site, and who can change it.
+
+  The assistant starts with what the person wrote on val.build as their first message, with their picture, and the setup's choices under it: the site it started from, its name, its colours, the build. Each choice that can be changed has a button that puts the words in the composer. The Studio sends that first message for them, once, and the assistant's first answer says what it built. It carries the conversation on as if it remembered: a session of its own for code mode, and another once code mode is turned off, each starting from short summaries rather than the old transcript, with a line where the phase changed, and one where the site was published: its address, and a link to connect a domain of its own. Older content services, and a setup that is gone, give a normal Studio.
+
+  The composer is one box, and free AI's balance is shown once, beside it.
+
 ## 0.159.14
 
 ### Patch Changes

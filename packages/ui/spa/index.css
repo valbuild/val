@@ -666,6 +666,38 @@
   .prose hr {
     @apply border-border-primary my-4;
   }
+  /* A table scrolls sideways inside the bubble rather than widening it: the
+     chat gives it `display: block` and `overflow-x: auto`. */
+  .prose table {
+    @apply mb-3 border-collapse text-[0.875em];
+  }
+  .prose th,
+  .prose td {
+    @apply border border-border-primary px-2 py-1 text-left align-top;
+  }
+  .prose th {
+    @apply bg-bg-secondary font-semibold;
+  }
+  .prose del {
+    @apply text-fg-secondary;
+  }
+  .prose input[type="checkbox"] {
+    @apply mr-1.5 align-middle;
+  }
+  .prose ul:has(> li > input[type="checkbox"]) {
+    @apply list-none pl-1;
+  }
+  /* The margins above separate blocks from each other, not from the box the
+     prose sits in: the first block's top and the last block's bottom would
+     otherwise land inside a chat bubble's padding, and its text would sit
+     12px above the middle. */
+  .prose > :first-child {
+    @apply mt-0;
+  }
+  .prose > :last-child,
+  .prose li:last-child {
+    @apply mb-0;
+  }
 }
 
 /*
