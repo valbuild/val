@@ -154,10 +154,20 @@ export class ArraySchema<
     if (!assertRes.success) {
       return assertRes.errors;
     }
+    // The array's own validators, which `val validate` and the server never ran
+    // before: only the Studio's walk (`collectCustomValidateTargets`) reached
+    // them, through `executeCustomValidateAt`. Run on null too, like every other
+    // nullable schema, because a validator may reject null.
+    const customValidationErrors = this.executeCustomValidateAt(path, src);
     if (assertRes.data === null) {
-      return false;
+      return customValidationErrors.length > 0
+        ? { [path]: customValidationErrors }
+        : false;
     }
-    let error: ValidationErrors = false;
+    let error: ValidationErrors =
+      customValidationErrors.length > 0
+        ? { [path]: customValidationErrors }
+        : false;
     for (const [idx, i] of Object.entries(assertRes.data)) {
       const subPath = unsafeCreateSourcePath(path, Number(idx));
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
