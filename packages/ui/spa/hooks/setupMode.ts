@@ -1,6 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
-import { codeModeState, subscribeCodeMode } from "../proposals/codeMode";
+import {
+  codeModeState,
+  setupIdOf,
+  subscribeCodeMode,
+} from "../proposals/codeMode";
 import type { AITool } from "./useAIWebSocket";
 import {
   proposalFactsNow,
@@ -83,6 +87,21 @@ export type SetupTabState = {
     sessionId: string | null;
     outcome: { status: "ok" } | { status: "failed"; reason: string };
   } | null;
+  /*
+   * Arriving with `?setup=<id>` (`SetupMode`'s `arriving`): nothing but the
+   * setup's frame is drawn until both of these are known, so the Studio
+   * never flashes its own chrome -- the site's, then the proposal's --
+   * before the card.
+   */
+  /** Content answered for the setup in the address, with a thread or none. */
+  setupAnswered: boolean;
+  /**
+   * Where this Studio is is known: the site, or a proposal with its own
+   * read (`useProposalsBar`).
+   */
+  located: boolean;
+  /** Neither came in time: the Studio opens as it would without a setup. */
+  arrivalTimedOut: boolean;
 };
 
 const EMPTY: SetupTabState = {
@@ -94,6 +113,9 @@ const EMPTY: SetupTabState = {
   awaitingFirstTurn: false,
   turnRunning: false,
   lastEnded: null,
+  setupAnswered: false,
+  located: false,
+  arrivalTimedOut: false,
 };
 
 let tab: SetupTabState = EMPTY;
@@ -128,6 +150,44 @@ export function useSetupTab(): SetupTabState {
 /** For tests and stories: forget everything this tab knew. */
 export function resetSetupTab(state: Partial<SetupTabState> = {}): void {
   set({ ...EMPTY, ...state });
+}
+
+/**
+ * The setup in the address this tab opened with (`?setup=<id>`), read once:
+ * while it is not known whether it puts the Studio in setup mode, setup
+ * mode is `arriving`. `undefined` until first read.
+ */
+let arrivingSetupId: string | null | undefined;
+
+function arrivalSetupId(): string | null {
+  if (arrivingSetupId === undefined) {
+    arrivingSetupId =
+      typeof window === "undefined" ? null : setupIdOf(window.location.href);
+  }
+  return arrivingSetupId;
+}
+
+/** For tests and stories: the setup the tab arrived with. */
+export function setArrivalSetupId(id: string | null): void {
+  arrivingSetupId = id;
+  for (const listener of listeners) listener();
+}
+
+/**
+ * How long the setup's frame waits to know before the Studio opens as it
+ * would without a setup: past the thread's own wait (`THREAD_TIMEOUT_MS`).
+ */
+export const ARRIVAL_TIMEOUT_MS = 12_000;
+let arrivalTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Content answered for the setup in the address (`useThreadInChat`). */
+export function noteSetupAnswered(): void {
+  if (!tab.setupAnswered) set({ ...tab, setupAnswered: true });
+}
+
+/** Whether it is known where this Studio is: `useProposalsBar`. */
+export function reportStudioLocated(located: boolean): void {
+  if (tab.located !== located) set({ ...tab, located });
 }
 
 const StepJson = z.object({
@@ -274,6 +334,12 @@ export function noteSetupReady(setupId: string): void {
 /** What the Studio shows, in setup mode or not. */
 export type SetupMode =
   | { kind: "off" }
+  /**
+   * The address names a setup, and it is not known yet whether it puts
+   * the Studio in setup mode: the proposal's own read, or content's answer
+   * for the setup, has not come. Only the setup's frame is drawn.
+   */
+  | { kind: "arriving" }
   | {
       kind: "on";
       setupId: string;
@@ -317,6 +383,8 @@ export type SetupModeInput = {
   updating: boolean;
   /** The session that builds the first version: the thread's first. */
   firstSession: string | null;
+  /** The setup in the address the tab opened with (`?setup=`), if any. */
+  arrivingSetupId?: string | null;
 };
 
 /**
@@ -328,6 +396,13 @@ export type SetupModeInput = {
  */
 export function setupModeOf(input: SetupModeInput): SetupMode {
   const { setup, here, tab: state } = input;
+  if (
+    (input.arrivingSetupId ?? null) !== null &&
+    !state.arrivalTimedOut &&
+    (!state.located || !state.setupAnswered)
+  ) {
+    return { kind: "arriving" };
+  }
   if (setup === null || setup.firstVersion === null || here === null) {
     return { kind: "off" };
   }
@@ -406,6 +481,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
 let last: {
   setup: SetupForStudio | null;
   firstSession: string | null;
+  arriving: string | null;
   here: string | null;
   tab: SetupTabState;
   built: boolean;
@@ -423,6 +499,7 @@ export function setupModeNow(): SetupMode {
   const thread = threadOfTab();
   const setup = thread?.setup ?? null;
   const firstSession = thread?.segments[0]?.sessionId ?? null;
+  const arriving = arrivalSetupId();
   const here = codeModeState().proposal?.name ?? null;
   const proposal =
     setup === null || setup.firstVersion === null
@@ -436,6 +513,7 @@ export function setupModeNow(): SetupMode {
     last !== null &&
     last.setup === setup &&
     last.firstSession === firstSession &&
+    last.arriving === arriving &&
     last.here === here &&
     last.tab === tab &&
     last.built === built &&
@@ -443,14 +521,28 @@ export function setupModeNow(): SetupMode {
   ) {
     return last.mode;
   }
-  const next = setupModeOf({ setup, here, tab, built, updating, firstSession });
+  const next = setupModeOf({
+    setup,
+    here,
+    tab,
+    built,
+    updating,
+    firstSession,
+    arrivingSetupId: arriving,
+  });
   const mode =
     last !== null && sameSetupMode(last.mode, next) ? last.mode : next;
-  last = { setup, firstSession, here, tab, built, updating, mode };
+  last = { setup, firstSession, arriving, here, tab, built, updating, mode };
   return mode;
 }
 
 function subscribeSetupMode(listener: () => void): () => void {
+  // The setup's frame does not wait for ever: see `ARRIVAL_TIMEOUT_MS`.
+  if (arrivalTimer === null && arrivalSetupId() !== null) {
+    arrivalTimer = setTimeout(() => {
+      if (!tab.arrivalTimedOut) set({ ...tab, arrivalTimedOut: true });
+    }, ARRIVAL_TIMEOUT_MS);
+  }
   const stops = [
     subscribe(listener),
     subscribeConversationThread(listener),
@@ -488,7 +580,7 @@ export function firstVersionBuilding(mode: SetupMode): boolean {
 }
 
 function sameSetupMode(a: SetupMode, b: SetupMode): boolean {
-  if (a.kind === "off" || b.kind === "off") return a.kind === b.kind;
+  if (a.kind !== "on" || b.kind !== "on") return a.kind === b.kind;
   // The picture by reference: it is the setup's, and can be large.
   return (
     a.picture === b.picture &&

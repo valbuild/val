@@ -988,10 +988,21 @@ const ShellFrame = memo(function ShellFrame({
    * of times in a visit -- the card closed, the site ready -- never with a
    * write.
    */
+  /*
+   * Not gated on `aiEnabled`, which is false until the mode and access are
+   * known: that would draw the Studio's chrome first, the flash this
+   * prevents. Without an assistant nothing answers for the setup, and
+   * `ARRIVAL_TIMEOUT_MS` ends the wait.
+   */
   const setupChrome = useSetupModeFact(setupChromeOf);
   const setupChromeRef = useRef<SetupChrome>(setupChrome);
+  /**
+   * Only the preview and the card: while the card is open, and before it is
+   * known whether there is one, so the Studio's own chrome never flashes.
+   */
+  const setupFrameOnly = setupChrome === "card" || setupChrome === "arriving";
   /** Nothing can be written while the first version is built. */
-  const setupLocked = setupChrome === "card" || setupChrome === "building";
+  const setupLocked = setupFrameOnly || setupChrome === "building";
   // Changes once or twice per page at most: when the browser offers to
   // install the Studio, and when it has been.
   const install = useStudioInstall();
@@ -1048,7 +1059,7 @@ const ShellFrame = memo(function ShellFrame({
      */
     page: "content" | "preview";
   }>(() => {
-    const pane = initialCanvasOpen ? "preview" : "content";
+    const pane = initialCanvasOpen || setupFrameOnly ? "preview" : "content";
     return { pane, page: pane };
   });
   const phonePane = phone.pane;
@@ -1201,7 +1212,10 @@ const ShellFrame = memo(function ShellFrame({
     ).length;
   }, [data.externalPages, data.externalSchemes]);
   const [isSearchOpen, setIsSearchOpen] = useState(initialSearchOpen);
-  const [isCanvasOpen, setIsCanvasOpen] = useState(initialCanvasOpen);
+  // Under the setup's card the preview is all there is, from the first paint.
+  const [isCanvasOpen, setIsCanvasOpen] = useState(
+    initialCanvasOpen || setupFrameOnly,
+  );
   useEffect(() => {
     if (canvasPinned) setIsCanvasOpen(true);
   }, [canvasPinned]);
@@ -2186,7 +2200,7 @@ const ShellFrame = memo(function ShellFrame({
    * look at the page alone, or beside the assistant. Going to something to
    * edit opens it again -- a field opened is a field to be seen.
    */
-  const [contentOpen, setContentOpen] = useState(true);
+  const [contentOpen, setContentOpen] = useState(() => !setupFrameOnly);
   /**
    * Whether the stage is shown, while there is one: the Preview switch
    * shows and hides it as it does the page. Shown again each time the
@@ -2199,7 +2213,8 @@ const ShellFrame = memo(function ShellFrame({
   }, [hasStage]);
   useEffect(() => {
     // Under the prompt card there is the preview, and nothing else.
-    if (setupChromeRef.current === "card") return;
+    const now = setupChromeRef.current;
+    if (now === "card" || now === "arriving") return;
     setContentOpen(true);
   }, [selectionId]);
   /*
@@ -2212,7 +2227,13 @@ const ShellFrame = memo(function ShellFrame({
     const before = setupChromeRef.current;
     setupChromeRef.current = setupChrome;
     if (before === setupChrome) return;
-    if (setupChrome === "card") {
+    if (before === "arriving" && setupChrome === "off") {
+      // No setup mode after all: the Studio as it opens without one.
+      setContentOpen(true);
+      return;
+    }
+    if (setupChrome === "card" || setupChrome === "arriving") {
+      if (before === "arriving") return;
       setContentOpen(false);
       setOpenPanelState(null);
       setChatOpen(false);
@@ -2223,7 +2244,8 @@ const ShellFrame = memo(function ShellFrame({
       return;
     }
     const closed = before === "card";
-    const arrivedClosed = before === "off" && setupChrome === "building";
+    const arrivedClosed =
+      (before === "off" || before === "arriving") && setupChrome === "building";
     if (!closed && !arrivedClosed) return;
     setContentOpen(false);
     setOpenPanelState(null);
@@ -2555,7 +2577,7 @@ const ShellFrame = memo(function ShellFrame({
                 }
                 codeMode={assistantSelect?.codeMode === true}
                 setup={
-                  setupChrome === "card"
+                  setupFrameOnly
                     ? { kind: "bare" }
                     : setupChrome === "building" || setupChrome === "ready"
                       ? {
@@ -2718,7 +2740,7 @@ const ShellFrame = memo(function ShellFrame({
               />
             ))}
 
-            {breakpoint === "desktop" && setupChrome !== "card" && (
+            {breakpoint === "desktop" && !setupFrameOnly && (
               <LiveLeftRail
                 openPanel={openPanel}
                 onSelect={togglePanel}
@@ -2731,7 +2753,7 @@ const ShellFrame = memo(function ShellFrame({
               />
             )}
 
-            {setupChrome === "card" && (
+            {setupFrameOnly && (
               <SetupTopBar
                 projectName={data.projectName}
                 user={data.user}
@@ -2739,7 +2761,7 @@ const ShellFrame = memo(function ShellFrame({
               />
             )}
             {/* Full screen on a phone is the pane without the bars around it. */}
-            {!phoneFullScreen && setupChrome !== "card" && (
+            {!phoneFullScreen && !setupFrameOnly && (
               <LiveTopBar
                 breakpoint={breakpoint}
                 firstVersionBuilding={setupChrome === "building"}
@@ -2823,7 +2845,7 @@ const ShellFrame = memo(function ShellFrame({
               />
             )}
 
-            {setupChrome === "card" ? null : breakpoint === "mobile" ? (
+            {setupFrameOnly ? null : breakpoint === "mobile" ? (
               <PhonePaneBar
                 panes={phonePanes}
                 shown={phonePane}
@@ -2869,7 +2891,7 @@ const ShellFrame = memo(function ShellFrame({
                 }
               />
             )}
-            {breakpoint !== "mobile" && setupChrome !== "card" && (
+            {breakpoint !== "mobile" && !setupFrameOnly && (
               <FloatingNotices
                 notices={openNotices}
                 onDismiss={(id) => toggleNotice(id, true)}
@@ -3177,7 +3199,7 @@ const ShellFrame = memo(function ShellFrame({
               </AIChatPanel>
             )}
             {/* Setup mode: the person's prompt, over the preview. */}
-            {setupChrome === "card" && <SetupPromptCard />}
+            {setupFrameOnly && <SetupPromptCard />}
             <SetupModeDriver />
 
             {openPanel === "notifications" &&

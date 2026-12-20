@@ -32,6 +32,7 @@ import {
 } from "./conversationThread";
 import {
   noteFirstTurnSent,
+  noteSetupAnswered,
   setupTabState,
   useSetupMode,
   type SetupMode,
@@ -151,6 +152,8 @@ export function useThreadInChat({
         leaveOpenChatRef.current = found !== null;
       }
       setConversationThread(found);
+      // After the thread, so setup mode never sees "answered" without it.
+      if ("setupId" in query) noteSetupAnswered();
     });
     return () => {
       stale = true;

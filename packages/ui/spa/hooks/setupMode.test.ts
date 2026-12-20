@@ -232,4 +232,47 @@ describe("setup mode", () => {
     expect(after.kind).toBe("on");
     expect(after.kind === "on" && after.status).toBe("building");
   });
+
+  describe("arriving with ?setup=", () => {
+    test("is arriving until both the proposal and content's answer are known", () => {
+      const arriving = { arrivingSetupId: "setup-1" };
+      expect(setupModeOf(input({ ...arriving, setup: null })).kind).toBe(
+        "arriving",
+      );
+      resetSetupTab({ located: true });
+      expect(setupModeOf(input({ ...arriving, setup: null })).kind).toBe(
+        "arriving",
+      );
+      resetSetupTab({ setupAnswered: true });
+      expect(setupModeOf(input({ ...arriving })).kind).toBe("arriving");
+      resetSetupTab({ located: true, setupAnswered: true });
+      expect(setupModeOf(input({ ...arriving })).kind).toBe("on");
+    });
+
+    test("then the Studio as it opens without a setup, when content says there is none", () => {
+      resetSetupTab({ located: true, setupAnswered: true });
+      expect(
+        setupModeOf(input({ arrivingSetupId: "setup-1", setup: null })).kind,
+      ).toBe("off");
+      expect(
+        setupModeOf(
+          input({
+            arrivingSetupId: "setup-1",
+            setup: setup({ firstVersion: null }),
+          }),
+        ).kind,
+      ).toBe("off");
+    });
+
+    test("does not wait for ever", () => {
+      resetSetupTab({ arrivalTimedOut: true });
+      expect(
+        setupModeOf(input({ arrivingSetupId: "setup-1", setup: null })).kind,
+      ).toBe("off");
+    });
+
+    test("is never arriving without a setup in the address", () => {
+      expect(setupModeOf(input({ arrivingSetupId: null })).kind).toBe("on");
+    });
+  });
 });
