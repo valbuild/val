@@ -2218,7 +2218,10 @@ const ShellFrame = memo(function ShellFrame({
       setContentOpen(false);
       setOpenPanelState(null);
       setChatOpen(false);
-      if (canCanvas) setIsCanvasOpen(true);
+      if (canCanvas) {
+        setIsCanvasOpen(true);
+        if (breakpointRef.current === "mobile") setPhonePane("preview");
+      }
       return;
     }
     const closed = before === "card";
@@ -2550,7 +2553,11 @@ const ShellFrame = memo(function ShellFrame({
                 setupChrome === "card"
                   ? { kind: "bare" }
                   : setupChrome === "building" || setupChrome === "ready"
-                    ? { kind: "pill", pill: <SetupBuildPill /> }
+                    ? {
+                        kind: "pill",
+                        pill: <SetupBuildPill />,
+                        neutral: setupChrome === "building",
+                      }
                     : undefined
               }
               onUseContent={() => usePane("content")}
