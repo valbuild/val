@@ -921,6 +921,55 @@ export const ToolsWithError: Story = {
   },
 };
 
+/**
+ * A call that failed because the assistant got it wrong, and its retry that
+ * worked: nothing in it for the person. The row does not count the failure
+ * or turn red; opened, the call says it did not work, quietly, with the
+ * tool's own words under it.
+ */
+export const ToolsFailedThenRetried: Story = {
+  args: {
+    initialMessages: [
+      {
+        id: "tool-retry-user",
+        role: "user",
+        content: "Fix the typo in the first blog post's title",
+        status: "complete",
+      },
+      {
+        id: "tool-retry-assistant",
+        role: "assistant",
+        content: 'Fixed: the title now reads "Getting started with Val".',
+        status: "complete",
+        toolActivities: [
+          {
+            toolCallId: "tr-1",
+            name: "get_source",
+            status: "complete",
+            detail: "/content/posts.val.ts",
+          },
+          {
+            toolCallId: "tr-2",
+            name: "create_patch",
+            status: "error",
+            detail: "/content/posts.val.ts",
+            error:
+              'Path "/0/tittle" does not exist in /content/posts.val.ts. ' +
+              "Known fields: title, slug, publishedAt, body.",
+          },
+          {
+            toolCallId: "tr-3",
+            name: "create_patch",
+            status: "complete",
+            detail: "/content/posts.val.ts",
+          },
+        ],
+        turnStats: endTurn(startTurn(0), 6_400, { outputTokens: 610 }),
+      },
+    ],
+  },
+};
+
 /** Several turns, each with its own tool row, as a session looks scrolled back. */
 export const ToolsAcrossTurns: Story = {
   args: {
@@ -1135,6 +1184,124 @@ export const InterleavedTurn: Story = {
       },
     ],
   },
+};
+
+const THINKING_TURN: ChatMessage[] = [
+  {
+    id: "th-user",
+    role: "user",
+    content: "Make the header sticky",
+    status: "complete",
+  },
+  {
+    id: "th-assistant",
+    role: "assistant",
+    content: INTERLEAVED_TEXT.join(""),
+    status: "complete",
+    toolActivities: INTERLEAVED_ACTIVITIES,
+    parts: [
+      {
+        kind: "thinking",
+        text:
+          "The person wants the header to stay at the top while they scroll. " +
+          "That is a styling change, not content, so first I need to find where " +
+          "the header is rendered. It is probably a component called Header, " +
+          "imported from the root layout. I will search the code for it rather " +
+          "than guess at the path.",
+      },
+      { kind: "text", text: INTERLEAVED_TEXT[0] },
+      { kind: "tools", toolCallIds: ["il-1"] },
+      { kind: "text", text: INTERLEAVED_TEXT[1] },
+      { kind: "tools", toolCallIds: ["il-2", "il-3", "il-4", "il-5"] },
+      {
+        kind: "thinking",
+        text:
+          "The edit adds `sticky top-0 z-50` to the header's wrapper and a " +
+          "background so content does not show through it as it scrolls " +
+          "underneath. The file is formatted. Before I say it is done I should " +
+          "read the page back and check it still renders, since a broken class " +
+          "string or a missing import would only show up there.",
+      },
+      { kind: "tools", toolCallIds: ["il-6"] },
+      { kind: "thinking", text: "It renders." },
+      { kind: "text", text: INTERLEAVED_TEXT[2] },
+    ],
+    turnStats: endTurn(startTurn(0), 14_200, { outputTokens: 1_840 }),
+  },
+];
+
+/**
+ * A finished turn's thinking: each thought on one quiet line where it
+ * happened, cut off where the line ends. The "…" is what says there is more,
+ * and a click opens it in place. "It renders." fits, so it is not a button.
+ */
+export const Thinking: Story = {
+  args: { initialMessages: THINKING_TURN },
+};
+
+/** The same turn with every thought that was cut off opened. */
+export const ThinkingOpen: Story = {
+  args: { initialMessages: THINKING_TURN },
+  play: async ({ canvasElement }) => {
+    for (const thought of canvasElement.querySelectorAll(
+      'button[data-testid="ai-thought"][aria-expanded="false"]',
+    )) {
+      if (thought instanceof HTMLElement) thought.click();
+    }
+  },
+};
+
+/**
+ * Thinking as it happens: open, streaming in, held to five lines with the
+ * newest at the bottom. When the model starts to answer it closes to one line,
+ * as in `Thinking`. Loops, so there is always something to look at.
+ */
+function ThinkingStreamDemo() {
+  const chatRef = useRef<AIChatHandle>(null);
+  useEffect(() => {
+    const chat = chatRef.current;
+    if (!chat) return;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const thoughtOf = (part: ChatMessage["parts"]) =>
+      part?.[0]?.kind === "thinking" ? part[0].text : "";
+    const words = (
+      thoughtOf(THINKING_TURN[1].parts) +
+      "\n\nThe layout imports it once, so one change covers every page."
+    ).split(/(?<= )/);
+    const run = (round: number) => {
+      const id = `th-live-${round}`;
+      let at = 0;
+      const step = (ms: number, fn: () => void) => {
+        at += ms;
+        timers.push(setTimeout(fn, at));
+      };
+      step(0, () => chat.startAssistantMessage(id));
+      for (const word of words) {
+        step(60, () => chat.appendThinking(id, word));
+      }
+      step(800, () => chat.appendAssistantChunk(id, INTERLEAVED_TEXT[0]));
+      step(400, () => chat.addToolCall(id, `${id}-1`, "search_code"));
+      step(900, () => chat.completeToolCall(id, `${id}-1`));
+      step(200, () => chat.appendAssistantChunk(id, INTERLEAVED_TEXT[1]));
+      step(300, () => chat.completeAssistantMessage(id, { outputTokens: 900 }));
+      step(4000, () => run(round + 1));
+    };
+    run(0);
+    return () => timers.forEach(clearTimeout);
+  }, []);
+  return (
+    <AIChat
+      ref={chatRef}
+      isConnected={true}
+      authError={false}
+      mode="http"
+      initialMessages={[THINKING_TURN[0]]}
+    />
+  );
+}
+
+export const ThinkingStreaming: Story = {
+  render: () => <ThinkingStreamDemo />,
 };
 
 /** The same turn as it arrives, driven the way `useAI` drives the chat. */
