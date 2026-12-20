@@ -799,9 +799,11 @@ Val's hosting, where both of those are known to hold; extending it to every
 proxy-mode deployment is a separate decision.
 
 **What the authorization server has to accept.** The resource a client sends is
-now whichever address it used. admin.val.build must resolve each of a project's
-addresses — proposal and preview addresses and custom domains included, not
-only the production URL — to that project, and stamp that address as `aud`.
+now whichever address it used. admin.val.build already resolved a project's
+production URL, its `valstart.dev` address and its claimed custom domains
+(`projectsAtOrigin` in valbuild/home); a proposal's address it learned in
+valbuild/home#518, through the proposal the address names. `aud` is the
+address as sent, and `val_project` the project's in every case.
 
 **The opt-out.** `VAL_MCP=off` (or `false`, `0`) turns the endpoint off:
 `/api/mcp` and the protected-resource document both answer 404 with the header
