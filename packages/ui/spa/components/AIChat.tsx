@@ -1,4 +1,3 @@
-import { thinkingTail } from "./aiThinking";
 import { Internal } from "@valbuild/core";
 import React, {
   useState,
@@ -11,7 +10,10 @@ import React, {
   type ReactNode,
 } from "react";
 import ReactMarkdown from "react-markdown";
-import { assistantMarkdownComponents } from "./assistantMarkdown";
+import {
+  assistantMarkdownComponents,
+  assistantRemarkPlugins,
+} from "./assistantMarkdown";
 import { ScrollArea } from "./designSystem/scroll-area";
 import { Button } from "./designSystem/button";
 import { cn } from "./designSystem/cn";
@@ -188,8 +190,8 @@ export type ChatMessage = {
   turnStats?: TurnStats;
   /**
    * The model's thinking, summarised, since it last said or did something:
-   * shown as one line while the reply is on its way (`aiThinking.ts`). Never
-   * on a message that is over.
+   * shown open, as it streams, while the reply is on its way (`LiveThinking`).
+   * Never on a message that is over.
    */
   thinking?: string;
   /**
@@ -3616,7 +3618,10 @@ function MessageBubble({
                     <p className="text-fg-secondary italic">Empty response</p>
                   )
                 ) : textContent ? (
-                  <ReactMarkdown components={assistantMarkdownComponents}>
+                  <ReactMarkdown
+                    components={assistantMarkdownComponents}
+                    remarkPlugins={assistantRemarkPlugins}
+                  >
                     {textContent}
                   </ReactMarkdown>
                 ) : isStreamingMsg ||
@@ -3678,18 +3683,9 @@ function MessageBubble({
             )}
           </div>
         )}
-      {parts === undefined &&
-        isStreamingMsg &&
-        message.thinking &&
-        thinkingTail(message.thinking) && (
-          <div
-            className="px-1 truncate text-xs touch:text-sm text-fg-tertiary"
-            data-testid="ai-thinking"
-            aria-hidden
-          >
-            {thinkingTail(message.thinking)}
-          </div>
-        )}
+      {parts === undefined && isStreamingMsg && message.thinking?.trim() && (
+        <LiveThinking text={message.thinking} />
+      )}
       {turnStats && (
         <TurnStatsLine
           className="px-1"
@@ -3763,7 +3759,10 @@ function MessageParts({
                     "[&_a]:break-all",
                   )}
                 >
-                  <ReactMarkdown components={assistantMarkdownComponents}>
+                  <ReactMarkdown
+                    components={assistantMarkdownComponents}
+                    remarkPlugins={assistantRemarkPlugins}
+                  >
                     {part.text}
                   </ReactMarkdown>
                   {showCursor && last && <StreamingCursor />}
@@ -3800,36 +3799,28 @@ function MessageParts({
 
 /**
  * The model's thinking, where it thought it. While it is the newest thing in
- * a reply on its way: its last line, as a sign of work (`aiThinking.ts`).
- * After that: the thought itself, on one quiet line, cut off where the line
- * ends. A click opens it to all of it, in place.
+ * a reply on its way, it is open and streams (`LiveThinking`), as reasoning
+ * models' clients show it. Once the model says or does something else it
+ * closes, as theirs do, to the thought itself on one quiet line, cut off
+ * where the line ends. A click opens it to all of it, in place.
  *
  * No chevron and no "Thought" label: the text says what it is, and the "…"
  * at the end of the line is what says there is more. A thought short enough
  * to fit has nothing more, so it is not a button at all (`useIsCutOff`).
  */
 function ThinkingPart({ text, live }: { text: string; live: boolean }) {
-  const tail = thinkingTail(text);
   const [open, setOpen] = useState(false);
   const [lineRef, cutOff] = useIsCutOff(open, text);
-  if (!tail) return null;
+  if (!text.trim()) return null;
   if (live) {
-    return (
-      <div
-        className="px-1 truncate text-xs touch:text-sm text-fg-tertiary"
-        data-testid="ai-thinking"
-        aria-hidden
-      >
-        {tail}
-      </div>
-    );
+    return <LiveThinking text={text} />;
   }
   const line = (
     <span
       ref={lineRef}
       className={cn("block", open ? "whitespace-pre-wrap" : "truncate")}
     >
-      {text}
+      {text.trim()}
     </span>
   );
   const className =
@@ -3854,6 +3845,41 @@ function ThinkingPart({ text, live }: { text: string; live: boolean }) {
     >
       {line}
     </button>
+  );
+}
+
+/**
+ * Thinking as it streams: all of it, open, in the same quiet italics it
+ * closes to. Held to five lines with the newest at the bottom, so a long
+ * thought shows that work is going on without pushing the reply down the
+ * panel; the top fades once there is more above than fits.
+ */
+function LiveThinking({ text }: { text: string }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const textRef = useRef<HTMLParagraphElement | null>(null);
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    const box = boxRef.current;
+    const inner = textRef.current;
+    if (!box || !inner) return;
+    setOverflows(inner.offsetHeight > box.clientHeight);
+  }, [text]);
+  return (
+    <div
+      ref={boxRef}
+      data-testid="ai-thinking"
+      aria-hidden
+      className={cn(
+        "flex max-h-[8.125em] flex-col justify-end overflow-hidden px-1",
+        "text-xs touch:text-sm italic leading-relaxed text-fg-tertiary",
+        overflows &&
+          "[mask-image:linear-gradient(to_bottom,transparent,black_2em)]",
+      )}
+    >
+      <p ref={textRef} className="whitespace-pre-wrap">
+        {text.trim()}
+      </p>
+    </div>
   );
 }
 

@@ -43,17 +43,21 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => {};
 });
 
-test("the model's thinking shows as one line, until it says or does something", () => {
+test("the model's thinking is open while it streams, and closes when it says or does something", () => {
   const chat = renderChat();
   act(() => chat.startAssistantMessage("m1"));
   expect(thinking()).toBeUndefined();
 
   act(() => chat.appendThinking("m1", "Reading the hero.\n"));
   act(() => chat.appendThinking("m1", "Now the title"));
-  expect(thinking()).toBe("Now the title");
+  expect(thinking()).toBe("Reading the hero.\nNow the title");
 
   act(() => chat.appendAssistantChunk("m1", "Done."));
   expect(thinking()).toBeUndefined();
+  // Closed, not gone: the thought stays where it was thought.
+  expect(screen.getByTestId("ai-thought").textContent).toBe(
+    "Reading the hero.\nNow the title",
+  );
 });
 
 test("a call being written has a row with its file, and becomes the call without a second row", () => {
