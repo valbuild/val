@@ -1,6 +1,6 @@
 {
   "name": "@valbuild/ui",
-  "version": "0.161.1",
+  "version": "0.161.2",
   "sideEffects": false,
   "repository": {
     "type": "git",
