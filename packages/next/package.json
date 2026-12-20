@@ -12,7 +12,7 @@
     "next",
     "react"
   ],
-  "version": "0.161.2",
+  "version": "0.162.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "jest"

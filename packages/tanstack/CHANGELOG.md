@@ -1,5 +1,17 @@
 # @valbuild/tanstack
 
+## 0.162.0
+
+### Patch Changes
+
+- Updated dependencies [[`838ba3b`](https://github.com/valbuild/val/commit/838ba3b87e6945e57fde4733c7584b79e743f485), [`f4a0d83`](https://github.com/valbuild/val/commit/f4a0d83cb994a0dc4a820bc6b79a794a7b0cadb7), [`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461), [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77)]:
+  - @valbuild/mcp@0.162.0
+  - @valbuild/shared@0.162.0
+  - @valbuild/ui@0.161.2
+  - @valbuild/language-server@0.162.0
+  - @valbuild/react@0.162.0
+  - @valbuild/server@0.162.0
+
 ## 0.161.2
 
 ### Patch Changes
