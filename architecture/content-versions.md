@@ -468,9 +468,14 @@ They differ only in their list of sources and in how they wait.
   session from the request; a visitor pays one cookie lookup, and one header
   lookup where the framework passes a `DraftToken` (TanStack). A request
   whose bearer token the runtime accepts reads the draft in draft mode, with
-  no session and no cookie; the framework then answers `x-val-draft: shown`
-  and `cache-control: private, no-store` (`requestToken` in
-  `initValContent.ts`). Next.js passes none: a Next page cannot set a header
+  no session and no cookie. The token is checked first, in draft mode too, so
+  a request that carries one is always answered as a token's. Once accepted,
+  the framework answers `cache-control: private, no-store`; once the draft is
+  read, `x-val-draft: shown`, and when a read falls back to published content,
+  `x-val-draft: failed` (`requestToken` in `initValContent.ts`, held to that
+  order by `draftReport`). A runtime's token issuer is part of what makes it
+  the same runtime (`differences` in `valRuntime.ts`), so two configurations
+  that name different Val Builds never share one. Next.js passes none: a Next page cannot set a header
   from a server component, and a statically cached page would not read the
   request anyway.
 - **`snapshotSource`**: the platform's content version and a proposal's saves

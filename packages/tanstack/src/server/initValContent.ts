@@ -418,10 +418,11 @@ async function requestHeaders(): Promise<{
  * token is checked by the runtime (`authorizeToken` in `@valbuild/server`),
  * for the site's root as this request sees it.
  *
- * Accepted, the answer says so (`x-val-draft: shown`), which is how Val Build
- * tells a page with the drafts from a published one, and is `private,
- * no-store`, so no cache in front of the site keeps a draft page and hands it
- * to a visitor.
+ * Accepted, the answer is `private, no-store`, so no cache in front of the
+ * site keeps a draft page and hands it to a visitor. Once the draft is read it
+ * says so (`x-val-draft: shown`), which is how Val Build tells a page with the
+ * drafts from a published one; when reading it failed and the page fell back
+ * to published content, `x-val-draft: failed`.
  */
 const requestToken: DraftToken = {
   async read() {
@@ -441,8 +442,11 @@ const requestToken: DraftToken = {
   },
   async accepted() {
     const { setResponseHeader } = await import("@tanstack/react-start/server");
-    setResponseHeader("x-val-draft", "shown");
     setResponseHeader("cache-control", "private, no-store");
+  },
+  async shown(read) {
+    const { setResponseHeader } = await import("@tanstack/react-start/server");
+    setResponseHeader("x-val-draft", read ? "shown" : "failed");
   },
 };
 

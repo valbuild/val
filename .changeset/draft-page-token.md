@@ -13,7 +13,7 @@ Your site shows the drafts for that token when:
 - it runs this version of `@valbuild/tanstack`, in proxy mode (with an API key);
 - it knows its own project: `project` in `val.config`, or `VAL_PROJECT`.
 
-A page read this way answers `x-val-draft: shown` and `cache-control: private, no-store`, so no cache keeps it. A token for another project, another site or another Val Build is ignored, and the page is the published one. Nothing changes for visitors or editors.
+A page read this way answers `cache-control: private, no-store`, so no cache keeps it, and `x-val-draft: shown` once the drafts were read (`x-val-draft: failed` when they could not be, and the page fell back to the published content). A token for another project, another site or another Val Build is ignored, and the page is the published one. Nothing changes for visitors or editors.
 
 Next.js sites are not supported yet: a server component cannot set the response header that says the drafts were shown.
 

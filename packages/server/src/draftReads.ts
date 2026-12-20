@@ -62,13 +62,34 @@ export type DraftToken = {
    */
   read: () => Promise<{ token: string; audience: string } | null>;
   /**
-   * The token was accepted and this request reads the draft. The framework
-   * says so in the response (`x-val-draft: shown`), which is how Val Build
-   * tells a page with the drafts from a published one, and keeps it out of
-   * shared caches. Called at most once a read.
+   * The token was accepted and this request reads the draft: the framework
+   * keeps the response out of shared caches (`private, no-store`). Called at
+   * most once a read, as soon as the token is accepted, so it holds even when
+   * reading the draft then fails.
    */
   accepted: () => void | Promise<void>;
+  /**
+   * Whether the draft was in fact read: `true` once it was, `false` when
+   * reading it failed and the page falls back to published content. The
+   * framework says which in the response (`x-val-draft: shown`, or `failed`),
+   * which is how Val Build tells a page with the drafts from a published one.
+   * Never `true` after `false`, and each at most once a read.
+   */
+  shown: (read: boolean) => void | Promise<void>;
 };
+
+/**
+ * {@link DraftToken.shown} for one read, held to its rule: `true` at most
+ * once, `false` at most once, and never `true` once `false` was said.
+ */
+function draftReport(token: DraftToken): (read: boolean) => Promise<void> {
+  let said: boolean | null = null;
+  return async (read) => {
+    if (said === false || said === read) return;
+    said = read;
+    await token.shown(read);
+  };
+}
 
 /**
  * Whether this request reads the draft, and the runtime to read it through:
@@ -81,22 +102,26 @@ async function draftAccess(opts: {
   enabled: boolean;
   session: () => Promise<string | undefined>;
   token?: DraftToken;
-}): Promise<ValRuntime | null> {
+}): Promise<{ runtime: ValRuntime; via: "token" | "session" } | null> {
+  // The token first: a request that carries one is answered as a token's
+  // (cache headers, `x-val-draft`) whatever its cookies say, and a request
+  // without one pays a header lookup.
+  const token = await opts.token?.read();
+  if (token !== undefined && token !== null) {
+    const runtime = await opts.runtime();
+    if (await runtime.authorizeToken(token.token, token.audience)) {
+      await opts.token?.accepted();
+      return { runtime, via: "token" };
+    }
+  }
   if (opts.enabled) {
     // Possibly absent: a local `fs` server answers without one. The runtime
     // decides, as the API does.
     const session = await opts.session();
     const runtime = await opts.runtime();
-    if (runtime.authorize(session)) return runtime;
+    if (runtime.authorize(session)) return { runtime, via: "session" };
   }
-  const token = await opts.token?.read();
-  if (token === undefined || token === null) return null;
-  const runtime = await opts.runtime();
-  if (!(await runtime.authorizeToken(token.token, token.audience))) {
-    return null;
-  }
-  await opts.token?.accepted();
-  return runtime;
+  return null;
 }
 
 /** One module {@link readDraftChanges} read: what a reader's `reads` record. */
@@ -138,28 +163,36 @@ export async function readDraftChanges(opts: {
   versions: Record<ModuleFilePath, ModuleVersion>;
   reads: DraftModuleRead[];
 } | null> {
+  let report: ((read: boolean) => Promise<void>) | null = null;
+  const failed = async (what: unknown) => {
+    Internal.log.error("could not read the draft", what);
+    await report?.(false);
+    return null;
+  };
   try {
-    const runtime = await draftAccess({
+    const access = await draftAccess({
       runtime: opts.runtime,
       enabled: await opts.isEnabled(),
       session: async () =>
         (await opts.getCookies()).get(VAL_SESSION_COOKIE)?.value,
       token: opts.token,
     });
-    if (runtime === null) {
+    if (access === null) {
       return null;
+    }
+    const { runtime } = access;
+    if (access.via === "token" && opts.token !== undefined) {
+      report = draftReport(opts.token);
     }
     // One chain for the whole answer: asked "has it moved?" once.
     const synced = await runtime.ops.head.sync();
     if ("error" in synced) {
-      Internal.log.error("could not read the draft", synced.error.message);
-      return null;
+      return failed(synced.error.message);
     }
     const chain = synced.ok;
     const changed = await runtime.ops.head.changed(chain);
     if ("error" in changed) {
-      Internal.log.error("could not read the draft", changed.error.message);
-      return null;
+      return failed(changed.error.message);
     }
     const sources: Record<ModuleFilePath, Json> = {};
     const versions: Record<ModuleFilePath, ModuleVersion> = {};
@@ -167,8 +200,7 @@ export async function readDraftChanges(opts: {
     for (const path of changed.ok) {
       const draft = await runtime.ops.head.draft(path, chain);
       if ("error" in draft) {
-        Internal.log.error("could not read the draft", draft.error.message);
-        return null;
+        return failed(draft.error.message);
       }
       // Left out when its entries cannot all be read: the published render
       // that existed before the draft did is worse than this, and never
@@ -178,10 +210,10 @@ export async function readDraftChanges(opts: {
       versions[path] = draft.ok.version;
       reads.push({ path, from: SERVER_DRAFT, version: draft.ok.version });
     }
+    await report?.(true);
     return { sources, versions, reads };
   } catch (err) {
-    Internal.log.error("could not read the draft", err);
-    return null;
+    return failed(err);
   }
 }
 
@@ -219,8 +251,18 @@ export function serverDraftSource(opts: {
    * {@link DraftToken}), so the session is not asked.
    */
   verified?: boolean;
+  /**
+   * With `verified`: told whether the draft was read
+   * ({@link DraftToken.shown}), `true` once the chain is read and `false` on
+   * any read that falls back to published content.
+   */
+  report?: (read: boolean) => Promise<void>;
   modules: boolean;
 }): ContentSource {
+  const failed = async (what: string, err: unknown) => {
+    Internal.log.error(what, err);
+    await opts.report?.(false);
+  };
   const drafts = new Map<ModuleFilePath, Loading<Draft | null>>();
   const entries = new Map<string, Loading<EntryRead>>();
   /**
@@ -237,13 +279,14 @@ export function serverDraftSource(opts: {
         }
         const synced = await runtime.ops.head.sync();
         if ("error" in synced) {
-          Internal.log.error("could not read the draft", synced.error);
+          await failed("could not read the draft", synced.error);
           return null;
         }
+        await opts.report?.(true);
         return { runtime, chain: synced.ok };
       },
-      (err: unknown) => {
-        Internal.log.error("could not start Val's runtime", err);
+      async (err: unknown) => {
+        await failed("could not start Val's runtime", err);
         return null;
       },
     );
@@ -263,18 +306,18 @@ export function serverDraftSource(opts: {
               : pinned.runtime.ops.head.draft(path, pinned.chain),
           )
           .then(
-            (read) => {
+            async (read) => {
               if (read !== null && "error" in read) {
-                Internal.log.error("could not read the draft", read.error);
+                await failed("could not read the draft", read.error);
               }
               drafts.set(path, {
                 done: true,
                 value: read === null || "error" in read ? null : read.ok,
               });
             },
-            (err: unknown) => {
-              Internal.log.error("could not read the draft", err);
+            async (err: unknown) => {
               drafts.set(path, { done: true, value: null });
+              await failed("could not read the draft", err);
             },
           );
         state = { done: false, ready };
@@ -296,15 +339,15 @@ export function serverDraftSource(opts: {
       if (state === undefined) {
         const ready = runtime()
           .then((pinned) =>
-            pinned === null ? PASS : readEntry(pinned, path, key),
+            pinned === null ? PASS : readEntry(pinned, path, key, failed),
           )
           .then(
             (read) => {
               entries.set(id, { done: true, value: read });
             },
-            (err: unknown) => {
-              Internal.log.error("could not load draft JSON entry: ", err);
+            async (err: unknown) => {
               entries.set(id, { done: true, value: PASS });
+              await failed("could not load draft JSON entry: ", err);
             },
           );
         state = { done: false, ready };
@@ -328,10 +371,11 @@ async function readEntry(
   { runtime, chain }: Pinned,
   path: ModuleFilePath,
   key: string,
+  failed: (what: string, err: unknown) => Promise<void>,
 ): Promise<EntryRead> {
   const draft = await runtime.ops.head.draft(path, chain);
   if ("error" in draft) {
-    Internal.log.error("could not load draft JSON entry: ", draft.error);
+    await failed("could not load draft JSON entry: ", draft.error);
     return PASS;
   }
   if (draft.ok === null) return { status: "gone", from: SERVER_DRAFT };
@@ -340,7 +384,7 @@ async function readEntry(
   if (read.status === "not-found")
     return { status: "gone", from: SERVER_DRAFT };
   if (read.status !== "success") {
-    Internal.log.error("could not load draft JSON entry: ", read.message);
+    await failed("could not load draft JSON entry: ", read.message);
     return PASS;
   }
   const entry = read.value.entries[0];
@@ -354,7 +398,7 @@ async function readEntry(
   }
   const error = read.value.errors[0];
   if (error !== undefined) {
-    Internal.log.error("could not load draft JSON entry: ", error.message);
+    await failed("could not load draft JSON entry: ", error.message);
     return PASS;
   }
   return { status: "gone", from: SERVER_DRAFT };
@@ -401,22 +445,23 @@ export async function draftForRequest(opts: {
     );
   }
   let verified = false;
-  if (!enabled && opts.token !== undefined) {
+  if (opts.token !== undefined) {
     // Checked now rather than at the first read, as a session is: the
     // signature is a request to nobody once the keys are cached, and whether
-    // the page shows the draft decides its edit tags.
+    // the page shows the draft decides its edit tags. Checked in draft mode
+    // too: a token is answered as a token whatever the cookies say.
     try {
-      const runtime = await draftAccess({
+      const access = await draftAccess({
         runtime: opts.runtime,
         enabled: false,
         session: async () => undefined,
         token: opts.token,
       });
-      verified = runtime !== null;
+      verified = access !== null;
     } catch (err) {
       fail("could not check the request's token!", err);
     }
-    enabled = verified;
+    enabled = enabled || verified;
   }
   if (!enabled) {
     return { enabled, draft: null };
@@ -448,6 +493,9 @@ export async function draftForRequest(opts: {
       runtime: opts.runtime,
       session,
       verified,
+      ...(verified && opts.token !== undefined
+        ? { report: draftReport(opts.token) }
+        : {}),
       modules: opts.modules !== undefined && host !== null,
     }),
   };

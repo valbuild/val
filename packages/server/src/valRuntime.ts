@@ -129,10 +129,7 @@ export function valRuntime(
     async authorizeToken(token, audience) {
       if (options.mode !== "http") return false;
       const verified = await verifyValBuildToken(token, {
-        issuer: (options.valBuildUrl || DEFAULT_VAL_BUILD_URL).replace(
-          /\/+$/,
-          "",
-        ),
+        issuer: issuerOf(options),
         audience,
         project: options.project,
       });
@@ -172,6 +169,9 @@ function differences(a: ValServerConfig, b: ValServerConfig): string[] {
     );
   } else if (a.mode === "http" && b.mode === "http") {
     check("project", a.project === b.project);
+    // The issuer `authorizeToken` trusts: two runtimes must not share one
+    // when they were told different Val Builds.
+    check("valBuildUrl", issuerOf(a) === issuerOf(b));
     check("apiKey", a.apiKey === b.apiKey);
     check("git", sameValue(a.git, b.git));
     check("root", a.root === b.root);
@@ -186,6 +186,11 @@ function differences(a: ValServerConfig, b: ValServerConfig): string[] {
     check("contentVersion", sameValue(a.contentVersion, b.contentVersion));
   }
   return differ;
+}
+
+/** The Val Build a runtime's tokens must come from, without a trailing slash. */
+function issuerOf(options: ValServerConfig): string {
+  return (options.valBuildUrl || DEFAULT_VAL_BUILD_URL).replace(/\/+$/, "");
 }
 
 /** The same object, or equal as JSON: options are often rebuilt per caller. */

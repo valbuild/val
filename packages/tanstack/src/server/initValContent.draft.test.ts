@@ -316,17 +316,27 @@ describe("a page read with a token Val Build signed (view_draft_page)", () => {
   });
   const tokenOf = (token: string | null) => {
     const accepted = jest.fn();
+    const shown = jest.fn();
     const draftToken: DraftToken = {
       read: async () => (token === null ? null : { token, audience: SITE }),
       accepted,
+      shown,
     };
-    return { draftToken, accepted };
+    return { draftToken, accepted, shown };
   };
+  /** The head cannot be read: the content service is down. */
+  const headDown = async (runtime: Promise<ValRuntime>) => {
+    jest
+      .spyOn((await runtime).ops.head, "sync")
+      .mockResolvedValue({ error: { message: "content service went away" } });
+  };
+  const quietly = () =>
+    jest.spyOn(console, "error").mockImplementation(() => {});
 
   test("reads the draft without draft mode, and says it did", async () => {
     const { runtime, edit } = runtimeOf({ authenticated: false });
     await edit(EDITED, [{ op: "replace", path: ["text"], value: "DRAFT" }]);
-    const { draftToken, accepted } = tokenOf("signed");
+    const { draftToken, accepted, shown } = tokenOf("signed");
     const fetchValDraft = initFetchValDraft({
       runtime: accepting(runtime),
       isEnabled: async () => false,
@@ -338,12 +348,52 @@ describe("a page read with a token Val Build signed (view_draft_page)", () => {
       versions: await versionsOf(runtime, EDITED),
     });
     expect(accepted).toHaveBeenCalledTimes(1);
+    expect(shown.mock.calls).toEqual([[true]]);
+  });
+
+  test("a draft that cannot be read is the published page, and says it failed rather than shown", async () => {
+    const error = quietly();
+    try {
+      const { runtime, edit } = runtimeOf({ authenticated: false });
+      await edit(EDITED, [{ op: "replace", path: ["text"], value: "DRAFT" }]);
+      await headDown(runtime);
+      const { draftToken, accepted, shown } = tokenOf("signed");
+      const fetchValDraft = initFetchValDraft({
+        runtime: accepting(runtime),
+        isEnabled: async () => false,
+        getCookies: cookies(undefined),
+        token: draftToken,
+      });
+      expect(await fetchValDraft()).toBeNull();
+      // Kept out of shared caches all the same: the token was accepted.
+      expect(accepted).toHaveBeenCalledTimes(1);
+      expect(shown.mock.calls).toEqual([[false]]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  test("a token is answered as a token in draft mode, and with an editor's session", async () => {
+    const { runtime, edit } = runtimeOf({ authenticated: true });
+    await edit(EDITED, [{ op: "replace", path: ["text"], value: "DRAFT" }]);
+    const { draftToken, accepted, shown } = tokenOf("signed");
+    const fetchValDraft = initFetchValDraft({
+      runtime: accepting(runtime),
+      isEnabled: async () => true,
+      getCookies: cookies("an-editors-session"),
+      token: draftToken,
+    });
+    expect(await fetchValDraft()).toMatchObject({
+      sources: { [EDITED]: { text: "DRAFT" } },
+    });
+    expect(accepted).toHaveBeenCalledTimes(1);
+    expect(shown.mock.calls).toEqual([[true]]);
   });
 
   test("a token the runtime refuses is the published page, and says nothing", async () => {
     const { runtime, edit } = runtimeOf({ authenticated: false });
     await edit(EDITED, [{ op: "replace", path: ["text"], value: "DRAFT" }]);
-    const { draftToken, accepted } = tokenOf("made-up");
+    const { draftToken, accepted, shown } = tokenOf("made-up");
     const fetchValDraft = initFetchValDraft({
       runtime: accepting(runtime),
       isEnabled: async () => false,
@@ -352,6 +402,7 @@ describe("a page read with a token Val Build signed (view_draft_page)", () => {
     });
     expect(await fetchValDraft()).toBeNull();
     expect(accepted).not.toHaveBeenCalled();
+    expect(shown).not.toHaveBeenCalled();
   });
 
   test("a visitor, with no token, builds no runtime", async () => {
@@ -380,7 +431,7 @@ describe("a page read with a token Val Build signed (view_draft_page)", () => {
   test("fetchVal's source reads the draft for an accepted token, with no session", async () => {
     const { runtime, edit } = runtimeOf({ authenticated: false });
     await edit(EDITED, [{ op: "replace", path: ["text"], value: "DRAFT" }]);
-    const { draftToken, accepted } = tokenOf("signed");
+    const { draftToken, accepted, shown } = tokenOf("signed");
     const { enabled, draft } = await draftForRequest({
       runtime: accepting(runtime),
       isEnabled: async () => false,
@@ -396,11 +447,45 @@ describe("a page read with a token Val Build signed (view_draft_page)", () => {
     });
     expect(enabled).toBe(true);
     expect(accepted).toHaveBeenCalledTimes(1);
+    expect(shown).not.toHaveBeenCalled();
     let read = draft?.module(EDITED);
     if (read?.status === "pending") {
       await read.ready;
       read = draft?.module(EDITED);
     }
     expect(read).toMatchObject({ status: "ready", source: { text: "DRAFT" } });
+    expect(shown.mock.calls).toEqual([[true]]);
+  });
+
+  test("fetchVal's source checks a token in draft mode too, and says when the draft failed", async () => {
+    const error = quietly();
+    try {
+      const { runtime } = runtimeOf({ authenticated: false });
+      await headDown(runtime);
+      const { draftToken, accepted, shown } = tokenOf("signed");
+      const { enabled, draft } = await draftForRequest({
+        runtime: accepting(runtime),
+        // Draft mode's cookie, with no session the runtime accepts.
+        isEnabled: async () => true,
+        getCookies: cookies(undefined),
+        modules: {
+          getHeaders: async () => ({
+            get: (name: string) => (name === "host" ? "acme.example" : null),
+          }),
+        },
+        token: draftToken,
+      });
+      expect(enabled).toBe(true);
+      expect(accepted).toHaveBeenCalledTimes(1);
+      let read = draft?.module(EDITED);
+      if (read?.status === "pending") {
+        await read.ready;
+        read = draft?.module(EDITED);
+      }
+      expect(read).toEqual({ status: "pass" });
+      expect(shown.mock.calls).toEqual([[false]]);
+    } finally {
+      error.mockRestore();
+    }
   });
 });
