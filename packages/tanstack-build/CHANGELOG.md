@@ -1,5 +1,13 @@
 # @valbuild/tanstack-build
 
+## 0.162.0
+
+### Patch Changes
+
+- [#1198](https://github.com/valbuild/val/pull/1198) [`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461) Thanks [@freekh](https://github.com/freekh)! - `val publish` no longer rebuilds the dependency layer when nothing it is built from has changed. It hashes the lockfile, the installed versions of the dependencies the site imports, their stylesheets, the platform's base layer and the builder's version, and declares that key with the layer. When Val Build hands the same key back, the publish names the layer Val Build already holds instead of building it, which saves several seconds per publish on a CI runner.
+
+  A project without a lockfile, or with a dependency linked in from a workspace rather than installed, always builds its layer. `val publish --rebuild-layer` builds it regardless.
+
 ## 0.159.15
 
 ### Patch Changes

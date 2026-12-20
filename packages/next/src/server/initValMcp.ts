@@ -26,10 +26,17 @@ export function initValMcp(
   opts?: {
     formatter?: (code: string, filePath: string) => string | Promise<string>;
     /**
-     * Where to authorize, and what audience to expect. Required for proxy
-     * mode; see `initValMcp` in `@valbuild/mcp` for what omitting it means.
+     * Where to authorize, and what audience to expect. Usually left out: the
+     * endpoint reads `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`. See
+     * `initValMcp` in `@valbuild/mcp` for the order, and what omitting all of
+     * them means.
      */
     oauth?: ValOAuthConfig;
+    /**
+     * The path the endpoint is mounted at, `/api/mcp` by default. See
+     * `initValMcp` in `@valbuild/mcp`.
+     */
+    path?: string;
     /**
      * Tools to serve alongside the built-in ones — the image tool arrives this
      * way. See `createValImageTools` in `@valbuild/mcp`.

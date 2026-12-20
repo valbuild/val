@@ -8,6 +8,7 @@ import {
   GitCompare,
   History,
   Link2,
+  Lock,
   LucideIcon,
   Menu,
   PanelRight,
@@ -25,6 +26,7 @@ import {
   ReactNode,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -146,6 +148,13 @@ export type TopBarSketchpad = {
 
 export type TopBarProps = {
   breakpoint: ShellBreakpoint;
+  /**
+   * Setup mode, while the first version is built (`hooks/setupMode.ts`):
+   * the bar stays neutral -- no proposal colour, no switcher, no code mode,
+   * which mean nothing yet to someone new -- and Publish is locked, saying
+   * why. Once it is done, the bar is the proposal's.
+   */
+  firstVersionBuilding?: boolean;
   projectName: string;
   /**
    * The project's page in Val Build. Absent leaves the name as a label — see
@@ -373,9 +382,15 @@ export function TopBar({
   aiEnabled = false,
   sketchpad,
   previewHref,
-  proposals,
+  proposals: proposalsIn,
   planStatus,
+  firstVersionBuilding = false,
 }: TopBarProps) {
+  /*
+   * While the first version is built the bar shows none of the proposal:
+   * where you are is the site being made, and Publish waits for it.
+   */
+  const proposals = firstVersionBuilding ? undefined : proposalsIn;
   const proposalLocation =
     proposals?.location.kind === "proposal" ? proposals.location : null;
   /*
@@ -592,7 +607,9 @@ export function TopBar({
               </span>
             )}
             <span data-val-tour="publish" className="inline-flex">
-              {inProposal !== null ? (
+              {firstVersionBuilding ? (
+                <FirstVersionPublishButton />
+              ) : inProposal !== null ? (
                 // In a proposal, Save -- then Publish -- is where Publish is
                 // on the site.
                 inProposal.action
@@ -1387,4 +1404,36 @@ function SearchTrigger({
 
 function isMobileBreakpoint(breakpoint: ShellBreakpoint): boolean {
   return breakpoint === "mobile";
+}
+
+/**
+ * Publish while the first version is built: there, so the person knows
+ * where it will be, and locked, saying when it opens.
+ */
+export const FIRST_VERSION_PUBLISH_NOTE =
+  "Publish opens when the first version is done.";
+
+function FirstVersionPublishButton() {
+  const noteId = useId();
+  return (
+    <span className="group relative inline-flex">
+      <button
+        type="button"
+        // Not `disabled`: it stays focusable, so the note can be read.
+        aria-disabled="true"
+        aria-describedby={noteId}
+        className="inline-flex h-8 shrink-0 cursor-not-allowed items-center gap-1.5 rounded-md border border-border-float bg-bg-disabled px-3 text-xs font-medium text-fg-disabled"
+      >
+        <Lock size={13} aria-hidden="true" />
+        Publish
+      </button>
+      <span
+        id={noteId}
+        role="tooltip"
+        className="pointer-events-none absolute right-0 top-10 z-overlay hidden w-60 rounded-md border border-border-float bg-bg-float-raised px-2.5 py-1.5 text-xs leading-snug text-fg-primary shadow-xl group-hover:block group-focus-within:block"
+      >
+        {FIRST_VERSION_PUBLISH_NOTE}
+      </span>
+    </span>
+  );
 }

@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useRef } from "react";
+import {
+  firstVersionBuilding as isFirstVersionBuilding,
+  useSetupModeFact,
+} from "../hooks/setupMode";
+import { ASK_WHILE_BUILDING } from "./setup/SetupMode";
 import { useComments } from "./comments/CommentsContext";
 import { NEW_CHAT } from "./comments/commentStore";
 import type { CommentTarget } from "./comments/assistantComments";
@@ -193,6 +198,8 @@ function ConnectedChat({ className }: { className?: string }) {
     },
     [uploadAiImage],
   );
+  /** While the first version is built, what is asked waits for it. */
+  const firstVersionBuilding = useSetupModeFact(isFirstVersionBuilding);
   const thread = useThreadInChat({
     phase: studioPhase(mode, currentProposal, codeMode),
     currentSessionId,
@@ -326,6 +333,7 @@ function ConnectedChat({ className }: { className?: string }) {
         currentSessionId={currentSessionId}
         onLoadSession={thread.onLoadSession}
         thread={thread.view}
+        composerHint={firstVersionBuilding ? ASK_WHILE_BUILDING : null}
         onFetchSessions={getSessions}
         onSetSessionName={setSessionName}
         isLoadingSession={isLoadingSession}

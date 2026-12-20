@@ -3,6 +3,7 @@ import { cn } from "./designSystem/cn";
 import { Spinner } from "./designSystem/spinner";
 import type { ChatMessage } from "./AIChat";
 import type { ProgressChange, StudioPhase } from "../hooks/conversationThread";
+import type { SetupMode } from "../hooks/setupMode";
 
 /**
  * What the chat shows of a thread (`hooks/conversationThread.ts`), top to
@@ -17,6 +18,17 @@ import type { ProgressChange, StudioPhase } from "../hooks/conversationThread";
 export type ChatThreadView = {
   /** The person's first message: what they wrote on val.build. */
   brief: ChatMessage;
+  /**
+   * A setup whose first version the Studio builds (`hooks/setupMode.ts`):
+   * the brief is drawn as the prompt card it came in, and the build's steps
+   * under it instead of the setup's progress lines. `null` for a setup from
+   * before, drawn as it was.
+   */
+  prompt: {
+    brief: string;
+    picture: { name: string; dataUrl: string } | null;
+    build: SetupMode;
+  } | null;
   progress: ProgressLineView[];
   /** Between the progress lines and the live messages, in order. */
   earlier: ChatThreadItem[];

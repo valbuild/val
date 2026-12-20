@@ -1,5 +1,20 @@
 # @valbuild/server
 
+## 0.163.0
+
+### Patch Changes
+
+- Updated dependencies [[`aafccf6`](https://github.com/valbuild/val/commit/aafccf6326aeb2011fc452e5e8f4e7cf488bfa28)]:
+  - @valbuild/ui@0.163.0
+
+## 0.162.0
+
+### Patch Changes
+
+- Updated dependencies [[`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461), [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77)]:
+  - @valbuild/shared@0.162.0
+  - @valbuild/ui@0.161.2
+
 ## 0.161.2
 
 ### Patch Changes

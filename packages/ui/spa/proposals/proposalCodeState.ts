@@ -54,6 +54,18 @@ export function proposalCodeState(
 }
 
 /**
+ * Whether the proposal's code is not served yet, in any way: being built,
+ * due a build, its dependencies or lockfile in the way, or failed. Only
+ * `null` -- nothing staged that a build has not served -- is served. An
+ * older build stays `built` all the while, so it says nothing about the
+ * code staged now; setup mode asks this before it calls a first version
+ * ready (`hooks/setupMode.ts`).
+ */
+export function codeOutstanding(code: ProposalCodeState | null): boolean {
+  return code !== null;
+}
+
+/**
  * Whether content is working on the proposal by itself -- Val Build's
  * build, or the dependencies -- with nothing to tell this tab when it is
  * done: it asks again while it is.

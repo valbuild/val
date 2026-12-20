@@ -87,6 +87,8 @@ describe("arriving on the site with ?mode=code", () => {
         features: [],
         progress: [],
         proposal,
+        card: null,
+        firstVersion: null,
       },
       segments: [],
     };

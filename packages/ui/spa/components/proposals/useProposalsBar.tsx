@@ -152,10 +152,16 @@ import { AlertTriangle, GitCommit } from "lucide-react";
 import { SetupNotOpenedNotice } from "./SetupNotOpenedNotice";
 import { arriveInCodeMode } from "../../proposals/codeModeArrival";
 import {
+  firstVersionBuilding as isFirstVersionBuilding,
+  useSetupModeFact,
+} from "../../hooks/setupMode";
+import {
   readThread,
   reportProposalFacts,
+  reportProposalUpdating,
 } from "../../hooks/conversationThread";
 import {
+  codeOutstanding,
   contentIsWorkingOn,
   proposalCodeState,
   proposalFactsOf,
@@ -315,6 +321,11 @@ export function useProposalsBar({
     [remembered],
   );
   const here = located ? statHere : rememberedHere;
+  /**
+   * Setup mode (`setupMode.ts`): the first version is being built here, so
+   * code mode goes on by itself and Publish waits for it.
+   */
+  const firstVersionBuilding = useSetupModeFact(isFirstVersionBuilding);
   /*
    * Nothing is known about where this Studio is yet: the bar says it is
    * loading rather than showing the site's switcher and Publish, which at a
@@ -522,6 +533,11 @@ export function useProposalsBar({
       domainsUrl,
     });
   }, [listed, currentJson, listedSiteUrl, domainsUrl]);
+  // Any code not served yet holds setup mode's ready, not only a build.
+  const updatingName = codeOutstanding(code) ? (here?.name ?? null) : null;
+  useEffect(() => {
+    reportProposalUpdating(updatingName);
+  }, [updatingName]);
   const waitingOnContent = here !== null && contentIsWorkingOn(currentJson);
   useEffect(() => {
     if (!waitingOnContent) return;
@@ -611,11 +627,15 @@ export function useProposalsBar({
       overlay: jobState(currentJson?.overlay),
       renderCheck: jobState(currentJson?.renderCheck),
       publishBlockedBy:
+        (firstVersionBuilding
+          ? "Publish opens when the first version is done."
+          : null) ??
         publishBlockedByStatus(currentJson?.status) ??
         publishBlockedByUpgrade(currentJson?.upgrade),
       code,
     };
   }, [
+    firstVersionBuilding,
     here,
     currentJson,
     viewer,
@@ -840,15 +860,22 @@ export function useProposalsBar({
   const ownRead = statHere !== null && currentJson !== null;
   useEffect(() => {
     if (!ownRead || codeModeAsked.current) return;
-    if (!asksForCodeMode(window.location.href)) return;
+    const asked = asksForCodeMode(window.location.href);
+    /*
+     * Setup mode (`setupMode.ts`) asks without a parameter: the first
+     * version is built in code mode, and the person is not shown the switch.
+     */
+    if (!asked && !firstVersionBuilding) return;
     codeModeAsked.current = true;
-    window.history.replaceState(
-      window.history.state,
-      "",
-      withoutCodeModeParam(window.location.href),
-    );
+    if (asked) {
+      window.history.replaceState(
+        window.history.state,
+        "",
+        withoutCodeModeParam(window.location.href),
+      );
+    }
     if (!codeOn) void toggleCodeMode(true);
-  }, [ownRead, codeOn, toggleCodeMode]);
+  }, [ownRead, codeOn, toggleCodeMode, firstVersionBuilding]);
 
   /*
    * Save, and update the preview: Save is the proposal's one main button,

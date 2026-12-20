@@ -1,3 +1,4 @@
+import { SETUP_BUILD_PROMPT_SECTION } from "./setupMode";
 import { assistantPersona } from "./assistantPersona";
 import {
   type AssistantSettings,
@@ -54,6 +55,8 @@ export type AssistantSystemPromptInput = {
   projectInstructions: string | null;
   /** `projectMapText`, in code mode. */
   projectMap: string | null;
+  /** The first version of a new site is being built (`setupMode.ts`). */
+  setupBuild?: boolean;
 };
 
 /**
@@ -215,7 +218,7 @@ Do not describe what you will do unless you do it for clarification — just do 
     input.page ? PAGE_PROMPT_SECTION : ""
   }${input.code !== null ? codeToolsPromptSection(input.code) : ""}${input.pageCheck ? PAGE_CHECK_PROMPT_SECTION : ""}${
     input.codeMode ? CODE_MODE_PROMPT_SECTION : ""
-  }${
+  }${input.setupBuild === true ? SETUP_BUILD_PROMPT_SECTION : ""}${
     input.codeMode
       ? projectInstructionsPromptSection(input.projectInstructions)
       : ""

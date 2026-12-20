@@ -1,5 +1,43 @@
 # @valbuild/mcp
 
+## 0.163.0
+
+### Minor Changes
+
+- [#1211](https://github.com/valbuild/val/pull/1211) [`f6078e2`](https://github.com/valbuild/val/commit/f6078e2d87174e82d4c06c78114801584f6c92f1) Thanks [@freekh](https://github.com/freekh)! - The MCP endpoint works on Val's hosting with no setup. Before, a site deployed there with no variables answered `POST /api/mcp` with a 500 ("this MCP endpoint has no `oauth` config") and `/.well-known/oauth-protected-resource` with a 404, until somebody set `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`.
+
+  `initValMcp` now finds its OAuth settings itself, the first of these that answers:
+
+  1. `oauth` passed to `initValMcp`;
+  2. `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`, both set;
+  3. on Val's hosting: Val's authorization server (`VAL_BUILD_URL`, else `https://admin.val.build`), and `/api/mcp` at the address the request came to, so the project's own address, its custom domains and its proposal addresses all work. Either variable still wins for its half. Pass `path` to `initValMcp` if the endpoint is mounted somewhere else.
+
+  Local development is unchanged: with none of these the endpoint serves local filesystem mode without auth.
+
+  You no longer need to read the two variables in your app and pass them as `oauth`. Code that still does keeps working.
+
+  New: `VAL_MCP=off` turns the endpoint off. `/api/mcp` and the protected-resource document then answer 404 with the header `Val-Mcp: off`, so Val Build can tell a site that turned MCP off from one that is missing the route.
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.163.0
+
+## 0.162.0
+
+### Minor Changes
+
+- [#1207](https://github.com/valbuild/val/pull/1207) [`838ba3b`](https://github.com/valbuild/val/commit/838ba3b87e6945e57fde4733c7584b79e743f485) Thanks [@freekh](https://github.com/freekh)! - The MCP endpoint now accepts an access token only for its own project. A token's `val_project` claim has to match the app's `project` (from `val.config` or `VAL_PROJECT`). A token for another project, or one with no project, is refused with `invalid_token`.
+
+  Before, the endpoint checked only the token's audience, which is the endpoint's address. Anyone could create a Val Build project, set its address to a site that wasn't theirs, and get tokens that site would accept. Val Build's authorization server now puts the project in every token it signs for an app, so no change is needed in your app.
+
+### Patch Changes
+
+- [#1208](https://github.com/valbuild/val/pull/1208) [`f4a0d83`](https://github.com/valbuild/val/commit/f4a0d83cb994a0dc4a820bc6b79a794a7b0cadb7) Thanks [@freekh](https://github.com/freekh)! - Fix: on sites hosted by Val Build, the MCP endpoint refused every valid access token with "The access token's signature could not be verified", so Claude and other MCP clients could not connect. The signature is now checked with WebCrypto, which works the same in Node and in Cloudflare's workerd, where Val Build runs apps.
+- Updated dependencies [[`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461), [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77)]:
+  - @valbuild/shared@0.162.0
+  - @valbuild/server@0.162.0
+
 ## 0.161.2
 
 ### Patch Changes

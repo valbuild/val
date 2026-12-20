@@ -22,10 +22,11 @@ type Declared = {
   layerRev: string | null;
   baseRev: string | null;
   linksOwnCss: boolean | null;
+  layerInputKey: string | null;
   keys: string[];
 };
 type Run = {
-  result: { status: string; artifacts?: number };
+  result: { status: string; artifacts?: number; message?: string };
   declared: Declared[];
   buildTargetCalls: number;
   uploadedLayerRev: string | null;
@@ -40,9 +41,23 @@ type Run = {
   warnedAboutBranch: boolean;
   warnedAboutPlatformFacts: boolean;
   typecheckSaid: string[];
+  layerSaid: string[];
+  uploadedLayer: { rev: string } | null;
+  publishCalls: string[];
 };
 
-let probe: { fresh: Run; held: Run; elsewhere: Run };
+let probe: {
+  fresh: Run;
+  held: Run;
+  elsewhere: Run;
+  typeError: Run;
+  pinSkew: Run;
+  newDependency: Run;
+  keyed: Run;
+  reused: Run;
+  rebuilt: Run;
+  relocked: Run;
+};
 
 beforeAll(() => {
   const out = execFileSync(
@@ -153,4 +168,93 @@ test("the build typechecks the project, and says why when it cannot", () => {
     "Typechecking",
     "Not typechecked: there is no pnpm-lock.yaml beside its package.json, and only a pnpm project with its own lockfile is typechecked.",
   ]);
+});
+
+test("a type error stops the publish before anything is declared", () => {
+  const { typeError } = probe;
+  expect(typeError.result.status).toBe("error");
+  expect(typeError.result.message).toBe(
+    "Not published: 1 type error. Fix it and publish again, or publish " +
+      "without the check with --no-typecheck.",
+  );
+  expect(typeError.typecheckSaid).toContain(
+    "1 type error (--no-typecheck publishes without the check):",
+  );
+  // Content heard nothing: no declare, no upload, no verify, no promote.
+  expect(typeError.declared).toEqual([]);
+  expect(typeError.publishCalls).toEqual([]);
+});
+
+test("a dependency at another version than the platform pins stops the publish, saying what to change", () => {
+  const { pinSkew } = probe;
+  expect(pinSkew.result.status).toBe("error");
+  expect(pinSkew.result.message).toMatch(
+    /^The site could not be built: its TanStack packages are not the versions Val's hosting runs\./,
+  );
+  expect(pinSkew.result.message).toMatch(/picocolors\s+\S+\s+->\s+0\.0\.0/);
+  expect(pinSkew.declared).toEqual([]);
+  expect(pinSkew.publishCalls).toEqual([]);
+});
+
+test("a dependency added since the layer content holds makes a new layer, and sends it", () => {
+  const { fresh, newDependency } = probe;
+  expect(newDependency.result.status).toBe("live");
+  const declared = newDependency.declared[0]!;
+  expect(declared.keys).toContain("layer");
+  expect(newDependency.uploadedLayerRev).toEqual(expect.any(String));
+  expect(newDependency.uploadedLayerRev).not.toBe(fresh.uploadedLayerRev);
+  expect(declared.layerRev).toBe(newDependency.uploadedLayerRev);
+});
+
+describe("a layer content holds, built from the same inputs, is named and not built", () => {
+  const BUILDING = "Building the dependency layer";
+  const USING =
+    "Using the dependency layer content holds: nothing it is built from has changed";
+
+  test("a layer whose inputs can all be read is declared with its key", () => {
+    const { keyed, fresh } = probe;
+    expect(keyed.result.status).toBe("live");
+    expect(keyed.layerSaid).toEqual([BUILDING]);
+    const declared = keyed.declared[0]!;
+    expect(declared.keys).toContain("layer");
+    expect(declared.layerInputKey).toMatch(/^l1-[0-9a-f]{32}$/);
+    // No lockfile, so not every input is known: no key, and nothing to skip.
+    expect(fresh.declared[0]!.layerInputKey).toBeNull();
+  });
+
+  test("the same inputs again: the held layer is named, and the site is the same build", () => {
+    const { keyed, reused } = probe;
+    expect(reused.result.status).toBe("live");
+    expect(reused.layerSaid).toEqual([USING]);
+    const declared = reused.declared[0]!;
+    expect(declared.keys).not.toContain("layer");
+    expect(reused.uploadedLayerRev).toBeNull();
+    expect(declared.layerRev).toBe(keyed.uploadedLayerRev);
+    expect(declared.layerInputKey).toBe(keyed.declared[0]!.layerInputKey);
+    // Built against content's half of the target, it is the build it would
+    // have been against the layer built here.
+    expect(declared.buildHash).toBe(keyed.declared[0]!.buildHash);
+    expect(reused.clientHasPage).toBe(true);
+  });
+
+  test("--rebuild-layer builds it all the same", () => {
+    const { keyed, rebuilt } = probe;
+    expect(rebuilt.result.status).toBe("live");
+    expect(rebuilt.layerSaid).toEqual([BUILDING]);
+    // The same layer, so it is still named rather than sent.
+    expect(rebuilt.declared[0]!.layerRev).toBe(keyed.uploadedLayerRev);
+    expect(rebuilt.declared[0]!.layerInputKey).toBe(
+      keyed.declared[0]!.layerInputKey,
+    );
+  });
+
+  test("another lockfile is another key: the layer is built, and named if it came out the same", () => {
+    const { keyed, relocked } = probe;
+    expect(relocked.result.status).toBe("live");
+    expect(relocked.layerSaid).toEqual([BUILDING]);
+    const declared = relocked.declared[0]!;
+    expect(declared.layerInputKey).toMatch(/^l1-/);
+    expect(declared.layerInputKey).not.toBe(keyed.declared[0]!.layerInputKey);
+    expect(declared.layerRev).toBe(keyed.uploadedLayerRev);
+  });
 });

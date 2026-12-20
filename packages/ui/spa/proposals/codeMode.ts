@@ -247,6 +247,11 @@ function set(next: Partial<CodeModeState>) {
   for (const listener of listeners) listener();
 }
 
+/** Listen for code mode changing: for stores derived from it. */
+export function subscribeCodeMode(listener: () => void): () => void {
+  return subscribe(listener);
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

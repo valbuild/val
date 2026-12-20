@@ -325,6 +325,11 @@ const CODE_TOOL_DISPLAY: Partial<Record<string, ToolDisplay>> = {
     label: "Asking for code mode",
     icon: <CodeXml className="h-3 w-3" />,
   },
+  // The first version's steps (`hooks/setupMode.ts`), drawn in the chat.
+  report_build_steps: {
+    label: "Building the first version",
+    icon: <ListChecks className="h-3 w-3" />,
+  },
   show_guide: {
     label: "Offering to show you how",
     icon: <Navigation className="h-3 w-3" />,

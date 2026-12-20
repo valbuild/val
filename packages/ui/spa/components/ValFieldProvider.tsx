@@ -9,6 +9,10 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import {
+  FIRST_VERSION_WRITES_HELD,
+  setupBuildingNow,
+} from "../hooks/setupMode";
+import {
   DEFAULT_APP_HOST,
   DEFAULT_CONTENT_HOST,
   Internal,
@@ -523,6 +527,15 @@ export function useAddPatch(
     ): Promise<
       { status: "ok"; patchId: PatchId } | { status: "error"; message: string }
     > => {
+      /*
+       * Setup mode: nothing is written from the Studio's own controls while
+       * the first version is built. The fields say so and do not offer it;
+       * this is for whatever else would (a header's button, a gallery, an
+       * inline edit). Read, not subscribed: no field renders for it.
+       */
+      if (setupBuildingNow()) {
+        return { status: "error", message: FIRST_VERSION_WRITES_HELD };
+      }
       if (val === null) {
         // Said out loud rather than dropped silently. Reachable only for a
         // Studio rendered with no system at all — a story, a preview — where an
@@ -550,7 +563,12 @@ export function useAddPatch(
       // it, and changing them all is noise in a diff about who writes.
       void type;
       void writePatch(moduleFilePath, patch).then((res) => {
-        if (res.status === "error") {
+        if (
+          res.status === "error" &&
+          res.message === FIRST_VERSION_WRITES_HELD
+        ) {
+          Internal.log.info("held a write while the first version is built");
+        } else if (res.status === "error") {
           Internal.log.error("could not write patch", res.message);
         }
       });

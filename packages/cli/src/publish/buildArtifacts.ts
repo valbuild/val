@@ -4,12 +4,11 @@ import path from "path";
 import zlib from "zlib";
 import type { BuildTarget, PublishArtifact } from "@valbuild/tanstack-build";
 import type { VendorLayer } from "@valbuild/tanstack-build/node";
-import {
-  typecheckInstalled,
-  type InstalledTypecheck,
-} from "@valbuild/shared/typecheck/node";
+import type { InstalledTypecheck } from "@valbuild/shared/typecheck/node";
 import { installCommand } from "./installCheck";
+import { NO_TIMER, type Timer } from "./timings";
 import { pinSkewAdvice } from "./pinSkewAdvice";
+import { typecheckOffThread } from "./typecheckOffThread";
 
 /**
  * `val publish`'s build: the site, built from the checkout, as the artifacts
@@ -46,6 +45,12 @@ export type BuiltArtifacts =
       layerRev?: string | null;
       /** The base layer this was built against: the build target's `base.rev`. */
       baseRev: string;
+      /**
+       * What the layer `layerRev` names was built from (`layerInputKey`),
+       * for content to keep beside it. Absent when there is no layer, or
+       * its inputs could not all be read.
+       */
+      layerInputKey?: string;
       warnings: string[];
       /** The project's typecheck, made on the install the layer was built from. */
       typecheck: BuildTypecheck;
@@ -359,6 +364,14 @@ export async function buildArtifacts(options: {
   contentHost: string;
   /** The commit this checkout is at, and the branch it publishes. */
   git: { commit: string; branch: string } | null;
+  /**
+   * What content says the layer it holds (`target.project.rev`) was built
+   * from: its `project.inputKey`. When this build's inputs are the same, the
+   * layer is named rather than built.
+   */
+  heldLayerKey?: string | null;
+  /** Build the layer even when content holds one of the same inputs. */
+  rebuildLayer?: boolean;
   env?: NodeJS.ProcessEnv;
   log?: (line: string) => void;
   /** Where to write; a fresh temporary directory by default. */
@@ -366,16 +379,30 @@ export async function buildArtifacts(options: {
   /**
    * Typecheck the project too, on the install the layer is built from, so
    * the declarations are read from disk rather than fetched again. Runs
-   * before anything is built, and a type error stops the build. On by default.
+   * while the layer and the site are built, and a type error stops the
+   * publish before anything is declared. On by default.
    */
   typecheck?: boolean;
+  /** Times each step, for `val publish --timings`. */
+  timer?: Timer;
 }): Promise<BuiltArtifacts> {
   const log = options.log ?? (() => {});
-  const loaded = await loadBuilder();
+  const timer = options.timer ?? NO_TIMER;
+  const loaded = await timer.step("load builder", () => loadBuilder());
   if (loaded.status === "error") return loaded;
   const { build: builder, node } = loaded;
   const { root, target } = options;
   const warnings: string[] = [];
+  /** The typecheck, while it runs: stopped when the build fails first. */
+  let typecheckStopped = false;
+  let cancelTypecheck = () => {};
+  const stopTypecheck = () => {
+    typecheckStopped = true;
+    cancelTypecheck();
+  };
+  let typechecking: Promise<BuildTypecheck> = Promise.resolve({
+    status: "off",
+  });
 
   try {
     /*
@@ -384,7 +411,14 @@ export async function buildArtifacts(options: {
      * no checkout can carry it. `rebakeGit` would be the tab's spelling of the
      * same thing for a record that is already wired.
      */
-    const { sources: onDisk, assets } = readProjectFiles(root, builder.isAsset);
+    const { sources: onDisk, assets } = await timer.step(
+      "read project files",
+      async (reading) => {
+        const read = readProjectFiles(root, builder.isAsset);
+        reading.note(`${Object.keys(read.sources).length} files`);
+        return read;
+      },
+    );
     const studioVersion = installedStudioVersion(root);
     const wiring =
       builder.isValProject(onDisk) && !builder.isWired(onDisk)
@@ -406,49 +440,52 @@ export async function buildArtifacts(options: {
 
     const fileBased = await node.isFileBased(root);
     const files = fileBased
-      ? await node.generateRouteTree(root, sources)
+      ? await timer.step("route tree", () =>
+          node.generateRouteTree(root, sources),
+        )
       : sources;
 
     /*
-     * The typecheck, first: the one `typecheckProject` the Studio and the
-     * upgrade page run, reading the declarations from the install on disk
-     * instead of fetching them. Of the files this build builds -- wired, and
-     * with the generated route tree a checkout may not have -- since there is
-     * no site to compare with here, and an import of a file only the build
-     * makes is not an error in the project.
+     * The typecheck: the one `typecheckProject` the Studio and the upgrade
+     * page run, reading the declarations from the install on disk instead of
+     * fetching them. Of the files this build builds -- wired, and with the
+     * generated route tree a checkout may not have -- since there is no site
+     * to compare with here, and an import of a file only the build makes is
+     * not an error in the project.
      *
-     * Before the layer and the site are built, and a type error stops the
-     * publish: a project that does not typecheck is not one to spend minutes
-     * building, and finding that out at the end of the run is finding it out
-     * too late. `--no-typecheck` is how to publish one anyway.
+     * On a worker thread, WHILE the layer and the site are built: the two
+     * took about as long as each other, one after the other, and neither
+     * needs the other's answer. A type error still stops the publish before
+     * content hears of it -- the answer is awaited before this returns -- so
+     * what changes is only that the build no longer waits for it. A build
+     * that fails first stops the check instead of waiting for it, and says
+     * why it failed. `--no-typecheck` is how to publish one anyway.
      */
-    let typecheck: BuildTypecheck = { status: "off" };
     if (options.typecheck !== false) {
       log("Typechecking");
       // With a route tree that keeps its types: the build's strips them, and
       // without them every `createFileRoute` is a type error.
-      const checked = fileBased
-        ? await node.generateRouteTree(root, sources, { types: true })
-        : sources;
-      typecheck = await typecheckInstalled({ root, files: checked });
-      for (const line of typecheckReport(typecheck)) log(line);
-      if (
-        typecheck.status === "checked" &&
-        typecheck.result.errors.length > 0
-      ) {
-        const count = typecheck.result.errors.length;
-        return {
-          status: "error",
-          message:
-            `Not published: ${count} type error${count === 1 ? "" : "s"}. ` +
-            `Fix ${count === 1 ? "it" : "them"} and publish again, or publish ` +
-            `without the check with --no-typecheck.`,
-        };
-      }
+      typechecking = timer.step("typecheck", async (checking) => {
+        const checked = fileBased
+          ? await checking.step("route tree, with types", () =>
+              node.generateRouteTree(root, sources, { types: true }),
+            )
+          : sources;
+        return checking.step("typescript", async () => {
+          // The build failed while the route tree was generated: no worker.
+          if (typecheckStopped) {
+            return { status: "failed", message: "The typecheck was stopped." };
+          }
+          const running = typecheckOffThread({ root, files: checked });
+          cancelTypecheck = running.cancel;
+          return running.result;
+        });
+      });
+      // Read below, or not at all when the build fails first.
+      typechecking.catch(() => {});
     }
 
     // The dependency layer: from what the project imports, of what it declares.
-    log("Building the dependency layer");
     const manifest: { dependencies?: Record<string, string> } = (() => {
       try {
         return JSON.parse(sources["package.json"] ?? "{}");
@@ -460,10 +497,12 @@ export async function buildArtifacts(options: {
     // The files those stylesheets point at -- a font package's `.woff2`s --
     // published with the site under the names their `url()`s now use.
     const dependencyAssets: Record<string, string> = {};
-    const css = await node.collectDependencyCss(
-      root,
-      node.cssSpecifiersOf(sources),
-      dependencyAssets,
+    const css = await timer.step("dependency css", () =>
+      node.collectDependencyCss(
+        root,
+        node.cssSpecifiersOf(sources),
+        dependencyAssets,
+      ),
     );
     /*
      * There is no platform checkout here, so nothing can be PINNED to the
@@ -487,10 +526,60 @@ export async function buildArtifacts(options: {
           "could not check that the project's dependencies import only what it has.",
       );
     }
-    const layer = await node.buildVendorLayer(root, deps, css, {
-      base: target.base,
-      resolvePlatformModule: () => null,
-      baseLayerDir: null,
+    /*
+     * The layer content holds, when this one would be the same.
+     *
+     * Its `rev` is a digest of the built chunks, so comparing revs needs the
+     * build -- which on a CI runner is most of a publish's build, and on
+     * nearly every publish makes the layer content already has. The input key
+     * is known before: the lockfile, the installed versions, the specifiers
+     * and stylesheets, the base layer and the builder. The same key is the
+     * same layer, and content's specifier map, stylesheets and server-only
+     * list are what this build would have made.
+     *
+     * A builder from before the key has no `layerInputKey`, and builds.
+     */
+    const inputKey =
+      deps.length > 0 && "layerInputKey" in node
+        ? await timer.step("layer input key", () =>
+            node.layerInputKey(root, deps, css, target.base),
+          )
+        : null;
+    const heldRev = target.project.rev;
+    const reused =
+      inputKey !== null &&
+      options.rebuildLayer !== true &&
+      options.heldLayerKey === inputKey &&
+      heldRev !== null &&
+      heldRev !== "none"
+        ? heldRev
+        : null;
+    log(
+      reused !== null
+        ? "Using the dependency layer content holds: nothing it is built from has changed"
+        : "Building the dependency layer",
+    );
+    const layer = await timer.step("dependency layer", async (layering) => {
+      if (reused !== null) {
+        layering.note(
+          `${deps.length} dependencies, not built: content holds the layer of these inputs`,
+        );
+        return null;
+      }
+      const built = await node.buildVendorLayer(root, deps, css, {
+        base: target.base,
+        resolvePlatformModule: () => null,
+        baseLayerDir: null,
+      });
+      // Whether the build was needed: content names the layer it holds, and
+      // a rev that matches it is a layer built only to be named.
+      layering.note(
+        `${deps.length} dependencies` +
+          (built !== null && built.rev === target.project.rev
+            ? ", content already held it"
+            : ""),
+      );
+      return built;
     });
 
     /*
@@ -512,49 +601,82 @@ export async function buildArtifacts(options: {
      * but did not hoist. Neither is a build that does not split, which costs
      * size and not behaviour.
      */
-    const splitter =
-      (await node.routeSplitter(root)) ??
-      (typeof __dirname === "string"
-        ? await node.routeSplitter(__dirname)
-        : null);
+    const splitter = await timer.step(
+      "load route splitter",
+      async () =>
+        (await node.routeSplitter(root)) ??
+        (typeof __dirname === "string"
+          ? await node.routeSplitter(__dirname)
+          : null),
+    );
     if (splitter === null) {
       warnings.push(
         "Routes are not code-split: @tanstack/router-plugin is not installed.",
       );
     }
-    const built = await builder.buildUserApp({
-      files,
-      target: targetWithLayer(target, layer),
-      env: publicEnv(options.env ?? process.env),
-      publicFiles: readPublicFiles(root),
-      assets,
-      dependencyAssets,
-      // The project's own files, without the generated tree or the
-      // stylesheets: what the next publish -- the Studio's included -- starts
-      // from. See `storedSource`.
-      projectSource,
-      loadCssModule: node.cssModuleLoader(root),
-      ...(splitter ? { routeSplitter: splitter } : {}),
-      rsc: target.project.rsc,
-    });
-    const artifacts: PublishArtifact[] = await builder.publishArtifacts(built, {
-      projectSource,
-    });
+    const built = await timer.step("site", () =>
+      builder.buildUserApp({
+        files,
+        // Content's half as it is, when that is the layer: it says what this
+        // build would have said, from the build that made it.
+        target: reused !== null ? target : targetWithLayer(target, layer),
+        env: publicEnv(options.env ?? process.env),
+        publicFiles: readPublicFiles(root),
+        assets,
+        dependencyAssets,
+        // The project's own files, without the generated tree or the
+        // stylesheets: what the next publish -- the Studio's included -- starts
+        // from. See `storedSource`.
+        projectSource,
+        loadCssModule: node.cssModuleLoader(root),
+        ...(splitter ? { routeSplitter: splitter } : {}),
+        rsc: target.project.rsc,
+      }),
+    );
+    const artifacts: PublishArtifact[] = await timer.step(
+      "publish artifacts",
+      () => builder.publishArtifacts(built, { projectSource }),
+    );
+
+    // Built; now the typecheck's answer, which may still be coming.
+    const typecheck = await timer.step(
+      "wait for typecheck",
+      () => typechecking,
+    );
+    for (const line of typecheckReport(typecheck)) log(line);
+    if (typecheck.status === "checked" && typecheck.result.errors.length > 0) {
+      const count = typecheck.result.errors.length;
+      return {
+        status: "error",
+        message:
+          `Not published: ${count} type error${count === 1 ? "" : "s"}. ` +
+          `Fix ${count === 1 ? "it" : "them"} and publish again, or publish ` +
+          `without the check with --no-typecheck.`,
+      };
+    }
 
     const dir =
       options.outDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "val-publish-"));
-    for (const artifact of artifacts) {
-      writeArtifact(dir, artifact.key, artifact.body);
-    }
+    await timer.step("write artifacts", async (writing) => {
+      writing.note(`${artifacts.length} artifacts`);
+      for (const artifact of artifacts) {
+        writeArtifact(dir, artifact.key, artifact.body);
+      }
+    });
     /*
      * The layer: sent when content does not hold this one, named when it
      * does. The rev is a digest of the built chunks, so "content has this" is
      * a fact rather than a hope.
      */
     let layerRev: string | null | undefined;
-    if (layer === null) layerRev = null;
+    if (reused !== null) layerRev = reused;
+    else if (layer === null) layerRev = null;
     else if (layer.rev === target.project.rev) layerRev = layer.rev;
-    else writeArtifact(dir, "layer", zlib.gzipSync(JSON.stringify(layer)));
+    else {
+      await timer.step("write layer", async () =>
+        writeArtifact(dir, "layer", zlib.gzipSync(JSON.stringify(layer))),
+      );
+    }
 
     return {
       status: "built",
@@ -563,10 +685,22 @@ export async function buildArtifacts(options: {
       linksOwnCss: built.linksOwnCss,
       ...(layerRev !== undefined ? { layerRev } : {}),
       baseRev: target.base.rev,
+      // The key of the layer this names: the one built here, or the one
+      // content holds because the keys matched. Not of no layer, nor of one
+      // that could carry nothing.
+      ...(inputKey !== null &&
+      layerRev !== null &&
+      (reused !== null || (layer !== null && layer.rev !== "none"))
+        ? { layerInputKey: inputKey }
+        : {}),
       warnings,
       typecheck,
     };
   } catch (e) {
+    stopTypecheck();
+    // Settled before the error goes back, so the timings say how long the
+    // check ran rather than nothing. A stopped worker exits at once.
+    await typechecking.catch(() => undefined);
     if (e instanceof node.PinSkewError) {
       return {
         status: "error",

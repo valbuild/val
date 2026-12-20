@@ -34,7 +34,7 @@ export async function buildInputId(input: BuildInput): Promise<string> {
   const record = {
     v: 1,
     builder: VERSION,
-    target: { base, project: input.target.project },
+    target: { base, project: projectLayer(input.target.project) },
     files: await digests(input.files, withoutBakedJob),
     projectSource: input.projectSource
       ? await digests(input.projectSource, withoutBakedJob)
@@ -49,6 +49,22 @@ export async function buildInputId(input: BuildInput): Promise<string> {
     extra: await digests(input.extraInputs ?? {}),
   };
   return (await sha256Hex(canonicalJson(record))).slice(0, 32);
+}
+
+/**
+ * The project half by the fields a build reads, and no others: a content
+ * service can send more beside them (`inputKey`, what the layer was built
+ * from), and a field the build never reads must not make the same build
+ * another one.
+ */
+function projectLayer({
+  rev,
+  rsc,
+  modules,
+  css,
+  workerOnly,
+}: BuildInput["target"]["project"]): BuildInput["target"]["project"] {
+  return { rev, rsc, modules, css, workerOnly };
 }
 
 async function digests(
@@ -67,7 +83,7 @@ async function digests(
 }
 
 /** JSON with every object's keys sorted, so the order a record was built in does not matter. */
-function canonicalJson(value: unknown): string {
+export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
     const entries = Object.entries(value)

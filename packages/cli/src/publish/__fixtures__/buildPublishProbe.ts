@@ -83,6 +83,7 @@ type Report = {
     layerRev: string | null;
     baseRev: string | null;
     linksOwnCss: boolean | null;
+    layerInputKey: string | null;
     keys: string[];
   }>;
   buildTargetCalls: number;
@@ -110,6 +111,17 @@ type Report = {
   warnedAboutPlatformFacts: boolean;
   /** What it said of the typecheck. */
   typecheckSaid: string[];
+  /** What it said of the dependency layer. */
+  layerSaid: string[];
+  /** The layer it uploaded, as content would hand it back, when it did. */
+  uploadedLayer: {
+    rev: string;
+    modules: Record<string, string>;
+    css: Record<string, string>;
+    workerOnly: string[];
+  } | null;
+  /** Every request under `/v1/publish`: declare, upload, confirm, verify, promote. */
+  publishCalls: string[];
 };
 
 /** A 1x1 PNG: small enough to inline, so the page carries it as a data URI. */
@@ -118,9 +130,94 @@ const LOGO = Buffer.from(
   "base64",
 );
 
-function writeProject(): string {
+/**
+ * A pnpm lockfile naming only the TypeScript this package has installed, and
+ * a tsconfig that checks one file: enough for the publish's typecheck to run
+ * rather than be skipped, and to find exactly the error that file has.
+ */
+const TYPECHECKED: Record<string, string> = {
+  "pnpm-lock.yaml": `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    devDependencies:
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
+packages:
+
+  typescript@5.9.3:
+    resolution: {integrity: sha512-0000}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+snapshots:
+
+  typescript@5.9.3: {}
+`,
+  "tsconfig.json": JSON.stringify({
+    compilerOptions: {
+      target: "ES2022",
+      lib: ["ES2022"],
+      module: "ESNext",
+      moduleResolution: "bundler",
+      strict: true,
+      noEmit: true,
+      types: [],
+    },
+    include: ["src/check.ts"],
+  }),
+  "src/check.ts": 'export const n: number = "one";\n',
+};
+
+/**
+ * A lockfile, so the layer's inputs can all be read and it has a key. npm's,
+ * so the typecheck -- which wants pnpm's -- says why it did not run, as it
+ * does for the plain project, rather than checking this one.
+ */
+const LOCKED: Record<string, string> = {
+  "package-lock.json": JSON.stringify({ lockfileVersion: 3, packages: {} }),
+};
+
+/** The same project, after an install that moved a package. */
+const RELOCKED: Record<string, string> = {
+  "package-lock.json": JSON.stringify({
+    lockfileVersion: 3,
+    packages: { "node_modules/picocolors": { version: "1.1.1" } },
+  }),
+};
+
+/** A dependency the project did not have, imported by a new route. */
+const NEW_DEPENDENCY: Record<string, string> = {
+  "package.json": JSON.stringify({
+    ...(JSON.parse(PROJECT["package.json"]!) as object),
+    dependencies: {
+      ...(
+        JSON.parse(PROJECT["package.json"]!) as {
+          dependencies: Record<string, string>;
+        }
+      ).dependencies,
+      zod: "^3.0.0",
+    },
+  }),
+  "src/routes/schema.tsx": `import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
+const name = z.string().parse("zod");
+export const Route = createFileRoute("/schema")({
+  component: () => <p>{name}</p>,
+});
+`,
+};
+
+function writeProject(extra: Record<string, string> = {}): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "val-publish-probe-"));
-  for (const [key, text] of Object.entries(PROJECT)) {
+  for (const [key, text] of Object.entries({ ...PROJECT, ...extra })) {
     const file = path.join(root, ...key.split("/"));
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
@@ -152,6 +249,7 @@ async function publishOnce(
   root: string,
   fake: FakeContentService,
   branch = "main",
+  options: { rebuildLayer?: boolean } = {},
 ): Promise<Report> {
   const before = listed(root);
   const logged: string[] = [];
@@ -161,6 +259,7 @@ async function publishOnce(
     branch,
     env: { VAL_PROJECT_TOKEN: TOKEN, VAL_CONTENT_URL: fake.url },
     sleep: () => Promise.resolve(),
+    ...options,
     log: (line: string) => {
       logged.push(line);
     },
@@ -173,6 +272,7 @@ async function publishOnce(
       layerRev: string | null;
       baseRev?: string | null;
       linksOwnCss: boolean | null;
+      layerInputKey?: string | null;
       artifacts: Array<{ key: string }>;
     };
     return {
@@ -182,6 +282,7 @@ async function publishOnce(
       layerRev: d.layerRev,
       baseRev: d.baseRev ?? null,
       linksOwnCss: d.linksOwnCss,
+      layerInputKey: d.layerInputKey ?? null,
       keys: d.artifacts.map((a) => a.key).sort(),
     };
   });
@@ -200,6 +301,18 @@ async function publishOnce(
     uploadedLayerRev: layer
       ? (JSON.parse(zlib.gunzipSync(layer).toString("utf8")) as { rev: string })
           .rev
+      : null,
+    uploadedLayer: layer
+      ? (({ rev, modules, css, workerOnly }) => ({
+          rev,
+          modules,
+          css,
+          workerOnly,
+        }))(
+          JSON.parse(zlib.gunzipSync(layer).toString("utf8")) as NonNullable<
+            Report["uploadedLayer"]
+          >,
+        )
       : null,
     sourceHasRoute: source
       ? "src/routes/index.tsx" in
@@ -232,6 +345,10 @@ async function publishOnce(
       (line) => line.startsWith("warn:") && line.includes("publishes"),
     ),
     typecheckSaid: logged.filter((line) => /typecheck/i.test(line)),
+    layerSaid: logged.filter((line) => /dependency layer/i.test(line)),
+    publishCalls: fake.calls
+      .map((c) => c.path)
+      .filter((p) => p.startsWith("/v1/publish")),
   };
 }
 
@@ -275,7 +392,90 @@ function wiredBranchOf(source: Buffer): string | null {
       third.close(),
     );
 
-    process.stdout.write(`${JSON.stringify({ fresh, held, elsewhere })}\n`);
+    // A project with a type error, typechecked: stopped before it is declared.
+    const typeErrorRoot = writeProject(TYPECHECKED);
+    const fourth = await startFakeContentService({ token: TOKEN });
+    const typeError = await publishOnce(typeErrorRoot, fourth).finally(() => {
+      fourth.close();
+      fs.rmSync(typeErrorRoot, { recursive: true, force: true });
+    });
+
+    // A platform whose base layer pins a package the project's layer
+    // bundles at another version: stopped, saying which and what to change.
+    const fifth = await startFakeContentService({
+      token: TOKEN,
+      buildTarget: {
+        ...FAKE_BUILD_TARGET,
+        base: { ...FAKE_BUILD_TARGET.base, pins: { picocolors: "0.0.0" } },
+      },
+    });
+    const pinSkew = await publishOnce(root, fifth).finally(() => fifth.close());
+
+    // A dependency added since the layer content holds: a new layer, sent.
+    const newDependencyRoot = writeProject(NEW_DEPENDENCY);
+    const sixth = await startFakeContentService({
+      token: TOKEN,
+      buildTarget: {
+        ...FAKE_BUILD_TARGET,
+        project: {
+          ...FAKE_BUILD_TARGET.project,
+          rev: fresh.uploadedLayerRev,
+        },
+      },
+    });
+    const newDependency = await publishOnce(newDependencyRoot, sixth).finally(
+      () => {
+        sixth.close();
+        fs.rmSync(newDependencyRoot, { recursive: true, force: true });
+      },
+    );
+
+    /*
+     * A project whose layer has a key: published once to a content service
+     * holding nothing, then to one holding what that publish sent -- the
+     * layer, and the key it was declared with -- as real content hands both
+     * back with the build target.
+     */
+    const lockedRoot = writeProject(LOCKED);
+    const relockedRoot = writeProject(RELOCKED);
+    let keyed: Report, reused: Report, rebuilt: Report, relocked: Report;
+    try {
+      const seventh = await startFakeContentService({ token: TOKEN });
+      keyed = await publishOnce(lockedRoot, seventh).finally(() =>
+        seventh.close(),
+      );
+      const holding = () =>
+        startFakeContentService({
+          token: TOKEN,
+          buildTarget: {
+            ...FAKE_BUILD_TARGET,
+            project: {
+              ...FAKE_BUILD_TARGET.project,
+              ...keyed.uploadedLayer!,
+              inputKey: keyed.declared[0]!.layerInputKey,
+            },
+          },
+        });
+      const eighth = await holding();
+      reused = await publishOnce(lockedRoot, eighth).finally(() =>
+        eighth.close(),
+      );
+      const ninth = await holding();
+      rebuilt = await publishOnce(lockedRoot, ninth, "main", {
+        rebuildLayer: true,
+      }).finally(() => ninth.close());
+      const tenth = await holding();
+      relocked = await publishOnce(relockedRoot, tenth).finally(() =>
+        tenth.close(),
+      );
+    } finally {
+      fs.rmSync(lockedRoot, { recursive: true, force: true });
+      fs.rmSync(relockedRoot, { recursive: true, force: true });
+    }
+
+    process.stdout.write(
+      `${JSON.stringify({ fresh, held, elsewhere, typeError, pinSkew, newDependency, keyed, reused, rebuilt, relocked })}\n`,
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

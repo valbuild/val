@@ -6,6 +6,7 @@ import { getSettings, uploadRemoteFile } from "@valbuild/server";
 import { formatFixedFiles } from "./formatFixedFiles";
 import { findAndEvalValConfigFile } from "./utils/evalValConfigFile";
 import { createDefaultValFSHost, runValidation } from "./runValidation";
+import type { Timer } from "./publish/timings";
 import {
   sourcePathToCodeFrame,
   sourcePathToLocationParts,
@@ -97,6 +98,7 @@ export async function validateOnce({
   prettier,
   blockingOnly = false,
   strict = false,
+  timer,
 }: {
   projectRoot: string;
   fix: boolean;
@@ -114,6 +116,8 @@ export async function validateOnce({
    * `@valbuild/shared`.
    */
   strict?: boolean;
+  /** Times the steps inside, for `val publish --timings`. */
+  timer?: Timer;
 }): Promise<number> {
   const valConfigFile = await findAndEvalValConfigFile(projectRoot);
 
@@ -138,6 +142,7 @@ export async function validateOnce({
   });
 
   console.log(picocolors.greenBright(`Found ${valFiles.length} files...`));
+  timer?.note(`${valFiles.length} files`);
 
   const fixedFiles = new Set<string>();
   let totalErrors = 0;
@@ -193,6 +198,7 @@ export async function validateOnce({
         ),
     },
     fs: createDefaultValFSHost(),
+    ...(timer ? { timer } : {}),
   })) {
     switch (event.type) {
       case "file-valid":
