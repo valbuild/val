@@ -1579,7 +1579,8 @@ export function useAI(
       ) {
         const timing = turnTimer.end(message.id);
         if (timing !== null) Internal.log.info(describeTurnTiming(timing));
-        // The first version's turn, if it is this one (`setupMode.ts`).
+        // The first version's turn, if it is this one (`setupMode.ts`):
+        // sent here, or taken over after a reload (`ai_watching`).
         if (ownedPromptIdsRef.current.has(message.id)) {
           noteTurnEnded(
             message.type === "ai_response"
@@ -1591,6 +1592,7 @@ export function useAI(
                       ? message.message
                       : "The build was stopped.",
                 },
+            sessionIdRef.current,
           );
         }
         // A change not checked yet is checked now, beside what comes next.

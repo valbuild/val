@@ -1,10 +1,16 @@
-import type { SetupForStudio } from "./conversationThread";
+import {
+  resetConversationThreads,
+  setConversationThread,
+  type SetupForStudio,
+} from "./conversationThread";
+import { reportCodeMode } from "../proposals/codeMode";
 import {
   noteFirstTurnSent,
   noteTurnEnded,
   reportBuildSteps,
   reportSetupTurnRunning,
   resetSetupTab,
+  setupModeNow,
   setupModeOf,
   setupTabState,
   type SetupModeInput,
@@ -45,11 +51,19 @@ function input(over: Partial<SetupModeInput> = {}): SetupModeInput {
     tab: tabNow(),
     built: false,
     updating: false,
+    firstSession: null,
     ...over,
   };
 }
 
-beforeEach(() => resetSetupTab());
+const S1 = "11111111-1111-4111-8111-111111111111";
+const S2 = "22222222-2222-4222-8222-222222222222";
+
+beforeEach(() => {
+  resetSetupTab();
+  resetConversationThreads();
+  reportCodeMode(null);
+});
 
 describe("setup mode", () => {
   test("is on at the setup's proposal while content says it has a first version", () => {
@@ -118,7 +132,7 @@ describe("setup mode", () => {
 
   test("is ready once the first turn ended well and the proposal's build has landed, and says to tell content", () => {
     noteFirstTurnSent();
-    noteTurnEnded({ status: "ok" });
+    noteTurnEnded({ status: "ok" }, S1);
     const notBuilt = setupModeOf(input());
     expect(notBuilt.kind === "on" && notBuilt.status).toBe("building");
     const stillBuilding = setupModeOf(input({ built: true, updating: true }));
@@ -130,11 +144,11 @@ describe("setup mode", () => {
   });
 
   test("only the first turn's end counts", () => {
-    noteTurnEnded({ status: "failed", reason: "Not this one" });
+    noteTurnEnded({ status: "failed", reason: "Not this one" }, S2);
     expect(tabNow().firstTurn).toBe(null);
     noteFirstTurnSent();
-    noteTurnEnded({ status: "failed", reason: "The model is overloaded" });
-    noteTurnEnded({ status: "ok" });
+    noteTurnEnded({ status: "failed", reason: "The model is overloaded" }, S1);
+    noteTurnEnded({ status: "ok" }, S1);
     expect(setupModeOf(input({ built: true }))).toMatchObject({
       status: "failed",
       failure: "The model is overloaded",
@@ -178,5 +192,44 @@ describe("setup mode", () => {
         }),
       ).kind,
     ).toBe("on");
+  });
+
+  test("a turn taken over after a reload, in the session that builds it, is the first turn", () => {
+    // This tab did not send the brief: it took the turn over (`ai_watching`).
+    noteTurnEnded({ status: "failed", reason: "The model is overloaded" }, S1);
+    expect(setupModeOf(input({ firstSession: S1 }))).toMatchObject({
+      status: "failed",
+      failure: "The model is overloaded",
+    });
+    // A turn in another chat is not.
+    expect(setupModeOf(input({ firstSession: S2 })).kind === "on").toBe(true);
+    const other = setupModeOf(input({ firstSession: S2 }));
+    expect(other.kind === "on" && other.status).toBe("building");
+    // Try again: the failure no longer stands while it runs.
+    noteFirstTurnSent();
+    const retrying = setupModeOf(input({ firstSession: S1 }));
+    expect(retrying.kind === "on" && retrying.status).toBe("building");
+  });
+
+  test("a taken-over turn that ends well is ready once the build is served", () => {
+    noteTurnEnded({ status: "ok" }, S1);
+    const outstanding = setupModeOf(
+      input({ firstSession: S1, built: true, updating: true }),
+    );
+    expect(outstanding.kind === "on" && outstanding.status).toBe("building");
+    expect(setupModeOf(input({ firstSession: S1, built: true }))).toMatchObject(
+      { status: "ready", tellReady: true },
+    );
+  });
+
+  test("follows the proposal, not the chat: New chat does not end it", () => {
+    reportCodeMode({ name: "p1", displayName: "First version", on: true });
+    setConversationThread({ setup: setup(), segments: [] });
+    expect(setupModeNow().kind).toBe("on");
+    // New chat, or another chat picked: the chat leaves the thread.
+    setConversationThread(null);
+    const after = setupModeNow();
+    expect(after.kind).toBe("on");
+    expect(after.kind === "on" && after.status).toBe("building");
   });
 });

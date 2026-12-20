@@ -20,14 +20,12 @@ import { cn } from "../designSystem/cn";
 import { Avatar } from "../Avatar";
 import { StudioMark } from "../shell/ValLogo";
 import type { ShellLogo } from "../shell/types";
-import {
-  PendingWriteHoldProvider,
-  usePendingWriteHold,
-} from "../PendingWriteHold";
+import { PendingWriteHoldProvider } from "../PendingWriteHold";
 import { useAIChatActions } from "../AIChatActionsContext";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
 import { useSiteLinks } from "../../hooks/conversationThread";
 import {
+  FIRST_VERSION_WRITES_HELD,
   closeSetupCard,
   noteFirstTurnSent,
   noteSetupReady,
@@ -82,7 +80,7 @@ export function SetupModeDriver() {
 }
 
 /** The words the person reads while nothing can be edited. */
-export const BEING_BUILT_NOTE = "Being built. You can edit this in a moment.";
+export const BEING_BUILT_NOTE = FIRST_VERSION_WRITES_HELD;
 
 /** What the composer says while the first version is built. */
 export const ASK_WHILE_BUILDING =
@@ -623,9 +621,10 @@ export function SetupStatusNotice() {
 }
 
 /**
- * Nothing in here can be written while the first version is built. Adds
- * to a hold from further up -- the pending changes still loading -- rather
- * than lifting it.
+ * Nothing in here can be written while the first version is built: every
+ * field in the Studio reads it (`AnyField`), wherever it is drawn -- the
+ * editor, On this page, Settings, an override of the editor. Adds to a hold
+ * from further up rather than lifting it (`PendingWriteHoldProvider`).
  */
 export function SetupHold({
   held,
@@ -634,11 +633,8 @@ export function SetupHold({
   held: boolean;
   children: ReactNode;
 }) {
-  const parent = usePendingWriteHold();
   return (
-    <PendingWriteHoldProvider held={held || parent}>
-      {children}
-    </PendingWriteHoldProvider>
+    <PendingWriteHoldProvider held={held}>{children}</PendingWriteHoldProvider>
   );
 }
 

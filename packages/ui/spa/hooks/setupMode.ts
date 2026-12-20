@@ -3,11 +3,11 @@ import { z } from "zod";
 import { codeModeState, subscribeCodeMode } from "../proposals/codeMode";
 import type { AITool } from "./useAIWebSocket";
 import {
-  conversationThread,
   proposalFactsNow,
   setupProposalName,
   subscribeConversationThread,
   subscribeProposalFacts,
+  threadOfTab,
   writeSetup,
   type SetupForStudio,
 } from "./conversationThread";
@@ -73,6 +73,16 @@ export type SetupTabState = {
   awaitingFirstTurn: boolean;
   /** A turn runs in the chat, this tab's or not. */
   turnRunning: boolean;
+  /**
+   * The last turn of this tab's that ended, and in which session: after a
+   * reload the tab takes over the turn that was running (`ai_watching`)
+   * without having sent it, and when it is in the session that builds the
+   * first version, how it ends is how the first turn ended.
+   */
+  lastEnded: {
+    sessionId: string | null;
+    outcome: { status: "ok" } | { status: "failed"; reason: string };
+  } | null;
 };
 
 const EMPTY: SetupTabState = {
@@ -83,6 +93,7 @@ const EMPTY: SetupTabState = {
   readyHere: false,
   awaitingFirstTurn: false,
   turnRunning: false,
+  lastEnded: null,
 };
 
 let tab: SetupTabState = EMPTY;
@@ -219,18 +230,27 @@ export function replayBuildSteps(
  * turn of this tab's to end is the first one, and how it ends decides.
  */
 export function noteFirstTurnSent(): void {
-  set({ ...tab, firstTurn: null, awaitingFirstTurn: true });
+  set({ ...tab, firstTurn: null, awaitingFirstTurn: true, lastEnded: null });
 }
 
 /**
- * A turn this tab sent ended: `useAI`, for every one. Only the first one
- * after {@link noteFirstTurnSent} counts.
+ * A turn of this tab's ended, sent here or taken over after a reload:
+ * `useAI`, for every one, with the chat's session. The first one after
+ * {@link noteFirstTurnSent} is the first turn; any other counts as it when
+ * it is in the session that builds the first version and this tab did not
+ * see the first turn end (`setupModeOf`).
  */
 export function noteTurnEnded(
   outcome: { status: "ok" } | { status: "failed"; reason: string },
+  sessionId: string | null,
 ): void {
-  if (!tab.awaitingFirstTurn) return;
-  set({ ...tab, firstTurn: outcome, awaitingFirstTurn: false });
+  set({
+    ...tab,
+    lastEnded: { sessionId, outcome },
+    ...(tab.awaitingFirstTurn
+      ? { firstTurn: outcome, awaitingFirstTurn: false }
+      : {}),
+  });
 }
 
 /** Whether a turn runs in the chat: `useAI`, as it changes. */
@@ -289,8 +309,14 @@ export type SetupModeInput = {
   tab: SetupTabState;
   /** The proposal's first version is built, as the top bar knows it. */
   built: boolean;
-  /** The proposal is being built now. */
+  /**
+   * The proposal's code is not served yet: being built, due a build,
+   * installing, or failed (`codeOutstanding`). An older build does not
+   * show the first version's changes.
+   */
   updating: boolean;
+  /** The session that builds the first version: the thread's first. */
+  firstSession: string | null;
 };
 
 /**
@@ -308,14 +334,26 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
   const proposal = setup.firstVersion.proposal ?? setupProposalName(setup);
   if (proposal !== here) return { kind: "off" };
   const plan = state.plan ?? [];
+  /*
+   * How the first turn ended: as this tab saw it, or -- taken over after a
+   * reload -- the last turn it saw end in the session that builds it.
+   */
+  const firstTurn =
+    state.firstTurn ??
+    (!state.awaitingFirstTurn &&
+    state.lastEnded !== null &&
+    input.firstSession !== null &&
+    state.lastEnded.sessionId === input.firstSession
+      ? state.lastEnded.outcome
+      : null);
   const allDone =
     plan.length > 0 && plan.every((step) => state.finished.has(step.id));
   const landed = input.built && !input.updating;
   const readyOnServer = setup.firstVersion.status === "ready";
   const readySeen =
-    state.firstTurn?.status === "ok"
+    firstTurn?.status === "ok"
       ? landed
-      : state.firstTurn === null &&
+      : firstTurn === null &&
         !state.awaitingFirstTurn &&
         allDone &&
         landed &&
@@ -323,7 +361,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
   const status: "building" | "ready" | "failed" =
     readyOnServer || state.readyHere || readySeen
       ? "ready"
-      : state.firstTurn?.status === "failed"
+      : firstTurn?.status === "failed"
         ? "failed"
         : "building";
   const doingIndex =
@@ -357,8 +395,8 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
         ? null
         : { index: doingIndex, total: plan.length, doing: doing.doing },
     failure:
-      status === "failed" && state.firstTurn?.status === "failed"
-        ? state.firstTurn.reason
+      status === "failed" && firstTurn?.status === "failed"
+        ? firstTurn.reason
         : null,
     tellReady: status === "ready" && !readyOnServer && !state.readyHere,
     readyHere: state.readyHere,
@@ -367,6 +405,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
 
 let last: {
   setup: SetupForStudio | null;
+  firstSession: string | null;
   here: string | null;
   tab: SetupTabState;
   built: boolean;
@@ -380,7 +419,10 @@ let last: {
  * so a reader renders only when its answer moves.
  */
 export function setupModeNow(): SetupMode {
-  const setup = conversationThread()?.setup ?? null;
+  // The tab's thread, not only the chat's: New chat does not end setup mode.
+  const thread = threadOfTab();
+  const setup = thread?.setup ?? null;
+  const firstSession = thread?.segments[0]?.sessionId ?? null;
   const here = codeModeState().proposal?.name ?? null;
   const proposal =
     setup === null || setup.firstVersion === null
@@ -393,6 +435,7 @@ export function setupModeNow(): SetupMode {
   if (
     last !== null &&
     last.setup === setup &&
+    last.firstSession === firstSession &&
     last.here === here &&
     last.tab === tab &&
     last.built === built &&
@@ -400,10 +443,10 @@ export function setupModeNow(): SetupMode {
   ) {
     return last.mode;
   }
-  const next = setupModeOf({ setup, here, tab, built, updating });
+  const next = setupModeOf({ setup, here, tab, built, updating, firstSession });
   const mode =
     last !== null && sameSetupMode(last.mode, next) ? last.mode : next;
-  last = { setup, here, tab, built, updating, mode };
+  last = { setup, firstSession, here, tab, built, updating, mode };
   return mode;
 }
 
@@ -522,8 +565,16 @@ This conversation started on val.build. The person's first message is their prom
 - The person can write while you build. What they ask is for after the first version, unless it changes what you are building: then build it in.`;
 
 /**
- * Whether the first version is being built here now, for what the assistant
- * is offered and told: setup mode, and not ready.
+ * What a write from the Studio is answered while the first version is
+ * built: the same words the fields say.
+ */
+export const FIRST_VERSION_WRITES_HELD =
+  "Being built. You can edit this in a moment.";
+
+/**
+ * Whether the first version is being built here now: what the assistant is
+ * offered and told, and whether a write from the Studio's own controls is
+ * refused (`useAddPatch`). The assistant's writes are its own and go on.
  */
 export function setupBuildingNow(): boolean {
   return firstVersionBuilding(setupModeNow());

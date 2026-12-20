@@ -161,6 +161,7 @@ import {
   reportProposalUpdating,
 } from "../../hooks/conversationThread";
 import {
+  codeOutstanding,
   contentIsWorkingOn,
   proposalCodeState,
   proposalFactsOf,
@@ -532,7 +533,8 @@ export function useProposalsBar({
       domainsUrl,
     });
   }, [listed, currentJson, listedSiteUrl, domainsUrl]);
-  const updatingName = code?.state === "building" ? (here?.name ?? null) : null;
+  // Any code not served yet holds setup mode's ready, not only a build.
+  const updatingName = codeOutstanding(code) ? (here?.name ?? null) : null;
   useEffect(() => {
     reportProposalUpdating(updatingName);
   }, [updatingName]);

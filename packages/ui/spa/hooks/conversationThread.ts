@@ -585,6 +585,10 @@ export function writeSetup(
       .then((setup) => {
         if (setup !== null && current?.setup.id === setup.id) {
           setConversationThread({ ...current, setup });
+        } else if (setup !== null && last?.setup.id === setup.id) {
+          // Left by the chat, still the tab's: setup mode reads it.
+          last = { ...last, setup };
+          for (const listener of listeners) listener();
         }
         return setup;
       });
@@ -723,6 +727,12 @@ export function setupProposalName(setup: SetupForStudio): string | null {
  * born). One per tab: there is one assistant.
  */
 let current: ConversationThread | null = null;
+/**
+ * The last thread the chat was in, kept after the chat leaves it (New chat,
+ * another chat picked): setup mode follows the proposal, not the chat, so
+ * it holds until the first version is ready whatever the chat shows.
+ */
+let last: ConversationThread | null = null;
 const listeners = new Set<() => void>();
 
 /** Listen for the thread changing: for stores derived from it. */
@@ -749,7 +759,22 @@ export function conversationThread(): ConversationThread | null {
 export function setConversationThread(thread: ConversationThread | null): void {
   if (thread === current) return;
   current = thread;
+  if (thread !== null) last = thread;
   for (const listener of listeners) listener();
+}
+
+/**
+ * The thread this tab arrived in: the chat's, or -- once the chat left it
+ * -- the last one it was in. What setup mode reads (`setupMode.ts`).
+ */
+export function threadOfTab(): ConversationThread | null {
+  return current ?? last;
+}
+
+/** For tests and stories: forget the thread the tab arrived in, too. */
+export function resetConversationThreads(): void {
+  last = null;
+  setConversationThread(null);
 }
 
 /**
@@ -823,8 +848,8 @@ export function reportProposalFacts(
 }
 
 /**
- * The proposal this Studio is in is being built now (`proposalCodeState`
- * says `building`: this tab's build, or Val Build's), or `null`. What says
+ * The proposal this Studio is in has code not served yet (`codeOutstanding`:
+ * being built, due a build, installing, or failed), or `null`. What says
  * whether a first version that was built is the one with the assistant's
  * changes (`setupMode.ts`).
  */

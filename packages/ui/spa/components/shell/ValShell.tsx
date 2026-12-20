@@ -2,6 +2,10 @@ import {
   CommentsFollowChat,
   CommentsProvider,
 } from "../comments/CommentsContext";
+import {
+  firstVersionBuilding as isFirstVersionBuilding,
+  useSetupModeFact,
+} from "../../hooks/setupMode";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ValBuildAccess } from "./useValBuildAccess";
@@ -1362,7 +1366,13 @@ const ValShellBody = memo(function ValShellBody({
    * `useCanvasInlineEdit`.
    */
   const [selectMode, setSelectMode] = useSelectModePreference();
-  const inlineEditEnabled = selectMode === "edit" && pendingChangesLoaded;
+  /*
+   * Setup mode: no typing into the page while the first version is built.
+   * One boolean, so this renders only when it turns (`stores.md`).
+   */
+  const firstVersionBuilding = useSetupModeFact(isFirstVersionBuilding);
+  const inlineEditEnabled =
+    selectMode === "edit" && pendingChangesLoaded && !firstVersionBuilding;
   const inlineEdit = useCanvasInlineEdit({ enabled: inlineEditEnabled });
   const componentsCode = useMemo<ComponentsCode>(
     () => ({
