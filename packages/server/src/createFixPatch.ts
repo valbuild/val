@@ -25,6 +25,7 @@ import {
 } from "./extractMetadata";
 import { galleryEntryOf } from "./galleryEntryKey";
 import { getValidationErrorFileRef } from "./getValidationErrorFileRef";
+import { richTextImageSchema } from "@valbuild/shared/internal";
 import path from "path";
 import {
   fallbackRemoteHost,
@@ -659,11 +660,17 @@ export async function createFixPatch(
         });
         continue;
       }
-      const { schema: schemaAtPath } = Internal.resolvePath(
+      const { schema: resolvedAtPath } = Internal.resolvePath(
         modulePath,
         moduleSource,
         moduleSchema,
       );
+      // A rich text image's `src` resolves to the rich text: its image
+      // schema, the one its ref was hashed with, is the `img` option.
+      const schemaAtPath =
+        resolvedAtPath.type === "richtext"
+          ? (richTextImageSchema(resolvedAtPath) ?? resolvedAtPath)
+          : resolvedAtPath;
 
       if (schemaAtPath.type === "image" || schemaAtPath.type === "file") {
         // First, whether the ref's host still serves its project at all: a

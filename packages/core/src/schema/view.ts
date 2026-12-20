@@ -9,6 +9,12 @@ import {
   ValidationError,
   ValidationErrors,
 } from "./validation/ValidationError";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 export type SerializedValViewSchema = {
   type: "view";
@@ -22,6 +28,10 @@ export type SerializedValViewSchema = {
   moduleFilePath: ModuleFilePath;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -62,8 +72,8 @@ export class ValViewSchema<
      * Studio navigates to a view, it does not resolve one.
      */
     private readonly valModule: unknown = undefined,
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
   ) {
     super();
@@ -199,7 +209,8 @@ export class ValViewSchema<
    *   title: "Hello",
    * });
    */
-  readonly(isReadonly: boolean = true): ValViewSchema<Id, T> {
+  readonly(flag: AccessFlagInput = true): ValViewSchema<Id, T> {
+    const isReadonly = toAccessFlag(flag);
     return new ValViewSchema(
       this.moduleFilePath,
       this.valModule,
@@ -229,7 +240,8 @@ export class ValViewSchema<
    *   title: "Hello",
    * });
    */
-  hidden(isHidden: boolean = true): ValViewSchema<Id, T> {
+  hidden(flag: AccessFlagInput = true): ValViewSchema<Id, T> {
+    const isHidden = toAccessFlag(flag);
     return new ValViewSchema(
       this.moduleFilePath,
       this.valModule,
@@ -244,8 +256,7 @@ export class ValViewSchema<
       type: "view",
       opt: false,
       moduleFilePath: this.moduleFilePath as unknown as ModuleFilePath,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     } satisfies SerializedValViewSchema;
   }

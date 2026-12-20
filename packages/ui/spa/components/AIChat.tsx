@@ -10,7 +10,6 @@ import {
 import { useCommentDrafts, useComments } from "./comments/CommentsContext";
 import { NEW_CHAT } from "./comments/commentStore";
 import { COMMENT_VIOLET } from "./comments/CommentPin";
-import { thinkingTail } from "./aiThinking";
 import { Internal } from "@valbuild/core";
 import React, {
   useState,
@@ -23,7 +22,10 @@ import React, {
   type ReactNode,
 } from "react";
 import ReactMarkdown from "react-markdown";
-import { assistantMarkdownComponents } from "./assistantMarkdown";
+import {
+  assistantMarkdownComponents,
+  assistantRemarkPlugins,
+} from "./assistantMarkdown";
 import { ScrollArea } from "./designSystem/scroll-area";
 import { Button } from "./designSystem/button";
 import { cn } from "./designSystem/cn";
@@ -73,6 +75,21 @@ import { urlOf, type PickedElement } from "@valbuild/shared/internal";
 import { CopyableCodeBlock } from "./designSystem/CopyableCodeBlock";
 import { AIChatEditor } from "./AIChatEditor";
 import { AIChatModelPicker } from "./AIChatModelPicker";
+import {
+  EarlierPartPending,
+  PhaseLine,
+  ProgressLines,
+  PublishedLine,
+  ThreadWelcome,
+  type ChatThreadItem,
+  type ChatThreadView,
+} from "./AIChatThread";
+import {
+  AICreditsLowNotice,
+  AICreditsOutNotice,
+  AICreditsPill,
+} from "./AICredits";
+import { aiCreditsState, type AICredits } from "./aiCreditsModel";
 import type {
   ChatBlockNode,
   ChatDocument,
@@ -192,8 +209,8 @@ export type ChatMessage = {
   turnStats?: TurnStats;
   /**
    * The model's thinking, summarised, since it last said or did something:
-   * shown as one line while the reply is on its way (`aiThinking.ts`). Never
-   * on a message that is over.
+   * shown open, as it streams, while the reply is on its way (`LiveThinking`).
+   * Never on a message that is over.
    */
   thinking?: string;
   /**
@@ -464,7 +481,10 @@ export type AIChatHandle = {
    * on whichever model was picked last, without ever showing the choice. It
    * waits above the composer with the model picker until they send it.
    */
-  sendUserMessage: (text: string) => void;
+  sendUserMessage: (
+    text: string,
+    attachments?: ChatMessageAttachment[],
+  ) => void;
   /**
    * Add a finished message to the end of the transcript: someone else's
    * question in a shared chat, as it is asked (see `AIChatTogether`).
@@ -574,6 +594,13 @@ export type AIChatProps = {
   emptyStateOverride?: ReactNode;
   /** Shown above the composer: the background checks (`ChecksBar`). */
   aboveComposer?: ReactNode;
+  /**
+   * A conversation carried on from the setup on val.build
+   * (`hooks/conversationThread.ts`): its earlier parts, read-only above the
+   * messages, a phase line for this one, and what the assistant says first
+   * in place of the empty state. Absent for an ordinary chat.
+   */
+  thread?: ChatThreadView | null;
   /** Extra class names on the root container */
   className?: string;
   /** Whether the underlying WebSocket connection is ready */
@@ -591,6 +618,12 @@ export type AIChatProps = {
    * which is the only thing that can say how to sign in.
    */
   unavailable?: { message: string; onRetry: () => void };
+  /**
+   * Free AI from Val, when the person runs on it: the picker becomes "Auto"
+   * with what is left, a notice warns when little is, and when none is the
+   * composer is replaced by what they can do. Null or absent: none of that.
+   */
+  credits?: AICredits | null;
   /** Val server mode — controls which auth instructions to show on authError */
   mode: "http" | "fs" | "unknown";
   /** List of past sessions (fetched on demand) */
@@ -1078,10 +1111,12 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     suggestions = DEFAULT_SUGGESTIONS,
     emptyStateOverride,
     aboveComposer,
+    thread = null,
     className,
     isConnected,
     authError,
     unavailable,
+    credits = null,
     mode,
     sessions,
     currentSessionId,
@@ -1497,7 +1532,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   // ---- Imperative handle for WebSocket layer ----
 
   // `handleSend` is declared below the handle, which reaches it through this.
-  const handleSendRef = useRef<((suggestion?: string) => void) | null>(null);
+  const handleSendRef = useRef<
+    | ((suggestion?: string, attachments?: ChatMessageAttachment[]) => void)
+    | null
+  >(null);
   /** A first message waiting for the model to be chosen: see `sendUserMessage`. */
   const [staged, setStaged] = useState<string | null>(null);
   /** Whether the next message sent from outside waits for a model. */
@@ -1506,12 +1544,12 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     sendChecksMessage(text: string) {
       return sendChecksRef.current(text);
     },
-    sendUserMessage(text: string) {
-      if (chooseModelFirstRef.current) {
+    sendUserMessage(text: string, attachments?: ChatMessageAttachment[]) {
+      if (chooseModelFirstRef.current && attachments === undefined) {
         setStaged(text);
         return;
       }
-      handleSendRef.current?.(text);
+      handleSendRef.current?.(text, attachments);
     },
     startAssistantMessage(id: string) {
       const now = Date.now();
@@ -1886,6 +1924,52 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   const isStreaming = currentMessage !== null;
   const isUploading = attachedFiles.some((f) => f.status === "uploading");
   const isEmpty = messages.length === 0;
+  /*
+   * A thread's first session starts with the brief the Studio sent for the
+   * person, which is drawn above, with the setup's progress under it: shown
+   * once, not twice.
+   */
+  const shownMessages =
+    thread?.liveStartsWithBrief === true
+      ? withoutBrief(messages, thread.brief)
+      : messages;
+  /** An earlier session of a thread, or the line where the site went live. */
+  const renderThreadItem = (item: ChatThreadItem) => {
+    if (item.kind === "published") {
+      return (
+        <PublishedLine
+          key={item.key}
+          address={item.address}
+          domainsUrl={item.domainsUrl}
+        />
+      );
+    }
+    return (
+      <section
+        key={item.key}
+        aria-label={item.phaseLine ?? "Earlier in this conversation"}
+        className="flex flex-col gap-4"
+      >
+        {item.phaseLine !== null && <PhaseLine label={item.phaseLine} />}
+        {item.messages.kind === "ready" ? (
+          (item.startsWithBrief
+            ? withoutBrief(item.messages.list, thread?.brief ?? null)
+            : item.messages.list
+          ).map((message) => (
+            <MessageBubble
+              key={message.id}
+              message={message}
+              onRetry={() => {}}
+              onSubmitToolAnswers={() => {}}
+              onCancelToolQuestion={() => {}}
+            />
+          ))
+        ) : (
+          <EarlierPartPending state={item.messages} />
+        )}
+      </section>
+    );
+  };
   chooseModelFirstRef.current =
     isEmpty &&
     !modelLocked &&
@@ -1912,10 +1996,26 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    */
   const [queueStopped, setQueueStopped] = useState(false);
   const composerDisabled = authError || !isConnected;
+  /** Free AI is spent: the composer stays, but nothing can be sent. */
+  const creditsOut = credits !== null && aiCreditsState(credits) === "out";
+  const creditsOutRef = useRef(creditsOut);
+  creditsOutRef.current = creditsOut;
 
   const focusComposer = useCallback(() => {
     editorRef.current?.focus();
   }, [editorRef]);
+  /**
+   * A progress line's change: its words in the composer, for the person to
+   * finish ("Call the site "), with the caret after them.
+   */
+  const draftInComposer = useCallback(
+    (say: string) => {
+      editorRef.current?.setDocument([{ tag: "p", children: [say] }]);
+      setIsEditorEmpty(say.length === 0);
+      requestAnimationFrame(() => editorRef.current?.focus());
+    },
+    [editorRef],
+  );
   // The caret goes back into the composer when the answer lands - see
   // `useComposerFocusRestore` for why it is armed at send time.
   const { armForSend } = useComposerFocusRestore(
@@ -2090,7 +2190,16 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     onSteerMessage !== undefined && ownTurnBusy && queue.length === 0;
 
   const handleSend = useCallback(
-    (suggestion?: string) => {
+    (
+      suggestion?: string,
+      /**
+       * What goes with a message the Studio sends for the person (the
+       * brief's picture), instead of what is attached in the composer.
+       */
+      given?: ChatMessageAttachment[],
+    ) => {
+      // Enter, a suggestion or the queue: none of them sends on spent credits.
+      if (creditsOutRef.current) return;
       let outgoing: string | ChatDocument;
       let displayText: string;
       let outgoingDoc: ChatDocument | undefined;
@@ -2117,10 +2226,13 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         displayText = chatDocumentToPlainText(doc);
       }
 
-      const doneFiles = attachedFiles.filter(
-        (f): f is AttachedFile & { key: string } =>
-          f.status === "done" && f.key !== undefined,
-      );
+      const doneFiles =
+        given !== undefined
+          ? []
+          : attachedFiles.filter(
+              (f): f is AttachedFile & { key: string } =>
+                f.status === "done" && f.key !== undefined,
+            );
 
       // Only spaces: nothing to send, and the composer keeps it. The
       // tray's comments go with what the person wrote, never with a
@@ -2137,11 +2249,13 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         return;
       }
 
-      attachedFiles.forEach((f) => {
-        if (f.previewUrl && f.status !== "done")
-          URL.revokeObjectURL(f.previewUrl);
-      });
-      setAttachedFiles([]);
+      if (given === undefined) {
+        attachedFiles.forEach((f) => {
+          if (f.previewUrl && f.status !== "done")
+            URL.revokeObjectURL(f.previewUrl);
+        });
+        setAttachedFiles([]);
+      }
 
       if (suggestion === undefined) {
         editorRef.current?.clear();
@@ -2161,16 +2275,18 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         displayText,
         doc: outgoingDoc,
         attachments:
-          doneFiles.length > 0
-            ? doneFiles.map(
-                (f): ChatMessageAttachment => ({
-                  key: f.key,
-                  name: f.file.name,
-                  mimeType: f.file.type || undefined,
-                  previewUrl: f.previewUrl,
-                }),
-              )
-            : undefined,
+          given !== undefined && given.length > 0
+            ? given
+            : doneFiles.length > 0
+              ? doneFiles.map(
+                  (f): ChatMessageAttachment => ({
+                    key: f.key,
+                    name: f.file.name,
+                    mimeType: f.file.type || undefined,
+                    previewUrl: f.previewUrl,
+                  }),
+                )
+              : undefined,
         files: doneFiles,
         ...(taken.length > 0 ? { comments: taken } : {}),
         ...(taken.length > 0 && store !== undefined
@@ -2242,7 +2358,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    */
   /** What keeps the send button from sending, for a send asked from afar. */
   const sendBlockedRef = useRef(false);
-  sendBlockedRef.current = isUploading || hasPendingInlineImage || authError;
+  sendBlockedRef.current =
+    isUploading || hasPendingInlineImage || authError || creditsOut;
   useEffect(() => {
     // Not until the chat they were written for is on screen: they would go
     // into a new chat instead. Asked for, it waits, and goes when it loads.
@@ -2334,6 +2451,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    */
   useEffect(() => {
     if (queue.length === 0 || busy || queuePaused || !isConnected) return;
+    // Spent free AI: what is queued waits, as written, for a key of their own.
+    if (creditsOut) return;
     // What the queue holds NOW, not at this render: an effect above may
     // have changed it in this same pass (`leftChat`, `steersTurnEnded`).
     const next = sendableHead(outboxRef.current.queue, shownSession);
@@ -2342,11 +2461,20 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     // it since this render, and must not be written over.
     setQueue((prev) => prev.filter((m) => m.id !== next.id));
     deliver(next);
-  }, [queue, busy, queuePaused, isConnected, deliver, setQueue, shownSession]);
+  }, [
+    queue,
+    busy,
+    queuePaused,
+    isConnected,
+    creditsOut,
+    deliver,
+    setQueue,
+    shownSession,
+  ]);
 
   /** Send the next queued message now: after a Stop or a failed turn. */
   const sendNext = useCallback(() => {
-    if (queue.length === 0 || busy) return;
+    if (queue.length === 0 || busy || creditsOutRef.current) return;
     const next = sendableHead(outboxRef.current.queue, shownSession);
     if (next === undefined) return;
     setQueueStopped(false);
@@ -2773,6 +2901,24 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           data-testid="ai-transcript"
           className="flex flex-col gap-4 p-4 min-w-0 max-w-full"
         >
+          {!authError && thread !== null && (
+            <>
+              <MessageBubble
+                message={thread.brief}
+                onRetry={() => {}}
+                onSubmitToolAnswers={() => {}}
+                onCancelToolQuestion={() => {}}
+              />
+              <ProgressLines
+                lines={thread.progress}
+                onChange={draftInComposer}
+              />
+              {thread.earlier.map(renderThreadItem)}
+              {thread.current.phaseLine !== null && (
+                <PhaseLine label={thread.current.phaseLine} current />
+              )}
+            </>
+          )}
           {authError ? (
             <AuthPrompt mode={mode} />
           ) : isLoadingSession && isEmpty ? (
@@ -2782,13 +2928,17 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
             </div>
           ) : isEmpty && emptyStateOverride !== undefined ? (
             emptyStateOverride
+          ) : isEmpty && thread !== null ? (
+            thread.welcome !== null ? (
+              <ThreadWelcome text={thread.welcome} />
+            ) : null
           ) : isEmpty ? (
             <EmptyState
               suggestions={suggestions}
               onSelect={(s) => handleSend(s)}
             />
           ) : (
-            messages.map((msg) => (
+            shownMessages.map((msg) => (
               <MessageBubble
                 key={msg.id}
                 message={msg}
@@ -2801,6 +2951,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                     : undefined
                 }
                 onRetry={handleRetry}
+                creditsOut={creditsOut}
                 onSubmitToolAnswers={(toolCallId, answers) => {
                   recordAnswersInState(msg.id, toolCallId, answers);
                   onAnswerToolQuestions?.(toolCallId, answers);
@@ -2815,6 +2966,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
               />
             ))
           )}
+          {!authError && thread !== null && thread.after.map(renderThreadItem)}
           {outbox.steers
             .filter((s) => s.sessionId === shownSession && isWaitingSteer(s))
             .map((steer) => (
@@ -2858,6 +3010,19 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         ) : (
           <>
             {aboveComposer}
+            {/*
+              Out of free AI: the notice goes above the composer rather than
+              in its place. A turn can still be running when the balance runs
+              out (it is reported after each step), so Stop has to stay, and
+              what the person was writing stays too, for when they come back
+              with a key of their own. Only sending is off (`creditsOut`).
+            */}
+            {credits !== null && creditsOut && (
+              <AICreditsOutNotice credits={credits} />
+            )}
+            {credits !== null && aiCreditsState(credits) === "low" && (
+              <AICreditsLowNotice credits={credits} />
+            )}
             {!isConnected && !authError && (
               <div className="mb-2 flex items-center justify-center gap-1.5 rounded-md border border-border-primary bg-bg-secondary px-2 py-1.5 text-xs touch:text-sm text-fg-secondary">
                 <span className="h-1.5 w-1.5 rounded-full bg-fg-secondary animate-pulse" />
@@ -2883,7 +3048,12 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                     />
                   ) : null
                 }
-                canSend={isConnected && !authError && selectedModel != null}
+                canSend={
+                  isConnected &&
+                  !authError &&
+                  selectedModel != null &&
+                  !creditsOut
+                }
                 onSend={() => {
                   setStaged(null);
                   handleSend(staged);
@@ -3023,7 +3193,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                   "text-fg-primary text-base",
                 )}
               />
-              <div className="flex items-center gap-1 border-t border-border-primary px-2 py-1.5">
+              <div className="flex items-center gap-1 px-2 py-1.5">
                 {onUploadFile && (
                   <Button
                     variant="ghost"
@@ -3045,17 +3215,27 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                   quick edit, a strong one for a hard question — so it belongs
                   where the message is written.
                 */}
-                {models && onSelectModel && (
-                  <AIChatModelPicker
-                    models={models}
-                    selectedModel={selectedModel}
-                    onSelectModel={onSelectModel}
-                    // Someone else's turn has its asker's model; the next
-                    // message, waiting for it or not, is this person's.
-                    disabled={ownTurnRunning}
-                    locked={modelLocked}
+                {credits !== null ? (
+                  // On free AI the model is Val's choice, by what the
+                  // message is for: nothing to pick, and what is left.
+                  <AICreditsPill
+                    credits={credits}
                     portalContainer={portalContainer}
                   />
+                ) : (
+                  models &&
+                  onSelectModel && (
+                    <AIChatModelPicker
+                      models={models}
+                      selectedModel={selectedModel}
+                      onSelectModel={onSelectModel}
+                      // Someone else's turn has its asker's model; the next
+                      // message, waiting for it or not, is this person's.
+                      disabled={ownTurnRunning}
+                      locked={modelLocked}
+                      portalContainer={portalContainer}
+                    />
+                  )
                 )}
                 <span className="ml-auto flex items-center gap-1">
                   {(!ownTurnRunning ||
@@ -3072,7 +3252,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                         isUploading ||
                         hasPendingInlineImage ||
                         authError ||
-                        (isEditorEmpty && commentDrafts.length === 0)
+                        (isEditorEmpty && commentDrafts.length === 0) ||
+                        creditsOut
                       }
                       onClick={() => handleSend()}
                       aria-label={
@@ -3453,6 +3634,24 @@ function AuthPrompt({ mode }: { mode: "http" | "fs" | "unknown" }) {
   );
 }
 
+/**
+ * `messages` without its first, when that is the brief: what a thread's
+ * first session starts with, sent by the Studio for the person.
+ */
+function withoutBrief(
+  messages: ChatMessage[],
+  brief: ChatMessage | null,
+): ChatMessage[] {
+  const first = messages[0];
+  if (brief === null || first === undefined || first.role !== "user") {
+    return messages;
+  }
+  return getTextContent(first.content).trim() ===
+    getTextContent(brief.content).trim()
+    ? messages.slice(1)
+    : messages;
+}
+
 function EmptyState({
   suggestions,
   onSelect,
@@ -3496,6 +3695,7 @@ function MessageBubble({
   message,
   author,
   onRetry,
+  creditsOut = false,
   onSubmitToolAnswers,
   onCancelToolQuestion,
   onEnableCodeMode,
@@ -3509,6 +3709,11 @@ function MessageBubble({
   /** Under the message: where a steered one has got to. */
   footer?: ReactNode;
   onRetry: (id: string) => void;
+  /**
+   * Free AI is spent. A turn refused for that would only be refused again,
+   * so it offers no Retry until there is a way on (a key, a plan, a new day).
+   */
+  creditsOut?: boolean;
   onSubmitToolAnswers: (
     toolCallId: string,
     answers: AskUserQuestionAnswer[],
@@ -3705,7 +3910,10 @@ function MessageBubble({
                     <p className="text-fg-secondary italic">Empty response</p>
                   )
                 ) : textContent ? (
-                  <ReactMarkdown components={assistantMarkdownComponents}>
+                  <ReactMarkdown
+                    components={assistantMarkdownComponents}
+                    remarkPlugins={assistantRemarkPlugins}
+                  >
                     {textContent}
                   </ReactMarkdown>
                 ) : isStreamingMsg ||
@@ -3752,31 +3960,24 @@ function MessageBubble({
                     </details>
                   )}
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => onRetry(message.id)}
-                  aria-label="Retry"
-                  className="h-6 w-6"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-fg-error-primary" />
-                </Button>
+                {!(creditsOut && message.errorCode === "credits_exhausted") && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => onRetry(message.id)}
+                    aria-label="Retry"
+                    className="h-6 w-6"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-fg-error-primary" />
+                  </Button>
+                )}
               </div>
             )}
           </div>
         )}
-      {parts === undefined &&
-        isStreamingMsg &&
-        message.thinking &&
-        thinkingTail(message.thinking) && (
-          <div
-            className="px-1 truncate text-xs touch:text-sm text-fg-tertiary"
-            data-testid="ai-thinking"
-            aria-hidden
-          >
-            {thinkingTail(message.thinking)}
-          </div>
-        )}
+      {parts === undefined && isStreamingMsg && message.thinking?.trim() && (
+        <LiveThinking text={message.thinking} />
+      )}
       {turnStats && (
         <TurnStatsLine
           className="px-1"
@@ -3850,7 +4051,10 @@ function MessageParts({
                     "[&_a]:break-all",
                   )}
                 >
-                  <ReactMarkdown components={assistantMarkdownComponents}>
+                  <ReactMarkdown
+                    components={assistantMarkdownComponents}
+                    remarkPlugins={assistantRemarkPlugins}
+                  >
                     {part.text}
                   </ReactMarkdown>
                   {showCursor && last && <StreamingCursor />}
@@ -3887,29 +4091,116 @@ function MessageParts({
 
 /**
  * The model's thinking, where it thought it. While it is the newest thing in
- * a reply on its way: its last line, as a sign of work (`aiThinking.ts`).
- * After that: one quiet line, "Thought", which opens to all of it.
+ * a reply on its way, it is open and streams (`LiveThinking`), as reasoning
+ * models' clients show it. Once the model says or does something else it
+ * closes, as theirs do, to the thought itself on one quiet line, cut off
+ * where the line ends. A click opens it to all of it, in place.
+ *
+ * No chevron and no "Thought" label: the text says what it is, and the "…"
+ * at the end of the line is what says there is more. A thought short enough
+ * to fit has nothing more, so it is not a button at all (`useIsCutOff`).
  */
 function ThinkingPart({ text, live }: { text: string; live: boolean }) {
-  const tail = thinkingTail(text);
-  if (!tail) return null;
+  const [open, setOpen] = useState(false);
+  // Shown in full while it streams, as when opened: measured once it closes.
+  const [lineRef, cutOff] = useIsCutOff(open || live, text);
+  if (!text.trim()) return null;
   if (live) {
+    return <LiveThinking text={text} />;
+  }
+  const line = (
+    <span
+      ref={lineRef}
+      className={cn("block", open ? "whitespace-pre-wrap" : "truncate")}
+    >
+      {text.trim()}
+    </span>
+  );
+  const className =
+    "block w-full min-w-0 px-1 text-left text-xs touch:text-sm italic leading-relaxed text-fg-tertiary";
+  if (!cutOff && !open) {
     return (
-      <div
-        className="px-1 truncate text-xs touch:text-sm text-fg-tertiary"
-        data-testid="ai-thinking"
-        aria-hidden
-      >
-        {tail}
+      <div className={className} data-testid="ai-thought">
+        {line}
       </div>
     );
   }
   return (
-    <details className="px-1 text-xs touch:text-sm text-fg-tertiary">
-      <summary className="cursor-pointer select-none">Thought</summary>
-      <p className="mt-1 whitespace-pre-wrap">{text}</p>
-    </details>
+    <button
+      type="button"
+      data-testid="ai-thought"
+      onClick={() => setOpen((prev) => !prev)}
+      aria-expanded={open}
+      className={cn(
+        className,
+        "cursor-pointer hover:text-fg-secondary transition-colors",
+      )}
+    >
+      {line}
+    </button>
   );
+}
+
+/**
+ * Thinking as it streams: all of it, open, in the same quiet italics it
+ * closes to. Held to five lines with the newest at the bottom, so a long
+ * thought shows that work is going on without pushing the reply down the
+ * panel; the top fades once there is more above than fits.
+ */
+function LiveThinking({ text }: { text: string }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const textRef = useRef<HTMLParagraphElement | null>(null);
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    const box = boxRef.current;
+    const inner = textRef.current;
+    if (!box || !inner) return;
+    setOverflows(inner.offsetHeight > box.clientHeight);
+  }, [text]);
+  return (
+    <div
+      ref={boxRef}
+      data-testid="ai-thinking"
+      aria-hidden
+      className={cn(
+        "flex max-h-[8.125em] flex-col justify-end overflow-hidden px-1",
+        "text-xs touch:text-sm italic leading-relaxed text-fg-tertiary",
+        overflows &&
+          "[mask-image:linear-gradient(to_bottom,transparent,black_2em)]",
+      )}
+    >
+      <p ref={textRef} className="whitespace-pre-wrap">
+        {text.trim()}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Whether a one-line element is cut off: its text is wider than the line.
+ * Measured, so it follows the width of the chat as the panel is resized. Not
+ * measured while `shownInFull` (opened, or still streaming), when there is no
+ * line to measure; it is measured the moment that ends. That has to be the
+ * trigger: a thought that stops streaming keeps its text, so `text` alone
+ * would never say a line had appeared.
+ */
+function useIsCutOff(
+  shownInFull: boolean,
+  text: string,
+): [RefObject<HTMLSpanElement | null>, boolean] {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  const [cutOff, setCutOff] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || shownInFull) return;
+    const measure = () => setCutOff(el.scrollWidth > el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [shownInFull, text, cutOff]);
+  return [ref, cutOff];
 }
 
 /**

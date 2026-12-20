@@ -107,6 +107,18 @@ export class LinkedFileSystem {
     this.addEntry(path, "file");
   }
 
+  /**
+   * Removes a file: a project file deleted after the project was opened
+   * (`codeIntel.ts`). Its directory stays, as a directory emptied by `rm`.
+   */
+  deleteFile(realPath: string) {
+    const path = normalizePath(realPath);
+    this.files.delete(path);
+    this.directories
+      .get(this.realpath(parentOf(path)))
+      ?.files.delete(baseName(path));
+  }
+
   private lookup(path: string): string {
     const real = this.realpath(path);
     this.onLookup?.(real);

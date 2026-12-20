@@ -238,9 +238,16 @@ export function useArrayAndRecordTools(path: SourcePath): {
 export function ArrayAndRecordTools({
   path,
   variant,
+  readonly = false,
 }: {
   path: SourcePath;
   variant: Variant;
+  /**
+   * Nothing here may be changed: what refers to it is still listed, and
+   * rename, duplicate, delete and add are not offered. A field hides its tools
+   * itself (`Field`); the page heading has no field around it to do so.
+   */
+  readonly?: boolean;
 }) {
   const schemaAtPath = useSchemaAtPath(path);
   const { entry, add } = useArrayAndRecordTools(path);
@@ -249,7 +256,7 @@ export function ArrayAndRecordTools({
       {entry && (
         <>
           <ReferencesPopover refs={entry.references.refs} variant={variant} />
-          {entry.canChange && (
+          {entry.canChange && !readonly && (
             <ChangeRecordPopover
               defaultValue={entry.key}
               parentPath={entry.parentPath}
@@ -262,7 +269,7 @@ export function ArrayAndRecordTools({
               <Edit size={getIconSize(variant)} />
             </ChangeRecordPopover>
           )}
-          {entry.canDuplicate && (
+          {entry.canDuplicate && !readonly && (
             <DuplicateRecordPopover
               defaultValue={entry.key}
               parentPath={entry.parentPath}
@@ -274,7 +281,7 @@ export function ArrayAndRecordTools({
               <Copy size={getIconSize(variant)} />
             </DuplicateRecordPopover>
           )}
-          {entry.canDelete && (
+          {entry.canDelete && !readonly && (
             <DeleteRecordPopover
               path={path}
               parentPath={entry.parentPath}
@@ -288,13 +295,14 @@ export function ArrayAndRecordTools({
           )}
         </>
       )}
-      {isArray("data" in schemaAtPath ? schemaAtPath.data : undefined) && (
-        <AddArrayButton path={path} variant={variant} />
-      )}
+      {!readonly &&
+        isArray("data" in schemaAtPath ? schemaAtPath.data : undefined) && (
+          <AddArrayButton path={path} variant={variant} />
+        )}
       {add && (
         <>
           <ReferencesPopover refs={add.refs} variant={variant} />
-          {add.canAdd && (
+          {add.canAdd && !readonly && (
             <AddRecordPopover
               path={path}
               variant={getButtonVariant(variant)}

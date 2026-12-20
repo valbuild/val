@@ -1,5 +1,65 @@
 # @valbuild/tanstack
 
+## 0.161.1
+
+### Patch Changes
+
+- Updated dependencies [[`dc89327`](https://github.com/valbuild/val/commit/dc893277d81a6079917494b73801bb2f5763db9f)]:
+  - @valbuild/ui@0.161.1
+  - @valbuild/react@0.161.1
+  - @valbuild/server@0.161.1
+  - @valbuild/language-server@0.161.1
+  - @valbuild/mcp@0.161.1
+
+## 0.161.0
+
+### Patch Changes
+
+- Updated dependencies [[`eb882a0`](https://github.com/valbuild/val/commit/eb882a0a033ddf207395b78d35ec733553491bb7)]:
+  - @valbuild/core@0.161.0
+  - @valbuild/shared@0.161.0
+  - @valbuild/ui@0.161.0
+  - @valbuild/language-server@0.161.0
+  - @valbuild/mcp@0.161.0
+  - @valbuild/react@0.161.0
+  - @valbuild/server@0.161.0
+
+## 0.160.0
+
+### Patch Changes
+
+- Updated dependencies [[`b28cee0`](https://github.com/valbuild/val/commit/b28cee07dc8a07a8377755c9c9ecea97d0e5eea4), [`1bcd389`](https://github.com/valbuild/val/commit/1bcd389e3688b73f2c3b6cf033f81cdc2d8d9dda)]:
+  - @valbuild/ui@0.160.0
+  - @valbuild/react@0.160.0
+  - @valbuild/server@0.160.0
+  - @valbuild/language-server@0.160.0
+  - @valbuild/mcp@0.160.0
+
+## 0.159.14
+
+### Patch Changes
+
+- Updated dependencies [[`4d20221`](https://github.com/valbuild/val/commit/4d202212e75479ea618da89bd487a6162a26852c), [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d), [`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb)]:
+  - @valbuild/shared@0.159.14
+  - @valbuild/ui@0.159.14
+  - @valbuild/server@0.159.14
+  - @valbuild/core@0.159.14
+  - @valbuild/language-server@0.159.14
+  - @valbuild/mcp@0.159.14
+  - @valbuild/react@0.159.14
+
+## 0.159.13
+
+### Patch Changes
+
+- Updated dependencies [[`253737b`](https://github.com/valbuild/val/commit/253737b1480a46f5e2c13672b10b49ae4c3fae34)]:
+  - @valbuild/ui@0.159.13
+  - @valbuild/shared@0.159.13
+  - @valbuild/react@0.159.13
+  - @valbuild/server@0.159.13
+  - @valbuild/language-server@0.159.13
+  - @valbuild/mcp@0.159.13
+
 ## 0.159.11
 
 ### Patch Changes

@@ -1,3 +1,6 @@
+/**
+ * @jest-environment jsdom
+ */
 import { namedAction } from "./transientErrorActions";
 
 /**
@@ -16,5 +19,29 @@ describe("the retry-save action", () => {
 
   test("is not offered where nothing can send it", () => {
     expect(namedAction("retry-save")).toBeUndefined();
+  });
+});
+
+/**
+ * `open-url` is the button beside an error whose fix is on another site: Val
+ * Build cannot read the repository, and GitHub's settings for Val's app are
+ * where an owner gives it access.
+ */
+describe("the open-url action", () => {
+  test("opens the page in a new tab, under the label it was given", () => {
+    const open = jest.spyOn(window, "open").mockImplementation(() => null);
+    const action = namedAction({
+      kind: "open-url",
+      label: "Give access on GitHub",
+      url: "https://github.com/apps/val-build/installations/1",
+    });
+    expect(action?.label).toBe("Give access on GitHub");
+    action?.onClick();
+    expect(open).toHaveBeenCalledWith(
+      "https://github.com/apps/val-build/installations/1",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    open.mockRestore();
   });
 });

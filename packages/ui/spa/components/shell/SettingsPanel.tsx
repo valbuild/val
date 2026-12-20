@@ -132,8 +132,19 @@ export type SettingsTab = {
  * is not worth a URL parameter, and reopening the panel on the first one is the
  * behaviour every other panel in the shell has.
  */
-export function SettingsTabs({ tabs }: { tabs: SettingsTab[] }) {
-  const [active, setActive] = useState(tabs[0]?.id);
+export function SettingsTabs({
+  tabs,
+  initialTab,
+}: {
+  tabs: SettingsTab[];
+  /** The tab to open on, where a link says which: an access request's. */
+  initialTab?: string;
+}) {
+  const [active, setActive] = useState(
+    initialTab !== undefined && tabs.some((tab) => tab.id === initialTab)
+      ? initialTab
+      : tabs[0]?.id,
+  );
   const current = tabs.find((tab) => tab.id === active) ?? tabs[0];
   if (!current) {
     return null;

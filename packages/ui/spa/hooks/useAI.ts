@@ -167,6 +167,11 @@ import {
 } from "./assistantSettings";
 import { useAISearch } from "./useAISearch";
 import { randomUUID } from "../utils/randomUUID";
+import {
+  conversationThread,
+  noteThreadSessionBorn,
+  promptThreadFields,
+} from "./conversationThread";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAIValidation } from "./useAIValidation";
@@ -179,6 +184,7 @@ import type {
 } from "@valbuild/core";
 import { getSourcePathFromRoute, Internal } from "@valbuild/core";
 import { Patch } from "@valbuild/shared/internal";
+import { localeWriteCheck } from "../components/access/localeWrite";
 import { useNavigation } from "../components/ValRouter";
 import { getNavPathFromAll } from "../components/getNavPath";
 import { filterBlockingValidationErrors } from "@valbuild/shared/internal";
@@ -207,6 +213,7 @@ import {
   type SessionKeyRemoteNamer,
 } from "./expandSessionKeysInPatch";
 import { useProjectLocales } from "./useProjectLocales";
+import { useAccess } from "./useAccess";
 import {
   stagedCode,
   isCodeTool,
@@ -266,6 +273,7 @@ import {
   readProjectContext,
   type ProjectContext,
 } from "../proposals/projectContext";
+import { codeIntelFor } from "../proposals/codeIntelForProject";
 import { createDirectoryInstructionsGiven } from "../proposals/directoryInstructions";
 import {
   pickedElementContext,
@@ -379,6 +387,11 @@ export function useAI(
     },
     [aiGetSessionMessages, aiGetSessionTranscript],
   );
+  const readChatMessages = useCallback(
+    async (sessionId: string): Promise<ChatMessage[]> =>
+      (await readChat(sessionId)).shown,
+    [readChat],
+  );
   const valSystem = useValSystem();
   // For the socket's handlers, which outlive a render: the system as it is now.
   const valSystemRef = useRef(valSystem);
@@ -478,14 +491,56 @@ export function useAI(
    * needs: a tool call answers about the project as it is at that moment, not as
    * it was when the socket handler was created.
    */
+  const { asSeenAll, access } = useAccess();
   const valReads = useMemo(() => {
     const system = valSystem?.system ?? null;
     return {
+      /**
+       * As this person sees them: the assistant acts for the person at the
+       * keyboard, so a field read-only for them is read-only for it.
+       */
       getAllSchemasSnapshot(): Record<ModuleFilePath, SerializedSchema> {
-        return system?.schemaStore.all() ?? {};
+        return system === null ? {} : asSeenAll(system.schemaStore.all());
       },
       getAllSourcesSnapshot(): Record<ModuleFilePath, Json> {
         return system?.sourceStore.allSources() ?? {};
+      },
+      /**
+       * The paths a patch writes that are in a language this person may not
+       * write (`localeWriteCheck`): for them, the assistant is a pair of hands
+       * that keeps to the same languages.
+       */
+      pathsOutsideLocaleScope(
+        moduleFilePath: ModuleFilePath,
+        patch: readonly { op: string; path: string[]; from?: string[] }[],
+      ): SourcePath[] {
+        if (system === null) return [];
+        const mayWrite = localeWriteCheck(
+          access,
+          projectLocales,
+          system.schemaStore.all(),
+          system.sourceStore.allSources(),
+        );
+        if (mayWrite === null) return [];
+        const refused: SourcePath[] = [];
+        for (const op of patch) {
+          // A move takes from one place as well as writing another; a copy
+          // only reads where it copies from.
+          const written =
+            op.op === "move" && op.from !== undefined
+              ? [op.from, op.path]
+              : [op.path];
+          for (const patchPath of written) {
+            const path = Internal.joinModuleFilePathAndModulePath(
+              moduleFilePath,
+              Internal.patchPathToModulePath(patchPath),
+            );
+            if (!mayWrite(path) && !refused.includes(path)) {
+              refused.push(path);
+            }
+          }
+        }
+        return refused;
       },
       /**
        * The project's own settings for the assistant.
@@ -635,7 +690,7 @@ export function useAI(
         return patches;
       },
     };
-  }, [valSystem]);
+  }, [valSystem, asSeenAll, access, projectLocales]);
   /**
    * An AI write, through the store.
    *
@@ -1027,6 +1082,16 @@ export function useAI(
   // a successful send and cleared by whichever of response/error/cancelled
   // settles it.
   const inFlightPromptIdRef = useRef<string | null>(null);
+  /**
+   * Whether that prompt is running, as state: from the send, not from its
+   * first event, as `isStreaming` is. What says a chat must not be moved
+   * under its turn (`useThreadInChat`). Set with the ref, always.
+   */
+  const [promptInFlight, setPromptInFlight] = useState(false);
+  const setInFlightPrompt = useCallback((id: string | null) => {
+    inFlightPromptIdRef.current = id;
+    setPromptInFlight(id !== null);
+  }, []);
 
   /*
    * A proposal's chats are everyone's on the project (valbuild/home
@@ -1392,7 +1457,7 @@ export function useAI(
           // it is ours now. Its snapshot comes next; until it is drawn, the
           // turn's events wait (`resumeRef`).
           ownedPromptIdsRef.current.add(resumed);
-          inFlightPromptIdRef.current = resumed;
+          setInFlightPrompt(resumed);
           activeIdRef.current = resumed;
           setIsStreaming(true);
           const taken = {
@@ -1528,7 +1593,7 @@ export function useAI(
         });
         activeIdRef.current = null;
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
@@ -2049,6 +2114,23 @@ export function useAI(
               moduleSourceSnap.status === "success"
                 ? (moduleSourceSnap.data as Source | undefined)
                 : undefined;
+            const outsideScope = valReads.pathsOutsideLocaleScope(
+              moduleFilePath,
+              inputPatch,
+            );
+            if (outsideScope.length > 0) {
+              sendToolResult({
+                type: "ai_tool_result",
+                toolCallId: message.toolCallId,
+                result: {
+                  success: false,
+                  error: `The person you are working for may not change content in this language, so neither may you: ${outsideScope.join(", ")}. Tell them, and that the project's admins can give them access to it.`,
+                },
+                isError: true,
+              });
+              chatRef.current?.errorToolCall(message.id, message.toolCallId);
+              return;
+            }
             if (answeredAsStaged(message)) return;
             const patchId = valReads.createPatchId();
             rememberWrite(tabStorage(), message.toolCallId, patchId);
@@ -2909,6 +2991,9 @@ export function useAI(
           const build = proposalBuildControl(proposalBuildRef.current);
           void runCodeTool(toolName, message.arguments, {
             directoryInstructions: directoryInstructionsOf,
+            // find_references, definition, type_at: TypeScript in a worker,
+            // opened on the first question and kept for this proposal.
+            codeIntel: codeIntelFor(proposalName ?? "site"),
             build:
               proposalName === null
                 ? build
@@ -3479,7 +3564,13 @@ export function useAI(
           });
         }
       } else if (message.type === "ai_error") {
-        Internal.log.error("Received AI error message", message);
+        if (message.code === "credits_exhausted") {
+          // Expected, and shown in the chat with what to do about it: nothing
+          // for the site's developer to act on in their console.
+          Internal.log.debug("Free AI is used up", message);
+        } else {
+          Internal.log.error("Received AI error message", message);
+        }
         if (!chatRef.current) return;
         if (activeIdRef.current !== message.id) {
           chatRef.current.startAssistantMessage(message.id);
@@ -3493,7 +3584,7 @@ export function useAI(
         );
         activeIdRef.current = null;
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
@@ -3548,7 +3639,7 @@ export function useAI(
         // A late settle for an abandoned turn must not clear the tracking of a
         // newer one, or its streamed text is orphaned and Stop goes inert.
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
           setIsStreaming(false);
         }
         ownedPromptIdsRef.current.delete(message.id);
@@ -3565,6 +3656,9 @@ export function useAI(
       } else if (message.type === "ai_step_timing") {
         // The turn trace reads the timings at the socket (`aiTurnTrace.ts`):
         // named so that the exhaustive check below still fails for a new type.
+      } else if (message.type === "ai_credits") {
+        // Kept at the socket (`useAIWebSocket`), read through `useAICredits`:
+        // the pill and the composer's notices, not the chat, show it.
       } else {
         const _exhaustiveCheck: never = message;
         Internal.log.error(
@@ -3760,6 +3854,15 @@ export function useAI(
       }
       /** Whether a page check reads the preview after this turn's changes. */
       const pageChecked = inCodeMode && pageCheckRef.current.canCheck();
+      const phase = inCodeMode ? "code" : "content";
+      /*
+       * A new session in a conversation carried on from the setup on
+       * val.build (`conversationThread.ts`): its first prompt names the
+       * setup, or the session it carries on, and content seeds it from
+       * their summaries. Not "unborn": an image attached first mints the
+       * session's id at its upload, and the first prompt is still its first.
+       */
+      const threadFields = promptThreadFields(conversationThread(), sid, phase);
       const message: AIPromptMessage = {
         type: "ai_prompt",
         message: contentBlocks,
@@ -3771,6 +3874,13 @@ export function useAI(
         // service that does not know them drops the fields.
         reportToolCallProgress: true,
         reportThinking: true,
+        // The free AI pill moves with each step, and on free AI the phase
+        // picks Val's model for the turn (valbuild/home
+        // `docs/plans/free-ai-credits.md`). On a key of one's own the phase
+        // is only recorded.
+        reportCredits: true,
+        phase,
+        ...threadFields,
         // What the server may run itself: it goes on while the tab reloads.
         serverTools: [...SERVER_TOOLS],
         // Makes a new chat the proposal's; ignored for one that exists.
@@ -3825,7 +3935,7 @@ export function useAI(
       offeredToolsRef.current.offer(message.id, message.agents[0]?.tools ?? []);
       const sent = sendWsMessage(message);
       if (sent) {
-        inFlightPromptIdRef.current = message.id;
+        setInFlightPrompt(message.id);
         ownedPromptIdsRef.current.add(message.id);
         if (inCodeModeRef.current) turnTimer.start(message.id);
         rideAlong?.sent();
@@ -3837,6 +3947,13 @@ export function useAI(
       // Notify the session was "born" only after a successful send so a failed
       // first send doesn't leak an empty session id into the URL. A retry
       // of it, under the same id, is what tells it.
+      if (
+        sent &&
+        (threadFields.setup !== undefined ||
+          threadFields.continues !== undefined)
+      ) {
+        noteThreadSessionBorn(sid, phase);
+      }
       if (sent) bornNow(sid);
       return sent;
     },
@@ -3983,7 +4100,7 @@ export function useAI(
         });
       }
       chatRef.current?.completeAssistantMessage(id, { stopped: true });
-      inFlightPromptIdRef.current = null;
+      setInFlightPrompt(null);
       activeIdRef.current = null;
       setIsStreaming(false);
     }
@@ -4334,7 +4451,7 @@ export function useAI(
     sendWsMessage({ type: "ai_cancel", id });
     turnTimer.end(id);
     ownedPromptIdsRef.current.delete(id);
-    inFlightPromptIdRef.current = null;
+    setInFlightPrompt(null);
     if (activeIdRef.current === id) activeIdRef.current = null;
     setIsStreaming(false);
   }, [sendWsMessage, turnTimer]);
@@ -4625,10 +4742,20 @@ export function useAI(
 
   return {
     sendMessage,
+    /**
+     * A chat as it is shown when opened (`readChat`), without opening it: an
+     * earlier session of a thread, drawn as it was (`useThreadInChat`).
+     */
+    readChatMessages,
     steerMessage,
     captureSendContext,
     uploadAiImage,
     isStreaming,
+    /**
+     * A turn runs in the open chat: this tab's, from the moment it is sent,
+     * or someone else's in a proposal's shared chat.
+     */
+    turnRunning: promptInFlight || turnBy !== null,
     /** Stop the running prompt. False when there is nothing running. */
     cancel,
     isLoadingSession,

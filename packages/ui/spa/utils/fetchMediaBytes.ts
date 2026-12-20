@@ -19,8 +19,9 @@ export async function fetchMediaBytes(
   url: string,
   filename: string,
   mimeType: string | undefined,
+  fetchImpl: FetchLike = browserFetch,
 ): Promise<{ status: "ok"; bytes: MediaBytes } | FetchMediaError> {
-  const fetched = await fetchMediaBlob(url, filename, mimeType);
+  const fetched = await fetchMediaBlob(url, filename, mimeType, fetchImpl);
   if (fetched.status === "error") {
     return fetched;
   }
@@ -37,6 +38,15 @@ export async function fetchMediaBytes(
     return { status: "error", message: `Could not read ${filename}.` };
   }
 }
+
+/**
+ * How a file is asked for: the browser's `fetch`, unless a caller has its
+ * own (a scenario's network).
+ */
+export type FetchLike = (url: string) => Promise<Response>;
+
+/** Looked up when called, so a test that replaces the global sees its own. */
+export const browserFetch: FetchLike = (url) => fetch(url);
 
 /**
  * Why a file could not be read. `notFound`: it is not there, so reading it
@@ -58,10 +68,11 @@ export async function fetchMediaBlob(
   url: string,
   filename: string,
   mimeType: string | undefined,
+  fetchImpl: FetchLike = browserFetch,
 ): Promise<{ status: "ok"; blob: Blob } | FetchMediaError> {
   let res: Response;
   try {
-    res = await fetch(url);
+    res = await fetchImpl(url);
   } catch (err) {
     return {
       status: "error",

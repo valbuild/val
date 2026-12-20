@@ -105,6 +105,7 @@ import { DuplicateRecordPopover } from "./DuplicateRecordPopover";
 import { DeleteRecordPopover } from "./DeleteRecordPopover";
 import { AddRecordPopover } from "./AddRecordPopover";
 import { fromCamelToTitleCase } from "../utils/prettifyText";
+import { StagedField, isHiddenByAccess } from "./access/StagedField";
 import { ContentViewsBadge } from "../analytics/ContentViewsBadge";
 
 /**
@@ -582,21 +583,34 @@ function RecordBlockList({
   const keyDecidesLocale =
     (schema.key !== undefined && isLocaleSchema(schema.key)) ||
     hasLocaleRouteParam(schema);
-  const entries = schema.item.hidden
-    ? []
-    : Object.entries(source).filter(([key, itemPath]) =>
-        matchesLocale({
-          key,
-          keySchema: schema.key,
-          router,
-          path: itemPath,
-        }),
-      );
+  const entries =
+    schema.item.hidden && !isHiddenByAccess(schema.item)
+      ? []
+      : Object.entries(source).filter(([key, itemPath]) =>
+          matchesLocale({
+            key,
+            keySchema: schema.key,
+            router,
+            path: itemPath,
+          }),
+        );
   const itemReadonly = readonly === true || schema.item.readonly === true;
   return (
     <div id={path} className={cn("w-full", { [DENSE_FIELDS]: depth === 0 })}>
       <div className="flex flex-col gap-1 w-full">
         {entries.map(([key, itemPath]) => {
+          if (schema.item.hidden) {
+            // Hidden from this person by a permission (`StagedField`).
+            return (
+              <StagedField
+                key={itemPath}
+                label={key}
+                path={itemPath}
+                schema={schema.item}
+                compact
+              />
+            );
+          }
           const row = (
             <BlockRow
               path={itemPath}
@@ -1423,10 +1437,23 @@ export function InlineObjectBody({
   return (
     <div className="flex flex-col gap-2.5">
       {Object.entries(itemSchema.items).map(([key, fieldSchema]) => {
-        if (fieldSchema.hidden || omitKeys?.includes(key)) {
+        if (omitKeys?.includes(key)) {
           return null;
         }
         const fieldPath = sourcePathOfItem(path, key);
+        if (fieldSchema.hidden) {
+          // Hidden from this person by a permission: drawn only while an
+          // unpublished change is in it, read-only (`StagedField`).
+          return isHiddenByAccess(fieldSchema) ? (
+            <StagedField
+              key={key}
+              label={key}
+              path={fieldPath}
+              schema={fieldSchema}
+              compact
+            />
+          ) : null;
+        }
         const fieldReadonly =
           readonly === true || fieldSchema.readonly === true;
         const isNestedList =
