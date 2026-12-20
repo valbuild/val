@@ -154,6 +154,9 @@ export function publishProgress(
               ? status.message
               : "The publish was cancelled.",
           problems: [],
+          ...(status.kind === "failed" && status.blocked === true
+            ? { blocked: true }
+            : {}),
         },
         ms,
         steps,

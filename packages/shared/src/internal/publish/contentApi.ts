@@ -416,6 +416,14 @@ export type PublishRequestStatus =
        * `actions` is then empty -- that proposal's Publish is the Try again.
        */
       movedTo?: { proposal: string; displayName: string; changes: number };
+      /**
+       * Nothing is wrong with its changes: something outside them stood in
+       * the way -- a developer's push to this site's content files that is
+       * not live yet, or a repository that refused Val's push -- and
+       * `message` says what. They are still pending on the site, and
+       * `actions` is Try again alone: there is nothing to discard.
+       */
+      blocked?: true;
     }
   | { kind: "cancelled" }
   | { kind: "nothing-to-publish" };

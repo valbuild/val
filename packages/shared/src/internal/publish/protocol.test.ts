@@ -1,4 +1,8 @@
-import { parseBuildTarget, parseRequestStatus } from "./protocol";
+import {
+  parseBuildTarget,
+  parseRequestStatus,
+  type PublishRequestStatus,
+} from "./protocol";
 
 /**
  * `GET /v1/build-target` as the CLI reads it.
@@ -58,6 +62,19 @@ test("a platform that predates them still parses, without them", () => {
   expect(parsed.base.pins).toBeUndefined();
   expect(parsed.base.exports).toBeUndefined();
   expect(parsed.base.buildAssets).toBeUndefined();
+});
+
+test("a blocked publish says so, and that survives the parse", () => {
+  // Dropped by the parse, the Studio would say "Could not publish" for
+  // changes that did nothing wrong and are still waiting to go out.
+  const blocked: PublishRequestStatus = {
+    kind: "failed",
+    message: "A developer changed src/content/deck.val.ts.",
+    actions: ["try-again"],
+    job: "J1",
+    blocked: true,
+  };
+  expect(parseRequestStatus({ request: blocked }).request).toEqual(blocked);
 });
 
 test("a failed publish says where its changes went, and that survives the parse", () => {

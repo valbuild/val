@@ -240,6 +240,30 @@ export const FailedMovedToProposal: SceneStory = {
   ),
 };
 
+/**
+ * Blocked, not broken: a developer pushed a change to the site's content files
+ * that is not live yet, so Val did not push on top of it. Nothing is wrong
+ * with the editor's changes, which are still pending -- so no red, nothing to
+ * discard, and Try again once the developer's change is live.
+ */
+export const BlockedByADevelopersPush: SceneStory = {
+  render: () => (
+    <Scene indicator={{ kind: "failed", cause: "blocked" }}>
+      <ToastOnMount
+        show={() =>
+          toast("Not published yet", {
+            id: "story-blocked",
+            description:
+              "A developer changed src/content/deck.val.ts, and the site is not built from their change yet. Your changes are kept: publish again once the Studio has updated with theirs.",
+            duration: Infinity,
+            action: { label: "Try again", onClick: () => undefined },
+          })
+        }
+      />
+    </Scene>
+  ),
+};
+
 // ---------------------------------------------------------------------------
 // Someone else's publish, and CI's.
 // ---------------------------------------------------------------------------

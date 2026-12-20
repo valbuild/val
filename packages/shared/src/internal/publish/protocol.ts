@@ -399,6 +399,7 @@ const requestStatus: z.ZodType<PublishRequestStatus> = z.union([
         changes: z.number(),
       })
       .optional(),
+    blocked: z.literal(true).optional(),
   }),
   z.object({ kind: z.literal("cancelled") }),
   z.object({ kind: z.literal("nothing-to-publish") }),

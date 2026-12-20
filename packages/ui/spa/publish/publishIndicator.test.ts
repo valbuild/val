@@ -206,6 +206,48 @@ describe("this editor's publish", () => {
   });
 });
 
+describe("a publish blocked by something outside its changes", () => {
+  /*
+   * A developer's push to the site's content files that is not live yet:
+   * content keeps the changes pending and says `blocked`. It read as "the
+   * site broke" -- in red -- for changes that did nothing wrong.
+   */
+  test("reaches the indicator as waiting, not as an error", () => {
+    const pressedAt = 10_000;
+    const own = publishProgress(
+      idle,
+      {
+        requests: [
+          {
+            requestId: "r1",
+            pressedAt,
+            settledAt: pressedAt + 2_000,
+            jobId: "J1",
+            status: {
+              kind: "failed",
+              message:
+                "A developer changed src/content/deck.val.ts, and the site is not built from their change yet.",
+              actions: ["try-again"],
+              job: "J1",
+              blocked: true,
+            },
+          },
+        ],
+        running: null,
+      },
+      pressedAt + 3_000,
+    );
+    const indicator = publishIndicator({ own, now: pressedAt + 3_000 });
+    expect(indicator).toEqual({ kind: "failed", cause: "blocked" });
+    expect(describeIndicator(indicator, pressedAt + 3_000)).toBe(
+      "Not published yet",
+    );
+    expect(explainIndicator(indicator, pressedAt + 3_000)).toBe(
+      "Your changes are kept, and still waiting to be published. The site is unchanged.",
+    );
+  });
+});
+
 describe("another editor's publish", () => {
   test("a running job on the branch spins here too", () => {
     expect(
