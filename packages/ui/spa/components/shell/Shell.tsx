@@ -1077,6 +1077,16 @@ const ShellFrame = memo(function ShellFrame({
       setPhonePane((pane) => (pane === "chat" ? pagePaneRef.current : pane));
     });
   }, [comments, setPhonePane]);
+  /*
+   * A tray row's "Go to", on a phone: the editor it navigated has to be the
+   * pane in front, or the target is behind the conversation.
+   */
+  useEffect(() => {
+    if (comments === null) return;
+    return comments.wentTo.subscribe(() => {
+      if (breakpointRef.current === "mobile") setPhonePane("content");
+    });
+  }, [comments, setPhonePane]);
   /**
    * `setOpenPanel`, with the assistant routed to its pane, so every place
    * that opens it -- the top bar, the pane bar, a field's mention, a
@@ -3041,7 +3051,8 @@ const ShellFrame = memo(function ShellFrame({
               width={placed?.chat?.width}
               // While pointing, a click on the page is a pick, not a click
               // outside the panel that closes it.
-              modal={!assistantPicking}
+              // Commenting too: a click on the page is a target.
+              modal={!assistantPicking && !commenting}
               // A sheet over the preview folds back to its strip when closed,
               // handing its room back to the page; a column closes.
               onClose={

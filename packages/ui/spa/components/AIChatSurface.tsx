@@ -216,14 +216,15 @@ function ConnectedChat({ className }: { className?: string }) {
     (target: CommentTarget) => {
       if (target.kind === "module") {
         navigation.navigate(target.module);
-        return;
+      } else {
+        const navPath = getNavPath(target.path) ?? target.path;
+        navigation.navigate(navPath, {
+          scrollToPath: navPath !== target.path ? target.path : undefined,
+        });
       }
-      const navPath = getNavPath(target.path) ?? target.path;
-      navigation.navigate(navPath, {
-        scrollToPath: navPath !== target.path ? target.path : undefined,
-      });
+      comments?.wentTo.set(comments.wentTo.get() + 1);
     },
-    [navigation, getNavPath],
+    [navigation, getNavPath, comments],
   );
 
   /**

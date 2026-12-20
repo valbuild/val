@@ -20,6 +20,7 @@ import {
 } from "./CommentsContext";
 import { COMMENT_VIOLET } from "./CommentPin";
 import { commentBarBottom } from "../shell/workspace/phoneTrack";
+import { useVisualViewport } from "../shell/useVisualViewport";
 
 /**
  * Comment mode, mounted once by the shell. Nothing that can take a comment
@@ -670,9 +671,12 @@ function CommentBox({
   const [text, setText] = useState(draft.text);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => ref.current?.focus(), []);
+  // On iOS the keyboard shrinks the visual viewport and not the layout one,
+  // which `fixed` is measured against: the sheet sits on the keyboard.
+  const viewport = useVisualViewport(phone);
   const width = 320;
   const position = phone
-    ? { left: 0, right: 0, bottom: 0 }
+    ? { left: 0, right: 0, bottom: viewport.keyboardInset }
     : {
         left: Math.max(
           8,

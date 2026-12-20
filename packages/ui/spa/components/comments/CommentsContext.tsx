@@ -47,6 +47,11 @@ export type Comments = {
    * two ways -- the URL can name another chat while the panel stays.
    */
   assistantOpen: ValueStore<boolean>;
+  /**
+   * Counts a tray row's "Go to": the editor has been navigated to its
+   * target, and the shell brings it to the front on a phone.
+   */
+  wentTo: ValueStore<number>;
 };
 
 /** A fresh `Comments`, over a store. */
@@ -56,6 +61,7 @@ export function createComments(store: CommentStore): Comments {
     mode: createValueStore(false),
     sendRequested: createValueStore(false),
     assistantOpen: createValueStore(false),
+    wentTo: createValueStore(0),
   };
 }
 

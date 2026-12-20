@@ -177,6 +177,9 @@ test("the tray's limit counts the tray, not what waits to be sent", () => {
   // the comments are the same ones, never copies.
   store.unlock("m1");
   expect(store.list()).toHaveLength(MAX_COMMENTS + 1);
+  // The next message takes the most one message takes, and leaves the rest.
+  expect(store.lock("m2")).toHaveLength(MAX_COMMENTS);
+  expect(store.list().map((c) => c.n)).toEqual([MAX_COMMENTS + 1]);
 });
 
 test("a message sent after the tray moved to another chat clears its own", () => {
@@ -239,6 +242,21 @@ test("two tabs on one chat see each other's drafts and never share a number", ()
   tabA.storageChanged("val:assistant-comments:chat");
   expect(tabA.list().map((c) => [c.n, c.text])).toEqual([
     [1, "from A"],
+    [2, "from B"],
+  ]);
+});
+
+test("two tabs writing before either hears of the other keep both drafts", () => {
+  const shared = memoryStorage();
+  const tabA = createCommentStore(shared, "chat");
+  const tabB = createCommentStore(shared, "chat");
+  // Their storage events have not come yet.
+  tabA.add("from A", [field("title")]);
+  expect(tabB.add("from B", [field("body")])).toBe(2);
+  tabA.edit(1, "from A, again");
+  tabB.storageChanged("val:assistant-comments:chat");
+  expect(tabB.list().map((c) => [c.n, c.text])).toEqual([
+    [1, "from A, again"],
     [2, "from B"],
   ]);
 });
@@ -439,7 +457,7 @@ test("with storage refusing writes, the drafts stay on screen", () => {
   expect(store.list().map((c) => c.text)).toEqual(["a"]);
 });
 
-test("a message in a chat storage would not take keeps its own comments", () => {
+describe("with storage refusing writes", () => {
   const full: StorageLike = {
     getItem: () => null,
     setItem: () => {
@@ -447,11 +465,23 @@ test("a message in a chat storage would not take keeps its own comments", () => 
     },
     removeItem: () => {},
   };
-  const store = createCommentStore(full, "chat", memoryStorage());
-  store.add("a", [field("title")]);
-  store.lock("m1");
-  // Its message waits while another chat is opened.
-  store.setChat("other");
-  // Storage has nothing of "chat": the message's own copy is what there is.
-  expect(store.claim("m1")).toBeNull();
+
+  test("a chat's drafts are still there after another chat", () => {
+    const store = createCommentStore(full, "chat", memoryStorage());
+    store.add("a", [field("title")]);
+    store.setChat("other");
+    store.setChat("chat");
+    expect(store.list().map((c) => c.text)).toEqual(["a"]);
+  });
+
+  test("a message waiting in a chat not on screen keeps its comments", () => {
+    const store = createCommentStore(full, "chat", memoryStorage());
+    store.add("a", [field("title")]);
+    store.lock("m1");
+    store.setChat("other");
+    expect(store.claim("m1")?.map((c) => c.text)).toEqual(["a"]);
+    store.release("m1");
+    store.setChat("chat");
+    expect(store.list()).toEqual([]);
+  });
 });

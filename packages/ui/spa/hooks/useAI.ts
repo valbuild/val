@@ -3746,7 +3746,9 @@ export function useAI(
         throw new Error(`Upload failed: ${res.status} ${res.statusText}`);
       }
       const body = (await res.json()) as { key: string };
-      bornNow(sid);
+      // Not if another chat was opened while it uploaded: the URL and the
+      // tray are that chat's now.
+      if (sessionIdRef.current === sid) bornNow(sid);
       sessionFilesRef.current.set(body.key, file);
       // A Sketchpad's box can show it, and name it, from now on.
       sketchpadsStateRef.current?.addSessionImage({
