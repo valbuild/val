@@ -7,6 +7,7 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { cn } from "../../designSystem/cn";
 import type { WorkspacePane } from "./workspaceLayout";
 
@@ -16,6 +17,12 @@ export type PhonePaneButton = {
   onShow: () => void;
   /** The Sketchpad changed since this person looked. */
   changed?: boolean;
+  /**
+   * Drawn in the button's corner: the Assistant's count of comments
+   * waiting to be sent. A component that reads its own store, so the shell
+   * does not render when the count moves.
+   */
+  badge?: ReactNode;
 };
 
 const PANE: Record<
@@ -77,7 +84,7 @@ export function PhonePaneBar({
         "bottom-[max(0.75rem,env(safe-area-inset-bottom))]",
       )}
     >
-      {panes.map(({ pane, onShow, changed }) => {
+      {panes.map(({ pane, onShow, changed, badge }) => {
         const { label, icon: Icon, tour } = PANE[pane];
         const active = pane === shown;
         return (
@@ -99,6 +106,7 @@ export function PhonePaneBar({
           >
             <Icon size={18} aria-hidden />
             {!fullScreen && <span className="truncate">{label}</span>}
+            {badge}
             {changed && !active && (
               <span
                 aria-hidden

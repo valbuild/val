@@ -1,15 +1,6 @@
-import {
-  SourceError,
-  adeptSources,
-  LockfileError,
-  UnsupportedLayoutError,
-  typecheckProject,
-} from "@valbuild/shared/typecheck";
-import type {
-  TypecheckFailure,
-  TypecheckReply,
-  TypecheckRequest,
-} from "./typecheckProtocol";
+import { adeptSources, typecheckProject } from "@valbuild/shared/typecheck";
+import type { TypecheckReply, TypecheckRequest } from "./typecheckProtocol";
+import { failureOf } from "./failureOf";
 
 /**
  * The Studio's typecheck, in a worker: a whole project's TypeScript program
@@ -18,36 +9,6 @@ import type {
  */
 
 const reply = (message: TypecheckReply) => self.postMessage(message);
-
-function failureOf(error: unknown): TypecheckFailure {
-  if (error instanceof SourceError) {
-    return {
-      message: error.message,
-      code: error.code,
-      retryable: error.retryable,
-      status: error.status,
-    };
-  }
-  // A lockfile or a workspace setting this cannot read: the same project
-  // gets the same answer.
-  if (
-    error instanceof LockfileError ||
-    error instanceof UnsupportedLayoutError
-  ) {
-    return {
-      message: error.message,
-      code: "unsupported-project",
-      retryable: false,
-      status: null,
-    };
-  }
-  return {
-    message: error instanceof Error ? error.message : String(error),
-    code: "typecheck-failed",
-    retryable: false,
-    status: null,
-  };
-}
 
 self.onmessage = async (event: MessageEvent<TypecheckRequest>) => {
   const request = event.data;

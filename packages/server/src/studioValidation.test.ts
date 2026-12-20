@@ -8,7 +8,12 @@ import {
   ValModules,
 } from "@valbuild/core";
 import { ValOpsFS } from "./ValOpsFS";
-import { checkModuleForStudio, fixForStudio } from "./studioValidation";
+import type { PatchId } from "@valbuild/core";
+import {
+  checkModuleForStudio,
+  fixForStudio,
+  jsonEntriesAt,
+} from "./studioValidation";
 
 // A 1×1 PNG.
 const PNG = Buffer.from(
@@ -255,6 +260,32 @@ describe("the Studio's full check", () => {
       });
     });
 
+    test("a fix that cannot read its file says so, rather than failing the request", async () => {
+      // Pressed on a row from a check made while the file was there: the
+      // check now says it is gone, but a row already on screen can still be
+      // pressed. A throw here was a 500, and "POST /validate/fix failed".
+      const ops = setup({
+        title: "Hello",
+        hero: { path: "/public/val/hero.png" },
+        doc: null,
+      });
+      const input = await sourcesOf(ops);
+      fs.rmSync(path.join(root, "public/val/hero.png"));
+      const res = await fixForStudio(ops, {
+        moduleFilePath: PAGE,
+        ...input,
+        sourcePath: `${PAGE}?p="hero"` as SourcePath,
+        fix: "image:add-metadata",
+      });
+      expect(res.status).toBe("ok");
+      if (res.status !== "ok") return;
+      expect(res.patch).toEqual([]);
+      expect(res.remainingErrors.map((error) => error.fixes)).toEqual([
+        undefined,
+      ]);
+      expect(res.remainingErrors[0]?.message).toMatch(/hero\.png/);
+    });
+
     test("a file whose mime type does not match its extension is reported, with nothing to fix", async () => {
       // `FileSchema` decides this before any byte is read, and offers no fix:
       // which of the two is wrong is not something the server can know. The
@@ -405,6 +436,77 @@ describe("the full check on a .jsonValues() record", () => {
     const paths = Object.keys(res.errors);
     expect(paths.some((p) => p.includes('"/a"'))).toBe(false);
     expect(paths.some((p) => p.includes('"/b"'))).toBe(true);
+  });
+
+  /** A record of two entries, "/a" and "/b", each `{ title }`. */
+  function postsOps() {
+    const valModules: ValModules = {
+      config,
+      modules: [
+        {
+          def: () =>
+            Promise.resolve({
+              default: c.define(
+                POSTS,
+                s.record(s.object({ title: s.string() })).jsonValues(),
+                {
+                  "/a": c.json(() =>
+                    Promise.resolve({ default: { title: "A" } }),
+                  ),
+                  "/b": c.json(() =>
+                    Promise.resolve({ default: { title: "B" } }),
+                  ),
+                },
+              ),
+            }),
+        },
+      ],
+    };
+    return new ValOpsFS("http://localhost:4000", root, valModules, {
+      config,
+    });
+  }
+
+  test("entries are read at the chain the check is at, not the newest", async () => {
+    const ops = postsOps();
+    // Another editor's save, after the check's chain was read.
+    const saved = await ops.createPatch(
+      POSTS,
+      [{ op: "replace", path: ["/a", "title"], value: "Newer" }],
+      crypto.randomUUID() as PatchId,
+      { type: "head", headBaseSha: await ops.getBaseSha() },
+      null,
+      null,
+    );
+    expect("error" in saved).toBe(false);
+    const schemas = await ops.getSchemas();
+    expect(await jsonEntriesAt(ops, schemas, POSTS, [])).toEqual({
+      "/a": { title: "A" },
+      "/b": { title: "B" },
+    });
+    expect(
+      await jsonEntriesAt(ops, schemas, POSTS, [
+        {
+          path: POSTS,
+          patchId: "p1" as PatchId,
+          patch: [{ op: "replace", path: ["/b", "title"], value: "Chain" }],
+        },
+      ]),
+    ).toEqual({ "/a": { title: "A" }, "/b": { title: "Chain" } });
+  });
+
+  test("an entry the chain set to null is checked as null", async () => {
+    const chain = [
+      {
+        path: POSTS,
+        patchId: "p1" as PatchId,
+        patch: [{ op: "replace" as const, path: ["/a"], value: null }],
+      },
+    ];
+    const ops = postsOps();
+    expect(
+      await jsonEntriesAt(ops, await ops.getSchemas(), POSTS, chain),
+    ).toEqual({ "/a": null, "/b": { title: "B" } });
   });
 
   test("a remote image in an entry is not a row the Studio cannot fix", async () => {

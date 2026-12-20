@@ -1,8 +1,11 @@
 import { useCallback, useMemo } from "react";
+import { canDiscard, hasPermission } from "@valbuild/core";
+import { useAccess } from "../hooks/useAccess";
 import {
   useCommittedPatches,
   useDeletePatches,
   usePatchSets,
+  useCurrentProposal,
 } from "../components/ValProvider";
 import { pendingPatchSets } from "../utils/computeChangedSourcePaths";
 import type { SerializedPatchSet } from "../utils/PatchSets";
@@ -85,8 +88,20 @@ export function ReviewSurface({
     [patchSets],
   );
   const selectedPublish = usePublishSelected();
+  const { access } = useAccess();
+  // Publishing a selection is publishing: it needs `val:publish`.
+  const mayPublish = hasPermission(access, "val:publish");
+  /*
+   * Discarding is not a permission of its own: whoever may change or ship
+   * here may throw a change away, whatever its language
+   * (`docs/plans/permissions.md`, "Discarding is not a permission").
+   */
+  const mayDiscard = canDiscard(
+    access,
+    useCurrentProposal() !== null ? "proposal" : "main",
+  );
   const publishSelected = useMemo<ReviewPublishSelected | undefined>(() => {
-    if (!canPublishSelected) return undefined;
+    if (!canPublishSelected || !mayPublish) return undefined;
     const planOf = (rowIds: string[]) =>
       planSelection(patchSets, patchIdsOf(rowIds));
     return {
@@ -104,7 +119,7 @@ export function ReviewSurface({
       onOpenProposal: selectedPublish.openProposal,
       onDismiss: selectedPublish.dismiss,
     };
-  }, [canPublishSelected, patchIdsOf, patchSets, selectedPublish]);
+  }, [canPublishSelected, patchIdsOf, patchSets, selectedPublish, mayPublish]);
 
   return (
     <ReviewView
@@ -118,8 +133,10 @@ export function ReviewSurface({
        * "Revert" — and it is the one action here that destroys something,
        * which is why it is the only red control on the page.
        */
-      onDiscard={(rowIds) => deletePatches(patchIdsOf(rowIds))}
-      onDiscardAll={onDiscardAll}
+      onDiscard={
+        mayDiscard ? (rowIds) => deletePatches(patchIdsOf(rowIds)) : undefined
+      }
+      onDiscardAll={mayDiscard ? onDiscardAll : undefined}
       discardAllDescription={discardAllDescription}
       publishSelected={publishSelected}
       portalContainer={portalContainer}

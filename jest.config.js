@@ -21,6 +21,12 @@ module.exports = {
    * Run those with `pnpm run test:e2e`.
    */
   testPathIgnorePatterns: ["<rootDir>/e2e/", "/node_modules/"],
+  /**
+   * `remark-gfm` is ESM-only, which this setup does not transform, and every
+   * suite that renders the chat would die importing it. Those suites mock
+   * `react-markdown` itself, so the plugin has nothing to plug into there.
+   */
+  moduleNameMapper: { "^remark-gfm$": "<rootDir>/jest.remarkGfm.js" },
   /** jsdom's missing web globals. See the file. */
   setupFiles: ["<rootDir>/jest.setup.js"],
 };

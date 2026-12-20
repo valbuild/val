@@ -88,8 +88,8 @@ const WebSocketServerMessage = z.union([
     commit: ValCommit,
   }),
   /*
-   * A publish job moved (valbuild/home, docs/app-mode.md, "Publishing is a
-   * queued job"). A NUDGE, not the state: the Studio re-reads the requests it
+   * A publish job moved (valbuild/home, docs/technical/publishing.md, "A
+   * publish job"). A NUDGE, not the state: the Studio re-reads the requests it
    * pressed, which is where Live is decided. Only the id and the status are
    * read -- the status so a publish another editor pressed shows here too --
    * and the status is optional, so the rest of what content sends may change
@@ -242,9 +242,9 @@ export const StatData = z.object({
   publishingPatches: z.array(PatchId).optional(),
   /**
    * The changes a publish that failed on its content holds back from later
-   * publishes, until Try again or Discard (docs/hosted-publishing.md in
-   * valbuild/home, step 4). Pending, and not ready to publish: the next
-   * publish goes without them. Replaced whole by every answer, as
+   * publishes, until Try again or Discard (docs/technical/publishing.md in
+   * valbuild/home, "A publish job"). Pending, and not ready to publish: the
+   * next publish goes without them. Replaced whole by every answer, as
    * `publishingPatches` is; absent from a content service that predates it.
    */
   heldBackPatches: z.array(PatchId).optional(),

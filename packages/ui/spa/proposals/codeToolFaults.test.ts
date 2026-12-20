@@ -9,6 +9,7 @@ import {
   type CodeToolDeps,
 } from "./proposalCode";
 import { resetCodeMode } from "./codeMode";
+import { reportFinished, resetFinished } from "./finishedProposal";
 import { resetStagedCode } from "./stagedCode";
 import { NAME } from "./__fixtures__/countingFetch";
 import { createProposalsClient } from "./proposalsClient";
@@ -463,5 +464,53 @@ describe("building (build_proposal)", () => {
   test("the network drops: network, and look at the build before building again", async () => {
     net.fault({ method: "POST", route: BUILD }, { kind: "drop" });
     expectFailure(await build(), "network", "after-reading");
+  });
+});
+
+/*
+ * A merged or closed proposal is finished: nothing is made in it. The tab
+ * that knows it refuses before asking anything; the one that does not yet is
+ * told by content's typed refusal. Either way one code, and the model stops.
+ */
+describe("a finished proposal", () => {
+  afterEach(() => resetFinished());
+
+  test("known here: a write is refused before any request, and the model is told to stop", async () => {
+    reportFinished(NAME, { status: "closed", at: "2026-12-01T10:00:00.000Z" });
+    const answer = await runCodeTool(WRITE.name, WRITE.args, deps);
+    expectFailure(answer, "proposal-finished", "never");
+    expect(JSON.stringify(answer.result)).toContain(
+      "This proposal was closed on 1 December 2026",
+    );
+    expect(net.sent).toEqual([]);
+  });
+
+  test("known here: a read still answers", async () => {
+    reportFinished(NAME, { status: "merged", at: null, continuedIn: null });
+    const answer = await runCodeTool(READ.name, READ.args, deps);
+    expect(answer.isError).toBe(false);
+  });
+
+  test("not known yet: content's refusal is proposal-finished, never a conflict to retry", async () => {
+    net.fault(
+      { method: "POST", route: PROPOSAL_FILES },
+      {
+        kind: "answer",
+        status: 409,
+        body: {
+          message: "Conflict: this proposal is closed",
+          details: {
+            code: "proposal-finished",
+            status: "closed",
+            at: "2026-12-01T10:00:00.000Z",
+          },
+        },
+      },
+    );
+    expectFailure(
+      await runCodeTool(WRITE.name, WRITE.args, deps),
+      "proposal-finished",
+      "never",
+    );
   });
 });

@@ -343,10 +343,10 @@ const proposal = (() => {
 });
 
 /**
- * The site's content version (valbuild/home `docs/hosted-publishing.md`, step
- * 2): the platform hands over what differs from the bundle as `VAL_CONTENT`.
- * Every site published before it has a `val.server.ts` that does not read it,
- * so it arrives by a rebake too, as the proposal block did.
+ * The site's content version (valbuild/home `docs/technical/publishing.md`,
+ * "Content versions"): the platform hands over what differs from the bundle as
+ * `VAL_CONTENT`. Every site published before it has a `val.server.ts` that does
+ * not read it, so it arrives by a rebake too, as the proposal block did.
  */
 describe("serving a content version", () => {
   const CONTENT_START = "const contentVersion = (() => {";

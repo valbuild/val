@@ -31,6 +31,7 @@ import { FileSource } from "../source/media";
 import { GenericRichTextSourceNode, RichTextSource } from "../source/richtext";
 import { ReifiedPreview, PreviewScope, PreviewItem } from "../preview";
 import { ComponentRender } from "../render";
+import type { AccessFlagInput } from "../access/accessFlag";
 // import { SerializedI18nSchema } from "./future/i18n";
 // import { SerializedOneOfSchema } from "./future/oneOf";
 
@@ -398,17 +399,25 @@ export abstract class Schema<Src extends SelectorSource> {
    * same thing. `.readonly(false)` leaves the field editable, which is what a
    * schema is anyway - pass it when the decision comes from a variable.
    *
+   * `.readonly({ unless: "pricing:edit" })` is read-only for everyone except
+   * holders of that permission, granted by a role in the settings module's
+   * `access` section. Several permissions mean any one is enough. A read-only
+   * container makes everything inside it read-only, and nothing inside can opt
+   * out; the last call on one field wins.
+   *
    * @example
    * const schema = s.object({
    *   id: s.string().readonly(),
+   *   price: s.number().readonly({ unless: "pricing:edit" }),
    *   title: s.string(),
    * });
    * export default c.define("/example.val.ts", schema, {
    *   id: "generated-by-the-build",
+   *   price: 49,
    *   title: "Hello",
    * });
    */
-  abstract readonly(isReadonly?: boolean): Schema<Src>;
+  abstract readonly(flag?: AccessFlagInput): Schema<Src>;
   /**
    * Hide this field from the Val editor.
    *
@@ -419,17 +428,25 @@ export abstract class Schema<Src extends SelectorSource> {
    * same thing. `.hidden(false)` leaves the field visible, which is what a
    * schema is anyway - pass it when the decision comes from a variable.
    *
+   * `.hidden({ unless: "seo:edit" })` is hidden from everyone except holders of
+   * that permission. Hidden is not private: the value still reaches the
+   * browser, so never use it to keep something confidential. Val infers nothing
+   * from permission names, so where seeing and changing need different people,
+   * say both: `.hidden({ unless: ["seo:read", "seo:edit"] })`.
+   *
    * @example
    * const schema = s.object({
    *   title: s.string(),
    *   internalNotes: s.string().hidden(),
+   *   noindex: s.boolean().hidden({ unless: "seo:edit" }),
    * });
    * export default c.define("/example.val.ts", schema, {
    *   title: "Hello",
    *   internalNotes: "Not shown in the editor",
+   *   noindex: false,
    * });
    */
-  abstract hidden(isHidden?: boolean): Schema<Src>;
+  abstract hidden(flag?: AccessFlagInput): Schema<Src>;
   protected abstract executeSerialize(): SerializedSchema;
   /**
    * This value's preview, and every preview below it.

@@ -13,10 +13,10 @@ import {
 
 /**
  * Upgrades in the Studio, on a desktop (valbuild/home
- * `docs/plans/upgrades-v2.md`, piece E). An upgrade is made and checked in
- * Val Build; the Studio says there is one to make, follows one under way, and
- * at the upgrade proposal's own address says what it upgrades and publishes
- * it.
+ * `docs/features/upgrades.md`, "Where people meet it"). An upgrade is made and
+ * checked in Val Build; the Studio says there is one to make, follows one under
+ * way, and at the upgrade proposal's own address says what it upgrades and
+ * publishes it.
  *
  * `Proposals/Upgrade` is the notice on its own; these are the same notices in
  * the whole Studio, beside the bar they share the screen with.

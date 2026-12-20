@@ -1,4 +1,10 @@
-import { parseFeatureFlags, reconcile } from "./featureFlags";
+import {
+  parseFeatureFlags,
+  parseWithout,
+  reconcile,
+  unknownWithout,
+  withWithout,
+} from "./featureFlags";
 
 /**
  * Answering the feature questions from the command line.
@@ -69,5 +75,70 @@ describe("reconcile", () => {
 
     expect(features).toEqual({ mcp: false, imageUploads: false });
     expect(warning).toMatch(/--no-mcp/);
+  });
+});
+
+describe("parseWithout", () => {
+  it("reads a list, the = form, and more than one", () => {
+    expect(
+      parseWithout([
+        "my-site",
+        "--without",
+        "blog,docs",
+        "--without=storybook",
+        "--use-pnpm",
+      ]),
+    ).toEqual({
+      ids: ["blog", "docs", "storybook"],
+      rest: ["my-site", "--use-pnpm"],
+      missingValue: false,
+    });
+  });
+
+  it("says when the list is missing, rather than eating the next flag", () => {
+    expect(parseWithout(["--without", "--use-pnpm"])).toEqual({
+      ids: [],
+      rest: ["--use-pnpm"],
+      missingValue: true,
+    });
+  });
+
+  it("names the ids a template does not have", () => {
+    expect(unknownWithout(["blog", "comments"], ["blog", "docs"])).toEqual([
+      "comments",
+    ]);
+  });
+});
+
+describe("withWithout", () => {
+  test("--without mcp answers the MCP question, as --no-mcp does", () => {
+    const flags = withWithout(parseFeatureFlags([]), ["mcp", "blog"]);
+    expect(flags.answers).toEqual({ mcp: false });
+    expect(flags.contradiction).toBeNull();
+  });
+
+  test("--without mcp --mcp is refused, like --mcp --no-mcp", () => {
+    // Otherwise MCP would be removed while the answer said it was kept, and
+    // the CLI would print an endpoint that is not there.
+    expect(
+      withWithout(parseFeatureFlags(["--mcp"]), ["mcp"]).contradiction,
+    ).toBe("--mcp and --without mcp");
+    expect(
+      withWithout(parseFeatureFlags(["--image-uploads"]), ["imageUploads"])
+        .contradiction,
+    ).toBe("--image-uploads and --without imageUploads");
+  });
+
+  test("agreeing flags are not a contradiction", () => {
+    const flags = withWithout(parseFeatureFlags(["--no-mcp"]), ["mcp"]);
+    expect(flags.answers.mcp).toBe(false);
+    expect(flags.contradiction).toBeNull();
+  });
+
+  test("an earlier contradiction is kept", () => {
+    expect(
+      withWithout(parseFeatureFlags(["--mcp", "--no-mcp"]), ["imageUploads"])
+        .contradiction,
+    ).toBe("--mcp and --no-mcp");
   });
 });

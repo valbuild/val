@@ -5,13 +5,17 @@ import type { AIMessagesResponse } from "../components/ValProvider";
 import type { AIMessageContentBlock, AIWatchedMessage } from "./useAIWebSocket";
 import { AskUserQuestionArgs, AskUserQuestionResult } from "./askUserQuestion";
 import { isChecksContent, withoutRideAlong } from "../proposals/checksMessage";
+import {
+  withoutComments,
+  type AssistantComment,
+} from "../components/comments/assistantComments";
 
 /**
  * Reading a proposal's chat that others write in too (valbuild/home
- * `docs/proposals.md`, Flow H). The content server sends `useAI` every turn
- * of the open chat as it is written (`applyWatchedEvent`); one that does not
- * is read again every few seconds instead (`runningAsker`,
- * `someoneElseAdded`).
+ * `docs/technical/proposals.md`, "Chats in a proposal"). The content server
+ * sends `useAI` every turn of the open chat as it is written
+ * (`applyWatchedEvent`); one that does not is read again every few seconds
+ * instead (`runningAsker`, `someoneElseAdded`).
  */
 
 type ServerMessage = AIMessagesResponse["messages"][number];
@@ -108,12 +112,14 @@ export function applyWatchedEvent(
     watched.started.add(event.id);
     const author = watched.participantOf(event.authorId);
     watched.askers.set(event.id, author);
+    const question = watchedQuestion(event.message);
     chat?.appendMessage({
       id: `watched-${event.id}`,
       role: "user",
-      content: watchedQuestionText(event.message),
+      content: question.content,
       status: "complete",
       author,
+      ...(question.comments.length > 0 ? { comments: question.comments } : {}),
     });
     watched.setTurnBy(author);
   } else if (event.type === "ai_streaming") {
@@ -160,12 +166,14 @@ export function applyWatchedEvent(
       return;
     }
     const author = watched.askers.get(event.id);
+    const steered = watchedQuestion(event.message);
     chat.showSteer(event.steerId, {
       id: event.steerId,
       role: "user",
-      content: watchedQuestionText(event.message),
+      content: steered.content,
       status: "complete",
       ...(author ? { author } : {}),
+      ...(steered.comments.length > 0 ? { comments: steered.comments } : {}),
     });
   } else if (event.type === "ai_session_named") {
     watched.sessionNamed?.(event.sessionId, event.name);
@@ -188,14 +196,30 @@ export function applyWatchedEvent(
 export function watchedQuestionText(
   message: string | AIMessageContentBlock[],
 ): string {
+  return watchedQuestion(message).content;
+}
+
+/**
+ * A question someone else asked, as the person watching sees it: its text,
+ * and its comments for the assistant shown as comments rather than as the
+ * block they travel in (as `toChatMessages` does for the transcript).
+ */
+export function watchedQuestion(message: string | AIMessageContentBlock[]): {
+  content: string;
+  comments: AssistantComment[];
+} {
+  const { content: rest, comments } = withoutComments(message);
   const text =
-    typeof message === "string"
-      ? message
-      : message
+    typeof rest === "string"
+      ? rest
+      : rest
           .flatMap((block) => (block.type === "text" ? [block.text] : []))
           .join("\n\n");
   const attached = text.indexOf("\n\n[Attached images");
-  return attached === -1 ? text : text.slice(0, attached);
+  return {
+    content: attached === -1 ? text : text.slice(0, attached),
+    comments,
+  };
 }
 
 /**
@@ -266,7 +290,7 @@ export function toChatMessages(
       chat.push({
         id: userId,
         role: "user",
-        content: withoutRideAlong(m.content),
+        ...sharedUserContent(m.content),
         status: "complete",
         // The Studio's message for its background checks, as it was shown.
         ...(isChecksContent(m.content)
@@ -287,4 +311,14 @@ export function toChatMessages(
     toolActivities = [];
   }
   return chat;
+}
+
+/** A person's message as the chat shows it: no ride-along, comments apart. */
+function sharedUserContent<B extends { type: string; text?: string }>(
+  content: string | B[],
+): { content: string | B[]; comments?: AssistantComment[] } {
+  const { content: text, comments } = withoutComments(
+    withoutRideAlong(content),
+  );
+  return comments.length > 0 ? { content: text, comments } : { content: text };
 }

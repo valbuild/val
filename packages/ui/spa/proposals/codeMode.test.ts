@@ -5,6 +5,9 @@ import {
   withCodeModeParam,
   withConversationOpen,
   withoutCodeModeParam,
+  asksForModeCode,
+  setupIdOf,
+  withoutSetupParam,
 } from "./codeMode";
 import { commitRefusalOf, ProposalsApiError } from "./proposalsClient";
 import { publishCommitRefusalOf } from "./commitProposal";
@@ -71,6 +74,38 @@ describe("the code mode parameter", () => {
       "https://p.example.com/val/~/home?session=s1",
     );
     expect(asksForCodeMode("https://p.example.com/val")).toBe(false);
+  });
+});
+
+describe("?mode=code, from the setup on val.build", () => {
+  test("asks for code mode like the `</>` menu's parameter, and comes off the same way", () => {
+    const at = "https://site.example.com/val?mode=code&setup=s-1";
+    expect(asksForCodeMode(at)).toBe(true);
+    expect(asksForModeCode(at)).toBe(true);
+    expect(withoutCodeModeParam(at)).toBe(
+      "https://site.example.com/val?setup=s-1",
+    );
+  });
+
+  test("another mode is not code mode, and is left alone", () => {
+    const at = "https://site.example.com/val?mode=preview";
+    expect(asksForCodeMode(at)).toBe(false);
+    expect(withoutCodeModeParam(at)).toBe(at);
+  });
+
+  test("names the setup, which comes off on its own", () => {
+    const at = "https://site.example.com/val?mode=code&setup=s-1";
+    expect(setupIdOf(at)).toBe("s-1");
+    expect(setupIdOf("https://site.example.com/val?setup=")).toBe(null);
+    expect(withoutSetupParam(at)).toBe(
+      "https://site.example.com/val?mode=code",
+    );
+  });
+
+  test("a setup's conversation opens the assistant on arrival", () => {
+    expect(withConversationOpen("https://p.example.com/val?setup=s-1")).toBe(
+      "https://p.example.com/val?setup=s-1&panel=ai",
+    );
   });
 });
 

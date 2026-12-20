@@ -438,8 +438,9 @@ describe("mergeCommitsAndDeployments", () => {
   });
 
   it("a publish started when it was pressed, though its commit was made at the seal", () => {
-    // A hosted site's own publish (valbuild/home docs/hosted-publishing.md,
-    // step 10): content lists it from the press, and the commit comes later.
+    // A hosted site's own publish (valbuild/home docs/technical/publishing.md,
+    // "The deploy feed"): content lists it from the press, and the commit comes
+    // later.
     const commits: ValCommit[] = [
       {
         commitSha: "sealed",

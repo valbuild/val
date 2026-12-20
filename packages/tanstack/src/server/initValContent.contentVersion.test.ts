@@ -8,7 +8,8 @@ import {
 
 /**
  * A content version: the site's content, served by a build that bundles an
- * older one (valbuild/home `docs/hosted-publishing.md`, step 2). The readers
+ * older one (valbuild/home `docs/technical/publishing.md`, "Content
+ * versions"). The readers
  * render from it the way they render a proposal's saved content: as the
  * snapshot over the bundle.
  */

@@ -1,5 +1,167 @@
 # @valbuild/ui
 
+## 0.161.2
+
+### Patch Changes
+
+- [#1202](https://github.com/valbuild/val/pull/1202) [`73841e3`](https://github.com/valbuild/val/commit/73841e37ea4e7ad8ed38b003760fe537d491f552) Thanks [@freekh](https://github.com/freekh)! - **Comment on your content for the assistant.** Press the comment button beside the paperclip in the assistant's composer, then click a field, a module heading or a file in the Explorer to leave a numbered comment on it. Shift-click puts several things under one comment, Alt-click uses the thing as normal, and Esc ends comment mode. Comments wait above the composer, seen only by you in this browser, and all go with your next message (up to 25 per message), so the assistant gets every note with the exact place it is about.
+
+  On a phone, comment mode is a bar above the tabs, with Browse for tapping things as normal, and a long-press on a field starts it.
+
+## 0.161.1
+
+### Patch Changes
+
+- [#1204](https://github.com/valbuild/val/pull/1204) [`dc89327`](https://github.com/valbuild/val/commit/dc893277d81a6079917494b73801bb2f5763db9f) Thanks [@freekh](https://github.com/freekh)! - **The assistant's replies are easier to read.**
+
+  - **Thinking is shown while the assistant thinks, then gets out of the way.** It streams in as it happens, held to five lines with the newest at the bottom, and closes to a single quiet line once the assistant starts answering or using a tool. That line is the thought itself, not a "Thought" label, so you can tell what it was about without opening it. Click it to read all of it. A thought short enough to fit on one line is just shown.
+  - **Tool calls no longer look like replies.** A run of tool calls was a bordered box as heavy as the answer, for what is only a record of what the assistant did. It is now one quiet line, like "Used 3 tools ›", which opens to the list of calls. Questions the assistant asks you, and its requests to turn on code mode, look the same as before.
+  - **Tables in a reply are shown as tables.** They used to come out as a paragraph of `|` characters. Strikethrough, checklists and bare links work too.
+  - **The text in a reply's bubble is no longer pushed up by extra space at the bottom.**
+
+## 0.161.0
+
+### Minor Changes
+
+- [#1187](https://github.com/valbuild/val/pull/1187) [`eb882a0`](https://github.com/valbuild/val/commit/eb882a0a033ddf207395b78d35ec733553491bb7) Thanks [@freekh](https://github.com/freekh)! - Roles and permissions: decide in the settings module who may do what in the Studio.
+
+  ```ts
+  export default c.define("/settings.val.ts", s.settings(), {
+    access: {
+      roles: {
+        editor: ["val:main:write"],
+        admin: ["val:settings:read", "val:settings:write"],
+      },
+      members: {
+        "ola@company.com": {
+          roles: ["editor"],
+          locales: { "en-US": "read", "nb-NO": "write" },
+        },
+      },
+      default: ["editor"],
+    },
+  });
+  ```
+
+  - `roles` are sets of permissions. Val's own are `val:main:write`,
+    `val:proposal:write`, `val:proposal:merge`, `val:publish`,
+    `val:assistant:use`, `val:assistant:code-mode`, `val:settings:read` and
+    `val:settings:write`. A project can add its own.
+  - `members` are keyed by profile id or email, and can be limited to reading or
+    writing some languages.
+  - `default` is given to everyone, on top of their own roles.
+  - `.hidden({ unless: "permission" })` and `.readonly({ unless: "permission" })`
+    work on every schema, so a field can be shown or editable only to some
+    people.
+
+  In the Studio, what someone may not change is read-only, with a lock that says
+  why and who can change it. Settings has an **Access** tab for managing roles
+  and members. In a project on Val Build, anyone who lacks something can
+  **Request access** from the people who can give it to them. The request is
+  emailed, and the people asked see it in their Studio, where they can open
+  Access on that person or decline. The person who asked is told when it is
+  granted or declined.
+
+  Access is checked in the Studio only. It decides what the Studio offers, not
+  what the server accepts.
+
+## 0.160.0
+
+### Minor Changes
+
+- [#1166](https://github.com/valbuild/val/pull/1166) [`b28cee0`](https://github.com/valbuild/val/commit/b28cee07dc8a07a8377755c9c9ecea97d0e5eea4) Thanks [@freekh](https://github.com/freekh)! - **The assistant shows free AI from Val.** Someone with no OpenAI or Anthropic key of their own can use the assistant on Val's free allowance. The model picker then reads "Auto" with how much is left, in percent, and clicking it shows what setup, code mode and content have used. Below 15% a notice above the composer offers **Upgrade to Pro** and **Use your own OpenAI or Anthropic key**; once it is used up, the same two sit above the composer, which keeps what you were writing but cannot send until there is a way on, and editing and publishing by hand carry on as before. A turn still running when it runs out can still be stopped. Prompts now say whether they come from code mode or content, which picks the model on free AI.
+
+- [#1168](https://github.com/valbuild/val/pull/1168) [`1bcd389`](https://github.com/valbuild/val/commit/1bcd389e3688b73f2c3b6cf033f81cdc2d8d9dda) Thanks [@freekh](https://github.com/freekh)! - **From one prompt on val.build to the Studio, in one conversation.** `/val?mode=code` opens code mode, as `</>` does. With `&setup=<id>`, as val.build sends a new site's owner, it opens the proposal the setup made, in code mode, before its first version is built: the preview shows the site as it is, the main button reads "Updating…", and Publish comes as soon as the first version is built. If the setup could not open a proposal for the changes (code mode is off for the site, say), the site opens as it was made, with a notice that says why, what is still on the site, and who can change it.
+
+  The assistant starts with what the person wrote on val.build as their first message, with their picture, and the setup's choices under it: the site it started from, its name, its colours, the build. Each choice that can be changed has a button that puts the words in the composer. The Studio sends that first message for them, once, and the assistant's first answer says what it built. It carries the conversation on as if it remembered: a session of its own for code mode, and another once code mode is turned off, each starting from short summaries rather than the old transcript, with a line where the phase changed, and one where the site was published: its address, and a link to connect a domain of its own. Older content services, and a setup that is gone, give a normal Studio.
+
+  The composer is one box, and free AI's balance is shown once, beside it.
+
+## 0.159.14
+
+### Patch Changes
+
+- [#1194](https://github.com/valbuild/val/pull/1194) [`4d20221`](https://github.com/valbuild/val/commit/4d202212e75479ea618da89bd487a6162a26852c) Thanks [@freekh](https://github.com/freekh)! - **Code mode's TypeScript answers read better.** When the assistant asks where a component is used, each place is listed once: a closing tag such as `</LinkButton>` is no longer counted as a separate use, and a line that names the component twice appears once. When it asks what a prop accepts, the values come in the order they were declared (`"xs" | "sm" | "md" | "lg"`) instead of the order TypeScript happened to meet them.
+
+- [#1196](https://github.com/valbuild/val/pull/1196) [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d) Thanks [@freekh](https://github.com/freekh)! - Val Build can now explain an error in its own words, with a link to where it is fixed, and the Studio shows that explanation instead of "Could not publish".
+
+  The first error explained this way is a GitHub repository Val Build cannot read. This happens when Val's GitHub app has lost access to the repository, for example after the repository was removed from the app's list of repositories on GitHub. Every publish fails until access is restored. The Studio now shows what is wrong and who can fix it, in a message that stays until you close it, with a button to the project's repository settings in Val Build. That page checks access straight away and links to the place on GitHub where it is restored. Your changes are kept, so you can publish again once that is fixed.
+
+  When saving a change fails for a reason Val Build explains, the notice shows the same button, and offers "Try again" only when trying again can help.
+
+  The server log now also says why a `.val.ts` file could not be read and at which commit. Before, it only said `Could not find file … in response`.
+
+- [#1170](https://github.com/valbuild/val/pull/1170) [`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb) Thanks [@freekh](https://github.com/freekh)! - **Validate: a file you fixed no longer comes back on the next check.** In a project that keeps its files in remote storage, Fix (or Fix everything) on the Validate page uploads each local file. Checking again then listed every one of them as _"in your unpublished changes, but its file is not"_, with nothing to press but Open. The same happened to any image or file uploaded in a field and not yet published. The check was looking for the uploaded bytes under the wrong name. It now finds them.
+
+  **Check again right after a fix now includes that fix.** A check started while a fix was still saving checked the content without it, and showed the row again with a Fix that could no longer work. A check, a Fix and Try again on a host now save your changes first, as Publish does, and say so if they cannot.
+
+  **Check everything finds more, and Fix does what it says.** The Validate page is where a project's media can be checked in full and fixed without leaving Val, so it now covers what it used to miss:
+
+  - In a hosted project, local images and files are compared with their bytes, and images inside `.jsonValues()` entries are checked with your unpublished edits.
+  - Images in rich text are checked like any other image: wrong size or type, and, for remote ones, an out-of-date address or a host that no longer has them.
+  - A video's own files are checked: a missing video, poster or caption track, a poster whose recorded size is wrong, and remote ones their host does not have.
+  - A field that picks from a media directory is listed when the directory no longer has its entry, including after Fix removed an entry whose file was gone.
+  - An image a field does not `accept` is listed.
+
+  And a row now says what to do when Fix cannot help: a Fix that changed nothing says why and offers the field instead of showing "Fixed"; a file that is gone is listed as gone, with the field to choose it again, rather than a Fix that always fails; an upload that finds a file missing offers the field or entry; a hosted project without a repository is no longer told to run `val validate --fix`; and a missing project id says where to find it. An upload Fix that renames a media directory entry also moves the `s.keyOf()` fields that name it, and pressing Fix everything twice makes each change once.
+
+## 0.159.13
+
+### Patch Changes
+
+- [#1192](https://github.com/valbuild/val/pull/1192) [`253737b`](https://github.com/valbuild/val/commit/253737b1480a46f5e2c13672b10b49ae4c3fae34) Thanks [@freekh](https://github.com/freekh)! - **Code mode can ask TypeScript about your code.** The assistant has three new tools for this:
+
+  - `find_references`: every place a component or prop is used.
+  - `definition`: where a name comes from, with its declaration.
+  - `type_at`: what a prop or variant accepts, with aliases spelled out, e.g. `"xs" | "sm" | "md" | "lg"`.
+
+  The answers come from the same TypeScript the Studio's background typecheck runs, so comments, strings and other things with the same name are left out. The assistant no longer has to read file after file to find out. The first question in a chat loads the project's types; the questions after it are answered at once, about the code as it is staged in the proposal.
+
+## 0.159.11
+
+### Patch Changes
+
+- [#1184](https://github.com/valbuild/val/pull/1184) [`0228c16`](https://github.com/valbuild/val/commit/0228c16a4b1b6224b950d829581c7a09e0686f14) Thanks [@freekh](https://github.com/freekh)! - The Studio no longer shows an error when Val Build is briefly down or slow. This covers the update check under Settings → Updates, the checks before publishing a proposal, the request for a new lockfile, and the site files a typecheck reads. Each request is tried again up to five times, waiting 1, 2, 4 and then 8 seconds between tries. While it waits, Settings → Updates says that Val Build isn't answering and that it is trying again. An error with **Try again** only appears after the fifth failed try.
+
+  A typecheck that fails for a reason a retry can't fix, such as a lockfile that is out of date, no longer offers **Try again**.
+
+  The publish client in `@valbuild/shared` no longer keeps a failed read of the site's source, so asking again reaches Val Build instead of returning the same error.
+
+## 0.159.9
+
+### Patch Changes
+
+- [#1178](https://github.com/valbuild/val/pull/1178) [`1a9e1c1`](https://github.com/valbuild/val/commit/1a9e1c11606f632a651e596d6b849d65a2fc3b91) Thanks [@freekh](https://github.com/freekh)! - **Close a proposal from All proposals.** Each open proposal in the list now has **Close…** next to **Open** (**Discard…** for an upgrade). It asks before closing, as closing from the proposal's own menu does, and the list stays open. You can reopen it from the Closed tab.
+
+- [#1181](https://github.com/valbuild/val/pull/1181) [`5bc131e`](https://github.com/valbuild/val/commit/5bc131eef3774adc26767aacbb3efcfe16f7941f) Thanks [@freekh](https://github.com/freekh)! - The assistant keeps a change to what you picked on that element. Pick the buttons at the top of a page and ask for them in red, and only those buttons change: the theme's brand colour, which recolours buttons, links and brand sections across the site, changes only when you ask for the change everywhere.
+
+  The Studio also refuses a call to a tool the assistant was not offered in that turn, instead of running it. The assistant is told which tools it can use, and nothing is changed.
+
+## 0.159.8
+
+### Patch Changes
+
+- [#1176](https://github.com/valbuild/val/pull/1176) [`d449bbc`](https://github.com/valbuild/val/commit/d449bbc9525a98f2546e3328ef4c90e5cfbd07e0) Thanks [@freekh](https://github.com/freekh)! - A merged or closed proposal is read-only in the Studio, and says so.
+
+  - At a closed proposal's address the Studio says when it was closed, with **Reopen** and **New proposal**. A merged one says when it was merged and that its changes are on the site, with **Go to the site**.
+  - A tab that was open when someone else merged or closed the proposal notices on its next save or when you come back to it, and switches to the same message. An edit you typed is kept, and it is not sent again and again.
+  - Code mode, Build and quick previews are off in a finished proposal, and the assistant does not change or build its code: it tells you what happened instead.
+  - Needs a content service that answers a finished proposal's writes with `proposal-finished`. Against an older one the Studio behaves as before.
+
+## 0.159.7
+
+### Patch Changes
+
+- [#1169](https://github.com/valbuild/val/pull/1169) [`a732b41`](https://github.com/valbuild/val/commit/a732b41f729ec069ebca98525f9ce42feb311dc4) Thanks [@freekh](https://github.com/freekh)! - The preview's address bar now shows where the page really is.
+
+  - Follow a link on the page and the bar follows it, on Val's pages and on any other page of your site. When the link goes to a page Val edits, the editor goes there too (but not after a redirect).
+  - A link to another site shows that site's whole address, with a globe instead of the link icon.
+  - New **Back** and **Forward** buttons beside the bar step through the pages the preview has shown. From another site, Back returns to the page you left.
+  - Picking the page that is already shown, from the list or with Enter, loads it again.
+  - Reload reloads the page you are on, not the one the preview was first opened at.
+
+- [#1174](https://github.com/valbuild/val/pull/1174) [`cc468db`](https://github.com/valbuild/val/commit/cc468db5da10b57832e8e91970b10556cb52f12c) Thanks [@freekh](https://github.com/freekh)! - When Val Build pauses every update because something is wrong on its end, the Studio's update section now says that Security fixes are waiting on it too, rather than that the site's vulnerable packages have no fix yet.
+
 ## 0.159.6
 
 ### Patch Changes

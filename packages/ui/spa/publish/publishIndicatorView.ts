@@ -114,9 +114,9 @@ export function indicatorPercent(
  * percentage while there is one. The step is behind it, on hover.
  *
  * "Reaching edges", decided with the plan (valbuild/home
- * `docs/hosted-publishing.md`, step 10): the site is live, and the places it
- * is served from have yet to pick it up -- for at most {@link EDGE_CACHE_MS},
- * a bound the loader keeps rather than a guess.
+ * `docs/technical/publishing.md`, "Reading the head"): the site is live, and
+ * the places it is served from have yet to pick it up -- for at most {@link
+ * EDGE_CACHE_MS}, a bound the loader keeps rather than a guess.
  */
 export function describeIndicator(
   indicator: PublishIndicator,

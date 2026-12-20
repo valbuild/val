@@ -14,7 +14,7 @@ import {
 /**
  * What a proposal changes on the site, saved and unsaved alike: what Review
  * shows in a proposal, and what Publish -- merging it -- would publish.
- * valbuild/home `docs/proposals.md`, "Compare with the site".
+ * valbuild/home `docs/features/proposals.md`, "Lifecycle".
  *
  * The site's Source is asked for ONCE: it is the build the proposal is based
  * on, which does not change while this Studio runs. Everything else is the

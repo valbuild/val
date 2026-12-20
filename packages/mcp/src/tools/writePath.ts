@@ -498,6 +498,15 @@ export async function savePatch(
         message: saved.error.error.message,
       };
     }
+    if (saved.error.errorType === "proposal-finished") {
+      // The proposal this server is at was merged or closed: nothing more
+      // is written to it, and calling again cannot change that.
+      return {
+        status: "error",
+        code: "forbidden",
+        message: `This proposal was ${saved.error.finished.status}${saved.error.finished.at ? ` (${saved.error.finished.at})` : ""}: nothing more can be written to it. Start a new proposal${saved.error.finished.status === "closed" ? ", or reopen this one," : ""} in the Studio.`,
+      };
+    }
     if (saved.error.errorType === "service-error") {
       // The content service failed, not the patch: worth calling again once
       // it recovers. Its own words go along, so the caller can say which.

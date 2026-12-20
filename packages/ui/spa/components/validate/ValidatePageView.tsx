@@ -101,7 +101,7 @@ export type RowActionName =
  * reached, or answered 5xx. A refusal that will be the same next time offers
  * nothing, and a session that ended offers **Sign in**.
  */
-export type FailureAction = "try-again" | "sign-in" | "none";
+export type FailureAction = "try-again" | "sign-in" | "open" | "none";
 
 export type FixState =
   | { status: "fixing" }
@@ -658,6 +658,11 @@ function FixFeedback({
         </Button>
       )}
       {action === "sign-in" && <SignIn variant="link" />}
+      {action === "open" && (
+        <Button variant="link" size="xs" onClick={() => onAction("open")}>
+          Open
+        </Button>
+      )}
     </div>
   );
 }

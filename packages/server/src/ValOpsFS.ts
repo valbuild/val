@@ -26,7 +26,6 @@ import {
   ValOpsOptions,
   WithGenericError,
   bufferFromDataUrl,
-  createMetadataFromBuffer,
   getFieldsForType,
   SaveSourceFilePatchResult,
   SchemaSha,
@@ -56,7 +55,6 @@ import type {
   CommitPatch,
   HistoricalCommit,
 } from "./history/types";
-import { guessMimeTypeFromPath } from "./ValServer";
 import { result } from "@valbuild/core/fp";
 import {
   appendPatch,
@@ -1470,32 +1468,6 @@ export class ValOpsFS extends ValOps {
     }
     const buffer = this.host.readBinaryFile(absPath);
     return buffer;
-  }
-
-  protected override async getBinaryFileMetadata<T extends BinaryFileType>(
-    filePath: string,
-    type: T,
-  ): Promise<OpsMetadata<T>> {
-    const buffer = await this.getBinaryFile(filePath);
-    if (!buffer) {
-      return {
-        errors: [{ message: "File not found", filePath }],
-      };
-    }
-    const mimeType = guessMimeTypeFromPath(filePath);
-    if (!mimeType) {
-      return {
-        errors: [
-          {
-            message: `Could not guess mime type of file ext: ${fsPath.extname(
-              filePath,
-            )}`,
-            filePath,
-          },
-        ],
-      };
-    }
-    return createMetadataFromBuffer(type, mimeType, buffer);
   }
 
   // #region fs file path helpers

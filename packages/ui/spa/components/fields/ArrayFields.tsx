@@ -1,3 +1,4 @@
+import { StagedField, isHiddenByAccess } from "../access/StagedField";
 import { LabeledField } from "../LabeledField";
 import {
   SourcePath,
@@ -172,7 +173,17 @@ export function ArrayFields({
           className={`flex flex-col ${compact ? "gap-3" : "gap-4"}`}
           renderItem={({ path: itemPath, id }) => {
             if (schema.item.hidden) {
-              return null;
+              // Hidden from this person by a permission: drawn only while an
+              // unpublished change is in it, read-only (`StagedField`).
+              return isHiddenByAccess(schema.item) ? (
+                <StagedField
+                  path={itemPath}
+                  schema={schema.item}
+                  compact={compact}
+                  inline={inline}
+                  errorDisplay={errorDisplay}
+                />
+              ) : null;
             }
             return (
               <LocaleFiltered path={itemPath}>

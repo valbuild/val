@@ -16,6 +16,12 @@ import { ItemPreviewInput, PreviewItem } from "../preview";
 import { AltSource, ImagedirEntryMetadata } from "./imagedir";
 import { getSource } from "../module";
 import { mimeTypeMatchesAccept } from "../mimeType";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 /**
  * How an uploaded image is re-encoded in the browser, before it is uploaded.
@@ -71,6 +77,10 @@ export type SerializedImageSchema = {
   referencedModule?: string;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -94,8 +104,8 @@ export class ImageSchema<Src extends ImageSource | null> extends Schema<Src> {
       ModulePath,
       Record<string, ImagedirEntryMetadata<AltSource>>
     > = {},
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
   ) {
@@ -531,7 +541,8 @@ export class ImageSchema<Src extends ImageSource | null> extends Schema<Src> {
     );
   }
 
-  readonly(isReadonly: boolean = true): ImageSchema<Src> {
+  readonly(flag: AccessFlagInput = true): ImageSchema<Src> {
+    const isReadonly = toAccessFlag(flag);
     return new ImageSchema<Src>(
       this.options,
       this.opt,
@@ -545,7 +556,8 @@ export class ImageSchema<Src extends ImageSource | null> extends Schema<Src> {
     );
   }
 
-  hidden(isHidden: boolean = true): ImageSchema<Src> {
+  hidden(flag: AccessFlagInput = true): ImageSchema<Src> {
+    const isHidden = toAccessFlag(flag);
     return new ImageSchema<Src>(
       this.options,
       this.opt,
@@ -634,8 +646,7 @@ export class ImageSchema<Src extends ImageSource | null> extends Schema<Src> {
         this.customValidateFunctions?.length > 0,
       referencedModule:
         modulePaths.length > 0 ? (modulePaths[0] as string) : undefined,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     };
   }

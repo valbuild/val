@@ -1,5 +1,6 @@
 import type { ModuleFilePath, PatchId } from "@valbuild/core";
 import type {
+  Problem,
   PublishRequestStatus,
   PublishTabJob,
 } from "@valbuild/shared/internal";
@@ -42,8 +43,8 @@ export type PressAs = { requestId: string; tab: string };
 
 /**
  * A press of Publish, for a MANAGED project: a publish JOB is requested, and
- * the answer comes back at once (valbuild/home, docs/app-mode.md, "Publishing
- * is a queued job"). Nothing is committed here -- the job takes every pending
+ * the answer comes back at once (valbuild/home, docs/technical/publishing.md,
+ * "A publish job"). Nothing is committed here -- the job takes every pending
  * change, the tab builds it if it is handed one, and content seals it.
  */
 export type RequestPublish = (press?: PressAs) => Promise<
@@ -151,6 +152,13 @@ export type PublishOutcome =
       message: string;
       errors: Record<PatchId, string>;
     }
+  /**
+   * Val Build explained the failure for the person (`Problem`): it cannot
+   * read the project's repository, say. None of the changes is to blame;
+   * `problem.message` says what is wrong and `problem.action` where it is
+   * fixed.
+   */
+  | { status: "problem"; problem: Problem }
   | { status: "error"; message: string }
   | { status: "network-error"; message: string };
 
@@ -258,6 +266,12 @@ export type PublishResult =
        * says what failed, where "check the connection" would be a guess.
        */
       saveFailure?: string;
+      /**
+       * What the content service wrote for the person about that failure,
+       * when it explained it: its link replaces Save again, unless it says
+       * asking again can help.
+       */
+      saveProblem?: Problem;
     }
   /**
    * An edit landed while the gate was validating, so what was checked is not
@@ -287,5 +301,10 @@ export type PublishResult =
       message: string;
       /** Per patch, where the server said which. */
       patchErrors?: Record<PatchId, string>;
+      /**
+       * Set when Val Build explained the failure: no change is to blame, and
+       * the fix is where its `action` says. `message` is its sentence.
+       */
+      problem?: Problem;
       retryable: boolean;
     };

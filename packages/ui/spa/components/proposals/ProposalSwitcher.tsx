@@ -26,7 +26,7 @@ import {
 /**
  * Where you are -- the site, or one proposal -- and the way to go somewhere
  * else. Always in the top bar, so a proposal can be opened without anything
- * prompting for it. `docs/proposals.md`, Flow B, "The switcher".
+ * prompting for it. `docs/features/proposals.md`, "Lifecycle".
  *
  * A proposal is a PLACE: choosing one navigates to its address, and in one
  * this reads its name on the proposal colour. Where you are must never be in
@@ -63,7 +63,8 @@ export function ProposalSwitcher({
   proposals: ProposalSummary[];
   onOpenSite: () => void;
   onOpenProposal: (name: string) => void;
-  onNewProposal: () => void;
+  /** Absent for someone who may not start a proposal (`val:proposal:write`). */
+  onNewProposal?: () => void;
   onShowAllProposals: () => void;
   /**
    * Rename the proposal you are in. Not offered on the site, nor for an
@@ -287,11 +288,13 @@ export function ProposalSwitcher({
             </>
           )}
           <div className="my-1 border-t border-border-float" />
-          <MenuRow
-            icon={<Plus size={14} />}
-            label="New proposal"
-            onClick={choose(onNewProposal)}
-          />
+          {onNewProposal !== undefined && (
+            <MenuRow
+              icon={<Plus size={14} />}
+              label="New proposal"
+              onClick={choose(onNewProposal)}
+            />
+          )}
           <MenuRow
             icon={<List size={14} />}
             label="All proposals…"

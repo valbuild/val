@@ -6,7 +6,8 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { SourcePath } from "@valbuild/core";
+import { SourcePath, hasPermission } from "@valbuild/core";
+import { useAccess } from "../hooks/useAccess";
 import { Button } from "./designSystem/button";
 import {
   useAllPatchErrors,
@@ -35,7 +36,7 @@ import {
 } from "./designSystem/popover";
 import { PopoverClose } from "@radix-ui/react-popover";
 import { PublishSummary } from "./PublishSummary";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 import { useAutomaticPublish } from "../hooks/useAutomaticPublish";
 import { useSettingsModuleSource } from "../hooks/useSettingsModuleSource";
 import {
@@ -90,7 +91,17 @@ function PublishIcon({
   );
 }
 
-export function PublishButton({
+/**
+ * Publish, for someone who may (`val:publish`); nothing for anyone else.
+ * The same rule takes away every control a person cannot use
+ * (`docs/plans/permissions.md`, "Hide what a person cannot use").
+ */
+export function PublishButton(props: ComponentProps<typeof PublishButtonBody>) {
+  const mayPublish = hasPermission(useAccess().access, "val:publish");
+  return mayPublish ? <PublishButtonBody {...props} /> : null;
+}
+
+function PublishButtonBody({
   /**
    * Render as an icon-only button that lines up with the other buttons in the
    * Val menu overlay. The label moves into the tooltip.

@@ -1,6 +1,7 @@
 /**
  * Val Build builds every hosted project's proposals (valbuild/home
- * `docs/plans/server-builds.md`, on for every project since 2026-11-08), so
+ * `docs/technical/builds.md`, "Server builds of proposals"; on for every
+ * project since 2026-11-08), so
  * the Studio never builds one itself: not in this page, and not in a builder
  * tab. What content answers `server-builds-off` for is said, as
  * {@link SERVER_BUILDS_OFF_MESSAGE}, and nothing is built.

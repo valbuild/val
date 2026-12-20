@@ -7,7 +7,8 @@ import { withoutBakedJob } from "./wire";
  * A BUILD'S NAME: a hash of what it is built from, not of what came out.
  *
  * So the same inputs are the same build, which the platform builds once and
- * then only refers to (valbuild/home `docs/hosted-publishing.md`, step 3).
+ * then only refers to (valbuild/home `docs/technical/publishing.md`, "Builds
+ * named by their inputs").
  * Everything that can change a byte of the output is in it:
  *
  * - this builder's version;

@@ -10,8 +10,7 @@ import {
 } from "./project";
 
 /*
- * Content written back into a project's files (valbuild/home,
- * docs/plans/connect-with-history.md, phase 6a): a project Val Build hosts
+ * Content written back into a project's files: a project Val Build hosts
  * keeps its content as Source, and its `.val.ts` files still hold what it was
  * made with. Every case is checked the one way that matters: the files the
  * fold writes, loaded by Val's own loader, read back as exactly what was

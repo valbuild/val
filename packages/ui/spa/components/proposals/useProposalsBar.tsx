@@ -1,4 +1,5 @@
 import { useCodeModeAutoBuild } from "./useCodeModeAutoBuild";
+import { retryWithBackoff } from "../../utils/retryWithBackoff";
 import {
   dependencyProgressOf,
   installDetailOf,
@@ -17,6 +18,9 @@ import {
   type ReactNode,
 } from "react";
 import type { SourcePath } from "@valbuild/core";
+import { hasPermission } from "@valbuild/core";
+import { useAccess } from "../../hooks/useAccess";
+import { registerNewProposal } from "../../proposals/newProposalRequest";
 import type { TopBarProposals } from "../shell/TopBar";
 import {
   SEQ_SETTLE_MS,
@@ -79,7 +83,7 @@ import { studioCodeUpdateDeps } from "../../proposals/studioCodeUpdate";
 import { mergeNeedsBuild } from "../../proposals/mergeNeedsBuild";
 import { randomUUID } from "../../utils/randomUUID";
 import { withContinuation } from "../../proposals/continueHandoff";
-import { toAdminLinks } from "../shell/shellDataMapping";
+import { toAdminLinks, toDomainsHref } from "../shell/shellDataMapping";
 import { useSaveUnsaved, useValConfig } from "../ValFieldProvider";
 import {
   restoreCodeOf,
@@ -96,6 +100,12 @@ import type { FloatingNoticeItem } from "../shell/FloatingNotices";
 import { randomProposalName } from "../../proposals/proposalNames";
 import { AllProposalsDialog } from "./ProposalsList";
 import { MergedProposalDialog } from "./MergedProposalDialog";
+import {
+  finishedHere,
+  finishedProposalOf,
+  reportFinished,
+  useFinishedProposal,
+} from "../../proposals/finishedProposal";
 import {
   asksForCodeMode,
   registerCodeModeTurnOn,
@@ -138,7 +148,18 @@ import {
   readStudioSettings,
 } from "../../hooks/studioSettings";
 import { useAIChatActions } from "../AIChatActionsContext";
-import { GitCommit } from "lucide-react";
+import { AlertTriangle, GitCommit } from "lucide-react";
+import { SetupNotOpenedNotice } from "./SetupNotOpenedNotice";
+import { arriveInCodeMode } from "../../proposals/codeModeArrival";
+import {
+  readThread,
+  reportProposalFacts,
+} from "../../hooks/conversationThread";
+import {
+  contentIsWorkingOn,
+  proposalCodeState,
+  proposalFactsOf,
+} from "../../proposals/proposalCodeState";
 import type { Owner } from "../shell/planLimits/studioAccess";
 import type {
   ProposalCodeState,
@@ -272,6 +293,14 @@ export function useProposalsBar({
   const config = useValConfig();
   const statHere = useCurrentProposal();
   /*
+   * What this person may do with proposals (`docs/plans/permissions.md`,
+   * "Hide what a person cannot use"): start one, merge one, use code mode.
+   */
+  const { access } = useAccess();
+  const mayPropose = hasPermission(access, "val:proposal:write");
+  const mayMerge = hasPermission(access, "val:proposal:merge");
+  const mayUseCodeMode = hasPermission(access, "val:assistant:code-mode");
+  /*
    * Where this Studio is, before `/stat` has said: the proposal it was in
    * last time at this address, if any. See `rememberedProposal.ts`. Once
    * `/stat` answers (the mode is known), it is what decides.
@@ -298,7 +327,7 @@ export function useProposalsBar({
     allValidationErrors ?? {},
   ) as SourcePath[];
   const { navigate } = useNavigation();
-  const { state, client, refresh } = useProposals({
+  const { state, client, refresh, remember } = useProposals({
     enabled: mode === "http",
     current: here?.name ?? null,
   });
@@ -321,6 +350,11 @@ export function useProposalsBar({
   const [newProblem, setNewProblem] = useState<NewProposalProblem | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [reopening, setReopening] = useState<string | null>(null);
+  /*
+   * Closing one from All proposals: confirmed in a dialog over the list,
+   * which stays open behind it, so closing one is not the end of the list.
+   */
+  const [closingFromList, setClosingFromList] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const people = useCallback(
@@ -371,6 +405,30 @@ export function useProposalsBar({
       : (ready?.current ??
         ready?.proposals.find((p) => p.name === here.name) ??
         null);
+
+  /*
+   * Merged or closed, as content last answered it: the store every write
+   * path asks (`finishedHere`) before it makes anything there, and that a
+   * typed refusal of a write updates at once (`reportFinishedRefusal`).
+   */
+  const finishedRefused = useFinishedProposal();
+  useEffect(() => {
+    if (currentJson === null) return;
+    reportFinished(currentJson.name, finishedProposalOf(currentJson));
+  }, [currentJson]);
+  // A write was refused as finished before this tab re-read the proposal:
+  // read it now, for who finished it and how the bar shows it.
+  const refusedHere =
+    here !== null &&
+    finishedRefused !== null &&
+    (finishedRefused.name === here.name || finishedRefused.name === null)
+      ? here.name
+      : null;
+  const openHere =
+    currentJson !== null && finishedProposalOf(currentJson) === null;
+  useEffect(() => {
+    if (refusedHere !== null && openHere) void refresh();
+  }, [refusedHere, openHere, refresh]);
 
   /*
    * Where this Studio is going, while the browser gets there: opening a
@@ -428,10 +486,10 @@ export function useProposalsBar({
   );
 
   /*
-   * Its code (step 7 of valbuild/home `docs/hosted-publishing.md`): staged
-   * files its address does not serve a build of, a build running, or the last
-   * one failed. Read again whenever the build store says the code moved -- a
-   * build finished or the assistant staged a file -- rather than on a poll.
+   * Its code ("Staged files" in valbuild/home `docs/technical/proposals.md`):
+   * staged files its address does not serve a build of, a build running, or the
+   * last one failed. Read again whenever the build store says the code moved --
+   * a build finished or the assistant staged a file -- rather than on a poll.
    */
   const proposalBuild = useProposalBuild(client);
   const codeChanged = proposalBuild.state.changed;
@@ -439,44 +497,44 @@ export function useProposalsBar({
     if (codeChanged > 0) void refresh();
   }, [codeChanged, refresh]);
   const dependencies = currentJson?.dependencies;
-  const code: ProposalCodeState | null = proposalBuild.state.building
-    ? { state: "building" }
-    : dependencies?.state === "lockfile"
-      ? {
-          state: "lockfile",
-          computing: dependencies.computing,
-          error: dependencies.error,
-        }
-      : proposalBuild.state.error !== null
-        ? { state: "failed", error: proposalBuild.state.error }
-        : !currentJson?.staged?.buildRequired
-          ? null
-          : dependencies?.state === "pending"
-            ? { state: "dependencies-building" }
-            : dependencies?.state === "failed"
-              ? { state: "dependencies-failed", error: dependencies.error }
-              : { state: "required" };
+  const code: ProposalCodeState | null = proposalCodeState(
+    {
+      building: proposalBuild.state.building,
+      error: proposalBuild.state.error,
+    },
+    currentJson,
+  );
   /*
-   * Content works on the dependencies on its own -- adept computes a
-   * lockfile, then builds the layer -- and nothing tells this tab when it is
-   * done: it asks again while it is.
+   * Content works on the proposal on its own -- Val Build's build, adept
+   * computing a lockfile, then building the layer -- and nothing tells this
+   * tab when it is done: it asks again while it is.
    */
-  const waitingOnDependencies =
-    here !== null &&
-    (dependencies?.state === "pending" ||
-      (dependencies?.state === "lockfile" && dependencies.computing));
+  /*
+   * For the conversation carried on from the setup on val.build: whether the
+   * setup's proposal has its first version, and whether it is published.
+   */
+  const listed = ready?.proposals ?? NO_PROPOSALS;
+  const listedSiteUrl = ready?.siteUrl ?? null;
+  const domainsUrl = toDomainsHref(config) ?? null;
   useEffect(() => {
-    if (!waitingOnDependencies) return;
+    reportProposalFacts(proposalFactsOf(listed, currentJson), {
+      url: listedSiteUrl,
+      domainsUrl,
+    });
+  }, [listed, currentJson, listedSiteUrl, domainsUrl]);
+  const waitingOnContent = here !== null && contentIsWorkingOn(currentJson);
+  useEffect(() => {
+    if (!waitingOnContent) return;
     const timer = setInterval(() => void refresh(), DEPENDENCIES_POLL_MS);
     return () => clearInterval(timer);
-  }, [waitingOnDependencies, refresh]);
+  }, [waitingOnContent, refresh]);
   const build = proposalBuild.build;
   const needsLockfile =
     code?.state === "lockfile" && !code.computing ? here?.name : undefined;
   const computeLockfile = useCallback(async () => {
     if (here === null) return;
     try {
-      await client.computeLockfile(here.name);
+      await retryWithBackoff(() => client.computeLockfile(here.name));
     } catch (e) {
       toast.error(
         e instanceof Error ? e.message : "The lockfile could not be computed",
@@ -575,7 +633,15 @@ export function useProposalsBar({
    * the assistant through `codeMode.ts`.
    */
   const codeModeJson = here !== null ? (currentJson?.codeMode ?? null) : null;
-  const codeOn = codeModeJson?.on === true;
+  /*
+   * Merged or closed: nothing is made in it, so code mode is off here
+   * whatever it was left as -- no `</>`, no automatic Build, no quick
+   * preview, and the assistant's code tools are refused (`finishedHere`).
+   */
+  const finishedNow =
+    finishedProposalOf(currentJson) ??
+    (here !== null ? finishedHere(here.name) : null);
+  const codeOn = codeModeJson?.on === true && finishedNow === null;
   const codeModeStore = useCodeModeState();
   /*
    * Everyone in the proposal sees the `</>` turn: someone else's switch is
@@ -1007,7 +1073,7 @@ export function useProposalsBar({
           : { state: "up-to-date" };
 
   /*
-   * Publish: merging the proposal into the site (Flow F). The dialog reads
+   * Publish: merging the proposal into the site. The dialog reads
    * the merge checks first; the button saves anything unsaved, then presses
    * the merge -- a publish request like the site's, built and followed to
    * Live by the same tracker (`publishProposal`). This dialog only reads it.
@@ -1034,7 +1100,10 @@ export function useProposalsBar({
     if (here === null) return;
     setPublishState({ kind: "checking" });
     try {
-      const { checks } = await client.mergeChecks(here.name);
+      // Val Build not answering for a moment is asked again, still checking.
+      const { checks } = await retryWithBackoff(() =>
+        client.mergeChecks(here.name),
+      );
       setPublishState({
         kind: "ready",
         checks,
@@ -1534,25 +1603,34 @@ export function useProposalsBar({
     [client, go, newProposal.requestId, refresh],
   );
 
-  const close = useCallback(async () => {
-    if (here === null) return;
-    setBusy("closing");
-    setDialogError(null);
-    try {
-      await client.close(here.name);
-      setDialog(null);
-      // Nothing more happens here: a closed proposal takes no changes.
-      if (ready?.siteUrl) {
-        go(ready.siteUrl, "Opening the site…");
-      } else {
+  /*
+   * Closing the proposal this is leaves it: nothing more happens here, since a
+   * closed proposal takes no changes. Closing another, from All proposals,
+   * stays where it is, with the list showing it under Closed.
+   */
+  const close = useCallback(
+    async (name: string) => {
+      setBusy("closing");
+      setDialogError(null);
+      try {
+        remember(await client.close(name));
+        setClosingFromList(null);
+        if (name === here?.name) {
+          setDialog(null);
+          if (ready?.siteUrl) {
+            go(ready.siteUrl, "Opening the site…");
+            return;
+          }
+        }
         await refresh();
+      } catch (error) {
+        setDialogError(error instanceof Error ? error.message : String(error));
+      } finally {
+        setBusy(null);
       }
-    } catch (error) {
-      setDialogError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(null);
-    }
-  }, [client, go, here, ready?.siteUrl, refresh]);
+    },
+    [client, go, here?.name, ready?.siteUrl, refresh, remember],
+  );
 
   const rename = useCallback(
     async (displayName: string) => {
@@ -1576,7 +1654,7 @@ export function useProposalsBar({
     async (name: string) => {
       setReopening(name);
       try {
-        await client.reopen(name);
+        remember(await client.reopen(name));
         await refresh();
       } catch (error) {
         failed("Could not reopen the proposal", error);
@@ -1584,7 +1662,7 @@ export function useProposalsBar({
         setReopening(null);
       }
     },
-    [client, failed, refresh],
+    [client, failed, refresh, remember],
   );
 
   const onSite = here === null && ready !== null;
@@ -1614,10 +1692,10 @@ export function useProposalsBar({
 
   /*
    * `</>` on the site, where the project lets it change the site's code
-   * (valbuild/home `docs/proposals.md`, "Code mode on the site"): every
-   * local edit is saved first, since content moves only what it has; then
-   * the site-code proposal is got or made with every change pending on the
-   * site in it, and opened in code mode, which saves them there.
+   * (valbuild/home `docs/technical/proposals.md`, "Code mode on the site"):
+   * every local edit is saved first, since content moves only what it has; then
+   * the site-code proposal is got or made with every change pending on the site
+   * in it, and opened in code mode, which saves them there.
    */
   const saveUnsaved = useSaveUnsaved();
   const siteCodeMode = onSite && ready.siteCodeMode;
@@ -1673,6 +1751,38 @@ export function useProposalsBar({
   }, [client, go, refresh, saveUnsaved]);
   const openSiteCodeRef = useRef(openSiteCode);
   openSiteCodeRef.current = openSiteCode;
+  const openProposalRef = useRef(openProposal);
+  openProposalRef.current = openProposal;
+
+  /*
+   * `?mode=code` on the site (`docs/plans/onboarding-one-conversation.md`):
+   * what `</>` does. With `?setup=<id>` -- the setup on val.build sends a new
+   * site's owner here -- the proposal the setup built is what opens, in code
+   * mode, and the address carries the setup there for the assistant. A
+   * setup that cannot be read is plain `</>`, with nothing said: code mode
+   * is still what the person asked for. Acted on once, and taken out of the
+   * address so a reload does not ask again.
+   */
+  const [setupFailure, setSetupFailure] = useState<{
+    reason: string | null;
+    removing: string[];
+  } | null>(null);
+  const modeCodeAsked = useRef(false);
+  useEffect(() => {
+    if (!onSite || modeCodeAsked.current) return;
+    modeCodeAsked.current = true;
+    void arriveInCodeMode(window.location.href, {
+      siteCodeMode,
+      readThread,
+      replaceAddress: (href) =>
+        window.history.replaceState(window.history.state, "", href),
+      setLeaving,
+      openProposal: (name) => openProposalRef.current(name, true),
+      openSiteCode: () => openSiteCodeRef.current(),
+      openMenu: requestCodeModeMenu,
+      showFailure: setSetupFailure,
+    });
+  }, [onSite, siteCodeMode]);
   // The assistant's `request_code_mode` card opens it the same way.
   useEffect(() => {
     if (!siteCodeMode) return;
@@ -1734,9 +1844,31 @@ export function useProposalsBar({
   const openDialog = (next: Dialog) => {
     setDialogError(null);
     setNewProblem(null);
+    setClosingFromList(null);
     if (next === "new") setNewProposal(nextNewProposal());
     setDialog(next);
   };
+
+  /*
+   * "Start a proposal" asked for from elsewhere -- the note above a page
+   * someone may propose to but not edit. Offered only to someone who may
+   * start one, and only where this bar is.
+   */
+  const openNewRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    openNewRef.current = () => {
+      newInCodeMode.current = false;
+      openDialog("new");
+    };
+  });
+  const offersNewProposal = mayPropose && state.status !== "off";
+  useEffect(
+    () =>
+      offersNewProposal
+        ? registerNewProposal(() => openNewRef.current())
+        : undefined,
+    [offersNewProposal],
+  );
 
   const siteName = config?.project?.split("/")[1] ?? null;
   const upgrade = useUpgrade({
@@ -1755,7 +1887,14 @@ export function useProposalsBar({
 
   if (
     !locating &&
-    (state.status === "off" || (ready === null && here === null))
+    (state.status === "off" ||
+      (ready === null && here === null) ||
+      /*
+       * On the site, someone who can neither start a proposal nor merge one
+       * has nothing to do with the list. A link to a proposal still opens
+       * it: that is `here`, and reading is never gated.
+       */
+      (here === null && !mayPropose && !mayMerge))
   ) {
     return {
       proposals: undefined,
@@ -1798,10 +1937,14 @@ export function useProposalsBar({
       }
     },
     onOpenProposal: (name) => void openProposal(name),
-    onNewProposal: () => {
-      newInCodeMode.current = false;
-      openDialog("new");
-    },
+    ...(mayPropose
+      ? {
+          onNewProposal: () => {
+            newInCodeMode.current = false;
+            openDialog("new");
+          },
+        }
+      : {}),
     onShowAllProposals: () => {
       void refresh();
       openDialog("all");
@@ -1827,30 +1970,37 @@ export function useProposalsBar({
       : {}),
     previewProblem,
     ...(commit !== undefined ? { commit } : {}),
-    codeMode: {
-      on: codeOn,
-      onToggle: () => void toggleCodeMode(!codeOn),
-      busy: codeModeStore.busy,
-      turnedOn:
-        codeOn &&
-        codeModeJson?.changedBy != null &&
-        codeModeJson.changedAt != null
-          ? {
-              by:
-                codeModeJson.changedBy === viewer
-                  ? "you"
-                  : (people(codeModeJson.changedBy)?.name ?? "someone"),
-              ago: formatRelativeTime(codeModeJson.changedAt, Date.now()),
-            }
-          : null,
-      onOpenProposalInCodeMode: (name) => void openProposal(name, true),
-      ...(siteCodeMode ? { onOpenSiteCode: () => void openSiteCode() } : {}),
-      onNewProposalInCodeMode: () => {
-        newInCodeMode.current = true;
-        openDialog("new");
-      },
-      openMenuRequests: codeModeStore.menuRequests,
-    },
+    // No `</>` and no code-mode rows without `val:assistant:code-mode`.
+    ...(mayUseCodeMode
+      ? {
+          codeMode: {
+            on: codeOn,
+            onToggle: () => void toggleCodeMode(!codeOn),
+            busy: codeModeStore.busy,
+            turnedOn:
+              codeOn &&
+              codeModeJson?.changedBy != null &&
+              codeModeJson.changedAt != null
+                ? {
+                    by:
+                      codeModeJson.changedBy === viewer
+                        ? "you"
+                        : (people(codeModeJson.changedBy)?.name ?? "someone"),
+                    ago: formatRelativeTime(codeModeJson.changedAt, Date.now()),
+                  }
+                : null,
+            onOpenProposalInCodeMode: (name) => void openProposal(name, true),
+            ...(siteCodeMode
+              ? { onOpenSiteCode: () => void openSiteCode() }
+              : {}),
+            onNewProposalInCodeMode: () => {
+              newInCodeMode.current = true;
+              openDialog("new");
+            },
+            openMenuRequests: codeModeStore.menuRequests,
+          },
+        }
+      : {}),
     onRename: () => openDialog("rename"),
     onCopyLink: () => {
       // The address, on this page: whoever opens it lands where you are.
@@ -1872,7 +2022,27 @@ export function useProposalsBar({
    * close onto it -- unless another dialog it led to (New proposal, All
    * proposals) is open in its place.
    */
-  const merged = currentJson?.status === "merged" && dialog === null;
+  const finished =
+    finishedProposalOf(currentJson) ??
+    (here !== null &&
+    finishedRefused !== null &&
+    (finishedRefused.name === here.name || finishedRefused.name === null)
+      ? finishedRefused.finished
+      : null);
+  const merged = finished !== null && dialog === null;
+  const listClosingSummary =
+    closingFromList !== null && dialog === "all"
+      ? (all.find((p) => p.name === closingFromList) ?? null)
+      : null;
+  const listClosing =
+    listClosingSummary !== null && listClosingSummary.status === "open"
+      ? {
+          summary: listClosingSummary,
+          merging:
+            ready?.proposals.find((p) => p.name === closingFromList)?.status ===
+            "merging",
+        }
+      : null;
   const dialogs = (
     <>
       {currentSummary !== null && (
@@ -1931,6 +2101,10 @@ export function useProposalsBar({
       {currentJson !== null && (
         <MergedProposalDialog
           open={merged}
+          {...(finished !== null ? { finished } : {})}
+          {...(finished?.status === "closed"
+            ? { onReopen: () => void reopen(currentJson.name) }
+            : {})}
           displayName={currentJson.displayName}
           continuedIn={
             continuedIn !== null
@@ -1940,7 +2114,7 @@ export function useProposalsBar({
           onOpenContinuation={() => {
             if (continuedIn !== null) void openProposal(continuedIn.name);
           }}
-          onNewProposal={() => openDialog("new")}
+          onNewProposal={mayPropose ? () => openDialog("new") : undefined}
           onShowAllProposals={() => {
             void refresh();
             openDialog("all");
@@ -1984,7 +2158,9 @@ export function useProposalsBar({
             changes={currentSummary.changes}
             upgrade={currentSummary.upgrade === true}
             merging={currentJson?.status === "merging"}
-            onConfirm={() => void close()}
+            onConfirm={() => {
+              if (here !== null) void close(here.name);
+            }}
             closing={busy === "closing"}
             error={dialog === "close" ? dialogError : null}
             portalContainer={portalContainer}
@@ -2022,11 +2198,31 @@ export function useProposalsBar({
           setDialog(null);
           void openProposal(name);
         }}
+        onClose={(name) => {
+          setDialogError(null);
+          setClosingFromList(name);
+        }}
         onReopen={(name) => void reopen(name)}
-        onNewProposal={() => openDialog("new")}
+        onNewProposal={mayPropose ? () => openDialog("new") : undefined}
         reopening={reopening}
         portalContainer={portalContainer}
       />
+      {listClosing !== null && (
+        <CloseProposalDialog
+          open
+          onOpenChange={(isOpen) => {
+            if (!isOpen && busy !== "closing") setClosingFromList(null);
+          }}
+          displayName={listClosing.summary.displayName}
+          changes={listClosing.summary.changes}
+          upgrade={listClosing.summary.upgrade === true}
+          merging={listClosing.merging}
+          onConfirm={() => void close(listClosing.summary.name)}
+          closing={busy === "closing"}
+          error={dialogError}
+          portalContainer={portalContainer}
+        />
+      )}
     </>
   );
   /*
@@ -2092,9 +2288,29 @@ export function useProposalsBar({
           ),
         }
       : null;
-  const notices = [commitNotice, restoreNotice, upgrade.notice].filter(
-    (each): each is FloatingNoticeItem => each !== null,
-  );
+  const setupFailureNotice: FloatingNoticeItem | null =
+    setupFailure !== null
+      ? {
+          id: "setup-proposal-failed",
+          label: "Changes not made",
+          icon: <AlertTriangle size={13} />,
+          content: (
+            <SetupNotOpenedNotice
+              reason={setupFailure.reason}
+              removing={setupFailure.removing}
+              owners={owners}
+              projectUrl={projectUrl}
+              onDismiss={() => setSetupFailure(null)}
+            />
+          ),
+        }
+      : null;
+  const notices = [
+    setupFailureNotice,
+    commitNotice,
+    restoreNotice,
+    upgrade.notice,
+  ].filter((each): each is FloatingNoticeItem => each !== null);
 
   return {
     proposals,

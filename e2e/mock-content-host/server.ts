@@ -144,10 +144,13 @@ const PROJECT_BRANCH = process.env.MOCK_CONTENT_BRANCH ?? "main";
  *
  * Read once rather than per request -- it is a property of the project, and a
  * mock that could change it mid-run would be modelling something the real
- * service cannot do without a deploy.
+ * service cannot do without a deploy. The one exception is between projects:
+ * the scenarios run one mock for many worlds, and a world with no repository
+ * is a managed project (`POST /__test__/source-mode`, undone by a reset).
  */
-const SOURCE_MODE: "managed" | "connected" =
+const DEFAULT_SOURCE_MODE: "managed" | "connected" =
   process.env.MOCK_CONTENT_SOURCE_MODE === "managed" ? "managed" : "connected";
+let SOURCE_MODE = DEFAULT_SOURCE_MODE;
 
 /**
  * The people who can be editing.
@@ -170,6 +173,48 @@ const PROFILES = [
     avatar: null,
   },
 ] as const;
+
+/**
+ * What members asked each other for (`POST /v1/studio/.../requests`), kept
+ * as Val Build keeps them (valbuild/home `studio/routes.ts`): listed to the
+ * person who asked and the people asked, answered by them. Emptied on reset.
+ */
+type StudioRequestRow = {
+  id: string;
+  kind: string;
+  title: string;
+  message: string;
+  link: { label: string; path: string };
+  want: unknown;
+  status: "open" | "granted" | "declined" | "withdrawn";
+  createdAt: string;
+  resolvedAt: string | null;
+  requester: string;
+  recipients: string[];
+};
+let studioRequests: StudioRequestRow[] = [];
+
+/**
+ * Who is calling, from the bearer the admin proxy forwards: the session's
+ * Val Build token, which the tests mint as `mock-val-build-token:<profile>`
+ * (`e2e/http/httpMode.ts`). Null for anyone else.
+ */
+function callerOf(req: IncomingMessage): string | null {
+  const auth = req.headers["authorization"];
+  const match =
+    typeof auth === "string"
+      ? /^Bearer mock-val-build-token:(.+)$/.exec(auth)
+      : null;
+  const profileId = match?.[1];
+  return PROFILES.some((profile) => profile.profileId === profileId)
+    ? (profileId ?? null)
+    : null;
+}
+
+function personOf(profileId: string): { profileId: string; name: string } {
+  const profile = PROFILES.find((each) => each.profileId === profileId);
+  return { profileId, name: profile?.fullName ?? profileId };
+}
 
 // #endregion
 
@@ -416,8 +461,43 @@ type RecordedPrompt = {
    * and instructions in code mode included.
    */
   systemPrompt: string | null;
+  /** The prompt's `phase` (free AI's model choice), if it sent one. */
+  phase: string | null;
+  /** `setup`: the first prompt of a conversation carried on from a setup. */
+  setup: string | null;
+  /** `continues`: the session a new one carries on, in that conversation. */
+  continues: string | null;
   /** The tools the Studio lets the server run (`ai_prompt.serverTools`). */
   serverTools: string[];
+  /** The names of the tools the prompt offered the model (`agents[0].tools`). */
+  tools: string[];
+};
+
+/**
+ * A setup on val.build (`mock.setup`), as content answers `ai_get_thread`
+ * for it (val `docs/plans/onboarding-one-conversation-home.md`): the
+ * setup without its spec, and the sessions that carried it on, linked as a
+ * prompt with `setup` or `continues` creates them.
+ */
+type MockSetup = {
+  id: string;
+  /** What the person wrote on val.build. */
+  brief: string;
+  picture: { name: string; dataUrl: string } | null;
+  summary: string;
+  features: string[];
+  /**
+   * The setup model's background choices, as home sends them
+   * (`types/src/setup/progress.ts`): passed through as given.
+   */
+  progress: unknown[];
+  proposal: {
+    name: string | null;
+    status: "building" | "failed";
+    reason?: string;
+    removing: string[];
+  } | null;
+  segments: { phase: "code" | "content"; sessionId: string }[];
 };
 
 type MockAiSession = {
@@ -525,10 +605,12 @@ type State = {
    * proposal ones was written without.
    */
   proposalsEnabled: boolean;
+  /** The site's address, as home answers it beside the proposals (`production_url`). */
+  siteUrl: string | null;
   /**
-   * Code mode on the site (valbuild/home `docs/proposals.md`, "Code mode on
-   * the site"): which proposal `</>` on the site opens, and the address the
-   * platform serves it at. `null` is a project that has it off.
+   * Code mode on the site (valbuild/home `docs/technical/proposals.md`, "Code
+   * mode on the site"): which proposal `</>` on the site opens, and the address
+   * the platform serves it at. `null` is a project that has it off.
    */
   siteCode: { proposal: string; address: string } | null;
   /**
@@ -609,6 +691,8 @@ type State = {
   aiHiddenScripts: AiScript[];
   /** Every prompt the Studio has sent. */
   aiPrompts: RecordedPrompt[];
+  /** Setups on val.build, by id: see {@link MockSetup}. */
+  setups: Map<string, MockSetup>;
   /** Every tool call played, with the Studio's answer. */
   aiToolCalls: RecordedToolCall[];
   /**
@@ -710,6 +794,7 @@ function emptyState(): State {
     patches: new Map(),
     proposals: new Map(),
     proposalsEnabled: false,
+    siteUrl: null,
     siteCode: null,
     patchFiles: new Map(),
     commits: [],
@@ -727,6 +812,7 @@ function emptyState(): State {
     aiHiddenScripts: [],
     proposalAddresses: new Map(),
     aiPrompts: [],
+    setups: new Map(),
     aiToolCalls: [],
     aiOffline: false,
     aiSessionSha256: true,
@@ -1449,12 +1535,7 @@ const savePatch: Handler = async (req, res) => {
     json(res, 400, { message: `No proposal is on branch '${branch}'` });
     return;
   }
-  if (onProposal !== null && onProposal.status !== "open") {
-    json(res, 409, {
-      message: `The proposal is ${onProposal.status}: nothing more is written into it.`,
-    });
-    return;
-  }
+  if (onProposal !== null && refusedAsFinished(res, onProposal)) return;
   const head = headPatchId(branch);
   if (parentPatchId !== head) {
     res.writeHead(409, { "Content-Type": "text/plain", ...corsHeaders(res) });
@@ -2661,6 +2742,18 @@ const pendingToolResults = new Map<
 const answersToLose = new Set<string>();
 
 /** The image keys the Studio attached to a prompt, in the order it sent them. */
+/** The names of the tools a prompt offered: `{ name }` objects, anything else left out. */
+function toolNamesOf(tools: unknown): string[] {
+  if (!Array.isArray(tools)) return [];
+  return tools.flatMap((tool: unknown) => {
+    const name: unknown =
+      typeof tool === "object" && tool !== null
+        ? Reflect.get(tool, "name")
+        : undefined;
+    return typeof name === "string" ? [name] : [];
+  });
+}
+
 function imageKeysOf(message: unknown): string[] {
   if (!Array.isArray(message)) return [];
   const keys: string[] = [];
@@ -2747,7 +2840,7 @@ type RunningTurn = {
    * The socket its events and tool calls go to. Null while it is detached:
    * the socket that asked closed (a reload), and the turn goes on, waiting
    * for its author's next Studio to watch the chat with `resume`
-   * (valbuild/home `docs/plans/assistant-turns-across-reloads.md`).
+   * (valbuild/home `docs/technical/assistant.md`, "Reloads").
    */
   socket: WebSocket | null;
   /** Ends a detached turn as `disconnected` if no Studio comes back in time. */
@@ -2860,7 +2953,10 @@ async function playAiTurn(
     reportUsage?: boolean;
     reportTimings?: boolean;
     hidden?: boolean;
-    agents?: { systemPrompt?: unknown }[];
+    phase?: unknown;
+    setup?: unknown;
+    continues?: unknown;
+    agents?: { systemPrompt?: unknown; tools?: unknown }[];
     serverTools?: unknown;
     proposal?: unknown;
   },
@@ -2887,12 +2983,17 @@ async function playAiTurn(
       typeof prompt.agents?.[0]?.systemPrompt === "string"
         ? prompt.agents[0].systemPrompt
         : null,
+    phase: typeof prompt.phase === "string" ? prompt.phase : null,
+    setup: typeof prompt.setup === "string" ? prompt.setup : null,
+    continues: typeof prompt.continues === "string" ? prompt.continues : null,
     serverTools: Array.isArray(prompt.serverTools)
       ? prompt.serverTools.filter(
           (name): name is string => typeof name === "string",
         )
       : [],
+    tools: toolNamesOf(prompt.agents?.[0]?.tools),
   });
+  linkToSetup(prompt, sessionId);
   // One question at a time in a chat: see `RunningTurn`. Refused before a
   // script is taken, so the script is there for the prompt that does run.
   const holder = runningTurns.get(sessionId);
@@ -3334,8 +3435,8 @@ async function playClaimedTurn(
 // #region publish jobs
 
 /**
- * Publishing as a queued job (valbuild/home, docs/app-mode.md, "Publishing is
- * a queued job"), as a CONNECTED project whose build is CI's.
+ * Publishing as a queued job (valbuild/home, docs/technical/publishing.md, "A
+ * publish job"), as a CONNECTED project whose build is CI's.
  *
  * ```
  * POST /v1/{project}/publish-token   the api key, traded for a publish token
@@ -3774,7 +3875,8 @@ async function publishApi(
 // #region proposals
 
 /**
- * A proposal, as `home` keeps one (`docs/proposals.md`): an editor-managed
+ * A proposal, as `home` keeps one (`docs/technical/proposals.md`, "The
+ * tables"): an editor-managed
  * branch of the project's content, `val/p/<name>`, with a chain of patches
  * of its own, saves that are commits on that branch, staged code, and the
  * saved state the platform serves its address from.
@@ -3796,6 +3898,8 @@ type MockProposal = {
   status: "open" | "merged" | "closed";
   createdAt: string;
   updatedAt: string;
+  /** When it was merged or closed, as home records it (`merged_at`, `closed_at`). */
+  finishedAt?: string | null;
   /** The create's id: the same create sent again answers this proposal. */
   requestId: string;
   /** The site's head when it was opened. */
@@ -3821,7 +3925,11 @@ type MockProposal = {
    * Val Build's build of the staged files, when it failed: what content
    * says of it until a build of other files is asked for.
    */
-  serverBuild: { state: "failed"; inputs: string; error: string } | null;
+  serverBuild:
+    | { state: "failed"; inputs: string; error: string }
+    /** Asked for and not served yet: set by a test (`mock.proposalBuild`). */
+    | { state: "pending"; inputs: string; error: null }
+    | null;
   /**
    * Code mode (the code-mode contract, valbuild/home): the proposal's, for
    * everyone in it. Content only stores the flag: the save before turning it
@@ -3978,6 +4086,30 @@ function stagedJson(proposal: MockProposal) {
   };
 }
 
+/**
+ * A write to a merged or closed proposal, refused as home refuses it
+ * (`content/src/val/proposalFinished.ts`): 409 with `details.code:
+ * "proposal-finished"`, how and when. True when it was refused.
+ */
+function refusedAsFinished(
+  res: ServerResponse,
+  proposal: MockProposal,
+): boolean {
+  if (proposal.status === "open") return false;
+  const at = proposal.finishedAt ?? proposal.updatedAt;
+  json(res, 409, {
+    statusCode: 409,
+    message: `Conflict: this proposal is ${proposal.status}`,
+    details: {
+      code: "proposal-finished",
+      status: proposal.status,
+      at,
+      ...(proposal.status === "merged" ? { continuedIn: null } : {}),
+    },
+  });
+  return true;
+}
+
 function proposalJson(proposal: MockProposal, read = false) {
   return {
     name: proposal.name,
@@ -3989,6 +4121,14 @@ function proposalJson(proposal: MockProposal, read = false) {
     status: proposal.status,
     createdAt: proposal.createdAt,
     updatedAt: proposal.updatedAt,
+    closedAt:
+      proposal.status === "closed"
+        ? (proposal.finishedAt ?? proposal.updatedAt)
+        : null,
+    mergedAt:
+      proposal.status === "merged"
+        ? (proposal.finishedAt ?? proposal.updatedAt)
+        : null,
     address:
       proposal.address ?? state.proposalAddresses.get(proposal.name) ?? null,
     changes: patchesOn(proposal.branch).filter((patch) => !patch.applied)
@@ -4822,6 +4962,7 @@ async function proposalMerge(
   }
   proposal.status = "merged";
   proposal.updatedAt = nowIso();
+  proposal.finishedAt = proposal.updatedAt;
   const status: MockPublishRequestStatus = {
     kind: "live",
     commit: recorded.commitSha,
@@ -4962,9 +5103,9 @@ async function proposalsRoute(
     if (req.method === "GET") {
       json(res, 200, {
         proposals: [...state.proposals.values()].map((p) => proposalJson(p)),
-        siteUrl: null,
-        // valbuild/home `docs/proposals.md`, "Code mode on the site". Off
-        // unless a spec turns it on (`site-code`): most drive `</>`'s menu
+        siteUrl: state.siteUrl,
+        // valbuild/home `docs/technical/proposals.md`, "Code mode on the site".
+        // Off unless a spec turns it on (`site-code`): most drive `</>`'s menu
         // of editor proposals.
         siteCodeMode: state.siteCode !== null,
       });
@@ -5188,6 +5329,7 @@ async function proposalsRoute(
       return;
     }
     case "POST /save":
+      if (refusedAsFinished(res, proposal)) return;
       await proposalSave(req, res, proposal);
       return;
     case "GET /files":
@@ -5197,10 +5339,7 @@ async function proposalsRoute(
       });
       return;
     case "POST /files":
-      if (proposal.status !== "open") {
-        json(res, 409, { message: `The proposal is ${proposal.status}.` });
-        return;
-      }
+      if (refusedAsFinished(res, proposal)) return;
       await proposalStage(req, res, proposal);
       return;
     case "GET /merge-checks": {
@@ -5215,6 +5354,7 @@ async function proposalsRoute(
       await proposalTakePush(req, res, proposal, owner);
       return;
     case "POST /build":
+      if (refusedAsFinished(res, proposal)) return;
       await proposalServeBuild(req, res, proposal);
       return;
     /*
@@ -5224,6 +5364,7 @@ async function proposalsRoute(
      * WHEN one is made and how the canvas takes it needs.
      */
     case "POST /quick-preview": {
+      if (refusedAsFinished(res, proposal)) return;
       const quick = state.quickPreview;
       if (quick === null) {
         serverBuildsOff(res);
@@ -5254,6 +5395,7 @@ async function proposalsRoute(
     case "POST /reopen":
       proposal.status = route === "POST /close" ? "closed" : "open";
       proposal.updatedAt = nowIso();
+      proposal.finishedAt = route === "POST /close" ? proposal.updatedAt : null;
       json(res, 200, { proposal: proposalJson(proposal) });
       return;
     default:
@@ -5348,10 +5490,12 @@ const controlPlane: Handler = async (req, res, url) => {
     }
     runningTurns.clear();
     state = emptyState();
+    SOURCE_MODE = DEFAULT_SOURCE_MODE;
     answersToLose.clear();
     countedDeployments = [];
     sketchpads.clear();
     buildBases = new Map();
+    studioRequests = [];
     /*
      * A reset changes every chain -- every patch is gone -- so it moves each
      * branch's chain version, as every write and delete does. Val's server
@@ -5363,6 +5507,18 @@ const controlPlane: Handler = async (req, res, url) => {
     for (const branch of new Set([PROJECT_BRANCH, ...chainVersions.keys()])) {
       bumpChainVersion(branch);
     }
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "source-mode" && req.method === "POST") {
+    // A new project, before its app has asked anything: see `SOURCE_MODE`.
+    const body = await readJsonBody<{ sourceMode?: unknown }>(req);
+    const sourceMode = body?.sourceMode;
+    if (sourceMode !== "managed" && sourceMode !== "connected") {
+      json(res, 400, { message: "sourceMode: managed or connected" });
+      return;
+    }
+    SOURCE_MODE = sourceMode;
     json(res, 200, { ok: true });
     return;
   }
@@ -5448,6 +5604,13 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { siteCode: state.siteCode });
     return;
   }
+  if (action === "site-url" && req.method === "POST") {
+    // The site's address, as a project in home has one: null is none.
+    const body = await readJsonBody<{ url?: string | null }>(req);
+    state.siteUrl = typeof body?.url === "string" ? body.url : null;
+    json(res, 200, { ok: true, siteUrl: state.siteUrl });
+    return;
+  }
   if (action === "proposals-enabled" && req.method === "POST") {
     // Turn proposals on for this project, as a project setting does in home.
     const body = await readJsonBody<{ enabled?: boolean }>(req);
@@ -5466,6 +5629,9 @@ const controlPlane: Handler = async (req, res, url) => {
       commit?: string | null;
       modules?: Record<string, unknown>;
       files?: Record<string, string>;
+      /** Merged or closed at `at`, as home has a finished one. */
+      status?: "merged" | "closed";
+      at?: string;
     }>(req);
     if (
       typeof body?.name !== "string" ||
@@ -5484,9 +5650,10 @@ const controlPlane: Handler = async (req, res, url) => {
       displayName: body.name,
       description: null,
       ownerId: null,
-      status: "open",
+      status: body.status ?? "open",
       createdAt: now,
-      updatedAt: now,
+      updatedAt: body.at ?? now,
+      finishedAt: body.status !== undefined ? (body.at ?? now) : null,
       requestId: body.name,
       base: state.headCommitSha,
       saved: { commit, modules: body.modules ?? {}, files: body.files ?? {} },
@@ -5734,6 +5901,46 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { queued: state.aiScripts.length });
     return;
   }
+  if (action === "proposal-build" && req.method === "POST") {
+    /*
+     * A proposal's own build, as Val Build left it: a build asked for and
+     * not served (`pending`), the build it serves (`built`), or neither --
+     * how a site made on val.build arrives, its first version building.
+     */
+    const body = await readJsonBody<{
+      name?: string;
+      pending?: boolean;
+      built?: boolean;
+    }>(req);
+    const proposal =
+      typeof body?.name === "string" ? state.proposals.get(body.name) : null;
+    if (!proposal) {
+      json(res, 404, { message: "No such proposal" });
+      return;
+    }
+    proposal.serverBuild =
+      body?.pending === true
+        ? { state: "pending", inputs: "first", error: null }
+        : null;
+    proposal.built =
+      body?.built === true ? { hash: "first-build", inputs: "first" } : null;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "setup" && req.method === "POST") {
+    const body = await readJsonBody<Omit<MockSetup, "segments">>(req);
+    if (!body || typeof body.id !== "string") {
+      json(res, 400, { message: "A setup needs an id" });
+      return;
+    }
+    state.setups.set(body.id, { ...body, segments: [] });
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "setup" && req.method === "GET") {
+    json(res, 200, { setups: [...state.setups.values()] });
+    return;
+  }
   if (action === "proposal-address" && req.method === "POST") {
     const body = await readJsonBody<{ name?: string; address?: string }>(req);
     if (
@@ -5969,6 +6176,14 @@ async function handle(
     await publishApi(req, res, url.pathname.slice("/v1".length));
     return;
   }
+  if (
+    /^\/v1\/studio\/orgs\/[^/]+\/projects\/[^/]+\/requests(\/|$)/.test(
+      url.pathname,
+    )
+  ) {
+    await studioRequestsApi(req, res, url);
+    return;
+  }
   const prefix = `/v1/${PROJECT}`;
   if (!url.pathname.startsWith(prefix)) {
     json(res, 404, { message: `Not a route on this mock: ${url.pathname}` });
@@ -6142,10 +6357,62 @@ wss.on("connection", (socket) => {
 });
 
 /**
+ * A session made by a prompt with `setup` or `continues`, linked as the next
+ * part of that setup's conversation, as home links it: only when the prompt
+ * creates its session, only the first `setup`, and only a `continues` of the
+ * last part.
+ */
+function linkToSetup(
+  prompt: {
+    sessionId?: string;
+    phase?: unknown;
+    setup?: unknown;
+    continues?: unknown;
+  },
+  sessionId: string,
+): void {
+  const phase = prompt.phase === "content" ? "content" : "code";
+  const known = [...state.setups.values()].some((setup) =>
+    setup.segments.some((segment) => segment.sessionId === sessionId),
+  );
+  if (known) return;
+  if (typeof prompt.setup === "string") {
+    const setup = state.setups.get(prompt.setup);
+    if (setup !== undefined && setup.segments.length === 0) {
+      setup.segments.push({ phase, sessionId });
+    }
+    return;
+  }
+  if (typeof prompt.continues === "string") {
+    for (const setup of state.setups.values()) {
+      if (setup.segments.at(-1)?.sessionId === prompt.continues) {
+        setup.segments.push({ phase, sessionId });
+      }
+    }
+  }
+}
+
+/** `ai_get_thread`: the setup a setup id or a session id is in, or `null`. */
+function threadOf(query: { setupId?: unknown; sessionId?: unknown }): unknown {
+  const setup =
+    typeof query.setupId === "string"
+      ? state.setups.get(query.setupId)
+      : [...state.setups.values()].find((each) =>
+          each.segments.some(
+            (segment) => segment.sessionId === query.sessionId,
+          ),
+        );
+  if (setup === undefined) return null;
+  const { segments, ...withoutSegments } = setup;
+  return { setup: withoutSegments, segments };
+}
+
+/**
  * The assistant socket, on the url the Studio's server derives from `contentUrl`.
  *
  * A prompt plays the next queued script; a tool result unblocks whichever step is
- * waiting for it. Nothing else is answered — the real service also speaks
+ * waiting for it; `ai_get_thread` is answered from the setups a test gave
+ * (`mock.setup`). Nothing else is answered — the real service also speaks
  * `ai_get_sessions` and friends over this socket, but the Studio asks for those
  * over HTTP, so implementing them here would be inventing traffic.
  */
@@ -6180,6 +6447,18 @@ aiWss.on("connection", (socket) => {
       watchSession(socket, parsed as { sessionId?: unknown; resume?: unknown });
       return;
     }
+    if (message.type === "ai_get_thread" && typeof message.id === "string") {
+      socket.send(
+        JSON.stringify({
+          type: "ai_thread",
+          id: message.id,
+          thread: threadOf(
+            parsed as { setupId?: unknown; sessionId?: unknown },
+          ),
+        }),
+      );
+      return;
+    }
     if (message.type === "ai_prompt") {
       void playAiTurn(
         socket,
@@ -6189,7 +6468,10 @@ aiWss.on("connection", (socket) => {
           message?: unknown;
           reportUsage?: boolean;
           hidden?: boolean;
-          agents?: { systemPrompt?: unknown }[];
+          phase?: unknown;
+          setup?: unknown;
+          continues?: unknown;
+          agents?: { systemPrompt?: unknown; tools?: unknown }[];
         },
       ).catch((err) => {
         console.error("[mock-content-host] ai turn failed", err);
@@ -6258,3 +6540,119 @@ if (process.env.MOCK_CONTENT_NO_LISTEN !== "1") {
 export { server, handle };
 
 // #endregion
+
+/**
+ * Requests from one member to others, as Val Build answers them (valbuild/home
+ * `studio/routes.ts`): POST to ask (every person asked "sent"), GET for the
+ * caller's own and those asked of them, and POST `:id/answer`.
+ */
+const studioRequestsApi: Handler = async (req, res, url) => {
+  const caller = callerOf(req);
+  if (caller === null) {
+    json(res, 401, { message: "Sign in to Val Build again." });
+    return;
+  }
+  const rest = url.pathname.replace(
+    /^\/v1\/studio\/orgs\/[^/]+\/projects\/[^/]+\/requests/,
+    "",
+  );
+  if (req.method === "POST" && rest === "") {
+    const body = await readJsonBody<{
+      to?: unknown;
+      kind?: unknown;
+      title?: unknown;
+      message?: unknown;
+      link?: { label?: unknown; path?: unknown };
+      want?: unknown;
+    }>(req);
+    const to = (Array.isArray(body?.to) ? body.to : []).filter(
+      (each): each is string =>
+        typeof each === "string" &&
+        each !== caller &&
+        PROFILES.some((profile) => profile.profileId === each),
+    );
+    const row: StudioRequestRow = {
+      id: `request-${studioRequests.length + 1}`,
+      kind: typeof body?.kind === "string" ? body.kind : "other",
+      title: typeof body?.title === "string" ? body.title : "",
+      message: typeof body?.message === "string" ? body.message : "",
+      link: {
+        label: typeof body?.link?.label === "string" ? body.link.label : "",
+        path: typeof body?.link?.path === "string" ? body.link.path : "/",
+      },
+      want: body?.want ?? null,
+      status: "open",
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+      requester: caller,
+      recipients: to,
+    };
+    studioRequests.push(row);
+    json(res, 200, { id: row.id, sent: to.map(personOf), failed: [] });
+    return;
+  }
+  if (req.method === "GET" && rest === "") {
+    json(res, 200, {
+      requests: studioRequests
+        .filter(
+          (row) => row.requester === caller || row.recipients.includes(caller),
+        )
+        .reverse()
+        .map((row) => ({
+          id: row.id,
+          kind: row.kind,
+          title: row.title,
+          message: row.message,
+          link: row.link,
+          want: row.want,
+          status: row.status,
+          createdAt: row.createdAt,
+          resolvedAt: row.resolvedAt,
+          requester: personOf(row.requester),
+          recipients: row.recipients.map(personOf),
+          mine: row.requester === caller,
+          askedMe: row.recipients.includes(caller),
+        })),
+    });
+    return;
+  }
+  const answer = /^\/([^/]+)\/answer$/.exec(rest);
+  if (req.method === "POST" && answer !== null) {
+    const row = studioRequests.find((each) => each.id === answer[1]);
+    if (row === undefined) {
+      json(res, 404, { code: "no-such-request", message: "No such request." });
+      return;
+    }
+    const body = await readJsonBody<{ status?: unknown }>(req);
+    const status = body?.status;
+    const requester = row.requester === caller;
+    const recipient = row.recipients.includes(caller);
+    const allowed =
+      status === "declined"
+        ? recipient
+        : status === "withdrawn"
+          ? requester
+          : status === "granted"
+            ? requester || recipient
+            : false;
+    if (!allowed) {
+      json(res, 403, { message: "You cannot answer this request." });
+      return;
+    }
+    if (row.status !== "open") {
+      json(res, 409, { message: "Someone answered it already." });
+      return;
+    }
+    if (
+      status === "declined" ||
+      status === "withdrawn" ||
+      status === "granted"
+    ) {
+      row.status = status;
+    }
+    row.resolvedAt = new Date().toISOString();
+    json(res, 200, { ok: true });
+    return;
+  }
+  json(res, 404, { message: `Not a route on this mock: ${url.pathname}` });
+};

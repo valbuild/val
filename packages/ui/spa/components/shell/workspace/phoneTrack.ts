@@ -101,16 +101,31 @@ export const PHONE_TOP = `var(--val-phone-top, ${TOP_BELOW_BAR})`;
 /** How far above the screen's bottom edge a phone's pane ends. */
 export const PHONE_BOTTOM = `var(--val-phone-bottom, ${BOTTOM_ABOVE_BAR})`;
 
+/**
+ * The comment bar's room (`CommentMode`'s `PhoneCommentBar`), which sits
+ * on top of the pane bar while comment mode is on: its height and a gap.
+ */
+const COMMENT_BAR = "3.25rem";
+
 /** The custom properties behind {@link PHONE_TOP} and {@link PHONE_BOTTOM}. */
-export function phoneInsets(fullScreen: boolean): Record<string, string> {
+export function phoneInsets(
+  fullScreen: boolean,
+  commenting = false,
+): Record<string, string> {
+  const extra = commenting ? ` + ${COMMENT_BAR}` : "";
   return fullScreen
     ? {
         "--val-phone-top": "max(0.75rem, env(safe-area-inset-top))",
         // The compact pane bar: 50px tall, and a gap above it.
-        "--val-phone-bottom": `calc(${SAFE_BOTTOM} + 3.75rem)`,
+        "--val-phone-bottom": `calc(${SAFE_BOTTOM} + 3.75rem${extra})`,
       }
     : {
         "--val-phone-top": TOP_BELOW_BAR,
-        "--val-phone-bottom": BOTTOM_ABOVE_BAR,
+        "--val-phone-bottom": `calc(${SAFE_BOTTOM} + 4.25rem${extra})`,
       };
+}
+
+/** Where the comment bar sits: on top of the pane bar, full screen or not. */
+export function commentBarBottom(fullScreen: boolean): string {
+  return `calc(${SAFE_BOTTOM} + ${fullScreen ? "3.75rem" : "4.25rem"})`;
 }

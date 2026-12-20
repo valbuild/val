@@ -20,7 +20,16 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ComponentProps,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { hasPermission } from "@valbuild/core";
+import { useAccess } from "../../hooks/useAccess";
 import { cn } from "../designSystem/cn";
 import {
   Tooltip,
@@ -57,7 +66,8 @@ import { Spinner } from "../designSystem/spinner";
 
 /**
  * Proposals, when this project has them: the switcher, and in a proposal the
- * controls that take Publish's place. See `docs/proposals.md`, Flow B.
+ * controls that take Publish's place. See valbuild/home
+ * `docs/features/proposals.md`, "Lifecycle".
  */
 export type TopBarProposals = {
   location: StudioLocation;
@@ -75,7 +85,8 @@ export type TopBarProposals = {
   open: ProposalSummary[];
   onOpenSite: () => void;
   onOpenProposal: (name: string) => void;
-  onNewProposal: () => void;
+  /** Absent for someone who may not start a proposal (`val:proposal:write`). */
+  onNewProposal?: () => void;
   onShowAllProposals: () => void;
   onSave: () => void;
   /**
@@ -199,10 +210,11 @@ export type TopBarProps = {
    */
   onOpenValidate?: () => void;
   /**
-   * The Updates notice (valbuild/home `docs/plans/upgrades-v2.md`, piece E):
-   * there only while there is something to upgrade, marked when that fixes a
-   * vulnerability, and opening the project's Updates in Val Build, where
-   * upgrades are made. On a phone it is a row in the account sheet.
+   * The Updates notice (valbuild/home `docs/features/upgrades.md`, "Where
+   * people meet it"): there only while there is something to upgrade, marked
+   * when that fixes a vulnerability, and opening the project's Updates in Val
+   * Build, where upgrades are made. On a phone it is a row in the account
+   * sheet.
    */
   upgrade?: UpgradeButton;
   /** Whether the Validate page is the one being shown. */
@@ -1221,7 +1233,13 @@ function IconButton({
   );
 }
 
-export function PublishButton({
+/** The site's Publish, for someone who may (`val:publish`); nothing otherwise. */
+export function PublishButton(props: ComponentProps<typeof SitePublishButton>) {
+  const mayPublish = hasPermission(useAccess().access, "val:publish");
+  return mayPublish ? <SitePublishButton {...props} /> : null;
+}
+
+function SitePublishButton({
   pendingChanges,
   onPublish,
   publishState = "idle",
