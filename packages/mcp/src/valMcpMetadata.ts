@@ -1,5 +1,11 @@
 import type { ValOAuthConfig } from "./valAccessToken";
 import { VAL_SCOPE_READ, VAL_SCOPE_WRITE } from "./tools/types";
+import {
+  valMcpIsOff,
+  valMcpOAuthSource,
+  valMcpOffResponse,
+  type ValMcpOAuthSource,
+} from "./valMcpOAuth";
 
 /**
  * The one document an MCP client needs before it can authorize: RFC 9728
@@ -50,29 +56,34 @@ const CORS_HEADERS: Record<string, string> = {
 };
 
 export function createValMcpMetadata(
-  oauth: ValOAuthConfig,
+  oauth: ValOAuthConfig | ValMcpOAuthSource,
   scopesSupported: string[],
 ): ValMcpMetadataHandlers {
-  const document = {
-    // The resource identifier, which MUST be the value clients send as
-    // `resource` and the value that arrives back in `aud`. Same string as the
-    // audience this app verifies against — one value, so the two cannot drift.
-    resource: oauth.resource,
-    authorization_servers: [oauth.issuer],
-    scopes_supported: scopesSupported,
-    bearer_methods_supported: ["header"],
-  };
-  const body = JSON.stringify(document);
+  // A source answers per request: on Val's hosting the resource is the address
+  // the request came to (`valMcpOAuth.ts`), so the document is too.
+  const forRequest = "forRequest" in oauth ? oauth.forRequest : () => oauth;
 
   return {
-    GET(): Response {
-      return new Response(body, {
+    GET(request: Request): Response {
+      const config = forRequest(request);
+      const document = {
+        // The resource identifier, which MUST be the value clients send as
+        // `resource` and the value that arrives back in `aud`. Same string as
+        // the audience this app verifies against — one value, so the two
+        // cannot drift.
+        resource: config.resource,
+        authorization_servers: [config.issuer],
+        scopes_supported: scopesSupported,
+        bearer_methods_supported: ["header"],
+      };
+      return new Response(JSON.stringify(document), {
         status: 200,
         headers: {
           "Content-Type": "application/json",
           // Cacheable: it changes only when the app is reconfigured, and a
           // client that re-reads it on every authorization costs a round trip
-          // for nothing.
+          // for nothing. Per address when the resource is the request's own,
+          // which a cache keyed by URL already is.
           "Cache-Control": "public, max-age=3600",
           ...CORS_HEADERS,
         },
@@ -88,17 +99,31 @@ export function createValMcpMetadata(
 export const VAL_SCOPES_SUPPORTED = [VAL_SCOPE_READ, VAL_SCOPE_WRITE];
 
 /**
- * The metadata handlers `initValMcp` serves as `valMcpMetadata`: `null`
- * without an `oauth` config, since a project that has not been told where to
- * authorize must not publish a document claiming it knows.
+ * The metadata handlers `initValMcp` serves as `valMcpMetadata`.
+ *
+ * `null` when the endpoint has no OAuth settings from anywhere
+ * (`valMcpOAuthSource`): a project that has not been told where to authorize
+ * must not publish a document claiming it knows. On Val's hosting it always
+ * has them, because the platform's are the fallback.
+ *
+ * With `VAL_MCP=off` these are handlers that answer 404 with the `Val-Mcp: off`
+ * header, so whoever looks can tell "turned off" from "never there".
  *
  * One function, so a framework binding that builds `ValMcp` lazily (to keep
  * the tools out of a site's cold start) answers this the same way.
  */
 export function valMcpMetadataOf(
   oauth: ValOAuthConfig | undefined,
+  opts?: { path?: string },
 ): ValMcpMetadataHandlers | null {
-  return oauth ? createValMcpMetadata(oauth, VAL_SCOPES_SUPPORTED) : null;
+  if (valMcpIsOff()) {
+    return {
+      GET: () => valMcpOffResponse(),
+      OPTIONS: () => valMcpOffResponse(false),
+    };
+  }
+  const source = valMcpOAuthSource(oauth, opts);
+  return source ? createValMcpMetadata(source, VAL_SCOPES_SUPPORTED) : null;
 }
 
 /**

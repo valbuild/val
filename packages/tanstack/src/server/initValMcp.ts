@@ -1,6 +1,10 @@
 import type { ValConfig, ValModules } from "@valbuild/core";
 import type { ValMcp, ValToolImpl, ValOAuthConfig } from "@valbuild/mcp";
-import { valMcpMetadataOf } from "@valbuild/mcp/metadata";
+import {
+  valMcpIsOff,
+  valMcpMetadataOf,
+  valMcpOffResponse,
+} from "@valbuild/mcp/metadata";
 import { keptOnce } from "@valbuild/shared/internal";
 import { VERSION } from "../version";
 
@@ -29,10 +33,17 @@ export function initValMcp(
   opts?: {
     formatter?: (code: string, filePath: string) => string | Promise<string>;
     /**
-     * Where to authorize, and what audience to expect. Required for proxy
-     * mode; see `initValMcp` in `@valbuild/mcp` for what omitting it means.
+     * Where to authorize, and what audience to expect. Usually left out: the
+     * endpoint reads `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`, and on Val's
+     * hosting it is given the platform's own settings. See `initValMcp` in
+     * `@valbuild/mcp` for the order.
      */
     oauth?: ValOAuthConfig;
+    /**
+     * The path the endpoint is mounted at, `/api/mcp` by default. On Val's
+     * hosting the resource is this path at the address a request came to.
+     */
+    path?: string;
     /**
      * Tools to serve alongside the built-in ones — the image tool arrives this
      * way. See `createValImageTools` in `@valbuild/mcp`.
@@ -56,12 +67,18 @@ export function initValMcp(
         }),
       ),
   );
+  // `VAL_MCP=off` is answered here, without loading `@valbuild/mcp`: a site
+  // that turned MCP off should not pay for Val's server to say so.
+  const off = valMcpIsOff();
   return {
-    valMcpMetadata: valMcpMetadataOf(opts?.oauth),
+    valMcpMetadata: valMcpMetadataOf(opts?.oauth, { path: opts?.path }),
     async valMcpTools() {
       return (await loadMcp()).valMcpTools();
     },
     async valMcpAuthorize(request) {
+      if (off) {
+        return { status: "refused", response: valMcpOffResponse() };
+      }
       return (await loadMcp()).valMcpAuthorize(request);
     },
   };

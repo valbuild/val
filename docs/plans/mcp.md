@@ -15,6 +15,9 @@
 >   rate-limited JWKS refetch instead of a refusal, so a key rotation on the
 >   issuer's side is not an outage on yours
 >   ([#590](https://github.com/valbuild/val/pull/590)).
+> - **Next release** — no setup on Val's hosting: the endpoint falls back to
+>   the platform's OAuth settings, and `VAL_MCP=off` turns it off on purpose.
+>   See D.7a.
 >
 > Val's authorization server is live at `https://admin.val.build`. Its endpoints
 > and the guarantees a resource server may rely on are in D.7.
@@ -754,6 +757,61 @@ resource-server half of rotation is done — an unknown `kid` refetches rather t
 refusing, from 0.120.1 — so what is missing there is the schedule, not the
 ability to survive it.
 
+### D.7a Working with no setup on Val's hosting (decided 2026-12-20)
+
+**What went wrong.** Every template passed `oauth` to `initValMcp` only when
+both `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE` were set. A site deployed on
+Val's hosting with no variables is in proxy mode with no `oauth`, so
+`POST /api/mcp` answered 500 ("this MCP endpoint has no `oauth` config") and
+the protected-resource document 404. "MCP works" depended on a person setting
+two variables whose values Val Build already knows.
+
+**What was decided.** `@valbuild/mcp` reads the settings itself, in this order
+(`packages/mcp/src/valMcpOAuth.ts`), the first that answers winning:
+
+1. `oauth` passed to `initValMcp`;
+2. `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`, both set (what the templates
+   used to read and pass, so an app no longer has to);
+3. on Val's hosting (`VAL_ENV=app`, which `@valbuild/tanstack-build` sets on
+   the worker and nothing else does): issuer `VAL_OAUTH_ISSUER`, else
+   `VAL_BUILD_URL`, else `https://admin.val.build`; resource `VAL_MCP_RESOURCE`,
+   else **the endpoint's path at the address the request came to**
+   (`https://<that host>/api/mcp`, or `path` given to `initValMcp`);
+4. nothing: local filesystem mode only, as before. Local development keeps
+   working with no auth.
+
+**The rejected alternative: the platform injects the two variables.** A
+variable holds one address, and one build answers on several — the project's
+`<id>.valstart.dev`, each custom domain, and the proposal and preview addresses,
+which are made after the build is. Whichever address the variable named, a
+token for any other would be refused for its audience. It would also have put
+the fix in the platform's deploy path for a value the request already carries,
+and left every non-wired build (an older layer, a project with its own server
+file) broken in the old way.
+
+**Why a request-derived audience is safe.** The audience is defence in depth;
+what binds a token to a site is `val_project`, which the app compares with its
+own project from `val.config`/`VAL_PROJECT` — never from the request (D.7,
+decision 1). A request addressed with somebody else's host can only carry a
+token for somebody else's project, and is refused. On Val's hosting the host is
+also what routed the request to this build. The fallback is still limited to
+Val's hosting, where both of those are known to hold; extending it to every
+proxy-mode deployment is a separate decision.
+
+**What the authorization server has to accept.** The resource a client sends is
+now whichever address it used. admin.val.build must resolve each of a project's
+addresses — proposal and preview addresses and custom domains included, not
+only the production URL — to that project, and stamp that address as `aud`.
+
+**The opt-out.** `VAL_MCP=off` (or `false`, `0`) turns the endpoint off:
+`/api/mcp` and the protected-resource document both answer 404 with the header
+`Val-Mcp: off` and, for `/api/mcp`, `{"val_mcp": "off", "error": …}`. One
+switch, an environment variable rather than a config flag, so a hosted project
+turns MCP off and on from its settings without a commit. The header is what
+lets a probe — admin's `get_app_mcp` — say "turned off on purpose" rather than
+"route missing". A project that never wants MCP removes the routes instead,
+which `npm create @valbuild` offers.
+
 ### D.8 Prerequisite fix in `packages/server`, separate PR (done)
 
 `decodeJwt` (`packages/server/src/jwt.ts:11-66`) had three problems:
@@ -827,19 +885,9 @@ Three files, and what belongs in each:
     {
       formatter: (code, filePath) =>
         prettier.format(code, { filepath: filePath }),
-      // Absent by default, because the two are genuinely different
-      // deployments: local development has no authorization server to talk to
-      // and wants the endpoint to work without one, while a deployed app must
-      // not serve MCP to whoever asks. Set both and every call needs a verified
-      // access token.
-      ...(process.env.VAL_OAUTH_ISSUER && process.env.VAL_MCP_RESOURCE
-        ? {
-            oauth: {
-              issuer: process.env.VAL_OAUTH_ISSUER,
-              resource: process.env.VAL_MCP_RESOURCE,
-            },
-          }
-        : {}),
+      // No `oauth`: `initValMcp` reads VAL_OAUTH_ISSUER and VAL_MCP_RESOURCE
+      // itself, and on Val's hosting falls back to the platform's settings
+      // (D.7a). Before that, every template read the two here.
     },
   );
   ```

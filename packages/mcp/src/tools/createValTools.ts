@@ -210,7 +210,7 @@ function refuseCaller(
       status: "error",
       code: "forbidden",
       message:
-        "This Val project talks to the Val content backend, so every call needs an access token from the Val authorization server. If this endpoint is not asking clients to authorize, it has no `oauth` config — give `initValMcp` one, or run the project in local filesystem mode for development.",
+        "This Val project talks to the Val content backend, so every call needs an access token from the Val authorization server. If this endpoint is not asking clients to authorize, it has no `oauth` config — set VAL_OAUTH_ISSUER and VAL_MCP_RESOURCE (Val's hosting supplies both), give `initValMcp` one, or run the project in local filesystem mode for development.",
     };
   }
   if (!options.apiKey) {
