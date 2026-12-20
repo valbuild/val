@@ -75,7 +75,11 @@ export type StudioJobClient = {
   ): Promise<PressResponse>;
   /** Try again: resume a paused queue and press anew. */
   tryAgain(requestId: string, tab: string): Promise<PressResponse>;
-  /** Where a press is. */
+  /**
+   * Where a press is. Asking is also how content knows the editor is still
+   * there for a publish whose checks failed: it waits for them only while
+   * their Studio asks.
+   */
   requestStatus(requestId: string): Promise<PublishRequestStatus>;
   /** A free tab asking for queued work. */
   next(tab: string): Promise<PublishTabJob | null>;
@@ -181,13 +185,22 @@ export function createStudioJobClient(
         await proxy("/publish-requests/try-again", "POST", { requestId, tab }),
         "POST /v1/publish-requests/try-again",
       ),
-    requestStatus: async (requestId) =>
-      parseRequestStatus(
+    requestStatus: async (requestId) => {
+      const answer = parseRequestStatus(
         await proxy(
           `/publish-requests/${encodeURIComponent(requestId)}`,
           "GET",
         ),
-      ).request,
+      );
+      /*
+       * Its checks before the seal (valbuild/home `docs/plans/checks.md`,
+       * decision 13), carried on the status they belong to: only a publish
+       * still publishing has any.
+       */
+      return answer.request.kind === "publishing" && answer.checks
+        ? { ...answer.request, checks: answer.checks }
+        : answer.request;
+    },
     next: async (tab) =>
       parseJob(
         await proxy("/publish-jobs/next", "POST", { tab }),

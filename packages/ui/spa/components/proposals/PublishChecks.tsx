@@ -47,6 +47,7 @@ export function PublishChecks({
   ask,
   onCancelWait,
   waitBusy = false,
+  subject = "proposal",
 }: {
   gate: ChecksGateJson;
   /** The check's own line: "Checks: 1 of 6 fails here and passes on the site". */
@@ -60,7 +61,12 @@ export function PublishChecks({
   /** Diagnose with AI under a failure (`CheckDiagnosis`); absent: not offered. */
   diagnosis?: (failing: ChecksGateJson["failing"][number]) => ReactNode;
   /** Ask, where Val Build can deliver it; null: names only. */
-  ask: { api: RequestsApi; proposal: string; link: string } | null;
+  ask: { api: RequestsApi; proposal: string | null; link: string } | null;
+  /**
+   * What is checked: a proposal (its Publish dialog), or a site publish held
+   * before its seal (`HeldPublishNotice`, decision 13).
+   */
+  subject?: "proposal" | "publish";
   /** Publish when checks pass is the dialog's own button; here only its notice. */
   onPublishWhenPass?: () => void;
   onCancelWait: () => void;
@@ -110,10 +116,10 @@ export function PublishChecks({
                 {failing.verdict === "already-failing"
                   ? "Already failing on the site, so it does not block."
                   : failing.onSite === "passed"
-                    ? "Passes on the site and fails in this proposal."
+                    ? `Passes on the site and fails in this ${subject}.`
                     : failing.writes
-                      ? "It changes data, so it does not run on the live site to compare: it counts as this proposal's."
-                      : "The site has nothing to compare it with, so it counts as this proposal's."}
+                      ? `It changes data, so it does not run on the live site to compare: it counts as this ${subject}'s.`
+                      : `The site has nothing to compare it with, so it counts as this ${subject}'s.`}
               </span>
               <span className="flex flex-wrap items-center gap-1.5">
                 {failing.screenshot !== null && screenshotUrl !== null && (
@@ -207,6 +213,7 @@ export function PublishChecks({
           onAsk={() => setAsking(true)}
           onCancelAsk={() => setAsking(false)}
           failing={blocking.map((f) => f.name)}
+          subject={subject}
         />
       )}
     </div>
@@ -224,9 +231,11 @@ function AnywayLine({
   onAsk,
   onCancelAsk,
   failing,
+  subject,
 }: {
   gate: ChecksGateJson;
-  ask: { api: RequestsApi; proposal: string; link: string } | null;
+  ask: { api: RequestsApi; proposal: string | null; link: string } | null;
+  subject: "proposal" | "publish";
   asking: boolean;
   onAsk: () => void;
   onCancelAsk: () => void;
@@ -278,12 +287,12 @@ function AnywayLine({
           }
           message={
             overridesOff
-              ? `${names} fails in this proposal, and publishing past failing checks is switched off. Can you switch it on, or help fix the check?`
-              : `${names} fails in this proposal and passes on the site. Can you look at it, and publish it anyway if that is right?`
+              ? `${names} fails in this ${subject}, and publishing past failing checks is switched off. Can you switch it on, or help fix the check?`
+              : `${names} fails in this ${subject} and passes on the site. Can you look at it, and publish it anyway if that is right?`
           }
           link={{ label: "Open the failure", path: ask.link }}
           proposal={ask.proposal}
-          about={{ kind: "checks", key: ask.proposal }}
+          about={{ kind: "checks", key: ask.proposal ?? "site" }}
           onCancel={onCancelAsk}
         />
       )}

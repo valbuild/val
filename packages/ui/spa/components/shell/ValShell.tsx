@@ -156,6 +156,7 @@ import {
   useGlobalTransientErrors,
   useAddModuleFilePatch,
   useCurrentProfileId,
+  usePublishJobsState,
 } from "../ValProvider";
 import {
   useFilePatchIds,
@@ -192,6 +193,7 @@ import { CodeChangesConnected } from "../proposals/CodeChangesConnected";
 import { CodeModeStatus } from "../proposals/CodeModeStatus";
 import { AdeptView } from "./AdeptView";
 import { ChecksView } from "../checks/ChecksView";
+import { heldPublishNotices } from "../checks/HeldPublishNotice";
 import { LogsInPreviewsPlace, useLogsTarget } from "./Logs";
 import {
   ComponentsContent,
@@ -1829,13 +1831,29 @@ const ValShellBody = memo(function ValShellBody({
     () => requestNotices(requestsForMe.requests, requestsForMe),
     [requestsForMe],
   );
+  /*
+   * This tab's publishes whose checks run before they go live, or wait for
+   * this person after one failed (valbuild/home `docs/plans/checks.md`,
+   * decision 13). One notice each, while content says so.
+   */
+  const publishRequests = usePublishJobsState().requests;
+  const heldCodeMode = proposalsBar?.codeMode !== undefined;
+  const held = useMemo(
+    () =>
+      heldPublishNotices(publishRequests, {
+        codeMode: heldCodeMode,
+        assistant: isAIChatEnabled,
+      }),
+    [publishRequests, heldCodeMode, isAIChatEnabled],
+  );
   const floatingNotices = useMemo(
     () => [
       ...(saveFailedNotice === null ? [] : [saveFailedNotice]),
+      ...held,
       ...proposalNotices,
       ...askedOfMe,
     ],
-    [saveFailedNotice, proposalNotices, askedOfMe],
+    [saveFailedNotice, held, proposalNotices, askedOfMe],
   );
   /*
    * Code mode holds the preview open: what the code changes is seen there,

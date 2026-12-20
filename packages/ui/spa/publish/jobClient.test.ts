@@ -292,3 +292,43 @@ describe("a press Val Build refuses for the plan", () => {
     expect(heard).toEqual(["trial-publishes"]);
   });
 });
+
+/*
+ * A site publish's checks before its seal (valbuild/home
+ * `docs/plans/checks.md`, decision 13) come beside its status, and are
+ * carried on the status they belong to.
+ */
+describe("a publish's checks, beside its status", () => {
+  const answering = (body: unknown) =>
+    createStudioJobClient({
+      api: "/api/val",
+      fetchImpl: async () =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+
+  test("a publish whose checks wait carries its job and state", async () => {
+    const client = answering({
+      request: { kind: "publishing" },
+      checks: { job: "J7", state: "waiting" },
+    });
+    expect(await client.requestStatus("r1")).toEqual({
+      kind: "publishing",
+      checks: { job: "J7", state: "waiting" },
+    });
+  });
+
+  test("none, or a state this Studio does not know, is no checks", async () => {
+    expect(
+      await answering({ request: { kind: "publishing" } }).requestStatus("r1"),
+    ).toEqual({ kind: "publishing" });
+    expect(
+      await answering({
+        request: { kind: "publishing" },
+        checks: { job: "J7", state: "pondering" },
+      }).requestStatus("r1"),
+    ).toEqual({ kind: "publishing" });
+  });
+});

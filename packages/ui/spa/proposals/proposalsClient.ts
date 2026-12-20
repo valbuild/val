@@ -395,6 +395,33 @@ const ChecksGate = z.object({
 });
 export type ChecksGateJson = z.infer<typeof ChecksGate>;
 
+/**
+ * A site publish's checks before its seal (valbuild/home
+ * `docs/plans/checks.md`, decision 13): where they are, and the failure as
+ * the Publish dialog shows it. See content's `PublishChecksJson`.
+ */
+const PublishChecks = z.object({
+  job: z.string(),
+  state: z.enum([
+    "checking",
+    "waiting",
+    "passed",
+    "skipped",
+    "anyway",
+    "cancelled",
+    "moved",
+    "ended",
+  ]),
+  message: z.string().nullable(),
+  // A gate this Studio cannot read is shown as its message alone.
+  gate: ChecksGate.nullable().catch(null),
+  answeredBy: z.string().nullable(),
+  waitingSince: z.string().nullable(),
+  movesAt: z.string().nullable(),
+});
+export type PublishChecksJson = z.infer<typeof PublishChecks>;
+export type PublishChecksAnswer = "publish-anyway" | "cancel" | "run-again";
+
 const MergeCheck = z.object({
   id: z.string(),
   ok: z.boolean(),
@@ -826,6 +853,20 @@ export type ProposalsClient = {
   /** Cancel it: nothing is published. */
   cancelChecksWait(name: string): Promise<boolean>;
   /**
+   * A site publish's checks before its seal, by its job: what the Studio
+   * that published shows while they run or a failure waits. Reading them is
+   * also how Val Build knows the editor is still there.
+   */
+  publishChecks(job: string): Promise<PublishChecksJson>;
+  /**
+   * Answer a site publish's failing checks: Publish anyway (only for those
+   * who hold Publish past failing checks), Cancel, or Run again.
+   */
+  answerPublishChecks(
+    job: string,
+    answer: PublishChecksAnswer,
+  ): Promise<PublishChecksJson>;
+  /**
    * What it holds of the project's files -- every path its saves and
    * stagings wrote, `null` for a delete -- and what is staged. Over the
    * site's source, the proposal's project. valbuild/home
@@ -1045,6 +1086,22 @@ export function createProposalsClient(options: {
         .object({ cancelled: z.boolean() })
         .parse(await call(`${at(name)}/checks-wait/cancel`, "POST", {}))
         .cancelled,
+    publishChecks: async (job) =>
+      z
+        .object({ checks: PublishChecks })
+        .parse(
+          await call(`/publish-jobs/${encodeURIComponent(job)}/checks`, "GET"),
+        ).checks,
+    answerPublishChecks: async (job, answer) =>
+      z
+        .object({ checks: PublishChecks })
+        .parse(
+          await call(
+            `/publish-jobs/${encodeURIComponent(job)}/checks-answer`,
+            "POST",
+            { answer },
+          ),
+        ).checks,
     files: async (name) =>
       FilesAnswer.parse(await call(`${at(name)}/files`, "GET")),
     stageFiles: async (name, files, message, basedOn) => {

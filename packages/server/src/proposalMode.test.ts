@@ -505,6 +505,31 @@ describe("the proposals API, for the Studio", () => {
     ]);
   });
 
+  test("a site publish's checks are read and answered through the proposals API, by a person", async () => {
+    const o = ops(undefined);
+    await o.proposalsApi("/publish-jobs/J7/checks", { method: "GET" }, "p");
+    await o.proposalsApi(
+      "/publish-jobs/J7/checks-answer",
+      { method: "POST", body: JSON.stringify({ answer: "cancel" }) },
+      "p",
+    );
+    expect(sent.map((r) => `${r.method} ${new URL(r.url).pathname}`)).toEqual([
+      "GET /v1/org/project/proposals/publish-jobs/J7/checks",
+      "POST /v1/org/project/proposals/publish-jobs/J7/checks-answer",
+    ]);
+    expect(sent[1]!.headers).toMatchObject({ "x-val-profile-id": "p" });
+    // Only those two, each by its own method.
+    for (const [path, method] of [
+      ["/publish-jobs/J7/checks", "POST"],
+      ["/publish-jobs/J7/checks-answer", "GET"],
+      ["/publish-jobs/J7/cancel", "POST"],
+    ] as const) {
+      const res = await o.proposalsApi(path, { method }, "p");
+      expect(res.status).toBe(403);
+    }
+    expect(sent).toHaveLength(2);
+  });
+
   test("staged files are read anywhere, and written and built by the proposal's own server or the site's", async () => {
     const own = ops(proposal("save-2"));
     await own.proposalsApi(`/${NAME}/files`, { method: "GET" }, "p");
