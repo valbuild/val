@@ -1,5 +1,34 @@
 # @valbuild/tanstack
 
+## 0.164.0
+
+### Minor Changes
+
+- [#1217](https://github.com/valbuild/val/pull/1217) [`415eb47`](https://github.com/valbuild/val/commit/415eb474b1fa5167c1755ca18a3a1cf725910197) Thanks [@freekh](https://github.com/freekh)! - An agent can now read a page of your TanStack Start site with its drafts.
+
+  admin.val.build's MCP has a new tool, `view_draft_page`. It reads a page of your site as it will look once the pending changes are published, so an agent can check an edit it just made. Val Build fetches the page with a five-minute, read-only token signed for your project, and gives the agent only the page's text. The token never reaches the agent.
+
+  Your site shows the drafts for that token when:
+
+  - it runs this version of `@valbuild/tanstack`, in proxy mode (with an API key);
+  - it knows its own project: `project` in `val.config`, or `VAL_PROJECT`.
+
+  A page read this way answers `cache-control: private, no-store`, so no cache keeps it, and `x-val-draft: shown` once the drafts were read (`x-val-draft: failed` when they could not be, and the page fell back to the published content). A token for another project, another site or another Val Build is ignored, and the page is the published one. Nothing changes for visitors or editors.
+
+  Next.js sites are not supported yet: a server component cannot set the response header that says the drafts were shown.
+
+  `@valbuild/mcp` now checks access tokens with the same code, moved to `@valbuild/server` (`verifyValBuildToken`). Its behaviour is unchanged.
+
+### Patch Changes
+
+- Updated dependencies [[`85f8f98`](https://github.com/valbuild/val/commit/85f8f98826a50c23fec06e3e6df4cd4a2b52ef42), [`415eb47`](https://github.com/valbuild/val/commit/415eb474b1fa5167c1755ca18a3a1cf725910197), [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f)]:
+  - @valbuild/ui@0.164.0
+  - @valbuild/server@0.164.0
+  - @valbuild/mcp@0.164.0
+  - @valbuild/shared@0.164.0
+  - @valbuild/react@0.164.0
+  - @valbuild/language-server@0.164.0
+
 ## 0.163.0
 
 ### Minor Changes

@@ -1,5 +1,13 @@
 # @valbuild/react
 
+## 0.164.0
+
+### Patch Changes
+
+- Updated dependencies [[`85f8f98`](https://github.com/valbuild/val/commit/85f8f98826a50c23fec06e3e6df4cd4a2b52ef42), [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f)]:
+  - @valbuild/ui@0.164.0
+  - @valbuild/shared@0.164.0
+
 ## 0.163.0
 
 ### Patch Changes

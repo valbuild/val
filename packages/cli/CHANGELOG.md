@@ -1,5 +1,29 @@
 # @valbuild/cli
 
+## 0.164.0
+
+### Patch Changes
+
+- [#1093](https://github.com/valbuild/val/pull/1093) [`235e13c`](https://github.com/valbuild/val/commit/235e13c65d048726561191df9d4089ad786cba43) Thanks [@freekh](https://github.com/freekh)! - `val publish` fixes, from moving a real TanStack Start site onto Val:
+
+  - **`@config` / `@plugin` with a relative path works.** `@config "../tailwind.config.js"`
+    in `src/styles.css` is resolved from the stylesheet, as under Vite. When it
+    cannot be resolved, the error says whether the file does not exist or the
+    package is not installed.
+  - **No warning for TanStack Start's `tanstack-start-manifest:v`.** It is
+    left external on purpose, and the publish no longer prints an
+    `UNRESOLVED_IMPORT` for it.
+  - **Build tools in `dependencies` are left out of the dependency layer.** A
+    Vite plugin, `vite` or `tailwindcss` that nothing imports is no longer
+    bundled, and the publish says to move it to `devDependencies`. So does the
+    warning for any dependency nothing imports that cannot be bundled.
+
+- Updated dependencies [[`415eb47`](https://github.com/valbuild/val/commit/415eb474b1fa5167c1755ca18a3a1cf725910197), [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f), [`235e13c`](https://github.com/valbuild/val/commit/235e13c65d048726561191df9d4089ad786cba43)]:
+  - @valbuild/server@0.164.0
+  - @valbuild/shared@0.164.0
+  - @valbuild/tanstack-build@0.164.0
+  - @valbuild/language-server@0.164.0
+
 ## 0.163.0
 
 ### Patch Changes
