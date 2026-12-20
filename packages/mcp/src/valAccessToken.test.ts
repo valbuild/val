@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   createPrivateKey,
   generateKeyPairSync,
@@ -272,6 +274,29 @@ describe("verifyValAccessToken", () => {
 
     // The point of verifying before reading: a swapped `sub` would otherwise
     // attribute someone else's edits, and a swapped `scope` would grant writes.
+    expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
+  });
+
+  test("refuses a signature in DER rather than JWS's raw r||s", async () => {
+    const keys = makeKeys();
+    const jwks = serveJwks([keys.publicJwk]);
+    const [header, payload] = signToken(keys, { scope: "val:read" }).split(".");
+    // The right key over the right bytes, but node's default EC encoding:
+    // a JWS ECDSA signature is the raw pair, and nothing else is one.
+    const der = cryptoSign(
+      "sha256",
+      Buffer.from(`${header}.${payload}`, "ascii"),
+      {
+        key: createPrivateKey(keys.privateKeyPem),
+      },
+    ).toString("base64url");
+
+    const res = await verifyValAccessToken(
+      request(`${header}.${payload}.${der}`),
+      oauth(jwks.fetchImpl),
+      PROJECT,
+    );
+
     expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
   });
 
@@ -767,5 +792,16 @@ describe("verifyValAccessToken", () => {
     const second = await verifyValAccessToken(request(token), config, PROJECT);
     expect(second).toMatchObject({ status: "refused", error: "invalid_token" });
     expect(calls).toBe(1);
+  });
+});
+
+describe("runs where Val Build hosts apps", () => {
+  test("checks signatures with WebCrypto, not node:crypto", () => {
+    // Cloudflare's workerd refuses a KeyObject in node:crypto's `verify`
+    // options, so a node:crypto check refused every valid token on a site
+    // hosted by Val Build, while every test here, on Node, passed. WebCrypto
+    // behaves the same in both.
+    const source = readFileSync(join(__dirname, "valAccessToken.ts"), "utf8");
+    expect(source).not.toMatch(/from "(node:)?crypto"/);
   });
 });
