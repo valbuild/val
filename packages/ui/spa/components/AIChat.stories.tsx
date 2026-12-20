@@ -1137,6 +1137,73 @@ export const InterleavedTurn: Story = {
   },
 };
 
+/**
+ * A finished turn's thinking, as it is shown today: closed, one quiet
+ * "Thought" line where it happened, which opens to all of it.
+ */
+const THINKING_TURN: ChatMessage[] = [
+  {
+    id: "th-user",
+    role: "user",
+    content: "Make the header sticky",
+    status: "complete",
+  },
+  {
+    id: "th-assistant",
+    role: "assistant",
+    content: INTERLEAVED_TEXT.join(""),
+    status: "complete",
+    toolActivities: INTERLEAVED_ACTIVITIES,
+    parts: [
+      {
+        kind: "thinking",
+        text:
+          "The person wants the header to stay at the top while they scroll. " +
+          "That is a styling change, not content, so first I need to find where " +
+          "the header is rendered. It is probably a component called Header, " +
+          "imported from the root layout. I will search the code for it rather " +
+          "than guess at the path.",
+      },
+      { kind: "text", text: INTERLEAVED_TEXT[0] },
+      { kind: "tools", toolCallIds: ["il-1"] },
+      { kind: "text", text: INTERLEAVED_TEXT[1] },
+      { kind: "tools", toolCallIds: ["il-2", "il-3", "il-4", "il-5"] },
+      {
+        kind: "thinking",
+        text:
+          "The edit adds `sticky top-0 z-50` to the header's wrapper and a " +
+          "background so content does not show through it as it scrolls " +
+          "underneath. The file is formatted. Before I say it is done I should " +
+          "read the page back and check it still renders, since a broken class " +
+          "string or a missing import would only show up there.",
+      },
+      { kind: "tools", toolCallIds: ["il-6"] },
+      { kind: "text", text: INTERLEAVED_TEXT[2] },
+    ],
+    turnStats: endTurn(startTurn(0), 14_200, { outputTokens: 1_840 }),
+  },
+];
+
+export const ThinkingCollapsed: Story = {
+  args: { initialMessages: THINKING_TURN },
+};
+
+/**
+ * The same turn with every "Thought" open, to compare against
+ * `ThinkingCollapsed`: what the reply would look like if thinking were shown
+ * open by default.
+ */
+export const ThinkingExpanded: Story = {
+  args: { initialMessages: THINKING_TURN },
+  play: async ({ canvasElement }) => {
+    for (const details of canvasElement.querySelectorAll("details")) {
+      if (details.querySelector("summary")?.textContent === "Thought") {
+        details.open = true;
+      }
+    }
+  },
+};
+
 /** The same turn as it arrives, driven the way `useAI` drives the chat. */
 function InterleavedStreamDemo() {
   const chatRef = useRef<AIChatHandle>(null);
