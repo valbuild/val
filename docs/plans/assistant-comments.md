@@ -424,14 +424,25 @@ other, turning the mode on rendering no pin, and the chat sending what
 the bar asked for. Seen working in Storybook: "Comments/In the editor"
 (desktop and phone) and "Shell/Shell", "Commenting On Mobile".
 
-A message owns its comments: the chat takes them off the tray when the
-message is written (never for a suggestion), and they go with it
-wherever it waits -- the queue, a steer, a retry after a failed send.
-Taking a queued message back to edit, or removing it, puts them back on
-the tray; a queued row shows how many it carries. `useAI` sends what it
-is given and takes nothing itself. A new chat's drafts move to its id
-only when its first message gives it one (`adopt`); opening another chat
-takes nothing with it.
+A message owns its comments, and they never leave the store until the
+server has it. Writing a message locks the tray's drafts to it (`lock`,
+never for a suggestion): they leave the tray but keep their pins and
+numbers, and go with the message wherever it waits -- the queue, a steer,
+a failed send and its retry. When the server has it (a send that worked,
+a steer it accepted or delivered) the lock is released and they are gone.
+Taking a message back to edit, removing it, or closing the chat with it
+still unsent unlocks them, back on the tray of the chat they were written
+in. Locks live in memory only: after a reload they are drafts again. A
+queued row shows how many it carries. `useAI` sends what it is given and
+takes nothing itself.
+
+A new chat's drafts move to its id when the chat really exists -- its
+first send or upload worked, which is also when the URL learns the id
+(`adopt`). A first send that failed leaves them where the URL says.
+Opening another chat takes nothing with it. Two tabs on one chat read
+each other's drafts through the `storage` event, so neither writes over
+the other or reuses a number, and a draft numbered like a comment the
+chat has already sent is renumbered above it.
 
 Esc belongs to comment mode only where nothing else uses it: a text
 input, a menu, a popover or a dialog keeps its own.

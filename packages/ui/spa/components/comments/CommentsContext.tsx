@@ -6,7 +6,8 @@ import {
   type ReactNode,
 } from "react";
 import { useSessionParam } from "../ValRouter";
-import { browserStorage, tabStorage } from "../../publish/browserStorage";
+import { browserStorage } from "../../publish/browserStorage";
+import { tabStorage } from "../../hooks/redeliveredWrites";
 import {
   createValueStore,
   useStoreValue,
@@ -105,6 +106,17 @@ export function CommentsFollowChat() {
     if (assistantOpen) return;
     comments?.store.setChat(sessionParam ?? NEW_CHAT);
   }, [comments, sessionParam, assistantOpen]);
+  /*
+   * Another tab on the same chat wrote its drafts: read them, so neither
+   * tab writes over the other's or numbers a comment the other already has.
+   */
+  useEffect(() => {
+    if (comments === null || typeof window === "undefined") return;
+    const onStorage = (event: StorageEvent) =>
+      comments.store.storageChanged(event.key);
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [comments]);
   return null;
 }
 

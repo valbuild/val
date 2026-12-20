@@ -52,6 +52,7 @@ export function CommentMode({
   const comments = useComments();
   const on = useCommentModeOn();
   const portal = useValPortal();
+  const assistantPage = useAssistantPage();
   /*
    * The comment being written. Here rather than in the mode, so a
    * long-press can turn the mode on with its box already open.
@@ -65,6 +66,8 @@ export function CommentMode({
     return phone ? (
       <LongPressToComment
         onLongPress={(target, element) => {
+          // One way of pointing at a time: this one, now.
+          assistantPage?.setSelecting(false);
           comments.mode.set(true);
           setDraft({
             targets: [{ target, element }],
@@ -364,10 +367,17 @@ function CommentModeOn({
 
   const stop = useCallback(() => comments?.mode.set(false), [comments]);
 
-  /** One way of pointing at a time: the Assistant's Select ends this. */
+  /**
+   * One way of pointing at a time: the Assistant's Select, turned on while
+   * this is, ends this. Only when it turns on: what turned this on turned
+   * Select off already, and may not have been rendered yet.
+   */
   const selecting = useAssistantPage()?.selecting === true;
+  const wasSelectingRef = useRef(selecting);
   useEffect(() => {
-    if (selecting) stop();
+    const turnedOn = selecting && !wasSelectingRef.current;
+    wasSelectingRef.current = selecting;
+    if (turnedOn) stop();
   }, [selecting, stop]);
 
   /** Mark what is in the comment being written, without rendering it. */

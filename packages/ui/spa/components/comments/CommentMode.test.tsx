@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { Profiler, type ReactNode } from "react";
+import { Profiler, useState, type ReactNode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Internal, type ModuleFilePath, type SourcePath } from "@valbuild/core";
 import { ValPortalProvider } from "../ValPortalProvider";
@@ -15,6 +15,10 @@ import {
   type Comments,
 } from "./CommentsContext";
 import { createCommentStore } from "./commentStore";
+import {
+  AssistantPageContext,
+  type AssistantPage,
+} from "../shell/canvas/AssistantPage";
 
 const MODULE = "/content/page.val.ts" as ModuleFilePath;
 const fieldTarget = (key: string): CommentTarget => ({
@@ -37,34 +41,69 @@ function Portal({ children }: { children: ReactNode }) {
   );
 }
 
+/** The Assistant's Select, as the shell provides it. */
+function WithSelect({
+  initially,
+  control,
+  children,
+}: {
+  initially: boolean;
+  control: { selecting: boolean; set: (selecting: boolean) => void };
+  children: ReactNode;
+}) {
+  const [selecting, setSelecting] = useState(initially);
+  control.selecting = selecting;
+  control.set = setSelecting;
+  const page: AssistantPage = {
+    codeMode: false,
+    selecting,
+    setSelecting,
+    pointedAt: null,
+    setPointedAt: () => {},
+    readPage: () => null,
+    screenshotPage: () => null,
+    readPageLog: () => null,
+    interactPage: () => null,
+  };
+  return (
+    <AssistantPageContext.Provider value={page}>
+      {children}
+    </AssistantPageContext.Provider>
+  );
+}
+
 function setup({
   phone = false,
   on = true,
-}: { phone?: boolean; on?: boolean } = {}) {
+  selecting = false,
+}: { phone?: boolean; on?: boolean; selecting?: boolean } = {}) {
   const comments: Comments = createComments(createCommentStore(null, "test"));
   comments.mode.set(on);
   const pressed: string[] = [];
   const openAssistant = jest.fn();
+  const select = { selecting, set: (_: boolean) => {} };
   render(
     <Portal>
-      <CommentsProvider value={comments}>
-        <CommentMode phone={phone} onOpenAssistant={openAssistant} />
-        <div
-          {...commentTargetAttributes(TITLE)}
-          data-testid="title"
-          onClick={() => pressed.push("title")}
-        >
-          Title
-          <input data-testid="title-input" />
-        </div>
-        <div
-          {...commentTargetAttributes(BODY)}
-          data-testid="body"
-          onClick={() => pressed.push("body")}
-        >
-          Body
-        </div>
-      </CommentsProvider>
+      <WithSelect initially={selecting} control={select}>
+        <CommentsProvider value={comments}>
+          <CommentMode phone={phone} onOpenAssistant={openAssistant} />
+          <div
+            {...commentTargetAttributes(TITLE)}
+            data-testid="title"
+            onClick={() => pressed.push("title")}
+          >
+            Title
+            <input data-testid="title-input" />
+          </div>
+          <div
+            {...commentTargetAttributes(BODY)}
+            data-testid="body"
+            onClick={() => pressed.push("body")}
+          >
+            Body
+          </div>
+        </CommentsProvider>
+      </WithSelect>
     </Portal>,
   );
   const box = () => screen.queryByRole("dialog");
@@ -73,10 +112,16 @@ function setup({
     fireEvent.change(textarea, { target: { value: text } });
     fireEvent.keyDown(textarea, { key: "Enter" });
   };
-  return { comments, pressed, openAssistant, box, write };
+  return { comments, pressed, openAssistant, box, write, select };
 }
 
 describe("comment mode", () => {
+  test("turning the Assistant's Select on ends it", () => {
+    const { comments, select } = setup();
+    act(() => select.set(true));
+    expect(comments.mode.get()).toBe(false);
+  });
+
   test("a click on a target opens the box instead of acting", () => {
     const { pressed, box } = setup();
     fireEvent.click(screen.getByTestId("title"));
@@ -212,6 +257,18 @@ describe("comment mode on a phone", () => {
       press(screen.getByTestId("title"), 200);
       expect(comments.mode.get()).toBe(false);
       expect(pressed).toEqual(["title"]);
+    });
+
+    test("while the Assistant's Select is on, it turns Select off and stays on", () => {
+      const { comments, box, select } = setup({
+        phone: true,
+        on: false,
+        selecting: true,
+      });
+      press(screen.getByTestId("title"), 600);
+      expect(select.selecting).toBe(false);
+      expect(comments.mode.get()).toBe(true);
+      expect(box()).not.toBeNull();
     });
 
     test("not in a text input, where a long-press selects text", () => {

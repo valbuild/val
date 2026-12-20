@@ -24,20 +24,38 @@ import {
  * starting a chat of its own must not see them, or send them.
  */
 export type CommentStore = {
+  /**
+   * The drafts on the tray: the comments not locked to a message yet. The
+   * same array while they are the same.
+   */
   list(): readonly AssistantComment[];
   subscribe(onChange: () => void): () => void;
-  /** The numbers on one target, the same array while they are the same. */
+  /**
+   * The numbers on one target, the same array while they are the same:
+   * every comment still in the store, on the tray or locked to a message.
+   */
   numbersAt(key: string): readonly number[];
   subscribeAt(key: string, onChange: () => void): () => void;
   /** A new comment's number, or "full" at {@link MAX_COMMENTS}. */
   add(text: string, targets: CommentTarget[]): number | "full";
   edit(n: number, text: string): void;
   remove(n: number): void;
+  /** Remove the tray's drafts; comments locked to a message stay. */
   clear(): void;
-  /** Empty the drafts, for sending them. */
-  take(): AssistantComment[];
-  /** Put drafts back, as they were: a queued message taken back to edit. */
-  restore(comments: readonly AssistantComment[]): void;
+  /**
+   * Lock the tray's drafts to a message, for sending them with it: they
+   * leave the tray but stay in the store, under their numbers, until the
+   * message has gone ({@link CommentStore.release}) or is taken back
+   * ({@link CommentStore.unlock}). What was locked, as it goes in the
+   * message.
+   */
+  lock(batch: string): AssistantComment[];
+  /** The message went out: its comments are gone from the store. */
+  release(batch: string): void;
+  /** The message was taken back or dropped: its comments are drafts again. */
+  unlock(batch: string): void;
+  /** Every lock undone: the messages that held them are gone (unmount). */
+  unlockAll(): void;
   /**
    * Show this chat's drafts, and no other's. A chat not yet started is
    * {@link NEW_CHAT}.
@@ -50,20 +68,38 @@ export type CommentStore = {
    * history is {@link CommentStore.setChat}, and takes nothing with it.
    */
   adopt(chat: string): void;
-  /** Numbers already used in this chat (sent ones): the next is above them. */
+  /**
+   * Numbers already used in this chat (sent ones): the next is above them,
+   * and a draft numbered at or below them gets a new number -- one written
+   * where those were not known (on another device, or before the chat
+   * loaded) would otherwise share a number with a sent comment.
+   */
   noteUsed(n: number): void;
+  /**
+   * Storage changed under this store's feet (another tab, the `storage`
+   * event): read the chat on screen again. `key` is the storage key that
+   * changed, or null for all of them.
+   */
+  storageChanged(key: string | null): void;
 };
 
 /** The key of a chat before its first message, which is when it gets an id. */
 export const NEW_CHAT = "new";
 const PREFIX = "val:assistant-comments:";
 
-type Stored = { next: number; drafts: AssistantComment[] };
+/** A comment in the store: on the tray, or locked to a message (`batch`). */
+type Draft = AssistantComment & { batch?: string };
+type Stored = { next: number; drafts: Draft[] };
 
 const EMPTY: readonly number[] = [];
+const NO_DRAFTS: readonly AssistantComment[] = [];
 
 function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
   return a.length === b.length && a.every((n, i) => n === b[i]);
+}
+
+function commentOf({ n, text, targets }: Draft): AssistantComment {
+  return { n, text, targets };
 }
 
 function read(storage: StorageLike | null, chat: string): Stored | null {
@@ -88,16 +124,35 @@ function read(storage: StorageLike | null, chat: string): Stored | null {
   }
 }
 
+/**
+ * Locks are not written: a lock is a message waiting in this tab, and when
+ * the tab is reloaded that message is gone -- its comments are drafts again.
+ */
 function write(storage: StorageLike | null, chat: string, state: Stored) {
   try {
     if (state.drafts.length === 0 && state.next === 1) {
       storage?.removeItem(PREFIX + chat);
     } else {
-      storage?.setItem(PREFIX + chat, JSON.stringify(state));
+      storage?.setItem(
+        PREFIX + chat,
+        JSON.stringify({
+          next: state.next,
+          drafts: state.drafts.map(commentOf),
+        }),
+      );
     }
   } catch {
     // Storage full or blocked: the drafts live as long as the tab.
   }
+}
+
+function inMemory(): StorageLike {
+  const items = new Map<string, string>();
+  return {
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => void items.set(key, value),
+    removeItem: (key) => void items.delete(key),
+  };
 }
 
 export function createCommentStore(
@@ -106,17 +161,44 @@ export function createCommentStore(
   /** For {@link NEW_CHAT}: this tab's own. The same as `storage` if absent. */
   tabStorage: StorageLike | null = storage,
 ): CommentStore {
+  /*
+   * With no storage to be had (blocked, or a private window), the drafts
+   * live as long as the tab: still per chat, so moving to another chat and
+   * back loses nothing.
+   */
+  const kept = storage ?? inMemory();
+  const keptForTab = tabStorage ?? kept;
   /** Where a chat's drafts are kept. */
-  const storeOf = (key: string) => (key === NEW_CHAT ? tabStorage : storage);
+  const storeOf = (key: string) => (key === NEW_CHAT ? keptForTab : kept);
+  /** Which chat each locked batch is in, and its numbers. In memory only. */
+  const locks = new Map<string, { chat: string; numbers: number[] }>();
+  /** A chat as stored, with this tab's locks on it again. */
+  const load = (key: string): Stored => {
+    const stored = read(storeOf(key), key) ?? { next: 1, drafts: [] };
+    const batchOf = new Map<number, string>();
+    for (const [batch, lock] of locks) {
+      if (lock.chat !== key) continue;
+      for (const n of lock.numbers) batchOf.set(n, batch);
+    }
+    return {
+      next: stored.next,
+      drafts: stored.drafts.map((d) => {
+        const batch = batchOf.get(d.n);
+        return batch === undefined ? commentOf(d) : { ...commentOf(d), batch };
+      }),
+    };
+  };
+
   let current = chat;
-  let state: Stored = read(storeOf(chat), chat) ?? { next: 1, drafts: [] };
+  let state: Stored = load(chat);
   /**
    * What this tab's new chat held when the tray moved off it: what `adopt`
    * hands to the id, if the id came after the move. In memory, never read
-   * back from storage, where another tab's new chat is under the same key.
+   * back from storage, where another tab's new chat could be.
    */
   let leftNew: Stored | null = null;
   let byKey = new Map<string, readonly number[]>();
+  let free: readonly AssistantComment[] = NO_DRAFTS;
   const listeners = new Set<() => void>();
   const keyListeners = new Map<string, Set<() => void>>();
 
@@ -133,9 +215,18 @@ export function createCommentStore(
     return next;
   };
 
-  /** Rebuild the index, keep what did not move, and wake what did. */
+  const freeOf = (drafts: Draft[]): readonly AssistantComment[] => {
+    const fresh = drafts.filter((d) => d.batch === undefined).map(commentOf);
+    const same =
+      fresh.length === free.length &&
+      fresh.every((c, i) => JSON.stringify(c) === JSON.stringify(free[i]));
+    return same ? free : fresh.length === 0 ? NO_DRAFTS : fresh;
+  };
+
+  /** Rebuild the index and the tray, keep what did not move, wake what did. */
   const changed = () => {
     write(storeOf(current), current, state);
+    free = freeOf(state.drafts);
     const fresh = index();
     const woken = new Set<string>();
     const kept = new Map<string, readonly number[]>();
@@ -158,14 +249,17 @@ export function createCommentStore(
     }
   };
   byKey = index();
+  free = freeOf(state.drafts);
 
-  const setDrafts = (drafts: AssistantComment[]) => {
+  const setDrafts = (drafts: Draft[]) => {
     state = { ...state, drafts };
     changed();
   };
+  const onTray = (n: number) =>
+    state.drafts.some((d) => d.n === n && d.batch === undefined);
 
   return {
-    list: () => state.drafts,
+    list: () => free,
     subscribe(onChange) {
       listeners.add(onChange);
       return () => listeners.delete(onChange);
@@ -181,7 +275,7 @@ export function createCommentStore(
       };
     },
     add(text, targets) {
-      if (state.drafts.length >= MAX_COMMENTS) return "full";
+      if (free.length >= MAX_COMMENTS) return "full";
       const n = state.next;
       state = {
         next: n + 1,
@@ -191,61 +285,92 @@ export function createCommentStore(
       return n;
     },
     edit(n, text) {
+      if (!onTray(n)) return;
       setDrafts(state.drafts.map((c) => (c.n === n ? { ...c, text } : c)));
     },
     remove(n) {
+      if (!onTray(n)) return;
       setDrafts(state.drafts.filter((c) => c.n !== n));
     },
     clear() {
-      setDrafts([]);
+      if (free.length === 0) return;
+      setDrafts(state.drafts.filter((d) => d.batch !== undefined));
     },
-    take() {
-      const taken = state.drafts;
-      if (taken.length > 0) setDrafts([]);
-      return [...taken];
+    lock(batch) {
+      const locked = free;
+      if (locked.length === 0) return [];
+      locks.set(batch, { chat: current, numbers: locked.map((c) => c.n) });
+      setDrafts(
+        state.drafts.map((d) => (d.batch === undefined ? { ...d, batch } : d)),
+      );
+      return [...locked];
     },
-    restore(comments) {
-      if (comments.length === 0) return;
-      /*
-       * Back under their own numbers where they can be -- and where the chat
-       * on screen has used one already (the message waited, and another
-       * chat was opened meanwhile), under a new one: two comments with one
-       * number would answer to each other's edits, and to the assistant.
-       */
-      const same = new Set(state.drafts.map((c) => JSON.stringify(c)));
-      const have = new Set(state.drafts.map((c) => c.n));
-      let next = state.next;
-      const back = comments.flatMap((comment) => {
-        // Already there, as it is: nothing to put back.
-        if (same.has(JSON.stringify(comment))) return [];
-        if (have.has(comment.n) || comment.n < 1) {
-          const renumbered = { ...comment, n: next++ };
-          have.add(renumbered.n);
-          return [renumbered];
-        }
-        have.add(comment.n);
-        next = Math.max(next, comment.n + 1);
-        return [comment];
-      });
-      if (back.length === 0) return;
-      state = {
-        next,
-        drafts: [...state.drafts, ...back].sort((a, b) => a.n - b.n),
-      };
-      changed();
+    release(batch) {
+      const lock = locks.get(batch);
+      if (lock === undefined) return;
+      locks.delete(batch);
+      const gone = (d: Draft) => lock.numbers.includes(d.n);
+      if (lock.chat === current) {
+        setDrafts(state.drafts.filter((d) => !gone(d)));
+        return;
+      }
+      if (lock.chat === NEW_CHAT && leftNew !== null) {
+        leftNew = {
+          ...leftNew,
+          drafts: leftNew.drafts.filter((d) => !gone(d)),
+        };
+      }
+      const there = read(storeOf(lock.chat), lock.chat);
+      if (there !== null) {
+        write(storeOf(lock.chat), lock.chat, {
+          ...there,
+          drafts: there.drafts.filter((d) => !gone(d)),
+        });
+      }
+    },
+    unlock(batch) {
+      const lock = locks.get(batch);
+      if (lock === undefined) return;
+      locks.delete(batch);
+      // Elsewhere there is nothing to do: locks are not stored, so another
+      // chat reads them back as drafts.
+      if (lock.chat === current) {
+        setDrafts(
+          state.drafts.map((d) => (d.batch === batch ? commentOf(d) : d)),
+        );
+      } else if (lock.chat === NEW_CHAT && leftNew !== null) {
+        leftNew = {
+          ...leftNew,
+          drafts: leftNew.drafts.map((d) =>
+            d.batch === batch ? commentOf(d) : d,
+          ),
+        };
+      }
+    },
+    unlockAll() {
+      locks.clear();
+      if (leftNew !== null) {
+        leftNew = { ...leftNew, drafts: leftNew.drafts.map(commentOf) };
+      }
+      if (state.drafts.some((d) => d.batch !== undefined)) {
+        setDrafts(state.drafts.map(commentOf));
+      }
     },
     setChat(chat) {
       if (chat === current) return;
       if (current === NEW_CHAT) leftNew = state;
       current = chat;
-      state = read(storeOf(chat), chat) ?? { next: 1, drafts: [] };
+      state = load(chat);
       changed();
     },
     adopt(chat) {
       if (chat === NEW_CHAT) return;
       const born = current === NEW_CHAT ? state : leftNew;
       leftNew = null;
-      write(tabStorage, NEW_CHAT, { next: 1, drafts: [] });
+      for (const lock of locks.values()) {
+        if (lock.chat === NEW_CHAT) lock.chat = chat;
+      }
+      write(keptForTab, NEW_CHAT, { next: 1, drafts: [] });
       if (current === NEW_CHAT) {
         // Still on screen: it simply has a name now.
         current = chat;
@@ -253,12 +378,12 @@ export function createCommentStore(
         return;
       }
       if (born === null) return;
-      // The chat on screen already moved to the id (or to another chat):
-      // add what the new chat had to what the id holds.
+      // The tray moved to another chat meanwhile: what the new chat had
+      // goes under the id, for when the tray comes to it.
       const there =
         current === chat
           ? state
-          : (read(storage, chat) ?? { next: 1, drafts: [] });
+          : (read(kept, chat) ?? { next: 1, drafts: [] });
       const have = new Set(there.drafts.map((c) => c.n));
       const merged: Stored = {
         next: Math.max(there.next, born.next),
@@ -271,13 +396,28 @@ export function createCommentStore(
         state = merged;
         changed();
       } else {
-        write(storage, chat, merged);
+        write(kept, chat, merged);
       }
     },
     noteUsed(n) {
-      if (n < state.next) return;
-      state = { ...state, next: n + 1 };
-      write(storeOf(current), current, state);
+      const clashes = state.drafts.some(
+        (d) => d.batch === undefined && d.n <= n,
+      );
+      if (n < state.next && !clashes) return;
+      let next = Math.max(state.next, n + 1);
+      const drafts = state.drafts.map((d) =>
+        d.batch === undefined && d.n <= n ? { ...d, n: next++ } : d,
+      );
+      state = { next, drafts };
+      if (clashes) changed();
+      else write(storeOf(current), current, state);
+    },
+    storageChanged(key) {
+      if (key !== null && key !== PREFIX + current) return;
+      const fresh = load(current);
+      // Never below what this tab has handed out already.
+      state = { ...fresh, next: Math.max(fresh.next, state.next) };
+      changed();
     },
   };
 }

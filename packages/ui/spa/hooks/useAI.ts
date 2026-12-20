@@ -1001,6 +1001,25 @@ export function useAI(
     onSessionBornRef.current = opts?.onSessionBorn;
     onSessionClearedRef.current = opts?.onSessionCleared;
   });
+  /**
+   * The chat the URL was last told about (`onSessionBorn`). An id minted
+   * for a first message is not one until the server has something under
+   * it: a send or an upload that worked.
+   */
+  const reportedSessionRef = useRef<string | null>(
+    opts?.initialSessionId ?? null,
+  );
+  /**
+   * A minted id has something under it now: the URL learns it, and the
+   * drafts written for the chat before it had one move to it -- with it,
+   * never before, so a failed first send leaves them where the URL says.
+   */
+  const bornNow = useCallback((sid: string) => {
+    if (reportedSessionRef.current === sid) return;
+    reportedSessionRef.current = sid;
+    commentStoreRef.current?.adopt(sid);
+    onSessionBornRef.current?.(sid);
+  }, []);
   // Track active streaming ID — startAssistantMessage always appends a new
   // message (NOT idempotent), so we must only call it once per message ID.
   const activeIdRef = useRef<string | null>(null);
@@ -3595,14 +3614,10 @@ export function useAI(
       // Uploading an image attaches binary data to the session on the server,
       // so it counts as "using" the session — mint the id now if still unborn.
       let sid = sessionIdRef.current;
-      const wasUnborn = sid == null;
       if (sid == null) {
         sid = randomUUID();
         sessionIdRef.current = sid;
         setCurrentSessionId(sid);
-        // Now, not after the upload: the tray moves to the id as soon as it
-        // is shown, and an upload that fails keeps the id all the same.
-        commentStoreRef.current?.adopt(sid);
       }
       const headers: Record<string, string> = {
         "Content-Type": file.type || "application/octet-stream",
@@ -3637,9 +3652,7 @@ export function useAI(
         throw new Error(`Upload failed: ${res.status} ${res.statusText}`);
       }
       const body = (await res.json()) as { key: string };
-      if (wasUnborn) {
-        onSessionBornRef.current?.(sid);
-      }
+      bornNow(sid);
       sessionFilesRef.current.set(body.key, file);
       // A Sketchpad's box can show it, and name it, from now on.
       sketchpadsStateRef.current?.addSessionImage({
@@ -3649,7 +3662,7 @@ export function useAI(
       });
       return body;
     },
-    [getDirectFileUploadSettings],
+    [getDirectFileUploadSettings, bornNow],
   );
   uploadAiImageRef.current = uploadAiImage;
   // A file put in a Sketchpad's box goes into this chat's session first.
@@ -3696,7 +3709,6 @@ export function useAI(
       // Lazily mint the session id on the first send so unborn sessions don't
       // appear in the URL or on the server until the user actually says something.
       let sid = sessionIdRef.current;
-      const wasUnborn = sid == null;
       if (sid == null) {
         sid = randomUUID();
         sessionIdRef.current = sid;
@@ -3823,17 +3835,19 @@ export function useAI(
         }
       }
       // Notify the session was "born" only after a successful send so a failed
-      // first send doesn't leak an empty session id into the URL.
-      // The drafts written for the chat before it had an id are its own,
-      // and so are the numbers it used -- sent or not: a failed first send
-      // is retried under the same id.
-      if (wasUnborn) commentStoreRef.current?.adopt(sid);
-      if (sent && wasUnborn) {
-        onSessionBornRef.current?.(sid);
-      }
+      // first send doesn't leak an empty session id into the URL. A retry
+      // of it, under the same id, is what tells it.
+      if (sent) bornNow(sid);
       return sent;
     },
-    [chatModel, chatRef, sendWsMessage, lockModel, refreshProjectContext],
+    [
+      chatModel,
+      chatRef,
+      sendWsMessage,
+      lockModel,
+      refreshProjectContext,
+      bornNow,
+    ],
   );
 
   /**
@@ -4335,6 +4349,7 @@ export function useAI(
     setServerMessages([]);
     setTurnBy(null);
     chatRef.current?.clearMessages();
+    reportedSessionRef.current = null;
     onSessionClearedRef.current?.();
   }, [chatRef, rejectPendingQuestions, lockModel, leaveRunningTurn]);
 
@@ -4390,6 +4405,7 @@ export function useAI(
         const res = await readChat(sessionId);
         chatRef.current?.loadMessages(res.shown);
         takeServerMessages(sessionId, res.messages);
+        reportedSessionRef.current = sessionId;
         onSessionBornRef.current?.(sessionId);
         return res.messages;
       } catch (err) {
@@ -4397,6 +4413,7 @@ export function useAI(
         sessionIdRef.current = null;
         setCurrentSessionId(null);
         chatRef.current?.clearMessages();
+        reportedSessionRef.current = null;
         onSessionClearedRef.current?.();
         return null;
       } finally {

@@ -179,6 +179,11 @@ export type ChatMessage = {
   /** A user message's comments for the assistant, shown under it. */
   comments?: AssistantComment[];
   /**
+   * The store's lock on them, while the message has not reached the server
+   * (a failed send): see `QueuedMessage.commentBatch`.
+   */
+  commentBatch?: string;
+  /**
    * The timer and output tokens shown under an assistant reply. Only on turns
    * this chat watched happen: a restored session's messages have none, and
    * show none.
@@ -291,11 +296,14 @@ type QueuedMessage = {
    */
   context?: SendContext;
   /**
-   * The comments written for it: taken off the tray when it is written, so
-   * they go with this message and no other, wherever it waits. Put back on
-   * the tray if it is taken back to edit or removed from the queue.
+   * The comments written for it: locked to it on the tray when it is
+   * written (`commentBatch`), so they go with this message and no other,
+   * wherever it waits. They leave the tray for good once the server has it,
+   * and go back on it if it is taken back to edit or removed.
    */
   comments?: AssistantComment[];
+  /** The store's lock on `comments`; see `CommentStore.lock`. */
+  commentBatch?: string;
   /** The Studio's, for its background checks: see `sendChecksMessage`. */
   fromChecks?: true;
 };
@@ -1370,6 +1378,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       ...(message.comments !== undefined && message.comments.length > 0
         ? { comments: message.comments }
         : {}),
+      ...(message.commentBatch !== undefined
+        ? { commentBatch: message.commentBatch }
+        : {}),
       ...(message.fromChecks
         ? { fromChecks: true }
         : viewerRef.current
@@ -1390,8 +1401,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       );
       setIsEditorEmpty(false);
       setAttachedFiles((prev) => [...message.files, ...prev]);
-      if (message.comments !== undefined) {
-        commentsRef.current?.store.restore(message.comments);
+      if (message.commentBatch !== undefined) {
+        commentsRef.current?.store.unlock(message.commentBatch);
       }
       requestAnimationFrame(() => editorRef.current?.focus());
     },
@@ -1806,6 +1817,18 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       });
     },
     steerStatus(steerId: string, status: AISteerStatus, reason?: string) {
+      // The server has it: its comments are on their way, off the tray.
+      const steer = outboxRef.current.steers.find((s) => s.steerId === steerId);
+      const message =
+        steer?.message ??
+        outboxRef.current.queue.find((m) => m.steered?.steerId === steerId);
+      if (
+        message?.commentBatch !== undefined &&
+        (status === "delivered" ||
+          (status === "accepted" && steer?.state !== "stranded"))
+      ) {
+        commentsRef.current?.store.release(message.commentBatch);
+      }
       const { outbox: next, effect } = applySteerStatus(
         outboxRef.current,
         steerId,
@@ -1960,6 +1983,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           ),
         );
       } else {
+        if (message.commentBatch !== undefined) {
+          commentsRef.current?.store.release(message.commentBatch);
+        }
         setAwaitingSince(Date.now());
         // Streaming is about to disable the composer, which blurs it. Ask for
         // the caret back once the answer lands.
@@ -2076,15 +2102,15 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         editorRef.current?.clear();
         setIsEditorEmpty(true);
       }
-      // Off the tray now: they belong to this message, sent or waiting.
+      // Locked to this message now: they go with it, sent or waiting.
+      const id = randomUUID();
+      const store = commentsRef.current?.store;
       const taken =
-        suggestion === undefined
-          ? (commentsRef.current?.store.take() ?? comments)
-          : [];
+        suggestion === undefined ? (store?.lock(id) ?? comments) : [];
 
       setSteerNotice(null);
       const message: QueuedMessage = {
-        id: randomUUID(),
+        id,
         seq: ++seqRef.current,
         outgoing,
         displayText,
@@ -2102,6 +2128,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
             : undefined,
         files: doneFiles,
         ...(taken.length > 0 ? { comments: taken } : {}),
+        ...(taken.length > 0 && store !== undefined
+          ? { commentBatch: id }
+          : {}),
       };
       // Behind what is already waiting, in the order it was written -- unless
       // the queue is paused: then what is written now is what the person
@@ -2280,11 +2309,11 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     deliver(next);
   }, [queue, busy, deliver, setQueue, shownSession]);
 
-  /** A queued message's comments go back on the tray, not away with it. */
+  /** A message taken back: its comments go back on the tray. */
   const putCommentsBack = useCallback((messages: readonly QueuedMessage[]) => {
     for (const message of messages) {
-      if (message.comments !== undefined && message.comments.length > 0) {
-        commentsRef.current?.store.restore(message.comments);
+      if (message.commentBatch !== undefined) {
+        commentsRef.current?.store.unlock(message.commentBatch);
       }
     }
   }, []);
@@ -2292,30 +2321,25 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
   /*
    * What never reached the server is this component's state, and goes when
    * it does (the panel closes): the queue, a steer stranded in a chat that
-   * was left, a send that failed. Their comments are already off the tray,
-   * so they would go too: put them back. On unmount only -- while it is
-   * mounted they belong to their messages. (A steer still sending or
-   * accepted has reached the server: its comments are on their way.)
+   * was left, a send that failed. So every comment still locked goes back on
+   * the tray -- except a sent steer's: the server may have it, and an answer
+   * about it may come. (One it has said yes to was released already.)
    */
-  const failedSendsRef = useRef<ChatMessage[]>([]);
-  failedSendsRef.current = completedMessages.filter(
-    (m) => m.role === "user" && m.status === "error",
-  );
   useEffect(
     () => () => {
-      putCommentsBack(outboxRef.current.queue);
-      putCommentsBack(
-        outboxRef.current.steers
-          .filter((steer) => steer.state === "stranded")
-          .map((steer) => steer.message),
-      );
-      for (const failed of failedSendsRef.current) {
-        if (failed.comments !== undefined && failed.comments.length > 0) {
-          commentsRef.current?.store.restore(failed.comments);
+      const store = commentsRef.current?.store;
+      if (store === undefined) return;
+      for (const steer of outboxRef.current.steers) {
+        if (
+          steer.state === "sending" &&
+          steer.message.commentBatch !== undefined
+        ) {
+          store.release(steer.message.commentBatch);
         }
       }
+      store.unlockAll();
     },
-    [putCommentsBack],
+    [],
   );
 
   const clearQueue = useCallback(() => {
@@ -2420,6 +2444,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           ...(source.comments !== undefined && source.comments.length > 0
             ? { comments: source.comments }
             : {}),
+          ...(source.commentBatch !== undefined
+            ? { commentBatch: source.commentBatch }
+            : {}),
         };
         if (othersTurn) setQueue((prev) => [...prev, message]);
         else deliver(message);
@@ -2462,6 +2489,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
             ),
           );
         } else {
+          if (errorMsg.commentBatch !== undefined) {
+            commentsRef.current?.store.release(errorMsg.commentBatch);
+          }
           setAwaitingSince(Date.now());
         }
         return;

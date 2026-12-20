@@ -10,9 +10,10 @@ import { ValPortalProvider } from "./ValPortalProvider";
 import { ValThemeProvider } from "./ValThemeProvider";
 import { CommentsProvider, createComments } from "./comments/CommentsContext";
 import { createCommentStore } from "./comments/commentStore";
-import type {
-  AssistantComment,
-  CommentTarget,
+import {
+  commentTargetKey,
+  type AssistantComment,
+  type CommentTarget,
 } from "./comments/assistantComments";
 
 // ESM-only, which this jest setup does not transform; the markdown is not
@@ -32,8 +33,13 @@ const TITLE: CommentTarget = {
   excerpt: null,
 };
 
-function renderChat({ failFirst = false }: { failFirst?: boolean } = {}) {
+function renderChat({
+  failFirst = false,
+  steer = false,
+}: { failFirst?: boolean; steer?: boolean } = {}) {
   const comments = createComments(createCommentStore(null, "test"));
+  /** The ids of what was steered into a running turn. */
+  const steerIds: string[] = [];
   const chat = createRef<AIChatHandle>();
   let calls = 0;
   /** The comments each send carried. */
@@ -57,13 +63,21 @@ function renderChat({ failFirst = false }: { failFirst?: boolean } = {}) {
               authError={false}
               mode="http"
               onSendMessage={onSendMessage}
+              onSteerMessage={
+                steer
+                  ? (_content, _attachments, _context, steerId) => {
+                      steerIds.push(steerId);
+                      return true;
+                    }
+                  : undefined
+              }
             />
           </CommentsProvider>
         </TooltipProvider>
       </ValPortalProvider>
     </ValThemeProvider>,
   );
-  return { comments, onSendMessage, sent, chat };
+  return { comments, onSendMessage, sent, chat, steerIds };
 }
 
 beforeEach(() => {
@@ -270,4 +284,80 @@ test("a failed send's comments go back on the tray when the chat closes", () => 
   expect(comments.store.list()).toEqual([
     { n: 1, text: "Shorter", targets: [TITLE] },
   ]);
+});
+
+const TITLE_KEY = commentTargetKey(TITLE);
+
+test("a waiting message's comments keep their pins, and leave once it is sent", () => {
+  const { comments, sent, chat } = renderChat();
+  act(() => chat.current?.startAssistantMessage("m1"));
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  expect(comments.store.numbersAt(TITLE_KEY)).toEqual([1]);
+  act(() => chat.current?.completeAssistantMessage("m1"));
+  expect(sent).toEqual([[{ n: 1, text: "Shorter", targets: [TITLE] }]]);
+  expect(comments.store.numbersAt(TITLE_KEY)).toEqual([]);
+});
+
+test("a failed send keeps its comments' pins until it is retried", () => {
+  const { comments } = renderChat({ failFirst: true });
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  expect(comments.store.numbersAt(TITLE_KEY)).toEqual([1]);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(comments.store.numbersAt(TITLE_KEY)).toEqual([]);
+});
+
+test("a steer's comments leave once the server has it", () => {
+  const { comments, chat, steerIds } = renderChat({ steer: true });
+  act(() => chat.current?.startAssistantMessage("m1"));
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  expect(steerIds).toHaveLength(1);
+  expect(comments.store.numbersAt(TITLE_KEY)).toEqual([1]);
+  act(() => chat.current?.steerStatus(steerIds[0], "accepted"));
+  expect(comments.store.numbersAt(TITLE_KEY)).toEqual([]);
+});
+
+test("a failed send's comments go back to their own chat, wherever the tray is", () => {
+  const comments = createComments(createCommentStore(null, "chat-a"));
+  const { unmount } = render(
+    <ValThemeProvider theme="dark" setTheme={() => {}} config={undefined}>
+      <ValPortalProvider>
+        <TooltipProvider>
+          <CommentsProvider value={comments}>
+            <AIChat
+              isConnected
+              authError={false}
+              mode="http"
+              onSendMessage={() => false}
+            />
+          </CommentsProvider>
+        </TooltipProvider>
+      </ValPortalProvider>
+    </ValThemeProvider>,
+  );
+  act(() => {
+    comments.store.add("Shorter", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  act(() => comments.store.setChat("chat-b"));
+  unmount();
+  expect(comments.store.list()).toEqual([]);
+  act(() => comments.store.setChat("chat-a"));
+  expect(comments.store.list().map((c) => c.text)).toEqual(["Shorter"]);
 });
