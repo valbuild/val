@@ -170,7 +170,9 @@ function AskedNotice({
             {request.link.label}
           </a>
         ) : (
-          <a href={request.link.path} className={PRIMARY}>
+          // Where Val Build says the button goes: a request about a
+          // proposal opens at the proposal's address, not on this site.
+          <a href={request.link.url ?? request.link.path} className={PRIMARY}>
             {request.link.label}
           </a>
         )}
