@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Circle,
+  Clock,
   ExternalLink,
   RotateCw,
   X,
@@ -65,6 +66,12 @@ export type HandoffState =
       details?: string;
       followed?: boolean;
       studioCannotHelp?: boolean;
+      /**
+       * Content said `blocked`: something outside the changes stood in the
+       * way -- a developer's push that is not live yet -- and they are still
+       * pending. Not an error: "Not published yet", without the red.
+       */
+      waiting?: true;
       /**
        * Content refused the merge the tab pressed, with this answer: the
        * proposal's Publish reads why from it (`commitRefusalOf`).
@@ -190,6 +197,8 @@ function HandoffIcon({ state }: { state: HandoffState }) {
     case "blocked":
       return <AlertTriangle size={16} className="text-fg-secondary" />;
     case "failed":
+      if (state.waiting === true)
+        return <Clock size={16} className="text-fg-secondary" />;
       return <AlertTriangle size={16} className="text-fg-error-on-surface" />;
   }
 }
@@ -211,7 +220,7 @@ function handoffTitle(state: HandoffState): string {
     case "needs-builder":
       return "This publish needs a build";
     case "failed":
-      return "Not published";
+      return state.waiting === true ? "Not published yet" : "Not published";
   }
 }
 

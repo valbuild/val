@@ -1405,7 +1405,15 @@ export function ValProvider({
     };
     // In the person's terms, with what content wrote for the log folded away.
     const told = publishFailure(status.message);
-    toast.error("Could not publish", {
+    /*
+     * Blocked: nothing is wrong with the changes -- a developer's push that is
+     * not live yet stands in the way, or the repository's rules -- and they
+     * are still pending. Not an error, then: the message says what is in the
+     * way, and Try again is the one action (content offers no Discard).
+     */
+    const blocked = status.blocked === true;
+    const show = blocked ? toast : toast.error;
+    show(blocked ? "Not published yet" : "Could not publish", {
       id,
       description:
         told.details === undefined ? (

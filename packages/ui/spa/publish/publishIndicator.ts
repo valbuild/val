@@ -203,7 +203,10 @@ export function publishIndicator(input: {
     (liveAt === null || failedAt > liveAt) &&
     (newestAt === null || failedAt > newestAt)
   ) {
-    return { kind: "failed", cause: "publish" };
+    return {
+      kind: "failed",
+      cause: own.result.blocked === true ? "blocked" : "publish",
+    };
   }
 
   if (liveAt !== null && now < liveAt + EDGE_CACHE_MS) {

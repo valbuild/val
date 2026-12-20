@@ -17,6 +17,7 @@ import {
 import { RENEW_EVERY_MS } from "@valbuild/shared/publish";
 import { BroadcastChannel as NodeBroadcastChannel } from "node:worker_threads";
 import type { PublishRequestStatus } from "@valbuild/shared/internal";
+import type { HandoffState } from "../components/shell/PublishHandoff";
 
 // jsdom has no BroadcastChannel; Node's is the same API.
 if (typeof globalThis.BroadcastChannel === "undefined") {
@@ -541,7 +542,10 @@ test("a re-open the browser allows says it is opening", () => {
   }
 });
 
-test("a handed-off publish that fails says why in the person's terms, with content's words under Details", async () => {
+/** A publish handed off to a builder tab, settled as `status`: the card it leaves. */
+async function cardAfterHandedOff(
+  status: PublishRequestStatus,
+): Promise<HandoffState | null> {
   const opened: string[] = [];
   jest.spyOn(window, "open").mockImplementation((url) => {
     opened.push(String(url));
@@ -574,25 +578,46 @@ test("a handed-off publish that fails says why in the person's terms, with conte
     await waitFor(() =>
       expect(result.current.state).toEqual({ kind: "checking" }),
     );
-    act(() =>
-      result.current.settled("r1", {
-        kind: "failed",
-        message: "verify failed 3 times: a page failed to render",
-        actions: ["try-again"],
-        job: "J1",
-      }),
-    );
-    expect(result.current.state).toEqual({
-      kind: "failed",
-      message:
-        "Your changes were not published: Val could not check the new version of the site before putting it live. Nothing on the site changed, and your changes are kept.",
-      details: "verify failed 3 times: a page failed to render",
-      followed: true,
-    });
+    act(() => result.current.settled("r1", status));
+    return result.current.state;
   } finally {
     tab.close();
     act(() => result.current.cancel(""));
   }
+}
+
+test("a handed-off publish that fails says why in the person's terms, with content's words under Details", async () => {
+  expect(
+    await cardAfterHandedOff({
+      kind: "failed",
+      message: "verify failed 3 times: a page failed to render",
+      actions: ["try-again"],
+      job: "J1",
+    }),
+  ).toEqual({
+    kind: "failed",
+    message:
+      "Your changes were not published: Val could not check the new version of the site before putting it live. Nothing on the site changed, and your changes are kept.",
+    details: "verify failed 3 times: a page failed to render",
+    followed: true,
+  });
+});
+
+test("a handed-off publish that is blocked -- a developer's push not live yet -- waits, and is no error", async () => {
+  expect(
+    await cardAfterHandedOff({
+      kind: "failed",
+      message: "A developer changed src/content/deck.val.ts.",
+      actions: ["try-again"],
+      job: "J1",
+      blocked: true,
+    }),
+  ).toEqual({
+    kind: "failed",
+    message: "A developer changed src/content/deck.val.ts.",
+    followed: true,
+    waiting: true,
+  });
 });
 
 /*

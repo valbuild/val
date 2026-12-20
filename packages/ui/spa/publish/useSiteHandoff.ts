@@ -17,7 +17,7 @@ import { RENEW_EVERY_MS, type StudioJobResult } from "@valbuild/shared/publish";
 import { isSettled } from "./publishJobs";
 import { randomUUID } from "../utils/randomUUID";
 import { PUBLISH_TAB_ID } from "./tabId";
-import { publishFailure } from "./publishFailure";
+import { failedCard } from "./ownPublishCard";
 
 export type PrepareOptions = {
   tryAgainOf?: string;
@@ -205,11 +205,7 @@ export function useSiteHandoff(
         followed: true,
       });
     } else if (status.kind === "failed") {
-      setState({
-        kind: "failed",
-        ...publishFailure(status.message),
-        followed: true,
-      });
+      setState(failedCard(status));
     } else {
       setState(null);
     }

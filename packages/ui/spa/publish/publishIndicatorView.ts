@@ -42,9 +42,12 @@ export type PublishIndicator =
   /** This editor's publish, or the newest one in the feed, failed. */
   /**
    * Something did not go out. `publish`: this editor's publish -- its toast
-   * has Try again. `build`: the feed's newest build failed, CI's or a host's.
+   * has Try again. `blocked`: this editor's publish, stopped by something
+   * outside its changes (a developer's push not live yet), which are still
+   * pending -- not an error. `build`: the feed's newest build failed, CI's or
+   * a host's.
    */
-  | { kind: "failed"; cause: "publish" | "build" }
+  | { kind: "failed"; cause: "publish" | "blocked" | "build" }
   /** The newest publish was reported building over an hour ago. */
   | { kind: "unknown" }
   | { kind: "live" }
@@ -109,6 +112,22 @@ export function indicatorPercent(
   }
 }
 
+type FailedCause = Extract<PublishIndicator, { kind: "failed" }>["cause"];
+
+const FAILED_WORDS: Record<FailedCause, string> = {
+  publish: "Not published",
+  // Not an error: the changes are kept, and wait.
+  blocked: "Not published yet",
+  build: "Build failed",
+};
+
+const FAILED_SENTENCES: Record<FailedCause, string> = {
+  publish: "Your last publish did not go out. The site is unchanged.",
+  blocked:
+    "Your changes are kept, and still waiting to be published. The site is unchanged.",
+  build: "The newest build failed. The site still serves the one before it.",
+};
+
 /**
  * The indicator's words: Publishing, Reaching edges, Live -- with the
  * percentage while there is one. The step is behind it, on hover.
@@ -134,7 +153,7 @@ export function describeIndicator(
         ? `Building ${indicator.count} publishes`
         : "Building";
     case "failed":
-      return indicator.cause === "publish" ? "Not published" : "Build failed";
+      return FAILED_WORDS[indicator.cause];
     case "unknown":
       return "Deploy status unknown";
     case "live":
@@ -164,9 +183,7 @@ export function explainIndicator(
     case "building":
       return "The site is being built from the published changes.";
     case "failed":
-      return indicator.cause === "publish"
-        ? "Your last publish did not go out. The site is unchanged."
-        : "The newest build failed. The site still serves the one before it.";
+      return FAILED_SENTENCES[indicator.cause];
     case "unknown":
       return "The newest publish has not reported back for over an hour.";
     case "live":
