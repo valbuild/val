@@ -48,6 +48,26 @@ Every write is validated against the schema before it is stored, and refused
 rather than saved broken. A patch lands unpublished, exactly where the Studio
 puts an edit, so a human still reviews and publishes it.
 
+Code, on a project on Val Build (with proposals on):
+
+| Tool              |                                                                   |
+| ----------------- | ----------------------------------------------------------------- |
+| `create_proposal` | open a proposal for one piece of work, named for it               |
+| `proposal_status` | its address, what is staged, and how its last build went          |
+| `list_files`      | the app's files (at a proposal's address, with its changes)       |
+| `read_file`       | one file, or some of its lines                                    |
+| `search_code`     | every line that matches                                           |
+| `write_files`     | write or delete whole files in the proposal                       |
+| `edit_file`       | replace one exact piece of a file in the proposal                 |
+| `build_proposal`  | build the proposal on Val Build, so its address serves the change |
+
+Code only ever changes in a proposal, never on the site, and an agent never
+publishes one: a person does. The writes and the build run at the proposal's
+own address -- through admin.val.build's `call_app_tool` with
+`proposal: "<name>"`, or at `<address>/api/mcp`. In local development there
+are no proposals: the agent edits the files directly. See
+`docs/plans/mcp.md`, Part G.
+
 ## Image uploads need `sharp`
 
 The tool that uploads an image is not part of the default set, because reading

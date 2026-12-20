@@ -27,7 +27,13 @@ export type {
   ReadonlyRecordHasNoWrites,
   Returns,
 } from "./externalRecords";
-export { createValApiRouter, createValServer, safeReadGit } from "./ValRouter";
+export {
+  createValApiRouter,
+  createValProposalsApi,
+  createValServer,
+  safeReadGit,
+} from "./ValRouter";
+export type { ValServerProposalsApi } from "./ValServer";
 export {
   contentFromEnv,
   proposalFromEnv,

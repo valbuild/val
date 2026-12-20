@@ -3,6 +3,7 @@ import { initHandlerOptions } from "@valbuild/server";
 import { createValTools } from "./tools";
 import { type ValToolContext, type ValToolImpl, type ValTools } from "./tools";
 import { VERSION } from "./version";
+import { platformProposal } from "./platformProposal";
 import {
   readBearerToken,
   verifyValAccessToken,
@@ -141,9 +142,15 @@ export function initValMcp(
   // takes the dev server down, and the error is reported per request below
   // anyway.
   const setupPromise = (async () => {
+    // At a proposal's address, the proposal: see `platformProposal`.
+    const proposal = platformProposal();
     const options = await initHandlerOptions(
       route,
-      { ...config, versions: { core: coreVersion, next: hostVersion } },
+      {
+        ...config,
+        versions: { core: coreVersion, next: hostVersion },
+        ...(proposal !== undefined ? { proposal } : {}),
+      },
       config,
     );
     return {

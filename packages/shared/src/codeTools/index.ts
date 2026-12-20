@@ -49,3 +49,9 @@ export {
   type DirectoryInstruction,
   type DirectoryInstructionsGiven,
 } from "./directoryInstructions";
+export {
+  EDIT_REFUSALS,
+  editText,
+  type TextEdit,
+  type TextEditRefusal,
+} from "./editText";
