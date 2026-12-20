@@ -102,7 +102,12 @@ export function createInTabVal(
   );
   const ops = made.ops;
   if (ops === null) throw new Error("the server made no data layer");
-  const runtime: ValRuntime = { ops, authorize: () => true };
+  // The tab is the only reader; Val Build signs nothing for it.
+  const runtime: ValRuntime = {
+    ops,
+    authorize: () => true,
+    authorizeToken: async () => false,
+  };
   const handle = createValRequestHandler(
     route,
     Promise.resolve(server),
