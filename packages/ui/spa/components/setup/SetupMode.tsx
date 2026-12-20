@@ -561,18 +561,33 @@ function CardStatus({
   );
 }
 
-/** A segment per step: done, being done, still to do. */
+/**
+ * A segment per step: done, being done, still to do. Each as wide as its
+ * share, so a plan that grows gives its new steps what is left of the bar
+ * and nothing already full gets narrower (`buildProgress.ts`).
+ */
 function BuildProgress({ steps }: { steps: BuildStepView[] }) {
-  const segments: BuildStepView["state"][] =
-    steps.length > 0 ? steps.map((step) => step.state) : ["doing"];
+  const segments =
+    steps.length > 0
+      ? steps.map((step) => ({ state: step.state, share: step.share }))
+      : [{ state: "doing" as const, share: 1 }];
   return (
     <div
       className="grid gap-1"
-      style={{ gridTemplateColumns: `repeat(${segments.length}, 1fr)` }}
+      data-testid="setup-progress"
+      style={{
+        gridTemplateColumns: segments
+          .map((segment) => `minmax(0, ${segment.share}fr)`)
+          .join(" "),
+      }}
       aria-hidden="true"
     >
-      {segments.map((state, index) => (
-        <span key={index} className="val-build-seg" data-state={state} />
+      {segments.map((segment, index) => (
+        <span
+          key={index}
+          className="val-build-seg"
+          data-state={segment.state}
+        />
       ))}
     </div>
   );
@@ -652,8 +667,8 @@ function TryAgainButton() {
 export function SetupStatusNotice() {
   const mode = useSetupMode();
   if (mode.kind !== "on" || mode.status === "ready") return null;
-  const done = mode.steps.filter((step) => step.state === "done").length;
-  const share = mode.steps.length === 0 ? 0 : done / mode.steps.length;
+  // Forward only, as the card's bar (`buildProgress.ts`).
+  const share = mode.progress;
   return (
     <span
       data-testid="setup-status"

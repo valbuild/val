@@ -1,4 +1,16 @@
 import { useSyncExternalStore } from "react";
+import {
+  NO_PROGRESS,
+  applyReport,
+  doneCount,
+  replayed,
+  shownFraction,
+  stepShares,
+  type BuildProgress,
+  type BuildReport,
+  type BuildStep,
+  type BuildStepsAnswer,
+} from "./buildProgress";
 import { z } from "zod";
 import {
   codeModeState,
@@ -41,26 +53,22 @@ import {
  * told nothing: what this tab decided holds for it.
  */
 
-/** One step of the build, as the assistant planned it. */
-export type BuildStep = {
-  id: string;
-  /** While it runs: "Writing the hero". */
-  doing: string;
-  /** Once it is done: "Hero". */
-  done: string;
-  /** Under the done line, quietly: "Your shop photo, warm colours". */
-  detail: string | null;
-};
+export type { BuildStep, BuildStepsAnswer } from "./buildProgress";
 
 /** A step as it is shown: done, the one being worked on, or still to do. */
-export type BuildStepView = BuildStep & { state: "done" | "doing" | "todo" };
+export type BuildStepView = BuildStep & {
+  state: "done" | "doing" | "todo";
+  /** Its share of the progress bar: the shares add up to 1. */
+  share: number;
+};
 
 /** What this tab knows of the setup that content does not keep. */
 export type SetupTabState = {
-  /** The steps, once the assistant planned them; `null` before. */
-  plan: BuildStep[] | null;
-  /** The steps marked done, by id, with what was said of each. */
-  finished: ReadonlyMap<string, string | null>;
+  /**
+   * The steps the assistant planned and which are done, forward only
+   * (`buildProgress.ts`).
+   */
+  build: BuildProgress;
   /**
    * How the first turn (the brief) went, as this tab saw it end; `null`
    * when it did not see it -- after a reload, before it ended.
@@ -105,8 +113,7 @@ export type SetupTabState = {
 };
 
 const EMPTY: SetupTabState = {
-  plan: null,
-  finished: new Map(),
+  build: NO_PROGRESS,
   firstTurn: null,
   closedHere: false,
   readyHere: false,
@@ -203,11 +210,6 @@ const ReportJson = z.union([
   z.object({ done: z.string().min(1), detail: z.string().nullish() }),
 ]);
 
-/** What `report_build_steps` answers the model. */
-export type BuildStepsAnswer =
-  | { success: true; note: string }
-  | { success: false; error: string };
-
 /**
  * A `report_build_steps` call: the plan, which replaces any plan before it,
  * or a step done. Called live by the tool, and again for each call in the
@@ -223,48 +225,9 @@ export function reportBuildSteps(args: unknown): BuildStepsAnswer {
         'Call it with the plan, { "steps": [{ "id", "doing", "done", "detail"? }] } (one to twelve steps), or with one step done, { "done": "<id>", "detail"? }.',
     };
   }
-  const report = parsed.data;
-  if ("steps" in report) {
-    set({
-      ...tab,
-      plan: report.steps.map((step) => ({
-        id: step.id,
-        doing: step.doing,
-        done: step.done,
-        detail: step.detail ?? null,
-      })),
-      finished: new Map(),
-    });
-    return {
-      success: true,
-      note: `The person sees the ${report.steps.length} steps. Call report_build_steps with { "done": "<id>" } as each one is finished.`,
-    };
-  }
-  const plan = tab.plan;
-  if (plan === null) {
-    return {
-      success: false,
-      error:
-        'There is no plan yet: call report_build_steps with { "steps": [...] } first.',
-    };
-  }
-  if (!plan.some((step) => step.id === report.done)) {
-    return {
-      success: false,
-      error: `There is no step "${report.done}". The steps are: ${plan.map((step) => step.id).join(", ")}.`,
-    };
-  }
-  const finished = new Map(tab.finished);
-  finished.set(report.done, report.detail ?? null);
-  set({ ...tab, finished });
-  const left = plan.filter((step) => !finished.has(step.id)).length;
-  return {
-    success: true,
-    note:
-      left === 0
-        ? "Every step is done. Finish with a short message for the person: what the site has now, and that they can edit it."
-        : `${left} step${left === 1 ? "" : "s"} left.`,
-  };
+  const { progress, answer } = applyReport(tab.build, reportOf(parsed.data));
+  if (progress !== tab.build) set({ ...tab, build: progress });
+  return answer;
 }
 
 /**
@@ -275,14 +238,34 @@ export function reportBuildSteps(args: unknown): BuildStepsAnswer {
 export function replayBuildSteps(
   entries: readonly { kind: string; name?: string; arguments?: unknown }[],
 ): void {
+  const reports: BuildReport[] = [];
   for (const entry of entries) {
     if (
-      entry.kind === "tool_call" &&
-      entry.name === REPORT_BUILD_STEPS_TOOL.name
+      entry.kind !== "tool_call" ||
+      entry.name !== REPORT_BUILD_STEPS_TOOL.name
     ) {
-      reportBuildSteps(entry.arguments);
+      continue;
     }
+    const parsed = ReportJson.safeParse(entry.arguments);
+    if (parsed.success) reports.push(reportOf(parsed.data));
   }
+  // Forward only: a transcript behind what this tab saw adds, never takes.
+  const build = replayed(tab.build, reports);
+  if (build !== tab.build) set({ ...tab, build });
+}
+
+/** A call's arguments, as the reducer takes them. */
+function reportOf(report: z.infer<typeof ReportJson>): BuildReport {
+  return "steps" in report
+    ? {
+        steps: report.steps.map((step) => ({
+          id: step.id,
+          doing: step.doing,
+          done: step.done,
+          detail: step.detail ?? null,
+        })),
+      }
+    : { done: report.done, detail: report.detail ?? null };
 }
 
 /**
@@ -355,7 +338,15 @@ export type SetupMode =
        */
       status: "building" | "ready" | "failed";
       steps: BuildStepView[];
-      /** The step being worked on, and where it is in the plan. */
+      /**
+       * How much of the bar is full, 0 to 1. Never goes down within a
+       * setup (`buildProgress.ts`), and is 1 once ready.
+       */
+      progress: number;
+      /**
+       * The step being worked on: `index` is how many are done, so "Step
+       * n of N" never counts down even when the plan grows.
+       */
       current: { index: number; total: number; doing: string } | null;
       /** Why the first turn failed, in the assistant's words. */
       failure: string | null;
@@ -408,7 +399,8 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
   }
   const proposal = setup.firstVersion.proposal ?? setupProposalName(setup);
   if (proposal !== here) return { kind: "off" };
-  const plan = state.plan ?? [];
+  const plan = state.build.plan ?? [];
+  const finishedSteps = state.build.finished;
   /*
    * How the first turn ended: as this tab saw it, or -- taken over after a
    * reload -- the last turn it saw end in the session that builds it.
@@ -422,7 +414,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
       ? state.lastEnded.outcome
       : null);
   const allDone =
-    plan.length > 0 && plan.every((step) => state.finished.has(step.id));
+    plan.length > 0 && plan.every((step) => finishedSteps.has(step.id));
   const landed = input.built && !input.updating;
   const readyOnServer = setup.firstVersion.status === "ready";
   const readySeen =
@@ -442,13 +434,15 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
   const doingIndex =
     status === "ready"
       ? -1
-      : plan.findIndex((step) => !state.finished.has(step.id));
+      : plan.findIndex((step) => !finishedSteps.has(step.id));
+  const shares = stepShares(state.build);
   const steps = plan.map(
     (step, index): BuildStepView => ({
       ...step,
-      detail: state.finished.get(step.id) ?? step.detail,
+      share: shares[index] ?? 0,
+      detail: finishedSteps.get(step.id) ?? step.detail,
       state:
-        status === "ready" || state.finished.has(step.id)
+        status === "ready" || finishedSteps.has(step.id)
           ? "done"
           : index === doingIndex
             ? "doing"
@@ -468,7 +462,12 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     current:
       doing === undefined
         ? null
-        : { index: doingIndex, total: plan.length, doing: doing.doing },
+        : {
+            index: Math.min(doneCount(state.build), plan.length - 1),
+            total: plan.length,
+            doing: doing.doing,
+          },
+    progress: status === "ready" ? 1 : shownFraction(state.build),
     failure:
       status === "failed" && firstTurn?.status === "failed"
         ? firstTurn.reason

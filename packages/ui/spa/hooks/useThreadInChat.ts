@@ -251,7 +251,7 @@ export function useThreadInChat({
   useEffect(() => {
     if (firstSession === null || stepsReadRef.current === firstSession) return;
     const tab = setupTabState();
-    if (tab.plan !== null || tab.awaitingFirstTurn) return;
+    if (tab.build.plan !== null || tab.awaitingFirstTurn) return;
     stepsReadRef.current = firstSession;
     readChat(firstSession).catch((error) => {
       Internal.log.debug("Could not read the first version's steps", error);

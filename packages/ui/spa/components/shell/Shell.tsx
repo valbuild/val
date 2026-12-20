@@ -1039,6 +1039,8 @@ const ShellFrame = memo(function ShellFrame({
    * panes the bottom bar switches between.
    */
   const [chatOpen, setChatOpen] = useState(false);
+  /** Content reopened because setup mode's arrival ended: not a use of it. */
+  const contentBackFromSetupRef = useRef(false);
   /**
    * Which pane a phone shows: one at a time, switched from the bottom bar
    * (`PhonePaneBar`). Each stays mounted while it is open -- the page, the
@@ -2228,7 +2230,12 @@ const ShellFrame = memo(function ShellFrame({
     setupChromeRef.current = setupChrome;
     if (before === setupChrome) return;
     if (before === "arriving" && setupChrome === "off") {
-      // No setup mode after all: the Studio as it opens without one.
+      /*
+       * No setup mode after all: the Studio as it opens without one --
+       * Content back, behind an assistant that was asked to be open
+       * (`?panel=ai`), which keeps its column as it would have.
+       */
+      contentBackFromSetupRef.current = true;
       setContentOpen(true);
       return;
     }
@@ -2309,7 +2316,14 @@ const ShellFrame = memo(function ShellFrame({
     if (aiEnabled && chatOpen) usePane("chat");
   }, [aiEnabled, chatOpen, usePane]);
   useEffect(() => {
-    if (contentOpen) usePane("content");
+    if (!contentOpen) return;
+    // Back because the arrival ended, not because it was used: the panes
+    // keep the order they would have had (`setupChrome`'s effect).
+    if (contentBackFromSetupRef.current) {
+      contentBackFromSetupRef.current = false;
+      return;
+    }
+    usePane("content");
   }, [contentOpen, usePane]);
   /*
    * The top bar's switches, in the Preview button's place from a tablet up.

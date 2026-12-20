@@ -265,7 +265,7 @@ test("built while the card is open: the card goes into the assistant by itself, 
     "ready",
   );
   await expect(
-    studio.getByRole("button", { name: "Publish" }),
+    studio.getByRole("button", { name: "Publish", exact: true }),
   ).not.toHaveAttribute("aria-disabled", "true");
   await expect
     .poll(async () => (await mock.setups())[0].card)
