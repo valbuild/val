@@ -60,6 +60,50 @@ test("the model's thinking is open while it streams, and closes when it says or 
   );
 });
 
+test("a long thought can be opened once it has finished streaming", () => {
+  // jsdom has no layout: say every line is narrower than its text, as a long
+  // thought is in the chat panel.
+  const scrollWidth = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollWidth",
+  );
+  const clientWidth = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "clientWidth",
+  );
+  Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
+    configurable: true,
+    get: () => 500,
+  });
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get: () => 100,
+  });
+  try {
+    const chat = renderChat();
+    act(() => chat.startAssistantMessage("m1"));
+    act(() =>
+      chat.appendThinking(
+        "m1",
+        "A thought far longer than one line of the panel",
+      ),
+    );
+    // The model moves on; the thought's own text does not change.
+    act(() => chat.appendAssistantChunk("m1", "Done."));
+
+    const thought = screen.getByTestId("ai-thought");
+    expect(thought.tagName).toBe("BUTTON");
+    expect(thought.getAttribute("aria-expanded")).toBe("false");
+    act(() => thought.click());
+    expect(thought.getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    if (scrollWidth)
+      Object.defineProperty(HTMLElement.prototype, "scrollWidth", scrollWidth);
+    if (clientWidth)
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", clientWidth);
+  }
+});
+
 test("a call being written has a row with its file, and becomes the call without a second row", () => {
   const chat = renderChat();
   act(() => chat.startAssistantMessage("m1"));

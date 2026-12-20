@@ -3810,7 +3810,8 @@ function MessageParts({
  */
 function ThinkingPart({ text, live }: { text: string; live: boolean }) {
   const [open, setOpen] = useState(false);
-  const [lineRef, cutOff] = useIsCutOff(open, text);
+  // Shown in full while it streams, as when opened: measured once it closes.
+  const [lineRef, cutOff] = useIsCutOff(open || live, text);
   if (!text.trim()) return null;
   if (live) {
     return <LiveThinking text={text} />;
@@ -3886,24 +3887,27 @@ function LiveThinking({ text }: { text: string }) {
 /**
  * Whether a one-line element is cut off: its text is wider than the line.
  * Measured, so it follows the width of the chat as the panel is resized. Not
- * measured while `open`, when nothing is cut off and the answer would say so.
+ * measured while `shownInFull` (opened, or still streaming), when there is no
+ * line to measure; it is measured the moment that ends. That has to be the
+ * trigger: a thought that stops streaming keeps its text, so `text` alone
+ * would never say a line had appeared.
  */
 function useIsCutOff(
-  open: boolean,
+  shownInFull: boolean,
   text: string,
 ): [RefObject<HTMLSpanElement | null>, boolean] {
   const ref = useRef<HTMLSpanElement | null>(null);
   const [cutOff, setCutOff] = useState(false);
   useEffect(() => {
     const el = ref.current;
-    if (!el || open) return;
+    if (!el || shownInFull) return;
     const measure = () => setCutOff(el.scrollWidth > el.clientWidth);
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [open, text, cutOff]);
+  }, [shownInFull, text, cutOff]);
   return [ref, cutOff];
 }
 
