@@ -24,7 +24,7 @@
     "./package.json": "./package.json"
   },
   "types": "dist/valbuild-mcp.cjs.d.ts",
-  "version": "0.162.0",
+  "version": "0.163.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "jest",
