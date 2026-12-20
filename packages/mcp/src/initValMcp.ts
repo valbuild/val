@@ -14,6 +14,11 @@ import {
   wwwAuthenticate,
   type ValMcpMetadataHandlers,
 } from "./valMcpMetadata";
+import {
+  valMcpIsOff,
+  valMcpOAuthSource,
+  valMcpOffResponse,
+} from "./valMcpOAuth";
 
 /**
  * Val's tools over MCP, and the two checks that have to happen before a request
@@ -54,8 +59,9 @@ export type ValMcp = {
    * The RFC 9728 protected-resource document, for mounting at
    * `/.well-known/oauth-protected-resource`.
    *
-   * `null` when no `oauth` config was given: a project that has not been told
-   * where to authorize must not publish a document claiming it knows.
+   * `null` when the endpoint has no OAuth settings from anywhere: a project
+   * that has not been told where to authorize must not publish a document
+   * claiming it knows. See `valMcpMetadataOf`.
    */
   valMcpMetadata: ValMcpMetadataHandlers | null;
 };
@@ -68,14 +74,26 @@ export function initValMcp(
     /**
      * Where to authorize, and what audience to expect.
      *
-     * Required for proxy mode, and only omittable in local filesystem mode —
-     * where there is no authorization server to talk to and no backend to
-     * authenticate to, so local development stays a one-liner. Provide it and
-     * every call needs a verified access token, including in fs mode, where a
-     * token is refused rather than ignored: a host that thinks it is
-     * authenticating should never silently get unauthenticated local access.
+     * Usually left out. Without it the endpoint reads `VAL_OAUTH_ISSUER` and
+     * `VAL_MCP_RESOURCE`, and on Val's hosting it falls back to the platform's
+     * own settings: Val's authorization server, and the address each request
+     * came to (`valMcpOAuth.ts` has the order and the reasoning). With none of
+     * those it serves local filesystem mode only -- where there is no
+     * authorization server to talk to and no backend to authenticate to, so
+     * local development stays a one-liner -- and refuses proxy mode.
+     *
+     * With OAuth settings every call needs a verified access token, including
+     * in fs mode, where a token is refused rather than ignored: a host that
+     * thinks it is authenticating should never silently get unauthenticated
+     * local access.
      */
     oauth?: ValOAuthConfig;
+    /**
+     * The path this endpoint is mounted at, `/api/mcp` by default. Read only
+     * to work out the resource on Val's hosting, which is this path at the
+     * address a request came to.
+     */
+    path?: string;
     /**
      * Tools to serve alongside the built-in ones.
      *
@@ -157,17 +175,24 @@ export function initValMcp(
     },
   );
 
-  const oauth = opts?.oauth;
+  const oauthSource = valMcpOAuthSource(opts?.oauth, { path: opts?.path });
+  const off = valMcpIsOff();
   const scopesSupported = VAL_SCOPES_SUPPORTED;
 
   return {
-    valMcpMetadata: valMcpMetadataOf(oauth),
+    valMcpMetadata: valMcpMetadataOf(opts?.oauth, { path: opts?.path }),
 
     async valMcpTools() {
       return (setupMade ?? (await setupPromise)).tools;
     },
 
     async valMcpAuthorize(request) {
+      if (off) {
+        // First, before the server is even awaited: a project that turned MCP
+        // off should not pay for starting it, and the answer has to say it was
+        // a choice (`valMcpOffResponse`), not look like a missing route.
+        return { status: "refused", response: valMcpOffResponse() };
+      }
       let setup: Awaited<typeof setupPromise>;
       try {
         setup = setupMade ?? (await setupPromise);
@@ -205,6 +230,7 @@ export function initValMcp(
       // relationship that does not exist.
       const sessionId = null;
 
+      const oauth = oauthSource?.forRequest(request);
       if (!oauth) {
         if (setup.mode !== "fs") {
           // Reachable only by configuring proxy mode and leaving `oauth` out,
@@ -219,7 +245,7 @@ export function initValMcp(
             status: "refused",
             response: jsonResponse(500, {
               error:
-                "Val: this MCP endpoint has no `oauth` config, and this project is configured to talk to the Val content backend. Pass `oauth` to `initValMcp` with the authorization server's URL and this endpoint's own URL, so callers authorize as themselves.",
+                "Val: this MCP endpoint has no `oauth` config, and this project is configured to talk to the Val content backend. Set VAL_OAUTH_ISSUER (the authorization server, https://admin.val.build) and VAL_MCP_RESOURCE (this endpoint's own URL), or pass `oauth` to `initValMcp`, so callers authorize as themselves. On Val's hosting both are supplied for you. To turn MCP off instead, set VAL_MCP=off.",
             }),
           };
         }

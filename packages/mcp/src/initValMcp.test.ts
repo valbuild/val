@@ -607,3 +607,316 @@ describe("oauth mode", () => {
     expect(res.status === "refused" && res.response.status).toBe(403);
   });
 });
+
+/**
+ * A site on Val's hosting, deployed with no variables at all.
+ *
+ * This is the case that used to answer 500: proxy mode (the platform's build
+ * sets `VAL_ENV=app`, which selects it) and no `oauth` config, because nobody
+ * had set the two variables whose values Val already knows. The platform's
+ * settings are the fallback now, so the endpoint is a resource server out of
+ * the box, at whichever address the request came to.
+ */
+describe("on Val's hosting, with no variables", () => {
+  const PROJECT_ADDRESS = "https://5415389.valstart.dev";
+  // As every site the platform serves is configured: its media is remote
+  // (the mirrors add this, `scripts/mirror.sh` in valbuild/templates), and
+  // the server refuses to start in `VAL_ENV=app` without it.
+  const hosted = initVal({ files: { remote: true } }).config;
+  const mcp = (opts?: Parameters<typeof initValMcp>[2]) =>
+    initValMcp({ config: hosted, modules: [] }, hosted, opts);
+
+  function hostedEnv(
+    extra: Record<string, string | undefined> = {},
+  ): Record<string, string | undefined> {
+    return {
+      ...httpModeEnv(),
+      VAL_ENV: "app",
+      VAL_OAUTH_ISSUER: undefined,
+      VAL_MCP_RESOURCE: undefined,
+      VAL_BUILD_URL: undefined,
+      VAL_MCP: undefined,
+      ...extra,
+    };
+  }
+
+  function hostedRequest(
+    address: string,
+    headers: Record<string, string> = {},
+    path = "/api/mcp",
+  ): Request {
+    return new Request(`${address}${path}`, {
+      method: "POST",
+      headers: { host: new URL(address).host, ...headers },
+    });
+  }
+
+  /** The JWKS fetch, which the env-derived config has no `fetchImpl` for. */
+  async function withJwks<T>(
+    harness: ReturnType<typeof oauthHarness>,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = harness.fetchImpl;
+    try {
+      return await fn();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+
+  beforeEach(() => {
+    clearValAccessTokenCache();
+  });
+
+  test("publishes the metadata document, naming Val's authorization server", async () => {
+    const body = await withEnv(hostedEnv(), async () => {
+      const metadata = mcp().valMcpMetadata;
+      expect(metadata).not.toBeNull();
+      return metadata
+        ?.GET(
+          hostedRequest(
+            PROJECT_ADDRESS,
+            {},
+            "/.well-known/oauth-protected-resource",
+          ),
+        )
+        .json();
+    });
+    expect(body).toMatchObject({
+      resource: `${PROJECT_ADDRESS}/api/mcp`,
+      authorization_servers: ["https://admin.val.build"],
+      scopes_supported: ["val:read", "val:write"],
+    });
+  });
+
+  test.each([
+    ["the project's own address", PROJECT_ADDRESS],
+    ["a proposal's address", "https://c110109f8a3f--5415389.valstart.dev"],
+    ["a custom domain", "https://www.example.com"],
+  ])(
+    "the resource is %s, the one the request came to",
+    async (_name, address) => {
+      const body = await withEnv(hostedEnv(), async () =>
+        mcp()
+          .valMcpMetadata?.GET(
+            hostedRequest(address, {}, "/.well-known/oauth-protected-resource"),
+          )
+          .json(),
+      );
+      expect(body).toMatchObject({ resource: `${address}/api/mcp` });
+    },
+  );
+
+  test("/api/mcp with no token is 401 with a challenge, not 500", async () => {
+    const res = await withEnv(hostedEnv(), () =>
+      withNodeEnv("production", () =>
+        mcp().valMcpAuthorize(hostedRequest(PROJECT_ADDRESS)),
+      ),
+    );
+    expect(res.status).toBe("refused");
+    if (res.status !== "refused") {
+      return;
+    }
+    expect(res.response.status).toBe(401);
+    const challenge = res.response.headers.get("www-authenticate");
+    expect(challenge).toContain(
+      `resource_metadata="${PROJECT_ADDRESS}/.well-known/oauth-protected-resource"`,
+    );
+    expect(challenge).toContain('scope="val:read val:write"');
+  });
+
+  test("a token minted by Val's issuer for this address is served", async () => {
+    const harness = oauthHarness();
+    const token = signFor(harness, {
+      aud: `${PROJECT_ADDRESS}/api/mcp`,
+    });
+    const res = await withEnv(hostedEnv(), () =>
+      withJwks(harness, () =>
+        mcp().valMcpAuthorize(
+          hostedRequest(PROJECT_ADDRESS, { authorization: `Bearer ${token}` }),
+        ),
+      ),
+    );
+    expect(res.status).toBe("ok");
+  });
+
+  test("a token for another address of the site is refused for its audience", async () => {
+    // The audience is the address the client authorized for. A token minted
+    // for a proposal's address is not accepted at the project's own.
+    const harness = oauthHarness();
+    const token = signFor(harness, {
+      aud: "https://c110109f8a3f--5415389.valstart.dev/api/mcp",
+    });
+    const res = await withEnv(hostedEnv(), () =>
+      withJwks(harness, () =>
+        mcp().valMcpAuthorize(
+          hostedRequest(PROJECT_ADDRESS, { authorization: `Bearer ${token}` }),
+        ),
+      ),
+    );
+    expect(res.status).toBe("refused");
+    expect(res.status === "refused" && res.response.status).toBe(401);
+  });
+
+  test("a token for another project is refused, whatever address it names", async () => {
+    // What makes a request-derived audience safe: the project is not derived
+    // from the request.
+    const harness = oauthHarness();
+    const token = signFor(harness, {
+      aud: `${PROJECT_ADDRESS}/api/mcp`,
+      val_project: "mallory/site",
+    });
+    const res = await withEnv(hostedEnv(), () =>
+      withJwks(harness, () =>
+        mcp().valMcpAuthorize(
+          hostedRequest(PROJECT_ADDRESS, { authorization: `Bearer ${token}` }),
+        ),
+      ),
+    );
+    expect(res.status).toBe("refused");
+    expect(res.status === "refused" && res.response.status).toBe(401);
+  });
+
+  test("VAL_BUILD_URL names the issuer, as it names Val Build everywhere else", async () => {
+    const body = await withEnv(
+      hostedEnv({ VAL_BUILD_URL: "https://staging.admin.val.build" }),
+      async () =>
+        mcp().valMcpMetadata?.GET(hostedRequest(PROJECT_ADDRESS)).json(),
+    );
+    expect(body).toMatchObject({
+      authorization_servers: ["https://staging.admin.val.build"],
+    });
+  });
+
+  test("explicit variables still win", async () => {
+    const body = await withEnv(
+      hostedEnv({
+        VAL_OAUTH_ISSUER: "https://issuer.example.com",
+        VAL_MCP_RESOURCE: "https://www.example.com/api/mcp",
+      }),
+      async () =>
+        mcp().valMcpMetadata?.GET(hostedRequest(PROJECT_ADDRESS)).json(),
+    );
+    expect(body).toMatchObject({
+      resource: "https://www.example.com/api/mcp",
+      authorization_servers: ["https://issuer.example.com"],
+    });
+  });
+
+  test("either variable alone wins for its half", async () => {
+    const body = await withEnv(
+      hostedEnv({ VAL_MCP_RESOURCE: "https://www.example.com/api/mcp" }),
+      async () =>
+        mcp().valMcpMetadata?.GET(hostedRequest(PROJECT_ADDRESS)).json(),
+    );
+    expect(body).toMatchObject({
+      resource: "https://www.example.com/api/mcp",
+      authorization_servers: ["https://admin.val.build"],
+    });
+  });
+
+  test("`oauth` passed to initValMcp wins over everything", async () => {
+    const harness = oauthHarness();
+    const body = await withEnv(hostedEnv(), async () =>
+      mcp({ oauth: harness })
+        .valMcpMetadata?.GET(hostedRequest(PROJECT_ADDRESS))
+        .json(),
+    );
+    expect(body).toMatchObject({
+      resource: harness.resource,
+      authorization_servers: [harness.issuer],
+    });
+  });
+
+  test("an endpoint mounted elsewhere says so with `path`", async () => {
+    const body = await withEnv(hostedEnv(), async () =>
+      mcp({ path: "/mcp" })
+        .valMcpMetadata?.GET(hostedRequest(PROJECT_ADDRESS))
+        .json(),
+    );
+    expect(body).toMatchObject({ resource: `${PROJECT_ADDRESS}/mcp` });
+  });
+});
+
+describe("VAL_OAUTH_ISSUER and VAL_MCP_RESOURCE, off Val's hosting", () => {
+  test("are read by initValMcp itself, so an app need not pass them", async () => {
+    const body = await withEnv(
+      {
+        ...httpModeEnv(),
+        VAL_OAUTH_ISSUER: "https://admin.val.build",
+        VAL_MCP_RESOURCE: "https://www.example.com/api/mcp",
+      },
+      async () => mcp().valMcpMetadata?.GET(request({})).json(),
+    );
+    expect(body).toMatchObject({
+      resource: "https://www.example.com/api/mcp",
+      authorization_servers: ["https://admin.val.build"],
+    });
+  });
+
+  test("one alone is not enough: there is no platform to supply the other", async () => {
+    await withEnv(
+      {
+        ...httpModeEnv(),
+        VAL_OAUTH_ISSUER: "https://admin.val.build",
+        VAL_MCP_RESOURCE: undefined,
+        VAL_ENV: undefined,
+      },
+      async () => {
+        expect(mcp().valMcpMetadata).toBeNull();
+      },
+    );
+  });
+});
+
+describe("VAL_MCP=off", () => {
+  test.each(["off", "OFF", "false", "0"])(
+    "VAL_MCP=%s turns the endpoint off, and says it was on purpose",
+    async (value) => {
+      const res = await withEnv(
+        { ...httpModeEnv(), VAL_ENV: "app", VAL_MCP: value },
+        () => mcp().valMcpAuthorize(request({})),
+      );
+      expect(res.status).toBe("refused");
+      if (res.status !== "refused") {
+        return;
+      }
+      expect(res.response.status).toBe(404);
+      expect(res.response.headers.get("val-mcp")).toBe("off");
+      expect(await res.response.json()).toMatchObject({ val_mcp: "off" });
+    },
+  );
+
+  test("the metadata document is 404 with the same header", async () => {
+    const metadata = await withEnv(
+      { ...httpModeEnv(), VAL_ENV: "app", VAL_MCP: "off" },
+      async () => mcp().valMcpMetadata,
+    );
+    const res = metadata?.GET(request({}));
+    expect(res?.status).toBe(404);
+    expect(res?.headers.get("val-mcp")).toBe("off");
+  });
+
+  test("turns off local development too", async () => {
+    const res = await withEnv({ VAL_MCP: "off" }, () =>
+      withNodeEnv("development", () => mcp().valMcpAuthorize(request({}))),
+    );
+    expect(res.status === "refused" && res.response.status).toBe(404);
+  });
+
+  test("any other value leaves it on", async () => {
+    const res = await withEnv({ VAL_MCP: "on" }, () =>
+      withNodeEnv("development", () => mcp().valMcpAuthorize(request({}))),
+    );
+    expect(res.status).toBe("ok");
+  });
+});
+
+/** A token from `harness`'s key, with the claims given. */
+function signFor(
+  harness: ReturnType<typeof oauthHarness>,
+  claims: Record<string, unknown>,
+): string {
+  return harness.signToken(claims);
+}
