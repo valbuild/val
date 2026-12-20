@@ -455,6 +455,9 @@ export type MockSetupInput = {
     reason?: string;
     removing: string[];
   } | null;
+  /** Setup mode: absent, as from content before it, for the old flow. */
+  card?: { closed: boolean };
+  firstVersion?: { status: "building" | "ready"; proposal: string | null };
 };
 
 async function control<T>(

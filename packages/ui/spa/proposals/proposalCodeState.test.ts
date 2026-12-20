@@ -1,4 +1,8 @@
-import { contentIsWorkingOn, proposalCodeState } from "./proposalCodeState";
+import {
+  codeOutstanding,
+  contentIsWorkingOn,
+  proposalCodeState,
+} from "./proposalCodeState";
 
 const idle = { building: false, error: null };
 const staged = (inputs: string | null = "i2") => ({
@@ -84,5 +88,31 @@ describe("a proposal's code", () => {
       true,
     );
     expect(contentIsWorkingOn({ dependencies: { state: "site" } })).toBe(false);
+  });
+});
+
+describe("code not served yet, for setup mode's ready", () => {
+  test("is every code state but none: an older build does not serve what is staged", () => {
+    expect(codeOutstanding(null)).toBe(false);
+    for (const code of [
+      { state: "building" },
+      { state: "required" },
+      { state: "dependencies-building" },
+      { state: "failed", error: "Val Build could not build it." },
+      { state: "dependencies-failed", error: "npm said no" },
+      { state: "lockfile", computing: false, error: null },
+    ] as const) {
+      expect(codeOutstanding(code)).toBe(true);
+    }
+  });
+
+  test("a proposal built before with newer code staged is outstanding", () => {
+    const code = proposalCodeState(idle, {
+      dependencies: undefined,
+      serverBuild: null,
+      staged: staged("b"),
+    });
+    expect(code).toEqual({ state: "required" });
+    expect(codeOutstanding(code)).toBe(true);
   });
 });

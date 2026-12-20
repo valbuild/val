@@ -20,6 +20,7 @@ import {
 } from "../proposals/proposalCode";
 import { MESSAGE_VERIFIER_TOOL, VERIFY_TOOL } from "../proposals/pageCheck";
 import { withWebSearchWaits } from "./webSearchGate";
+import { REPORT_BUILD_STEPS_TOOL } from "./setupMode";
 import { type WebSearchAsk, withWebSearchRequest } from "./webSearchSetting";
 
 /*
@@ -567,6 +568,8 @@ export type AssistantToolsInput = {
   webSearch: boolean;
   /** The project's web search setting: undecided adds `request_web_search`. */
   webSearchSetting: WebSearchAsk;
+  /** The first version of a new site is being built: `report_build_steps`. */
+  setupBuild?: boolean;
 };
 
 /**
@@ -588,6 +591,7 @@ export function assistantTools(input: AssistantToolsInput): AITool[] {
           : []),
         ...(input.hosted && input.inProposal ? [QUICK_PREVIEW_TOOL] : []),
         ...(input.pageCheck ? [VERIFY_TOOL, MESSAGE_VERIFIER_TOOL] : []),
+        ...(input.setupBuild === true ? [REPORT_BUILD_STEPS_TOOL] : []),
       ],
       input.webSearch,
     ),

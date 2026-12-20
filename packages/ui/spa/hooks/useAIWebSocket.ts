@@ -8,8 +8,10 @@ import {
 } from "../components/aiCreditsModel";
 import {
   createThreadRequests,
+  registerSetupWriter,
   registerThreadRequester,
   type AIGetThreadMessage,
+  type SetupWriter,
   type ThreadRequester,
 } from "./conversationThread";
 import { ValClient } from "@valbuild/shared/internal";
@@ -1036,6 +1038,21 @@ export function useAIWebSocket(
       ),
     [threadRequests],
   );
+  const writeSetupOnSocket = useCallback<SetupWriter>(
+    (setupId, update, timeoutMs) =>
+      threadRequests.update(
+        (message) => {
+          const ws = wsRef.current;
+          if (ws?.readyState !== WebSocket.OPEN) return false;
+          ws.send(JSON.stringify(message));
+          return true;
+        },
+        setupId,
+        update,
+        timeoutMs,
+      ),
+    [threadRequests],
+  );
 
   /*
    * What free AI can do changes outside this tab: "Use your own key" and
@@ -1101,6 +1118,7 @@ export function useAIWebSocket(
         setIsConnected(true);
         askForCredits(ws);
         registerThreadRequester(requestThread);
+        registerSetupWriter(writeSetupOnSocket);
       };
 
       ws.onmessage = (event) => {
@@ -1141,6 +1159,7 @@ export function useAIWebSocket(
         studioAITurnTrace.disconnected();
         setIsConnected(false);
         registerThreadRequester(null);
+        registerSetupWriter(null);
         threadRequests.settleAll();
         if (wsRef.current === ws) {
           wsRef.current = null;
@@ -1157,7 +1176,7 @@ export function useAIWebSocket(
     } catch (e) {
       failed(e instanceof Error ? e.message : "Could not reach the assistant");
     }
-  }, [failed, requestThread, threadRequests]);
+  }, [failed, requestThread, writeSetupOnSocket, threadRequests]);
 
   const scheduleReconnect = useCallback(() => {
     if (reconnectTimerRef.current) return;

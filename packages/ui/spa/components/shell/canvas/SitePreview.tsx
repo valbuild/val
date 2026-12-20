@@ -138,6 +138,16 @@ export type SitePreviewProps = {
    * adds to it, such as the way to close it.
    */
   headerEnd?: ReactNode;
+  /**
+   * In the middle of the header: setup mode's progress while the first
+   * version is built (`SetupBuildPill`).
+   */
+  headerCenter?: ReactNode;
+  /**
+   * The page and nothing else: no header, no toolbar. Setup mode, while the
+   * prompt card is over the preview.
+   */
+  bare?: boolean;
   /** The width the page starts at. The switch is the person's after that. */
   initialDevice?: CanvasDevice;
   /**
@@ -214,6 +224,8 @@ export function SitePreview({
   onRouteFollowed,
   routes,
   headerEnd,
+  headerCenter,
+  bare = false,
   initialDevice = "desktop",
   device: chosenDevice,
   initialTransform,
@@ -512,9 +524,14 @@ export function SitePreview({
       data-val-site-preview=""
       className={cn("flex h-full min-h-0 flex-col gap-2", className)}
     >
-      {(routeBar || headerEnd) && (
+      {!bare && (routeBar || headerEnd || headerCenter) && (
         <div className="flex shrink-0 items-center gap-2">
           {routeBar}
+          {headerCenter !== undefined && (
+            <div className="flex min-w-0 flex-1 justify-center">
+              {headerCenter}
+            </div>
+          )}
           {headerEnd}
         </div>
       )}
@@ -586,10 +603,12 @@ export function SitePreview({
             })}
           </div>
         </CanvasWindow>
-        {docked && toolbar}
+        {docked && !bare && toolbar}
       </div>
 
-      {!docked && <div className="flex shrink-0 justify-center">{toolbar}</div>}
+      {!docked && !bare && (
+        <div className="flex shrink-0 justify-center">{toolbar}</div>
+      )}
     </div>
   );
 }

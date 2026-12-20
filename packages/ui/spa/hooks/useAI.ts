@@ -172,6 +172,13 @@ import {
   noteThreadSessionBorn,
   promptThreadFields,
 } from "./conversationThread";
+import {
+  noteTurnEnded,
+  replayBuildSteps,
+  reportBuildSteps,
+  reportSetupTurnRunning,
+  setupBuildingNow,
+} from "./setupMode";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAIValidation } from "./useAIValidation";
@@ -374,6 +381,13 @@ export function useAI(
           return null;
         }),
       ]);
+      // The first version's steps, from the session that built it.
+      if (
+        transcript !== null &&
+        conversationThread()?.segments[0]?.sessionId === sessionId
+      ) {
+        replayBuildSteps(transcript.entries);
+      }
       return {
         messages: res.messages,
         shown: chatMessagesOf(
@@ -1565,6 +1579,22 @@ export function useAI(
       ) {
         const timing = turnTimer.end(message.id);
         if (timing !== null) Internal.log.info(describeTurnTiming(timing));
+        // The first version's turn, if it is this one (`setupMode.ts`):
+        // sent here, or taken over after a reload (`ai_watching`).
+        if (ownedPromptIdsRef.current.has(message.id)) {
+          noteTurnEnded(
+            message.type === "ai_response"
+              ? { status: "ok" }
+              : {
+                  status: "failed",
+                  reason:
+                    message.type === "ai_error"
+                      ? message.message
+                      : "The build was stopped.",
+                },
+            sessionIdRef.current,
+          );
+        }
         // A change not checked yet is checked now, beside what comes next.
         if (message.type === "ai_response") {
           pageCheckRef.current.turnEnded();
@@ -2835,6 +2865,20 @@ export function useAI(
             ),
           });
           chatRef.current?.completeToolCall(message.id, message.toolCallId);
+        } else if (message.name === "report_build_steps") {
+          // The first version's steps (`setupMode.ts`): shown at once.
+          const answer = reportBuildSteps(message.arguments);
+          sendToolResult({
+            type: "ai_tool_result",
+            toolCallId: message.toolCallId,
+            result: answer,
+            ...(answer.success ? {} : { isError: true }),
+          });
+          if (answer.success) {
+            chatRef.current?.completeToolCall(message.id, message.toolCallId);
+          } else {
+            chatRef.current?.errorToolCall(message.id, message.toolCallId);
+          }
         } else if (message.name === "set_session_name") {
           const args = message.arguments as { name: string };
           const name = String(args.name ?? "").slice(0, 60);
@@ -3865,6 +3909,8 @@ export function useAI(
        * session's id at its upload, and the first prompt is still its first.
        */
       const threadFields = promptThreadFields(conversationThread(), sid, phase);
+      /** The first version of a new site is being built: its steps are shown. */
+      const setupBuild = inCodeMode && setupBuildingNow();
       const message: AIPromptMessage = {
         type: "ai_prompt",
         message: contentBlocks,
@@ -3919,6 +3965,7 @@ export function useAI(
               guides: shellTourRef.current !== null,
               projectInstructions: projectContext?.instructions ?? null,
               projectMap: projectContext?.mapText ?? null,
+              setupBuild,
             }),
             tools: assistantTools({
               guides: shellTourRef.current !== null,
@@ -3929,6 +3976,7 @@ export function useAI(
               pageCheck: pageChecked,
               webSearch: valReads.getAssistantSettings().webSearch === true,
               webSearchSetting: valReads.getWebSearchSetting(),
+              setupBuild,
             }),
           },
         ],
@@ -4741,6 +4789,12 @@ export function useAI(
       }
     }
   }, [isChatEnabled, isWsConnected]);
+
+  // Whether the first version's turn may still run (`setupMode.ts`).
+  const anyTurnRunning = promptInFlight || turnBy !== null || isStreaming;
+  useEffect(() => {
+    reportSetupTurnRunning(anyTurnRunning);
+  }, [anyTurnRunning]);
 
   return {
     sendMessage,

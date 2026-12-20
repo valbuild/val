@@ -124,6 +124,8 @@ function setup({
           reason: null,
           removing: ["Blog", "Newsletter"],
         },
+    card: null,
+    firstVersion: null,
   };
 }
 

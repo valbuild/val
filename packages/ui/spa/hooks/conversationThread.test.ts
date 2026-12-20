@@ -11,10 +11,12 @@ import {
   promptThreadFields,
   studioPhase,
   readThread,
+  registerSetupWriter,
   registerThreadRequester,
   setConversationThread,
   threadPosition,
   threadPromptFields,
+  writeSetup,
   type ConversationThread,
 } from "./conversationThread";
 
@@ -33,6 +35,8 @@ function thread(
       features: ["menu", "contact"],
       progress: [],
       proposal: { name: "p1", status: "building", reason: null, removing: [] },
+      card: null,
+      firstVersion: null,
     },
     segments,
   };
@@ -154,6 +158,8 @@ describe("a thread as content sends it", () => {
           reason: null,
           removing: ["Blog"],
         },
+        card: null,
+        firstVersion: null,
       },
       segments: [{ phase: "code", sessionId: S1 }],
     });
@@ -186,6 +192,8 @@ describe("a thread as content sends it", () => {
       features: [],
       progress: [],
       proposal: null,
+      card: null,
+      firstVersion: null,
     });
     if (setup === undefined) throw new Error("no setup");
     expect(setupProposalName(setup)).toBe(null);
@@ -371,6 +379,8 @@ describe("the socket's side of ai_get_thread", () => {
         features: [],
         progress: [],
         proposal: null,
+        card: null,
+        firstVersion: null,
       },
       segments: [{ phase: "code", sessionId: S1 }],
     });
@@ -414,6 +424,104 @@ describe("the socket's side of ai_get_thread", () => {
     await expect(
       requests.request(() => false, { sessionId: S1 }, 5_000),
     ).resolves.toBe(null);
+  });
+});
+
+describe("the setup's card and first version", () => {
+  test("are read when content keeps them, and are null when it does not", () => {
+    const kept = parseConversationThread({
+      setup: {
+        id: "s",
+        card: { closed: true },
+        firstVersion: { status: "building", proposal: "p1" },
+      },
+      segments: [],
+    })?.setup;
+    expect(kept?.card).toEqual({ closed: true });
+    expect(kept?.firstVersion).toEqual({ status: "building", proposal: "p1" });
+    const unknown = parseConversationThread({
+      setup: {
+        id: "s",
+        card: "open",
+        firstVersion: { status: "someday", proposal: "p1" },
+      },
+      segments: [],
+    })?.setup;
+    expect(unknown?.card).toBe(null);
+    expect(unknown?.firstVersion).toBe(null);
+  });
+
+  test("ai_setup_update is sent, and content's ai_setup is read, which nobody else sees", async () => {
+    const sent: unknown[] = [];
+    let n = 0;
+    const requests = createThreadRequests(() => String((n += 1)));
+    const writing = requests.update(
+      (message) => {
+        sent.push(message);
+        return true;
+      },
+      "setup-1",
+      { closed: true },
+      1_000,
+    );
+    expect(sent).toEqual([
+      {
+        type: "ai_setup_update",
+        id: "setup-1",
+        setupId: "setup-1",
+        closed: true,
+      },
+    ]);
+    expect(
+      requests.receive({
+        type: "ai_setup",
+        id: "setup-1",
+        setup: { id: "setup-1", card: { closed: true } },
+      }),
+    ).toBe(true);
+    await expect(writing).resolves.toMatchObject({
+      id: "setup-1",
+      card: { closed: true },
+    });
+  });
+
+  test("not the person's setup, or content that does not know the message: null", async () => {
+    let n = 0;
+    const requests = createThreadRequests(() => String((n += 1)));
+    const send = () => true;
+    const theirs = requests.update(send, "setup-1", { closed: true }, 1_000);
+    requests.receive({ type: "ai_setup", id: "setup-1", setup: null });
+    await expect(theirs).resolves.toBe(null);
+    const older = requests.update(
+      send,
+      "setup-1",
+      { firstVersion: "ready" },
+      1_000,
+    );
+    requests.receive({ type: "ai_error", id: "setup-2", message: "Unknown" });
+    await expect(older).resolves.toBe(null);
+  });
+
+  test("what content answers replaces the thread's setup", async () => {
+    setConversationThread(thread());
+    registerSetupWriter(async (setupId) => ({
+      ...thread().setup,
+      id: setupId,
+      card: { closed: true },
+    }));
+    try {
+      await writeSetup("setup-1", { closed: true }, 1_000);
+      expect(conversationThread()?.setup.card).toEqual({ closed: true });
+    } finally {
+      registerSetupWriter(null);
+      setConversationThread(null);
+    }
+  });
+
+  test("no socket in time: null, and nothing changes", async () => {
+    await expect(writeSetup("setup-1", { closed: true }, 10)).resolves.toBe(
+      null,
+    );
   });
 });
 

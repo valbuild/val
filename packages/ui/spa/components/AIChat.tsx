@@ -84,6 +84,7 @@ import {
   type ChatThreadItem,
   type ChatThreadView,
 } from "./AIChatThread";
+import { PromptCard, SetupBuildInChat } from "./setup/SetupMode";
 import {
   AICreditsLowNotice,
   AICreditsOutNotice,
@@ -601,6 +602,11 @@ export type AIChatProps = {
    * in place of the empty state. Absent for an ordinary chat.
    */
   thread?: ChatThreadView | null;
+  /**
+   * Under the composer: what becomes of a message sent now, when it is not
+   * the usual -- while the first version of a site is built, it waits.
+   */
+  composerHint?: string | null;
   /** Extra class names on the root container */
   className?: string;
   /** Whether the underlying WebSocket connection is ready */
@@ -1112,6 +1118,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     emptyStateOverride,
     aboveComposer,
     thread = null,
+    composerHint = null,
     className,
     isConnected,
     authError,
@@ -2927,16 +2934,33 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         >
           {!authError && thread !== null && (
             <>
-              <MessageBubble
-                message={thread.brief}
-                onRetry={() => {}}
-                onSubmitToolAnswers={() => {}}
-                onCancelToolQuestion={() => {}}
-              />
-              <ProgressLines
-                lines={thread.progress}
-                onChange={draftInComposer}
-              />
+              {thread.prompt !== null ? (
+                <>
+                  {/* The card it came in, as the first message. */}
+                  <div className="flex justify-end">
+                    <PromptCard
+                      size="sm"
+                      brief={thread.prompt.brief}
+                      picture={thread.prompt.picture}
+                      className="w-[88%]"
+                    />
+                  </div>
+                  <SetupBuildInChat mode={thread.prompt.build} />
+                </>
+              ) : (
+                <>
+                  <MessageBubble
+                    message={thread.brief}
+                    onRetry={() => {}}
+                    onSubmitToolAnswers={() => {}}
+                    onCancelToolQuestion={() => {}}
+                  />
+                  <ProgressLines
+                    lines={thread.progress}
+                    onChange={draftInComposer}
+                  />
+                </>
+              )}
               {thread.earlier.map(renderThreadItem)}
               {thread.current.phaseLine !== null && (
                 <PhaseLine label={thread.current.phaseLine} current />
@@ -3323,6 +3347,14 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
                 </span>
               </div>
             </div>
+            {composerHint != null && (
+              <p
+                data-testid="ai-composer-hint"
+                className="m-0 px-1 pt-2 text-[11px] text-fg-secondary-alt"
+              >
+                {composerHint}
+              </p>
+            )}
           </>
         )}
       </div>
