@@ -56,6 +56,28 @@ describe("the overlay's card for a publish the page made itself", () => {
     });
   });
 
+  test("says a blocked publish is not published yet, not that it failed", () => {
+    // A developer's push not live yet: the changes are kept, and did nothing
+    // wrong, so the card waits rather than showing an error.
+    const blocked = press({
+      status: {
+        kind: "failed",
+        message:
+          "A developer changed src/content/deck.val.ts, and the site is not built from their change yet.",
+        actions: ["try-again"],
+        job: "J1",
+        blocked: true,
+      },
+    });
+    expect(ownPublishCard(stateOf(blocked), new Set())?.card).toEqual({
+      kind: "failed",
+      message:
+        "A developer changed src/content/deck.val.ts, and the site is not built from their change yet.",
+      followed: true,
+      waiting: true,
+    });
+  });
+
   test("says a failure on our side in the person's terms, with the raw text under Details", () => {
     const failed = press({
       status: {
