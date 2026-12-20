@@ -1,5 +1,16 @@
 # @valbuild/ui
 
+## 0.161.1
+
+### Patch Changes
+
+- [#1204](https://github.com/valbuild/val/pull/1204) [`dc89327`](https://github.com/valbuild/val/commit/dc893277d81a6079917494b73801bb2f5763db9f) Thanks [@freekh](https://github.com/freekh)! - **The assistant's replies are easier to read.**
+
+  - **Thinking is shown while the assistant thinks, then gets out of the way.** It streams in as it happens, held to five lines with the newest at the bottom, and closes to a single quiet line once the assistant starts answering or using a tool. That line is the thought itself, not a "Thought" label, so you can tell what it was about without opening it. Click it to read all of it. A thought short enough to fit on one line is just shown.
+  - **Tool calls no longer look like replies.** A run of tool calls was a bordered box as heavy as the answer, for what is only a record of what the assistant did. It is now one quiet line, like "Used 3 tools ›", which opens to the list of calls. Questions the assistant asks you, and its requests to turn on code mode, look the same as before.
+  - **Tables in a reply are shown as tables.** They used to come out as a paragraph of `|` characters. Strikethrough, checklists and bare links work too.
+  - **The text in a reply's bubble is no longer pushed up by extra space at the bottom.**
+
 ## 0.161.0
 
 ### Minor Changes
