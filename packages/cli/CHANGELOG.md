@@ -1,5 +1,13 @@
 # @valbuild/cli
 
+## 0.163.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.163.0
+  - @valbuild/language-server@0.163.0
+
 ## 0.162.0
 
 ### Patch Changes

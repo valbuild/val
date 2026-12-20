@@ -1,5 +1,32 @@
 # @valbuild/next
 
+## 0.163.0
+
+### Minor Changes
+
+- [#1211](https://github.com/valbuild/val/pull/1211) [`f6078e2`](https://github.com/valbuild/val/commit/f6078e2d87174e82d4c06c78114801584f6c92f1) Thanks [@freekh](https://github.com/freekh)! - The MCP endpoint works on Val's hosting with no setup. Before, a site deployed there with no variables answered `POST /api/mcp` with a 500 ("this MCP endpoint has no `oauth` config") and `/.well-known/oauth-protected-resource` with a 404, until somebody set `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`.
+
+  `initValMcp` now finds its OAuth settings itself, the first of these that answers:
+
+  1. `oauth` passed to `initValMcp`;
+  2. `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`, both set;
+  3. on Val's hosting: Val's authorization server (`VAL_BUILD_URL`, else `https://admin.val.build`), and `/api/mcp` at the address the request came to, so the project's own address, its custom domains and its proposal addresses all work. Either variable still wins for its half. Pass `path` to `initValMcp` if the endpoint is mounted somewhere else.
+
+  Local development is unchanged: with none of these the endpoint serves local filesystem mode without auth.
+
+  You no longer need to read the two variables in your app and pass them as `oauth`. Code that still does keeps working.
+
+  New: `VAL_MCP=off` turns the endpoint off. `/api/mcp` and the protected-resource document then answer 404 with the header `Val-Mcp: off`, so Val Build can tell a site that turned MCP off from one that is missing the route.
+
+### Patch Changes
+
+- Updated dependencies [[`f6078e2`](https://github.com/valbuild/val/commit/f6078e2d87174e82d4c06c78114801584f6c92f1), [`aafccf6`](https://github.com/valbuild/val/commit/aafccf6326aeb2011fc452e5e8f4e7cf488bfa28)]:
+  - @valbuild/mcp@0.163.0
+  - @valbuild/ui@0.163.0
+  - @valbuild/react@0.163.0
+  - @valbuild/server@0.163.0
+  - @valbuild/language-server@0.163.0
+
 ## 0.162.0
 
 ### Patch Changes
