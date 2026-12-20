@@ -107,8 +107,11 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
   }
 
   protected executeValidate(path: SourcePath, src: Src): ValidationErrors {
+    // The boolean's own validators: like `ArraySchema`, this used to leave them
+    // to the Studio's walk alone, so `val validate` never reported them.
+    const errors = this.executeCustomValidateAt(path, src);
     if (this.opt && (src === null || src === undefined)) {
-      return false;
+      return errors.length > 0 ? { [path]: errors } : false;
     }
     if (typeof src !== "boolean") {
       return {
@@ -117,7 +120,7 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
         ],
       } as ValidationErrors;
     }
-    return false;
+    return errors.length > 0 ? { [path]: errors } : false;
   }
 
   protected executeAssert(

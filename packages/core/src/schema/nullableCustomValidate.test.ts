@@ -211,3 +211,51 @@ describe(".validate() survives .nullable()", () => {
     ]);
   });
 });
+
+/**
+ * `executeValidate` is what `val validate`, the language server and the server
+ * run. The Studio reaches the same validators through its own walk
+ * (`collectCustomValidateTargets` → `executeCustomValidateAt`), so a schema whose
+ * `executeValidate` forgot them looked fine in the Studio and was silently
+ * skipped everywhere else — `s.array()` and `s.boolean()` did, at every depth.
+ * Keyed by the same exhaustive map, so a new factory is checked here too.
+ */
+describe("executeValidate runs .validate()", () => {
+  for (const [name, schema] of Object.entries(nullableAfterValidate)) {
+    test(`s.${name}()`, () => {
+      const errors = schema["executeValidate"](path, null);
+      expect(errors && errors[path]?.map((e) => e.message)).toContain(MESSAGE);
+    });
+  }
+});
+
+describe("executeValidate runs .validate() below a module root", () => {
+  // The shape it was found in: a docs nav, an array inside a router's page.
+  const navSchema = s.router(
+    nextAppRouter,
+    s.object({
+      nav: s
+        .array(
+          s.object({
+            label: s.string(),
+            show: s.boolean().validate((v) => (v ? false : "hidden")),
+          }),
+        )
+        .validate((nav) => (nav.length > 1 ? false : "too short")),
+    }),
+  );
+  test("an array's and a boolean's validators are reported at their own paths", () => {
+    const errors = navSchema["executeValidate"](
+      "/app/[slug]/page.val.ts" as SourcePath,
+      { "/docs": { nav: [{ label: "One", show: false }] } },
+    );
+    expect(errors).toEqual({
+      '/app/[slug]/page.val.ts?p="/docs"."nav"': [
+        { message: "too short", value: [{ label: "One", show: false }] },
+      ],
+      '/app/[slug]/page.val.ts?p="/docs"."nav".0."show"': [
+        { message: "hidden", value: false },
+      ],
+    });
+  });
+});
