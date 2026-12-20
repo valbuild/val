@@ -498,6 +498,13 @@ type MockSetup = {
     removing: string[];
   } | null;
   segments: { phase: "code" | "content"; sessionId: string }[];
+  /**
+   * Setup mode (val `hooks/setupMode.ts`): the prompt card, and the first
+   * version the Studio builds. Absent, as from content before it, for the
+   * flow without setup mode. `ai_setup_update` moves them forward only.
+   */
+  card?: { closed: boolean };
+  firstVersion?: { status: "building" | "ready"; proposal: string | null };
 };
 
 type MockAiSession = {
@@ -6392,6 +6399,32 @@ function linkToSetup(
   }
 }
 
+/**
+ * `ai_setup_update`: forward only -- a card once closed stays closed, a
+ * first version once ready stays ready -- and the setup as it is now, or
+ * `null` for a setup this content does not know. (The service answers
+ * `null` to anyone but the setup's owner too; the mock has one person.)
+ */
+function updateSetup(update: {
+  setupId?: unknown;
+  closed?: unknown;
+  firstVersion?: unknown;
+}): unknown {
+  const setup =
+    typeof update.setupId === "string"
+      ? state.setups.get(update.setupId)
+      : undefined;
+  if (setup === undefined) return null;
+  if (update.closed === true && setup.card !== undefined) {
+    setup.card = { closed: true };
+  }
+  if (update.firstVersion === "ready" && setup.firstVersion !== undefined) {
+    setup.firstVersion = { ...setup.firstVersion, status: "ready" };
+  }
+  const { segments: _segments, ...withoutSegments } = setup;
+  return withoutSegments;
+}
+
 /** `ai_get_thread`: the setup a setup id or a session id is in, or `null`. */
 function threadOf(query: { setupId?: unknown; sessionId?: unknown }): unknown {
   const setup =
@@ -6445,6 +6478,22 @@ aiWss.on("connection", (socket) => {
     }
     if (message.type === "ai_watch_session") {
       watchSession(socket, parsed as { sessionId?: unknown; resume?: unknown });
+      return;
+    }
+    if (message.type === "ai_setup_update" && typeof message.id === "string") {
+      socket.send(
+        JSON.stringify({
+          type: "ai_setup",
+          id: message.id,
+          setup: updateSetup(
+            parsed as {
+              setupId?: unknown;
+              closed?: unknown;
+              firstVersion?: unknown;
+            },
+          ),
+        }),
+      );
       return;
     }
     if (message.type === "ai_get_thread" && typeof message.id === "string") {

@@ -369,6 +369,16 @@ export function SetupPromptCard() {
   );
 }
 
+/**
+ * What is happening when no step is: the prompt being read, before the
+ * plan, or the preview being updated, after the last step.
+ */
+function waitingWords(mode: Extract<SetupMode, { kind: "on" }>): string {
+  return mode.steps.length === 0
+    ? "Reading your prompt"
+    : "Updating the preview";
+}
+
 /** How long the card takes to go into the assistant. */
 const CLOSE_MS = 420;
 
@@ -441,8 +451,8 @@ function CardStatus({
           </p>
         )}
         <p className="m-0 text-[12.5px] leading-normal text-fg-secondary-alt">
-          What was built so far is kept. Try again to let the assistant carry
-          on from there.
+          What was built so far is kept. Try again to let the assistant carry on
+          from there.
         </p>
         <div className="mt-0.5 flex items-center gap-2">
           <button
@@ -478,7 +488,7 @@ function CardStatus({
         )}
       </div>
       <div className="-mt-1 pl-[18px] text-[13.5px] text-fg-secondary">
-        {current !== null ? `${current.doing}…` : "Reading your prompt…"}
+        {`${current?.doing ?? waitingWords(mode)}…`}
       </div>
       <BuildProgress steps={mode.steps} />
       <p className="m-0 text-[12.5px] leading-normal text-fg-secondary-alt">
@@ -551,8 +561,8 @@ export function SetupBuildPill() {
           : "Building your site"}
       </span>
       {mode.status === "building" && (
-        <span className="truncate text-fg-secondary">
-          {mode.current?.doing ?? "Reading your prompt"}
+        <span className="min-w-[4.5rem] truncate text-fg-secondary">
+          {mode.current?.doing ?? waitingWords(mode)}
         </span>
       )}
       {mode.status === "building" && mode.current !== null && (
