@@ -91,17 +91,22 @@ const artifactsResponse: z.ZodType<ArtifactsResponse> = z.object({
   problems: z.array(publishProblem),
 });
 
+/** What content's verify and promote say each of their steps took. */
+const stepTimings = z.array(z.object({ step: z.string(), ms: z.number() }));
+
 const verifyResponse: z.ZodType<VerifyResponse> = z.object({
   state: publishState,
   ok: z.boolean(),
   previewUrl: z.string().nullable(),
   problems: z.array(publishProblem),
+  timings: stepTimings.optional(),
 });
 
 const promoteResponse: z.ZodType<PromoteResponse> = z.object({
   state: publishState,
   url: z.string().nullable(),
   commit: z.string().nullable(),
+  timings: stepTimings.optional(),
 });
 
 const statusResponse: z.ZodType<StatusResponse> = z.object({

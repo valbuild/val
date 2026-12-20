@@ -77,7 +77,9 @@ Options:
   --strict                 Let a validation warning stop the publish too
   --no-typecheck           Build without typechecking the project. It runs by default,
                            before anything is built, and a type error stops the
-                           publish`,
+                           publish
+  --timings                Print how long each step took when the publish ends
+  --timings-file [path]    Write each step's start and length to this file, as JSON`,
 
   check: `Description: run this project's checks (*.check.ts, and checks.pages in val.config)
   in a real browser against a running app, and say which pass. Runs on this machine, in

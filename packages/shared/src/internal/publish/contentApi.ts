@@ -171,6 +171,8 @@ export type ContentPublishApi = {
         /** Where the canary can be looked at, when it rendered. */
         previewUrl: string | null;
         problems: PublishProblem[];
+        /** How long each step took, in order: for `val publish --timings`. */
+        timings?: { step: string; ms: number }[];
       };
     };
   };
@@ -187,6 +189,8 @@ export type ContentPublishApi = {
         state: PublishState;
         url: string | null;
         commit: string | null;
+        /** How long each step took, in order: for `val publish --timings`. */
+        timings?: { step: string; ms: number }[];
       };
     };
   };
