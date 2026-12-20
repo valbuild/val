@@ -65,7 +65,8 @@ export type CommentStore = {
    * still this tab's to send, held afresh. One another tab has since taken
    * (this tab was asleep past {@link LOCK_EXPIRES_MS}, and it locked it to
    * a message of its own, or sent it) is dropped from the lock. `null` if
-   * there is no such lock.
+   * there is no such lock, or if its chat is not on screen and storage would
+   * not take it: then the message's own copy is what there is.
    */
   claim(batch: string): AssistantComment[] | null;
   /**
@@ -272,14 +273,15 @@ export function createCommentStore(
     return lock === undefined ? undefined : { tab, at: lock.at };
   };
   /**
-   * Whether the chat on screen is in memory only: its last write failed, so
-   * reading it back would lose what storage would not take.
+   * The chats whose last write failed, so storage is behind them. The one
+   * on screen is in memory, and reading it back would lose what storage
+   * would not take. Another is nowhere but in the messages it was locked to.
    */
-  let unsaved = false;
+  const unsaved = new Set<string>();
   let current = chat;
   const save = (key: string, state: Stored) => {
-    const saved = write(storeOf(key), key, state, heldBy);
-    if (key === current) unsaved = !saved;
+    if (write(storeOf(key), key, state, heldBy)) unsaved.delete(key);
+    else unsaved.add(key);
   };
   /** The highest number each chat has sent, as far as this tab knows. */
   const usedIn = new Map<string, number>();
@@ -291,7 +293,7 @@ export function createCommentStore(
    */
   const load = (key: string): Stored => {
     // The chat on screen whose last write failed: storage is behind it.
-    if (key === current && unsaved) return state;
+    if (key === current && unsaved.has(key)) return state;
     const stored = read(storeOf(key), key) ?? { next: 1, drafts: [] };
     const batchOf = new Map<number, string>();
     for (const [batch, lock] of locks) {
@@ -504,7 +506,7 @@ export function createCommentStore(
       if (chat === current) return;
       if (current === NEW_CHAT) leftNew = state;
       current = chat;
-      unsaved = false;
+      unsaved.delete(current);
       state = load(chat);
       changed();
     },
@@ -563,6 +565,9 @@ export function createCommentStore(
     claim(batch) {
       const lock = locks.get(batch);
       if (lock === undefined) return null;
+      // Storage never took this chat's drafts: the message has them, and
+      // there is nothing to compare them with.
+      if (lock.chat !== current && unsaved.has(lock.chat)) return null;
       lock.at = now();
       // `load` drops from the lock what another tab has taken meanwhile.
       const fresh = load(lock.chat);

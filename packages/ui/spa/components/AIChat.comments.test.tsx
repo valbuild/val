@@ -437,3 +437,20 @@ test("a failed send's comments go back on the tray when another chat opens", () 
   switchChat(null);
   expect(comments.store.list().map((c) => c.text)).toEqual(["Shorter"]);
 });
+
+test("a page closing puts back what was waiting, and not what the server has", () => {
+  const { comments, chat, steerIds } = renderChat({ steer: true });
+  act(() => chat.current?.startAssistantMessage("m1"));
+  act(() => {
+    comments.store.add("Sent", [TITLE]);
+  });
+  act(() => {
+    comments.sendRequested.set(true);
+  });
+  act(() => chat.current?.steerStatus(steerIds[0], "accepted"));
+  act(() => {
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  // The server has the steer: its comments are not drafts again.
+  expect(comments.store.list()).toEqual([]);
+});

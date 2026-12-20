@@ -2498,22 +2498,31 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    * the tray -- except a sent steer's: the server has it, or may have, and
    * an answer about it may come.
    */
-  useEffect(
-    () => () => {
-      const store = commentsRef.current?.store;
-      if (store === undefined) return;
-      for (const steer of outboxRef.current.steers) {
-        if (
-          (steer.state === "sending" || steer.state === "accepted") &&
-          steer.message.commentBatch !== undefined
-        ) {
-          store.release(steer.message.commentBatch);
-        }
+  const letGoOfComments = useCallback(() => {
+    const store = commentsRef.current?.store;
+    if (store === undefined) return;
+    for (const steer of outboxRef.current.steers) {
+      if (
+        (steer.state === "sending" || steer.state === "accepted") &&
+        steer.message.commentBatch !== undefined
+      ) {
+        store.release(steer.message.commentBatch);
       }
-      store.unlockAll();
-    },
-    [],
-  );
+    }
+    store.unlockAll();
+  }, []);
+  useEffect(() => {
+    // A page closing or reloading takes this chat with it, as an unmount
+    // does. One kept for going back to (`persisted`) keeps its messages.
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) letGoOfComments();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      letGoOfComments();
+    };
+  }, [letGoOfComments]);
 
   const clearQueue = useCallback(() => {
     putCommentsBack(outboxRef.current.queue);
@@ -2643,6 +2652,21 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         // With the comments it was written with, not whatever is on the
         // tray now: those are for the next message.
         const retryComments = commentsToSend(errorMsg);
+        if (
+          errorMsg.commentBatch !== undefined &&
+          retryComments.length === 0 &&
+          getTextContent(errorMsg.content).trim() === "" &&
+          (errorMsg.attachments?.length ?? 0) === 0 &&
+          (errorMsg.userDoc === undefined ||
+            collectImageKeysFromDoc(errorMsg.userDoc).length === 0)
+        ) {
+          // Comments alone, and another tab has sent them all meanwhile:
+          // nothing is left to send.
+          setCompletedMessages((prev) =>
+            prev.filter((m) => m.id !== errorMsgId),
+          );
+          return;
+        }
         const sent = onSendMessage
           ? retryComments.length > 0
             ? onSendMessage(

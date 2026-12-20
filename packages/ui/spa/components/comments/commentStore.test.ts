@@ -438,3 +438,20 @@ test("with storage refusing writes, the drafts stay on screen", () => {
   store.storageChanged(null);
   expect(store.list().map((c) => c.text)).toEqual(["a"]);
 });
+
+test("a message in a chat storage would not take keeps its own comments", () => {
+  const full: StorageLike = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error("QuotaExceededError");
+    },
+    removeItem: () => {},
+  };
+  const store = createCommentStore(full, "chat", memoryStorage());
+  store.add("a", [field("title")]);
+  store.lock("m1");
+  // Its message waits while another chat is opened.
+  store.setChat("other");
+  // Storage has nothing of "chat": the message's own copy is what there is.
+  expect(store.claim("m1")).toBeNull();
+});
