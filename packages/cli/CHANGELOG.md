@@ -1,5 +1,22 @@
 # @valbuild/cli
 
+## 0.162.0
+
+### Patch Changes
+
+- [#1198](https://github.com/valbuild/val/pull/1198) [`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461) Thanks [@freekh](https://github.com/freekh)! - `val publish` no longer rebuilds the dependency layer when nothing it is built from has changed. It hashes the lockfile, the installed versions of the dependencies the site imports, their stylesheets, the platform's base layer and the builder's version, and declares that key with the layer. When Val Build hands the same key back, the publish names the layer Val Build already holds instead of building it, which saves several seconds per publish on a CI runner.
+
+  A project without a lockfile, or with a dependency linked in from a workspace rather than installed, always builds its layer. `val publish --rebuild-layer` builds it regardless.
+
+- [#1197](https://github.com/valbuild/val/pull/1197) [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77) Thanks [@freekh](https://github.com/freekh)! - `val publish --timings` prints how long each step of the publish took once it ends: validating, typechecking, building the dependency layer and the site, uploading, and content's check of the build. `--timings-file <path>` writes the same steps as JSON, with when each one started, so a CI job can keep them. Both work on a publish that fails too. Where content reports how long its own verify and promote steps took, they are listed under each.
+
+- [#1197](https://github.com/valbuild/val/pull/1197) [`bd6326c`](https://github.com/valbuild/val/commit/bd6326c419da35a861a29e92df984f86d10fc3c9) Thanks [@freekh](https://github.com/freekh)! - `val publish` typechecks the project while it builds the dependency layer and the site, instead of before them, on a worker thread. A type error still stops the publish before anything is sent to Val. On a CI runner this saves a few seconds per publish: about 2–3 s on 2 cores, and about 4 s on 4.
+- Updated dependencies [[`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461), [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77)]:
+  - @valbuild/tanstack-build@0.162.0
+  - @valbuild/shared@0.162.0
+  - @valbuild/language-server@0.162.0
+  - @valbuild/server@0.162.0
+
 ## 0.161.2
 
 ### Patch Changes
