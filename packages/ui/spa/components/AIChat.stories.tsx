@@ -921,6 +921,55 @@ export const ToolsWithError: Story = {
   },
 };
 
+/**
+ * A call that failed because the assistant got it wrong, and its retry that
+ * worked: nothing in it for the person. The row does not count the failure
+ * or turn red; opened, the call says it did not work, quietly, with the
+ * tool's own words under it.
+ */
+export const ToolsFailedThenRetried: Story = {
+  args: {
+    initialMessages: [
+      {
+        id: "tool-retry-user",
+        role: "user",
+        content: "Fix the typo in the first blog post's title",
+        status: "complete",
+      },
+      {
+        id: "tool-retry-assistant",
+        role: "assistant",
+        content: 'Fixed: the title now reads "Getting started with Val".',
+        status: "complete",
+        toolActivities: [
+          {
+            toolCallId: "tr-1",
+            name: "get_source",
+            status: "complete",
+            detail: "/content/posts.val.ts",
+          },
+          {
+            toolCallId: "tr-2",
+            name: "create_patch",
+            status: "error",
+            detail: "/content/posts.val.ts",
+            error:
+              'Path "/0/tittle" does not exist in /content/posts.val.ts. ' +
+              "Known fields: title, slug, publishedAt, body.",
+          },
+          {
+            toolCallId: "tr-3",
+            name: "create_patch",
+            status: "complete",
+            detail: "/content/posts.val.ts",
+          },
+        ],
+        turnStats: endTurn(startTurn(0), 6_400, { outputTokens: 610 }),
+      },
+    ],
+  },
+};
+
 /** Several turns, each with its own tool row, as a session looks scrolled back. */
 export const ToolsAcrossTurns: Story = {
   args: {
