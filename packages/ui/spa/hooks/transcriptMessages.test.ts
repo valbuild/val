@@ -1,9 +1,12 @@
 import type { AITranscriptEntry } from "@valbuild/shared/internal";
+import type { SourcePath } from "@valbuild/core";
 import {
   chatMessagesOf,
   transcriptToChatMessages,
   type TurnSnapshot,
 } from "./transcriptMessages";
+import { promptContentBlocks, withComments } from "./steerWire";
+import type { AssistantComment } from "../components/comments/assistantComments";
 
 const TURN = "turn-1";
 let seq = 0;
@@ -331,4 +334,39 @@ describe("a turn running when the chat is opened: the log, then the snapshot", (
       ],
     });
   });
+});
+
+test("a message's comments are shown under it, not as their tags", () => {
+  const comments: AssistantComment[] = [
+    {
+      n: 3,
+      text: "Shorter",
+      targets: [
+        {
+          kind: "field",
+          path: "/content/home.val.ts?p=title" as SourcePath,
+          label: "Title",
+          excerpt: "Build better websites",
+        },
+      ],
+    },
+  ];
+  // What the Studio sends is what is stored: the same functions build it.
+  const sent = withComments(
+    promptContentBlocks("Tidy up", undefined, null),
+    comments,
+  );
+  const entry: AITranscriptEntry = {
+    kind: "user",
+    ...at(),
+    from: "person",
+    messageId: "m1",
+    content: sent.flatMap((block): { type: "text"; text: string }[] =>
+      block.type === "text" ? [{ type: "text", text: block.text }] : [],
+    ),
+    authorId: null,
+  };
+  const [question] = read([entry, said("Done."), ended("end_turn")]);
+  expect(question.comments).toEqual(comments);
+  expect(JSON.stringify(question.content)).not.toContain("<comments>");
 });
