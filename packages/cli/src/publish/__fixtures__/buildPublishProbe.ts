@@ -215,6 +215,33 @@ export const Route = createFileRoute("/schema")({
 `,
 };
 
+/**
+ * Build tools in `dependencies`, where the starter templates list them, and a
+ * dependency nothing imports that cannot be built. None is installed here, so
+ * a layer that tried to build one would skip it.
+ */
+const BUILD_TOOLS: Record<string, string> = {
+  "package.json": JSON.stringify({
+    ...(JSON.parse(PROJECT["package.json"]!) as object),
+    dependencies: {
+      ...(
+        JSON.parse(PROJECT["package.json"]!) as {
+          dependencies: Record<string, string>;
+        }
+      ).dependencies,
+      "@tailwindcss/vite": "^4.0.0",
+      tailwindcss: "^4.0.0",
+      // Not a build tool by name: skipped, and said to be unneeded at runtime.
+      "unused-and-unbuildable": "^1.0.0",
+    },
+  }),
+  // As every TanStack Start project has it: what the build reads, not the site.
+  "vite.config.ts":
+    'import { defineConfig } from "vite";\n' +
+    'import tailwindcss from "@tailwindcss/vite";\n' +
+    "export default defineConfig({ plugins: [tailwindcss()] });\n",
+};
+
 function writeProject(extra: Record<string, string> = {}): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "val-publish-probe-"));
   for (const [key, text] of Object.entries({ ...PROJECT, ...extra })) {
@@ -473,8 +500,17 @@ function wiredBranchOf(source: Buffer): string | null {
       fs.rmSync(relockedRoot, { recursive: true, force: true });
     }
 
+    const buildToolsRoot = writeProject(BUILD_TOOLS);
+    const eleventh = await startFakeContentService({ token: TOKEN });
+    const buildTools = await publishOnce(buildToolsRoot, eleventh).finally(
+      () => {
+        eleventh.close();
+        fs.rmSync(buildToolsRoot, { recursive: true, force: true });
+      },
+    );
+
     process.stdout.write(
-      `${JSON.stringify({ fresh, held, elsewhere, typeError, pinSkew, newDependency, keyed, reused, rebuilt, relocked })}\n`,
+      `${JSON.stringify({ fresh, held, elsewhere, typeError, pinSkew, newDependency, keyed, reused, rebuilt, relocked, buildTools })}\n`,
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
