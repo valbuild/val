@@ -227,6 +227,14 @@ const buildTargetResponse = z.object({
     modules: z.record(z.string(), z.string()),
     css: z.record(z.string(), z.string()),
     workerOnly: z.array(z.string()),
+    /*
+     * What this layer was built from (`layerInputKey` in
+     * @valbuild/tanstack-build), as the publish that sent it declared: a
+     * publisher with the same inputs names the layer instead of building it.
+     * Null when no publish said, and absent from a content service that
+     * predates it -- both mean "build it".
+     */
+    inputKey: z.string().nullable().optional(),
   }),
   /**
    * The project's branch: what a build is wired at, so its Val saves where

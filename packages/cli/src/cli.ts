@@ -84,6 +84,9 @@ async function main(): Promise<void> {
       strict: {
         type: "boolean",
       },
+      rebuildLayer: {
+        type: "boolean",
+      },
       timings: {
         type: "boolean",
       },
@@ -229,6 +232,7 @@ async function main(): Promise<void> {
         skipValidation: flags.skipValidation,
         strict: flags.strict,
         typecheck: flags.typecheck,
+        rebuildLayer: flags.rebuildLayer,
         fix: flags.fix,
         timings: flags.timings,
         timingsFile: flags.timingsFile,

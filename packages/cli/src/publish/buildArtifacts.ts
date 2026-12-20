@@ -45,6 +45,12 @@ export type BuiltArtifacts =
       layerRev?: string | null;
       /** The base layer this was built against: the build target's `base.rev`. */
       baseRev: string;
+      /**
+       * What the layer `layerRev` names was built from (`layerInputKey`),
+       * for content to keep beside it. Absent when there is no layer, or
+       * its inputs could not all be read.
+       */
+      layerInputKey?: string;
       warnings: string[];
       /** The project's typecheck, made on the install the layer was built from. */
       typecheck: BuildTypecheck;
@@ -358,6 +364,14 @@ export async function buildArtifacts(options: {
   contentHost: string;
   /** The commit this checkout is at, and the branch it publishes. */
   git: { commit: string; branch: string } | null;
+  /**
+   * What content says the layer it holds (`target.project.rev`) was built
+   * from: its `project.inputKey`. When this build's inputs are the same, the
+   * layer is named rather than built.
+   */
+  heldLayerKey?: string | null;
+  /** Build the layer even when content holds one of the same inputs. */
+  rebuildLayer?: boolean;
   env?: NodeJS.ProcessEnv;
   log?: (line: string) => void;
   /** Where to write; a fresh temporary directory by default. */
@@ -472,7 +486,6 @@ export async function buildArtifacts(options: {
     }
 
     // The dependency layer: from what the project imports, of what it declares.
-    log("Building the dependency layer");
     const manifest: { dependencies?: Record<string, string> } = (() => {
       try {
         return JSON.parse(sources["package.json"] ?? "{}");
@@ -513,7 +526,46 @@ export async function buildArtifacts(options: {
           "could not check that the project's dependencies import only what it has.",
       );
     }
+    /*
+     * The layer content holds, when this one would be the same.
+     *
+     * Its `rev` is a digest of the built chunks, so comparing revs needs the
+     * build -- which on a CI runner is most of a publish's build, and on
+     * nearly every publish makes the layer content already has. The input key
+     * is known before: the lockfile, the installed versions, the specifiers
+     * and stylesheets, the base layer and the builder. The same key is the
+     * same layer, and content's specifier map, stylesheets and server-only
+     * list are what this build would have made.
+     *
+     * A builder from before the key has no `layerInputKey`, and builds.
+     */
+    const inputKey =
+      deps.length > 0 && "layerInputKey" in node
+        ? await timer.step("layer input key", () =>
+            node.layerInputKey(root, deps, css, target.base),
+          )
+        : null;
+    const heldRev = target.project.rev;
+    const reused =
+      inputKey !== null &&
+      options.rebuildLayer !== true &&
+      options.heldLayerKey === inputKey &&
+      heldRev !== null &&
+      heldRev !== "none"
+        ? heldRev
+        : null;
+    log(
+      reused !== null
+        ? "Using the dependency layer content holds: nothing it is built from has changed"
+        : "Building the dependency layer",
+    );
     const layer = await timer.step("dependency layer", async (layering) => {
+      if (reused !== null) {
+        layering.note(
+          `${deps.length} dependencies, not built: content holds the layer of these inputs`,
+        );
+        return null;
+      }
       const built = await node.buildVendorLayer(root, deps, css, {
         base: target.base,
         resolvePlatformModule: () => null,
@@ -565,7 +617,9 @@ export async function buildArtifacts(options: {
     const built = await timer.step("site", () =>
       builder.buildUserApp({
         files,
-        target: targetWithLayer(target, layer),
+        // Content's half as it is, when that is the layer: it says what this
+        // build would have said, from the build that made it.
+        target: reused !== null ? target : targetWithLayer(target, layer),
         env: publicEnv(options.env ?? process.env),
         publicFiles: readPublicFiles(root),
         assets,
@@ -615,7 +669,8 @@ export async function buildArtifacts(options: {
      * a fact rather than a hope.
      */
     let layerRev: string | null | undefined;
-    if (layer === null) layerRev = null;
+    if (reused !== null) layerRev = reused;
+    else if (layer === null) layerRev = null;
     else if (layer.rev === target.project.rev) layerRev = layer.rev;
     else {
       await timer.step("write layer", async () =>
@@ -630,6 +685,14 @@ export async function buildArtifacts(options: {
       linksOwnCss: built.linksOwnCss,
       ...(layerRev !== undefined ? { layerRev } : {}),
       baseRev: target.base.rev,
+      // The key of the layer this names: the one built here, or the one
+      // content holds because the keys matched. Not of no layer, nor of one
+      // that could carry nothing.
+      ...(inputKey !== null &&
+      layerRev !== null &&
+      (reused !== null || (layer !== null && layer.rev !== "none"))
+        ? { layerInputKey: inputKey }
+        : {}),
       warnings,
       typecheck,
     };
