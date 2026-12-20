@@ -186,7 +186,11 @@ function parseTarget(line: string): CommentTarget | null {
   return null;
 }
 
-/** The comments in a block {@link commentsBlock} wrote; null if it is not one. */
+/**
+ * The comments in a block {@link commentsBlock} wrote; null if it is not one.
+ * It never writes one without a comment, so text that only looks like it is
+ * someone's own, and stays.
+ */
 export function commentsOfBlock(text: string): AssistantComment[] | null {
   const trimmed = text.trim();
   if (!trimmed.startsWith(OPEN) || !trimmed.endsWith(CLOSE)) return null;
@@ -199,7 +203,7 @@ export function commentsOfBlock(text: string): AssistantComment[] | null {
       .filter((target): target is CommentTarget => target !== null);
     comments.push({ n: Number(match[1]), text: unescape(match[3]), targets });
   }
-  return comments;
+  return comments.length === 0 ? null : comments;
 }
 
 /**

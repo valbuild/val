@@ -141,6 +141,8 @@ function CommentRow({
           value={editing}
           onChange={(e) => setEditing(e.target.value)}
           onKeyDown={(e) => {
+            // Not the Enter that picks an input method's candidate.
+            if (e.nativeEvent.isComposing) return;
             if (e.key === "Enter" && editing.trim() !== "") {
               onEdit(editing.trim());
               setEditing(null);

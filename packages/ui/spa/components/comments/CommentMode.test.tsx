@@ -136,6 +136,16 @@ describe("comment mode", () => {
     expect(pressed).toEqual(["title"]);
   });
 
+  test("the Enter that picks an input method's candidate does not save", () => {
+    const { comments, box } = setup();
+    fireEvent.click(screen.getByTestId("title"));
+    const textarea = screen.getByPlaceholderText("What should change here?");
+    fireEvent.change(textarea, { target: { value: "短く" } });
+    fireEvent.keyDown(textarea, { key: "Enter", isComposing: true });
+    expect(box()).not.toBeNull();
+    expect(comments.store.list()).toEqual([]);
+  });
+
   test("what is written is saved as a numbered comment on the target", () => {
     const { comments, box, write } = setup();
     fireEvent.click(screen.getByTestId("title"));

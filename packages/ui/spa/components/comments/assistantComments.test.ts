@@ -122,6 +122,18 @@ describe("withoutComments", () => {
     });
   });
 
+  test("leaves someone's own text that only looks like a block", () => {
+    const text = "<comments>\nmy own words\n</comments>";
+    expect(withoutComments([{ type: "text", text }])).toEqual({
+      content: [{ type: "text", text }],
+      comments: [],
+    });
+    expect(withoutComments(`Hi\n\n${text}`)).toEqual({
+      content: `Hi\n\n${text}`,
+      comments: [],
+    });
+  });
+
   test("leaves a message without comments as it is", () => {
     expect(withoutComments("Just a question")).toEqual({
       content: "Just a question",
