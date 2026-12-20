@@ -294,6 +294,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(`${header}.${payload}.${der}`),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
