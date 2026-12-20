@@ -283,6 +283,72 @@ test("built while the card is open: the card goes into the assistant by itself, 
   });
 });
 
+/** How much of the card's bar is full: the done segments' share of its width. */
+async function barFilled(page: Page): Promise<number> {
+  return studioOf(page)
+    .getByTestId("setup-progress")
+    .evaluate((bar) => {
+      const total = bar.getBoundingClientRect().width;
+      let filled = 0;
+      for (const segment of Array.from(bar.children)) {
+        if (segment.getAttribute("data-state") === "done") {
+          filled += segment.getBoundingClientRect().width;
+        }
+      }
+      return total === 0 ? 0 : filled / total;
+    });
+}
+
+test("the bar never goes back when the assistant plans again with more steps", async ({
+  page,
+}) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({
+    steps: [
+      { type: "tool", name: "report_build_steps", arguments: PLAN },
+      { type: "tool", name: "report_build_steps", arguments: { done: "plan" } },
+      { type: "tool", name: "report_build_steps", arguments: { done: "hero" } },
+      { type: "pause", ms: 4_000 },
+      {
+        type: "tool",
+        name: "report_build_steps",
+        arguments: {
+          steps: [
+            ...PLAN.steps,
+            { id: "hours", doing: "Adding the opening hours", done: "Hours" },
+            { id: "about", doing: "Writing about the bakery", done: "About" },
+            {
+              id: "cakes",
+              doing: "Writing the wedding cakes page",
+              done: "Wedding cakes page",
+            },
+          ],
+        },
+      },
+      { type: "pause", ms: 60_000 },
+    ],
+    response: READY_ANSWER,
+  });
+  await arrive(page);
+  const studio = studioOf(page);
+  await expect(studio.getByText("Step 3 of 3", { exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  const before = await barFilled(page);
+  expect(before).toBeCloseTo(2 / 3, 1);
+  await shot(page, "progress-before-replan");
+
+  // Planned again with six steps: 2 of 6 would be a third; the bar keeps
+  // its two thirds, and the step count goes on from where it was.
+  await expect(studio.getByText("Step 3 of 6", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  const after = await barFilled(page);
+  expect(after).toBeGreaterThanOrEqual(before - 0.02);
+  await shot(page, "progress-after-replan");
+});
+
 test("content that does not know first versions opens the Studio as before", async ({
   page,
 }) => {
