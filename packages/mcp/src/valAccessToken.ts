@@ -368,9 +368,22 @@ export function readBearerToken(request: Request): string | null {
   return token ? token : null;
 }
 
+/**
+ * `project` is this app's own, `org/name` as `val.config` (or `VAL_PROJECT`)
+ * names it, and the token's `val_project` claim has to be the same.
+ *
+ * The audience alone is not enough. The authorization server ties a project
+ * to an endpoint by the address the project names, and anyone can make a
+ * project and name an address that is not theirs: this site's, say, while no
+ * other project names it. Their token would then carry this endpoint as its
+ * audience. It names their project, though, so it is refused here. A token
+ * with no project, or an app that does not know its own, is refused too:
+ * there is nothing to compare.
+ */
 export async function verifyValAccessToken(
   request: Request,
   config: ValOAuthConfig,
+  project: string | null,
 ): Promise<ValAccessTokenResult> {
   const token = readBearerToken(request);
   if (token === null) {
@@ -510,6 +523,16 @@ export async function verifyValAccessToken(
   const subject = payload.sub;
   if (typeof subject !== "string" || subject.length === 0) {
     return invalidToken("The access token has no subject.");
+  }
+  if (project === null) {
+    return invalidToken(
+      "This app does not know which Val project it is, so it cannot check that the access token is for it. Set `project` in val.config, or VAL_PROJECT.",
+    );
+  }
+  if (payload.val_project !== project) {
+    return invalidToken(
+      "The access token is for another Val project (val_project claim).",
+    );
   }
 
   const scopes = readScopes(payload.scope);

@@ -25,6 +25,8 @@ import {
 
 const ISSUER = "https://admin.val.build";
 const RESOURCE = "https://acme.example.com/api/mcp";
+/** The app's own project, as val.config names it. */
+const PROJECT = "acme/site";
 
 type Keys = { privateKeyPem: string; publicJwk: Record<string, unknown> };
 
@@ -56,6 +58,7 @@ function signToken(
     iss: ISSUER,
     aud: RESOURCE,
     sub: "profile-123",
+    val_project: PROJECT,
     iat: nowSeconds,
     exp: nowSeconds + 15 * 60,
     ...claims,
@@ -161,6 +164,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(token),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     expect(res).toEqual({
@@ -173,6 +177,36 @@ describe("verifyValAccessToken", () => {
     });
   });
 
+  test("refuses a token for another project, or for none, at this endpoint's address", async () => {
+    const keys = makeKeys();
+    const jwks = serveJwks([keys.publicJwk]);
+    // Someone made a project that named this site's address, and was given a
+    // token for this endpoint: its audience is right, its project is not.
+    for (const claims of [
+      { val_project: "mallory/site" },
+      { val_project: undefined },
+      { val_project: 42 },
+    ]) {
+      const res = await verifyValAccessToken(
+        request(signToken(keys, { scope: "val:read val:write", ...claims })),
+        oauth(jwks.fetchImpl),
+        PROJECT,
+      );
+      expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
+    }
+  });
+
+  test("an app that does not know its project accepts no token", async () => {
+    const keys = makeKeys();
+    const jwks = serveJwks([keys.publicJwk]);
+    const res = await verifyValAccessToken(
+      request(signToken(keys, { scope: "val:read" })),
+      oauth(jwks.fetchImpl),
+      null,
+    );
+    expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
+  });
+
   test("distinguishes no token from a bad one", async () => {
     const keys = makeKeys();
     const jwks = serveJwks([keys.publicJwk]);
@@ -180,6 +214,7 @@ describe("verifyValAccessToken", () => {
     const missing = await verifyValAccessToken(
       request(),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
     // `invalid_request`, not `invalid_token`: a client that has not authorized
     // yet must be invited to, and RFC 6750 gives the two different codes.
@@ -191,6 +226,7 @@ describe("verifyValAccessToken", () => {
     const garbage = await verifyValAccessToken(
       request("not-a-jwt"),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
     expect(garbage).toMatchObject({
       status: "refused",
@@ -209,6 +245,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(token),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
@@ -232,6 +269,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(tampered),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     // The point of verifying before reading: a swapped `sub` would otherwise
@@ -272,6 +310,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(token),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     // Audience binding: without it, one Val site's token works against every
@@ -293,6 +332,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(token),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     // RFC 7519 allows an array, and a token may legitimately be addressed to
@@ -311,6 +351,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(token),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
@@ -328,6 +369,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(token),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
@@ -346,6 +388,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(token),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     // A bearer token with no expiry is a permanent grant. This is the exact
@@ -364,6 +407,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(token),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     // Ten seconds past expiry is inside the default tolerance. Nobody can tell
@@ -392,6 +436,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(unsigned),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
@@ -429,6 +474,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(forged),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
@@ -442,6 +488,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(token),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     // `insufficient_scope` is a 403 rather than an invitation to authorize
@@ -460,6 +507,7 @@ describe("verifyValAccessToken", () => {
       const res = await verifyValAccessToken(
         request(signToken(keys, { scope })),
         oauth(jwks.fetchImpl),
+        PROJECT,
       );
       // Read generously and an array someone sent would authorize a write.
       expect(res).toMatchObject({
@@ -476,7 +524,11 @@ describe("verifyValAccessToken", () => {
       new Response("boom", { status: 500 });
     const token = signToken(keys, { scope: "val:read" });
 
-    const res = await verifyValAccessToken(request(token), oauth(failing));
+    const res = await verifyValAccessToken(
+      request(token),
+      oauth(failing),
+      PROJECT,
+    );
 
     expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
     if (res.status === "refused") {
@@ -496,6 +548,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(signToken(newKeys, { scope: "val:read" })),
       oauth(jwks.fetchImpl),
+      PROJECT,
     );
 
     expect(res.status).toBe("ok");
@@ -507,9 +560,9 @@ describe("verifyValAccessToken", () => {
     const token = signToken(keys, { scope: "val:read" });
     const config = oauth(jwks.fetchImpl);
 
-    await verifyValAccessToken(request(token), config);
-    await verifyValAccessToken(request(token), config);
-    await verifyValAccessToken(request(token), config);
+    await verifyValAccessToken(request(token), config, PROJECT);
+    await verifyValAccessToken(request(token), config, PROJECT);
+    await verifyValAccessToken(request(token), config, PROJECT);
 
     // The cache has to outlive the request or it is not a cache: three calls
     // that each fetched the issuer's keys would put a round trip on every tool
@@ -524,9 +577,9 @@ describe("verifyValAccessToken", () => {
     const config = oauth(jwks.fetchImpl);
 
     const results = await Promise.all([
-      verifyValAccessToken(request(token), config),
-      verifyValAccessToken(request(token), config),
-      verifyValAccessToken(request(token), config),
+      verifyValAccessToken(request(token), config, PROJECT),
+      verifyValAccessToken(request(token), config, PROJECT),
+      verifyValAccessToken(request(token), config, PROJECT),
     ]);
 
     expect(results.every((res) => res.status === "ok")).toBe(true);
@@ -545,6 +598,7 @@ describe("verifyValAccessToken", () => {
     await verifyValAccessToken(
       request(signToken(oldKeys, { scope: "val:read" }, { kid: "old-key" })),
       config,
+      PROJECT,
     );
     expect(jwks.calls()).toBe(1);
 
@@ -555,6 +609,7 @@ describe("verifyValAccessToken", () => {
     const res = await verifyValAccessToken(
       request(signToken(newKeys, { scope: "val:read" }, { kid: "new-key" })),
       config,
+      PROJECT,
     );
 
     expect(res.status).toBe("ok");
@@ -565,6 +620,7 @@ describe("verifyValAccessToken", () => {
     const again = await verifyValAccessToken(
       request(signToken(newKeys, { scope: "val:read" }, { kid: "new-key" })),
       config,
+      PROJECT,
     );
     expect(again.status).toBe("ok");
     expect(jwks.calls()).toBe(2);
@@ -578,6 +634,7 @@ describe("verifyValAccessToken", () => {
     await verifyValAccessToken(
       request(signToken(keys, { scope: "val:read" }, { kid: "published-key" })),
       config,
+      PROJECT,
     );
     expect(jwks.calls()).toBe(1);
 
@@ -589,6 +646,7 @@ describe("verifyValAccessToken", () => {
       const res = await verifyValAccessToken(
         request(signToken(keys, { scope: "val:read" }, { kid })),
         config,
+        PROJECT,
       );
       expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
     }
@@ -605,6 +663,7 @@ describe("verifyValAccessToken", () => {
     await verifyValAccessToken(
       request(signToken(oldKeys, { scope: "val:read" }, { kid: "old-key" })),
       config,
+      PROJECT,
     );
     expect(jwks.calls()).toBe(1);
 
@@ -619,14 +678,17 @@ describe("verifyValAccessToken", () => {
       verifyValAccessToken(
         request(signToken(newKeys, { scope: "val:read" }, { kid: "new-key" })),
         config,
+        PROJECT,
       ),
       verifyValAccessToken(
         request(signToken(newKeys, { scope: "val:read" }, { kid: "new-key" })),
         config,
+        PROJECT,
       ),
       verifyValAccessToken(
         request(signToken(newKeys, { scope: "val:read" }, { kid: "new-key" })),
         config,
+        PROJECT,
       ),
     ]);
     // A macrotask boundary, so every one of the three has reached the fetch
@@ -650,9 +712,9 @@ describe("verifyValAccessToken", () => {
       { kid: "published-key" },
     );
 
-    expect((await verifyValAccessToken(request(good), config)).status).toBe(
-      "ok",
-    );
+    expect(
+      (await verifyValAccessToken(request(good), config, PROJECT)).status,
+    ).toBe("ok");
     expect(jwks.calls()).toBe(1);
 
     // One token naming a key that does not exist, arriving while the issuer is
@@ -664,6 +726,7 @@ describe("verifyValAccessToken", () => {
     const refused = await verifyValAccessToken(
       request(signToken(keys, { scope: "val:read" }, { kid: "ghost" })),
       config,
+      PROJECT,
     );
     expect(refused).toMatchObject({
       status: "refused",
@@ -673,9 +736,9 @@ describe("verifyValAccessToken", () => {
 
     // The load-bearing assertion: a token signed by a key we had cached all
     // along still verifies, and costs no further fetch.
-    expect((await verifyValAccessToken(request(good), config)).status).toBe(
-      "ok",
-    );
+    expect(
+      (await verifyValAccessToken(request(good), config, PROJECT)).status,
+    ).toBe("ok");
     expect(jwks.calls()).toBe(2);
   });
 
@@ -687,12 +750,14 @@ describe("verifyValAccessToken", () => {
     await verifyValAccessToken(
       request(signToken(keys, { scope: "val:read" }, { kid: "published-key" })),
       config,
+      PROJECT,
     );
     jwks.breakIssuer();
 
     const res = await verifyValAccessToken(
       request(signToken(keys, { scope: "val:read" }, { kid: "ghost" })),
       config,
+      PROJECT,
     );
 
     expect(res).toMatchObject({ status: "refused", error: "invalid_token" });
@@ -715,7 +780,7 @@ describe("verifyValAccessToken", () => {
     const config = oauth(failing);
     const token = signToken(keys, { scope: "val:read" });
 
-    const first = await verifyValAccessToken(request(token), config);
+    const first = await verifyValAccessToken(request(token), config, PROJECT);
     expect(first).toMatchObject({ status: "refused", error: "invalid_token" });
     expect(calls).toBe(1);
 
@@ -723,7 +788,7 @@ describe("verifyValAccessToken", () => {
     // an unknown `kid` shortcut it would hand a struggling issuer a retry storm
     // from every resource server at once — the failure mode the error cache
     // exists to prevent.
-    const second = await verifyValAccessToken(request(token), config);
+    const second = await verifyValAccessToken(request(token), config, PROJECT);
     expect(second).toMatchObject({ status: "refused", error: "invalid_token" });
     expect(calls).toBe(1);
   });

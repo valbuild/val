@@ -130,6 +130,9 @@ export function initValMcp(
     );
     return {
       mode: options.mode,
+      // `org/name`, from val.config or VAL_PROJECT: what an access token's
+      // `val_project` has to say (`verifyValAccessToken`).
+      project: options.project ?? null,
       tools: createValTools(
         valModules,
         {
@@ -246,7 +249,11 @@ export function initValMcp(
         };
       }
 
-      const verified = await verifyValAccessToken(request, oauth);
+      const verified = await verifyValAccessToken(
+        request,
+        oauth,
+        setup.project,
+      );
       if (verified.status === "refused") {
         // 401 for a missing or bad token, 403 once the token is good but does
         // not carry the scope: RFC 6750 section 3.1, and the distinction is
