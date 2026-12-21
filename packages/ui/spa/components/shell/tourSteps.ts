@@ -256,4 +256,14 @@ export type TourRun = {
    * taken the Studio's own tour.
    */
   from?: "assistant";
+  /**
+   * The step to start at, by index: the assistant's `start_tour` can open
+   * the editing tour at the one step that answers a question.
+   */
+  startAt?: number;
+  /**
+   * An "End tour" button beside Back and Next, as well as the X and Escape.
+   * The editing tour has one (`editingTour.ts`).
+   */
+  endButton?: boolean;
 };

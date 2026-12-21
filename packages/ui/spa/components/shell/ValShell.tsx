@@ -2,6 +2,7 @@ import {
   CommentsFollowChat,
   CommentsProvider,
 } from "../comments/CommentsContext";
+import { reportPreviewPaths } from "./editingTour";
 import {
   firstVersionBuilding as isFirstVersionBuilding,
   useSetupModeFact,
@@ -1130,6 +1131,10 @@ const ValShellBody = memo(function ValShellBody({
    * Studio a second time, for a list that said what it had said.
    */
   const [canvasPaths, setCanvasPaths] = useState<SourcePath[]>([]);
+  // What the editing tour finds the page's heading in (`editingTour.ts`).
+  useEffect(() => {
+    reportPreviewPaths(canvasPaths);
+  }, [canvasPaths]);
   const setCanvasElements = useCallback((elements: ValCanvasElement[]) => {
     const seen = new Set<string>();
     const ordered: SourcePath[] = [];

@@ -545,7 +545,12 @@ export function TopBar({
       {layout === "centered" && (
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5">
           {planStatus}
-          {switcher}
+          {/* Where you are: the editing tour's "Your proposal" points here. */}
+          {switcher && (
+            <span data-val-tour="proposal" className="inline-flex min-w-0">
+              {switcher}
+            </span>
+          )}
           {proposals?.codeMode !== undefined && (
             <CodeModeButton
               location={proposals.location}

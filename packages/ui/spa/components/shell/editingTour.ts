@@ -1,0 +1,167 @@
+import { useSyncExternalStore } from "react";
+import { Internal, type SourcePath } from "@valbuild/core";
+import { EDITING_TOUR_COPY } from "./tourCopy";
+import type { TourStep } from "./tourSteps";
+
+/**
+ * The editing tour (`docs/plans/onboarding-tour.md`): a minute on how
+ * editing works, for someone whose site was just made on val.build, or who
+ * asks how it works.
+ *
+ * The steps are FIXED and live here; the assistant never writes them. It
+ * only decides when to offer the tour and which step to open at
+ * (`start_tour`). Each step is a highlight on the real control and one
+ * sentence:
+ *
+ * 1. The preview, naming the person's own heading where the page has one.
+ * 2. The fields: the same content, as a form.
+ * 3. The proposal: the purple frame means safe, and not live yet.
+ * 4. The assistant: ask in plain words (and the Sketchpad, when it is open).
+ * 5. Publish.
+ *
+ * and a closing card that points at the Sketchpad.
+ */
+
+/** The steps, by id, in order: what `start_tour`'s `step` names. */
+export const EDITING_TOUR_STEPS = [
+  "preview",
+  "fields",
+  "proposal",
+  "assistant",
+  "publish",
+  "sketch",
+] as const;
+
+export type EditingTourStep = (typeof EDITING_TOUR_STEPS)[number];
+
+export function isEditingTourStep(value: unknown): value is EditingTourStep {
+  return (
+    typeof value === "string" &&
+    (EDITING_TOUR_STEPS as readonly string[]).includes(value)
+  );
+}
+
+/** A heading on the page in the preview: its words and where it is. */
+export type TourHeading = { path: SourcePath; text: string };
+
+/**
+ * The editing tour, for what is on screen: the heading the preview shows,
+ * if one was found, and whether the Sketchpad is open.
+ */
+export function editingTourSteps({
+  heading,
+  sketchpadOpen,
+}: {
+  heading: TourHeading | null;
+  sketchpadOpen: boolean;
+}): TourStep[] {
+  return [
+    {
+      id: "preview",
+      ...(heading === null
+        ? EDITING_TOUR_COPY.preview
+        : EDITING_TOUR_COPY.previewWithHeading(heading.text)),
+      target: "canvas",
+      // The page outlines its own heading: it is a frame, only it can.
+      ...(heading !== null ? { page: heading.path } : {}),
+    },
+    {
+      id: "fields",
+      ...EDITING_TOUR_COPY.fields,
+      // The same heading as a field, opened in the editor and ringed.
+      ...(heading !== null ? { field: heading.path } : {}),
+    },
+    { id: "proposal", ...EDITING_TOUR_COPY.proposal, target: "proposal" },
+    {
+      id: "assistant",
+      ...(sketchpadOpen
+        ? EDITING_TOUR_COPY.assistantWithSketchpad
+        : EDITING_TOUR_COPY.assistant),
+      target: "ai",
+      panel: "ai",
+    },
+    { id: "publish", ...EDITING_TOUR_COPY.publish, target: "publish" },
+    { id: "sketch", ...EDITING_TOUR_COPY.sketch },
+  ];
+}
+
+/** Where a step is in the tour; the first step for one it does not have. */
+export function editingTourIndex(step: EditingTourStep | undefined): number {
+  return step === undefined ? 0 : Math.max(0, EDITING_TOUR_STEPS.indexOf(step));
+}
+
+/** A key that names a heading, best first. */
+const HEADING_KEYS = /^(title|heading|headline|h1|header|tagline)$/i;
+/** Where a page's main heading usually is. */
+const HERO_KEYS = /hero|banner|intro|masthead|header|top/i;
+
+/**
+ * The page's main heading, from the paths the preview shows (in the order
+ * the page has them) and what each holds: a short text under a key that
+ * names a heading, the one in the hero first, the first on the page after
+ * that. `null` when there is none, and the tour says it plainly.
+ */
+export function pickHeading(
+  paths: readonly SourcePath[],
+  valueAt: (path: SourcePath) => unknown,
+): TourHeading | null {
+  let best: { heading: TourHeading; score: number; order: number } | null =
+    null;
+  paths.forEach((path, order) => {
+    const keys = keysOf(path);
+    const last = keys[keys.length - 1];
+    if (last === undefined || !HEADING_KEYS.test(last)) return;
+    const value = valueAt(path);
+    if (typeof value !== "string") return;
+    const text = value.trim().replace(/\s+/g, " ");
+    if (text.length < 2 || text.length > 80 || /^https?:\/\//.test(text)) {
+      return;
+    }
+    const inHero = keys.slice(0, -1).some((key) => HERO_KEYS.test(key));
+    const score = (inHero ? 4 : 0) + (/^(title|heading)$/i.test(last) ? 1 : 0);
+    if (
+      best === null ||
+      score > best.score ||
+      (score === best.score && order < best.order)
+    ) {
+      best = { heading: { path, text }, score, order };
+    }
+  });
+  return best === null ? null : (best as { heading: TourHeading }).heading;
+}
+
+/** The keys of a source path, below its module. */
+function keysOf(path: SourcePath): string[] {
+  const [, modulePath] = Internal.splitModuleFilePathAndModulePath(path);
+  return modulePath === "" ? [] : Internal.splitModulePath(modulePath);
+}
+
+/*
+ * The paths the preview shows, as `ValShell` hears them from the page:
+ * what the tour finds the heading in. Moves when the page does, never with
+ * a field write.
+ */
+let previewPaths: readonly SourcePath[] = [];
+const listeners = new Set<() => void>();
+
+export function reportPreviewPaths(paths: readonly SourcePath[]): void {
+  if (paths === previewPaths) return;
+  previewPaths = paths;
+  for (const listener of listeners) listener();
+}
+
+/** The paths the preview shows now, for code outside React. */
+export function previewPathsNow(): readonly SourcePath[] {
+  return previewPaths;
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function usePreviewPaths(): readonly SourcePath[] {
+  return useSyncExternalStore(subscribe, previewPathsNow, previewPathsNow);
+}

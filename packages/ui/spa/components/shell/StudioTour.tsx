@@ -715,6 +715,10 @@ export type StudioTourProps = {
   onStepChange?: (index: number) => void;
   /** Written by the assistant: the card says so. See `TourRun.from`. */
   from?: "assistant";
+  /** The step it opens at. See `TourRun.startAt`. */
+  startAt?: number;
+  /** An "End tour" button beside Back and Next. See `TourRun.endButton`. */
+  endButton?: boolean;
   /**
    * Leave the tour for the conversation. Offered on a phone, where the
    * conversation is a pane of its own and the person cannot see it from here.
@@ -748,11 +752,13 @@ export function StudioTour({
   onStepEnd,
   onStepChange,
   from,
+  startAt = 0,
+  endButton = false,
   onBackToChat,
   onReveal,
 }: StudioTourProps) {
   const ring = look === "ring";
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(() => Math.max(0, startAt));
   // Unique per mount: the Studio is one shadow root, and a duplicate id would
   // point another dialog's label at this card's heading.
   const titleId = useId();
@@ -1348,6 +1354,15 @@ export function StudioTour({
               </>
             ) : (
               <>
+                {endButton && !isLast && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="inline-flex h-7 items-center rounded-md px-2 text-xs text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+                  >
+                    End tour
+                  </button>
+                )}
                 {stepIndex > 0 && (
                   <button
                     type="button"

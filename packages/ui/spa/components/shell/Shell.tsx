@@ -3245,6 +3245,8 @@ const ShellFrame = memo(function ShellFrame({
                 onStepEnd={tourRun?.onStepEnd}
                 onStepChange={tourRun?.onStepChange}
                 from={tourRun?.from}
+                startAt={tourRun?.startAt}
+                endButton={tourRun?.endButton}
                 onBackToChat={
                   tourRun?.from === "assistant" && breakpoint === "mobile"
                     ? backToChatFromTour

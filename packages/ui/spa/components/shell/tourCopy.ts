@@ -108,3 +108,47 @@ export const TOUR_COPY: Record<TourStepId, TourText> = {
     body: "Quick actions keeps the tour (on a phone, your account does), so you can run it again or hand it to whoever edits next.",
   },
 };
+
+/**
+ * The editing tour's words (`editingTour.ts`): five steps and a closing
+ * card, offered to someone whose site was just made, or who asked how
+ * editing works. Fixed: the assistant decides when to offer it and where
+ * to start, never what it says.
+ *
+ * `preview` names the person's own heading where the page has one
+ * (`previewWithHeading`); the plain wording is the fallback.
+ */
+export const EDITING_TOUR_COPY = {
+  preview: {
+    title: "Edit right on the page",
+    body: "Click any text or image on the page to edit it.",
+  },
+  previewWithHeading: (heading: string): TourText => ({
+    title: "Edit right on the page",
+    body: `Click your heading “${heading}” to edit it, or any other text or image.`,
+  }),
+  fields: {
+    title: "The same content, as a form",
+    body: "What you click on the page is here too, as fields. Use whichever is easier.",
+  },
+  proposal: {
+    title: "Your changes are safe here",
+    body: "The purple frame means you are in a proposal: your changes are kept here and are not live yet.",
+  },
+  assistant: {
+    title: "Ask for changes in plain words",
+    body: "Tell the assistant what you want, like “make the opening hours easier to find”, and it makes the change.",
+  },
+  assistantWithSketchpad: {
+    title: "Ask for changes in plain words",
+    body: "Tell the assistant what you want and it makes the change. The Sketchpad beside it is where you plan a page together.",
+  },
+  publish: {
+    title: "Publish makes it live",
+    body: "When you are happy with how it looks, this puts your changes on the site.",
+  },
+  sketch: {
+    title: "Write a page together",
+    body: "When you want to write a page together, ask me and we'll sketch it first.",
+  },
+} satisfies Record<string, TourText | ((heading: string) => TourText)>;
