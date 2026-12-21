@@ -28,7 +28,8 @@ describe("the editing tour", () => {
     ]);
     expect(steps.map((step) => step.target)).toEqual([
       "canvas",
-      undefined,
+      // The Content switch, where the heading's field is not on screen.
+      "content",
       "proposal",
       "ai",
       "publish",
