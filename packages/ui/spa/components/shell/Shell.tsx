@@ -12,6 +12,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { PublishIndicator } from "../../publish/publishIndicatorView";
 import { ModuleFilePath, SourcePath } from "@valbuild/core";
@@ -812,6 +813,22 @@ function tourRunKey(run: TourRun): string {
   return key;
 }
 
+const noSteps = () => () => {};
+/**
+ * A run's steps, following its `liveSteps` where it has them. Renders the
+ * shell only when those steps change, which is when the preview reports a
+ * different page -- never with a field write.
+ */
+function useTourRunSteps(run: TourRun | null): TourStep[] | null {
+  const live = run?.liveSteps;
+  const steps = useSyncExternalStore(
+    live?.subscribe ?? noSteps,
+    () => live?.get() ?? null,
+    () => live?.get() ?? null,
+  );
+  return run === null ? null : (steps ?? run.steps);
+}
+
 /**
  * The shell, as the app and the stories render it.
  *
@@ -1347,6 +1364,7 @@ const ShellFrame = memo(function ShellFrame({
    * re-runs `onOpenPanel` whenever that does.
    */
   const tourRunRef = useRef<TourRun | null>(null);
+  const tourRunSteps = useTourRunSteps(tourRun);
   /**
    * The panel the tour opened to show a step's target, to close when a later
    * step does not need it. See `revealForTour`.
@@ -1423,6 +1441,7 @@ const ShellFrame = memo(function ShellFrame({
       const run = tourRunRef.current;
       tourRunRef.current = null;
       tourOpenedPanelRef.current = null;
+      unrevealContentForTourRef.current();
       setTourRevealRow(null);
       setIsTourOpen(false);
       // A guide the assistant wrote is not the Studio's tour, and having
@@ -1566,12 +1585,25 @@ const ShellFrame = memo(function ShellFrame({
    * outlined: the menu, panel, phone pane or folder it is in, or the page a
    * field is on. Never what the step asks the person to do.
    */
+  /**
+   * Content switched on and unfolded, for a step about a field: the field is
+   * opened in Content, and a folded or switched-off Content shows nothing
+   * to ring. Set further down, where the panes are.
+   */
+  const revealContentForTourRef = useRef<() => void>(() => {});
+  /**
+   * And its room handed back to the pane beside it once no step needs it:
+   * unfolding Content folds the assistant on a narrower screen, and the
+   * person was talking to it before the tour.
+   */
+  const unrevealContentForTourRef = useRef<() => void>(() => {});
   const revealForTour = useCallback(
     (step: TourStep) => {
       const reveal = withoutTheLesson(
         revealFor(step, breakpointRef.current, tourModulesRef.current),
         step.moveOn,
       );
+      if (reveal.field === undefined) unrevealContentForTourRef.current();
       /*
        * A panel the tour opened to show the last step's target, and this
        * step does not need, is closed again: the Review sheet a phone's step
@@ -1615,6 +1647,9 @@ const ShellFrame = memo(function ShellFrame({
         // Out from under a panel first, at every size: a panel floats over
         // the editor on a tablet as it does on a phone.
         setOpenPanel(null);
+        if (breakpointRef.current !== "mobile") {
+          revealContentForTourRef.current();
+        }
         // Opened only if it is not on the page at all: one scrolled away is
         // the field the person has open, and the tour scrolls to it
         // (`revealTarget`) rather than changing what they are editing.
@@ -2187,6 +2222,29 @@ const ShellFrame = memo(function ShellFrame({
    * edit opens it again -- a field opened is a field to be seen.
    */
   const [contentOpen, setContentOpen] = useState(true);
+  /** What Content was before the tour unfolded it, to put it back. */
+  const contentBeforeTour = useRef<{
+    front: "sketch" | "chat";
+    open: boolean;
+  } | null>(null);
+  revealContentForTourRef.current = () => {
+    if (
+      contentBeforeTour.current === null &&
+      (recentPanes[0] !== "content" || !contentOpen)
+    ) {
+      contentBeforeTour.current = { front: sideFront, open: contentOpen };
+    }
+    setContentOpen(true);
+    usePane("content");
+  };
+  unrevealContentForTourRef.current = () => {
+    const before = contentBeforeTour.current;
+    contentBeforeTour.current = null;
+    if (before === null) return;
+    usePane(before.front);
+    if (!before.open) setContentOpen(false);
+  };
+
   /**
    * Whether the stage is shown, while there is one: the Preview switch
    * shows and hides it as it does the page. Shown again each time the
@@ -3237,7 +3295,7 @@ const ShellFrame = memo(function ShellFrame({
               <LiveStudioTour
                 // A new run starts at its first step, even in place of another.
                 key={tourRun === null ? "studio" : tourRunKey(tourRun)}
-                steps={tourRun?.steps ?? tourSteps}
+                steps={tourRunSteps ?? tourSteps}
                 onFinish={tourRun?.onFinish}
                 onClose={closeTour}
                 onOpenPanel={openPanelForTour}

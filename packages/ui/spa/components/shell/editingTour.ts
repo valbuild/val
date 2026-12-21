@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { Internal, type ModuleFilePath, type SourcePath } from "@valbuild/core";
 import { EDITING_TOUR_COPY } from "./tourCopy";
-import type { TourRun, TourStep } from "./tourSteps";
+import type { TourRun, TourStep, TourStepsSource } from "./tourSteps";
 import { valueAtPath } from "../../hooks/sourceAtPath";
 import { markTour } from "../../hooks/tourSeen";
 
@@ -17,7 +17,8 @@ import { markTour } from "../../hooks/tourSeen";
  *
  * 1. The preview, naming the person's own heading where the page has one.
  * 2. The fields: the same content, as a form.
- * 3. The proposal: the purple frame means safe, and not live yet.
+ * 3. The proposal: the frame (purple unless the project themes it) means
+ *    safe, and not live yet.
  * 4. The assistant: ask in plain words (and the Sketchpad, when it is open).
  * 5. Publish.
  *
@@ -70,7 +71,9 @@ export function editingTourSteps({
     {
       id: "fields",
       ...EDITING_TOUR_COPY.fields,
-      // The same heading as a field, opened in the editor and ringed.
+      // The same heading as a field, opened in the editor and ringed; the
+      // Content switch where there is no heading, or it is not on screen.
+      target: "content",
       ...(heading !== null ? { field: heading.path } : {}),
     },
     { id: "proposal", ...EDITING_TOUR_COPY.proposal, target: "proposal" },
@@ -92,26 +95,35 @@ export function editingTourIndex(step: EditingTourStep | undefined): number {
   return step === undefined ? 0 : Math.max(0, EDITING_TOUR_STEPS.indexOf(step));
 }
 
+/** Reads a module's source as it is now, `undefined` when not loaded. */
+export type ReadModuleSource = (moduleFilePath: ModuleFilePath) => unknown;
+
 /**
  * The editing tour as a run for the shell (`ShellTour.start`): drawn as the
  * assistant's (a ring, so the Studio -- and the chat -- stay usable under
  * it), with End tour, opening at `step`. Finished, it is not offered again;
  * ended part way from the start, it counts as turned down. A tour opened at
  * one step to answer a question is an answer, not a refusal, when ended.
+ *
+ * Its steps follow the preview (`liveSteps`): asked from a Studio with no
+ * page open, the tour opens the preview at step one, and the heading is
+ * named once the page has reported where its content is.
  */
 export function editingTourRun({
-  heading,
+  readSource,
   sketchpadOpen,
   step,
 }: {
-  heading: TourHeading | null;
+  readSource: ReadModuleSource;
   sketchpadOpen: boolean;
   step?: EditingTourStep;
 }): TourRun {
   const startAt = editingTourIndex(step);
   let finished = false;
+  const liveSteps = liveEditingTourSteps({ readSource, sketchpadOpen });
   return {
-    steps: editingTourSteps({ heading, sketchpadOpen }),
+    steps: liveSteps.get(),
+    liveSteps,
     from: "assistant",
     startAt,
     endButton: true,
@@ -126,11 +138,49 @@ export function editingTourRun({
 }
 
 /**
+ * The editing tour's steps, following the preview's paths. A heading once
+ * found is kept: a page reloading reports no paths for a moment, and the
+ * card should not flicker back to the generic words.
+ */
+export function liveEditingTourSteps({
+  readSource,
+  sketchpadOpen,
+}: {
+  readSource: ReadModuleSource;
+  sketchpadOpen: boolean;
+}): TourStepsSource {
+  let heading = headingOnPreview(readSource);
+  let steps = editingTourSteps({ heading, sketchpadOpen });
+  let lookedAt = previewPathsNow();
+  return {
+    subscribe,
+    get: () => {
+      const paths = previewPathsNow();
+      // Looked again while none is found: the page may have reported
+      // before its module's source had loaded.
+      if (paths === lookedAt && heading !== null) return steps;
+      lookedAt = paths;
+      const found = headingOnPreview(readSource);
+      if (
+        found !== null &&
+        (heading === null ||
+          found.path !== heading.path ||
+          found.text !== heading.text)
+      ) {
+        heading = found;
+        steps = editingTourSteps({ heading, sketchpadOpen });
+      }
+      return steps;
+    },
+  };
+}
+
+/**
  * The heading on the page in the preview, read from the content as it is
  * now (`readSource` gives a module's source).
  */
 export function headingOnPreview(
-  readSource: (moduleFilePath: ModuleFilePath) => unknown,
+  readSource: ReadModuleSource,
 ): TourHeading | null {
   return pickHeading(previewPathsNow(), (path) => {
     const [moduleFilePath, modulePath] =

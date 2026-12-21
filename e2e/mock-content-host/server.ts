@@ -5005,6 +5005,12 @@ type MockSketchpad = {
   updatedBy: string | null;
 };
 const sketchpads = new Map<string, MockSketchpad>();
+/**
+ * The id the next sketchpad gets, when a test set one: a scripted assistant
+ * names the sketchpad it just made in its next call, and cannot read the
+ * answer to learn a random one.
+ */
+let nextSketchpadId: string | null = null;
 
 async function sketchpadsRoute(
   req: IncomingMessage,
@@ -5047,7 +5053,7 @@ async function sketchpadsRoute(
         return;
       }
       const sketchpad: MockSketchpad = {
-        id: randomUUID(),
+        id: nextSketchpadId ?? randomUUID(),
         page: body.page ?? null,
         title: body.title ?? null,
         text: body.text,
@@ -5058,6 +5064,7 @@ async function sketchpadsRoute(
         createdBy: by,
         updatedBy: by,
       };
+      nextSketchpadId = null;
       sketchpads.set(sketchpad.id, sketchpad);
       json(res, 200, { sketchpad });
       return;
@@ -5508,6 +5515,7 @@ const controlPlane: Handler = async (req, res, url) => {
     answersToLose.clear();
     countedDeployments = [];
     sketchpads.clear();
+    nextSketchpadId = null;
     buildBases = new Map();
     studioRequests = [];
     /*
@@ -5949,6 +5957,12 @@ const controlPlane: Handler = async (req, res, url) => {
     }
     state.setups.set(body.id, { ...body, segments: [] });
     json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "sketchpad-next-id" && req.method === "POST") {
+    const body = await readJsonBody<{ id?: string }>(req);
+    nextSketchpadId = typeof body?.id === "string" ? body.id : null;
+    json(res, 200, { id: nextSketchpadId });
     return;
   }
   if (action === "tour" && req.method === "POST") {

@@ -133,7 +133,7 @@ export const EDITING_TOUR_COPY = {
   },
   proposal: {
     title: "Your changes are safe here",
-    body: "The purple frame means you are in a proposal: your changes are kept here and are not live yet.",
+    body: "The frame around the Studio means you are in a proposal: your changes are kept here and are not live yet.",
   },
   assistant: {
     title: "Ask for changes in plain words",

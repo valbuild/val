@@ -266,4 +266,18 @@ export type TourRun = {
    * The editing tour has one (`editingTour.ts`).
    */
   endButton?: boolean;
+  /**
+   * Steps that follow what is on screen, in place of `steps` while the run
+   * is up: the editing tour names the page's heading once the preview has
+   * reported it, which can be after the tour opened the preview. Same
+   * number of steps throughout, so the one shown stays the one shown.
+   * `get` returns the same array until the steps change.
+   */
+  liveSteps?: TourStepsSource;
+};
+
+/** Steps that can change while a tour is up. See `TourRun.liveSteps`. */
+export type TourStepsSource = {
+  subscribe: (listener: () => void) => () => void;
+  get: () => TourStep[];
 };

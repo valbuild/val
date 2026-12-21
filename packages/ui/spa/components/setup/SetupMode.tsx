@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { OfferCard, OFFER_COPY } from "../OfferCard";
 import { useShellTour } from "../shell/shellTour";
-import { editingTourRun, headingOnPreview } from "../shell/editingTour";
+import { editingTourRun } from "../shell/editingTour";
 import { markTour, mayOfferTour, useTourSeen } from "../../hooks/tourSeen";
 import { useStudioSettings } from "../../hooks/useStudioSettings";
 import { isTourOffered } from "../../hooks/studioSettings";
@@ -785,9 +785,8 @@ function ReadyTourOffer() {
         setAnswer("accepted");
         tour.start(
           editingTourRun({
-            heading: headingOnPreview((moduleFilePath) =>
+            readSource: (moduleFilePath) =>
               system?.system.sourceStore.moduleSource(moduleFilePath),
-            ),
             sketchpadOpen: false,
           }),
         );

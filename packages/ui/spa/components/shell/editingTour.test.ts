@@ -3,7 +3,9 @@ import {
   editingTourIndex,
   editingTourSteps,
   isEditingTourStep,
+  liveEditingTourSteps,
   pickHeading,
+  reportPreviewPaths,
 } from "./editingTour";
 
 const at = (path: string) => path as SourcePath;
@@ -124,5 +126,40 @@ describe("the page's heading", () => {
       ),
     ).toBe(null);
     expect(pickHeading([], () => undefined)).toBe(null);
+  });
+});
+
+describe("the editing tour's steps follow the preview", () => {
+  afterEach(() => reportPreviewPaths([]));
+
+  it("names the heading once the page reports it, and keeps it", () => {
+    const source = { hero: { title: "Fresh bread daily" } };
+    const steps = liveEditingTourSteps({
+      readSource: (moduleFilePath) =>
+        moduleFilePath === PAGE ? source : undefined,
+      sketchpadOpen: false,
+    });
+    const before = steps.get();
+    expect(before[0].body).toBe(
+      "Click any text or image on the page to edit it.",
+    );
+    // Nothing reported: the same steps, so the tour does not render.
+    expect(steps.get()).toBe(before);
+
+    const heard = jest.fn();
+    const stop = steps.subscribe(heard);
+    const title = at(`${PAGE}?p="hero"."title"`);
+    reportPreviewPaths([title]);
+    expect(heard).toHaveBeenCalled();
+    const after = steps.get();
+    expect(after[0].body).toContain("“Fresh bread daily”");
+    expect(after[0].page).toBe(title);
+    expect(after[1].field).toBe(title);
+    expect(steps.get()).toBe(after);
+
+    // A page reloading reports nothing for a moment: the heading stays.
+    reportPreviewPaths([]);
+    expect(steps.get()).toBe(after);
+    stop();
   });
 });

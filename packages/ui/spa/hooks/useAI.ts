@@ -2,7 +2,6 @@ import type { CommentStore } from "../components/comments/commentStore";
 import { OFFER_COPY } from "../components/OfferCard";
 import {
   editingTourRun,
-  headingOnPreview,
   type EditingTourStep,
 } from "../components/shell/editingTour";
 import { OfferSketchpadArgs, StartTourArgs } from "./onboardingOffers";
@@ -735,10 +734,10 @@ export function useAI(
   const editingTourNow = useCallback(
     (step: EditingTourStep | undefined) =>
       editingTourRun({
-        heading: headingOnPreview((moduleFilePath) => {
+        readSource: (moduleFilePath) => {
           const snapshot = valReads.getSourceSnapshot(moduleFilePath);
           return snapshot.status === "success" ? snapshot.data : undefined;
-        }),
+        },
         sketchpadOpen: sketchpadsStateRef.current?.getSnapshot().openId != null,
         step,
       }),

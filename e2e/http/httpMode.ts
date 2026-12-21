@@ -770,6 +770,14 @@ function mockOf(target: HttpTarget) {
       await control(target, "setup", { method: "POST", body: setup });
     },
 
+    /** The id the next sketchpad made gets, for a scripted assistant. */
+    async nextSketchpadId(id: string): Promise<void> {
+      await control(target, "sketchpad-next-id", {
+        method: "POST",
+        body: { id },
+      });
+    },
+
     /**
      * The person's editing tour, as content keeps it: `false` for content
      * that does not know the messages.
