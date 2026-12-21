@@ -443,6 +443,18 @@ const AITourAnswer = z.object({
 /** An error content sent for a request, by its id. */
 const AIErrorAnswer = z.object({ type: z.literal("ai_error"), id: z.string() });
 
+/**
+ * What a content service answers a message it does not know at all: the
+ * socket's own `{ type: "error", message: "Invalid message" }`, with no id,
+ * because the message failed its schema before an id was read. Only the
+ * tour's messages are new enough to get it (`aiWebSocketServer.ts` in
+ * home), so it is read as the tour's answer: not kept there.
+ */
+const AIIdlessError = z.object({
+  type: z.literal("error"),
+  id: z.undefined().optional(),
+});
+
 /** What the socket sends for {@link createThreadRequests}. */
 export type ThreadSocketMessage = AIGetThreadMessage | AISetupUpdateMessage;
 
@@ -556,9 +568,17 @@ export function createThreadRequests(newId: () => string): {
       }
       const error = AIErrorAnswer.safeParse(message);
       const settle = error.success ? pending.get(error.data.id) : undefined;
-      if (settle === undefined) return false;
-      settle(null);
-      return true;
+      if (settle !== undefined) {
+        settle(null);
+        return true;
+      }
+      // Settles every tour question waiting: should another message have
+      // been the unknown one, the tour is read from this browser instead,
+      // which is what it falls back to anyway.
+      if (!AIIdlessError.safeParse(message).success) return false;
+      const tours = [...pending].filter(([id]) => id.startsWith("tour-"));
+      for (const [, settleTour] of tours) settleTour(null);
+      return tours.length > 0;
     },
     settleAll: () => {
       for (const settle of [...pending.values()]) settle(null);

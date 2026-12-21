@@ -104,11 +104,18 @@ in every proposal. Over the assistant's socket:
 ```
 
 Forward only: `completed` is never turned back into `dismissed`, and nothing
-clears it. Content that does not know the messages (an `ai_error` for the id,
-or no answer) leaves the Studio on this browser's storage instead
-(`val:tour:completed`, `val:tour:dismissed`), so an older content service still
-works, just per origin. `hooks/tourSeen.ts` is the client side;
-`e2e/mock-content-host` keeps it as content does (`mock.tour(...)`).
+clears it. Content that does not know the messages leaves the Studio on this
+browser's storage instead (`val:tour:completed`, `val:tour:dismissed`), so an
+older content service still works, just per origin. It says so in one of three
+ways, and each is read as "not kept here":
+
+- `{ type: "error", message: "Invalid message" }`, with NO id: what home's
+  socket answers a message its schema refuses, before it reads an id. Only
+  the tour's messages are new enough to get it, so it settles every tour
+  question waiting (`createThreadRequests`), and nothing else.
+- `ai_error` for the id.
+- Nothing, within 4 seconds. `hooks/tourSeen.ts` is the client side;
+  `e2e/mock-content-host` keeps it as content does (`mock.tour(...)`).
 
 What counts:
 

@@ -10,7 +10,7 @@ import type { StoredTour } from "./conversationThread";
  * site's proposal runs at `<proposal>--<id>.valstart.dev`, a different
  * origin from the site's Studio and from every other proposal's, and
  * `localStorage` is per origin. It is still the fallback, for content that
- * does not keep the tour (`ai_get_tour` unanswered), where it holds for
+ * does not keep the tour (`ai_get_tour` refused or unanswered), where it holds for
  * this browser at this address.
  *
  * Whether the tour is offered at all is the project's (`studio.tour`).
@@ -30,7 +30,12 @@ export type TourRequester = (
 
 const COMPLETED_KEY = "val:tour:completed";
 const DISMISSED_KEY = "val:tour:dismissed";
-const TIMEOUT_MS = 8_000;
+/**
+ * Content that does not know the tour's messages says so at once (an
+ * id-less `error`); this is for one that says nothing. Short, because the
+ * ready-time offer waits on it.
+ */
+const TIMEOUT_MS = 4_000;
 
 let seen: TourSeen = "unknown";
 let requester: TourRequester | null = null;

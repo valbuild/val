@@ -6518,13 +6518,10 @@ aiWss.on("connection", (socket) => {
       typeof message.id === "string"
     ) {
       if (state.tour === false) {
+        // As a content service without the tour's messages answers: its
+        // socket schema refuses the message before reading an id.
         socket.send(
-          JSON.stringify({
-            type: "ai_error",
-            id: message.id,
-            code: "internal_error",
-            message: `Unknown message type: ${message.type}`,
-          }),
+          JSON.stringify({ type: "error", message: "Invalid message" }),
         );
         return;
       }

@@ -192,6 +192,44 @@ test("Not now is kept on the account", async ({ page }) => {
     });
 });
 
+test("content that does not keep the tour: offered, and Not now kept in this browser", async ({
+  page,
+}) => {
+  // An older content service: its socket refuses the tour's messages with
+  // an id-less error.
+  await mock.tour(false);
+  await mock.aiScript({
+    steps: [{ type: "tool", name: "start_tour", arguments: { offer: true } }],
+    response: "Any time.",
+  });
+  await openChat(page);
+  await send(page, "Thanks");
+  const offer = studioOf(page).getByTestId("offer-tour");
+  await expect(offer).toBeVisible({ timeout: 60_000 });
+  await offer.getByRole("button", { name: "Not now" }).click();
+  await expect(studioOf(page).getByTestId("offer-tour-declined")).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("val:tour:dismissed")),
+  ).toBe("true");
+
+  // After a reload, read from this browser: not offered again.
+  await page.reload();
+  await composer(page);
+  await mock.aiScript({
+    steps: [{ type: "tool", name: "start_tour", arguments: { offer: true } }],
+    response: "Sure.",
+  });
+  await send(page, "Anything else?");
+  await expect(studioOf(page).getByText("Sure.")).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(studioOf(page).getByTestId("offer-tour")).toHaveCount(0);
+  const calls = (await mock.aiState()).toolCalls.filter(
+    (call) => call.name === "start_tour",
+  );
+  expect(calls.at(-1)?.isError).toBe(true);
+});
+
 test("Sketch it together: a first draft in the Sketchpad, with the blocks that need input highlighted, then Build", async ({
   page,
 }) => {

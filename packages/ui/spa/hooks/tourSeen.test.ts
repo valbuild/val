@@ -89,4 +89,26 @@ describe("the socket's side of ai_get_tour and ai_tour_update", () => {
     requests.receive({ type: "ai_error", id: "tour-2", message: "Unknown" });
     await expect(writing).resolves.toBe(null);
   });
+
+  test("content without the tour's messages: its id-less error is the answer, at once", async () => {
+    let n = 0;
+    const requests = createThreadRequests(() => String((n += 1)));
+    const send = () => true;
+    const thread = requests.request(send, { sessionId: "s" }, 60_000);
+    const reading = requests.tour(send, null, 60_000);
+    // What an older content server sends for a message its schema refuses.
+    expect(
+      requests.receive({ type: "error", message: "Invalid message" }),
+    ).toBe(true);
+    await expect(reading).resolves.toBe(null);
+    // Nothing else was waiting on it: the thread is still asked.
+    expect(
+      requests.receive({ type: "ai_thread", id: "thread-1", thread: null }),
+    ).toBe(true);
+    await expect(thread).resolves.toBe(null);
+    // With no tour question waiting, it is not the tour's to take.
+    expect(
+      requests.receive({ type: "error", message: "Invalid message" }),
+    ).toBe(false);
+  });
 });
