@@ -178,8 +178,8 @@ export function applyReport(
  * shows. The transcript can be behind the live calls -- it is written as
  * they happen, and read when a chat loads -- so the replay is worked out on
  * its own and then only adds: a newer plan than this tab saw is taken, with
- * every step this tab saw done kept done; an older one only adds the steps
- * it says are done.
+ * every step this tab saw done kept done (ahead of it, where the newer plan
+ * leaves one out); an older one only adds the steps it says are done.
  */
 export function replayed(
   current: BuildProgress,
@@ -190,16 +190,22 @@ export function replayed(
     NO_PROGRESS,
   );
   if (fromTranscript.plans > current.plans) {
+    const transcriptPlan = fromTranscript.plan ?? [];
+    const inTranscript = new Set(transcriptPlan.map((step) => step.id));
+    // Done stays done, as a new plan keeps it (`applyReport`): a step this
+    // tab saw finished that the transcript's plan leaves out -- its
+    // completion was not written yet when the plan changed -- goes ahead.
+    const kept = (current.plan ?? []).filter(
+      (step) => current.finished.has(step.id) && !inTranscript.has(step.id),
+    );
+    const plan = [...kept, ...transcriptPlan];
     const finished = new Map(fromTranscript.finished);
     for (const [id, detail] of current.finished) {
-      if (
-        !finished.has(id) &&
-        (fromTranscript.plan ?? []).some((step) => step.id === id)
-      ) {
+      if (!finished.has(id) && plan.some((step) => step.id === id)) {
         finished.set(id, detail);
       }
     }
-    const merged = { ...fromTranscript, finished };
+    const merged = { ...fromTranscript, plan, finished };
     // Never less than what was shown before the replay.
     const shown = shownFraction(current);
     return shownFraction(merged) >= shown

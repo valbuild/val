@@ -565,6 +565,10 @@ function CardStatus({
  * A segment per step: done, being done, still to do. Each as wide as its
  * share, so a plan that grows gives its new steps what is left of the bar
  * and nothing already full gets narrower (`buildProgress.ts`).
+ *
+ * The space between segments is inside each column (its padding), not a
+ * grid gap: a gap is taken off the width before the shares divide it, so
+ * more segments made every full one narrower.
  */
 function BuildProgress({ steps }: { steps: BuildStepView[] }) {
   const segments =
@@ -573,7 +577,7 @@ function BuildProgress({ steps }: { steps: BuildStepView[] }) {
       : [{ state: "doing" as const, share: 1 }];
   return (
     <div
-      className="grid gap-1"
+      className="-mx-0.5 grid"
       data-testid="setup-progress"
       style={{
         gridTemplateColumns: segments
@@ -583,11 +587,9 @@ function BuildProgress({ steps }: { steps: BuildStepView[] }) {
       aria-hidden="true"
     >
       {segments.map((segment, index) => (
-        <span
-          key={index}
-          className="val-build-seg"
-          data-state={segment.state}
-        />
+        <span key={index} className="flex px-0.5" data-state={segment.state}>
+          <span className="val-build-seg w-full" data-state={segment.state} />
+        </span>
       ))}
     </div>
   );

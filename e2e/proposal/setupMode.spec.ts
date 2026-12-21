@@ -283,6 +283,21 @@ test("built while the card is open: the card goes into the assistant by itself, 
   });
 });
 
+/** The green drawn, in pixels: what a person sees grow or shrink. */
+async function barGreenPixels(page: Page): Promise<number> {
+  return studioOf(page)
+    .getByTestId("setup-progress")
+    .evaluate((bar) => {
+      let green = 0;
+      for (const segment of Array.from(
+        bar.querySelectorAll('.val-build-seg[data-state="done"]'),
+      )) {
+        green += segment.getBoundingClientRect().width;
+      }
+      return green;
+    });
+}
+
 /** How much of the card's bar is full: the done segments' share of its width. */
 async function barFilled(page: Page): Promise<number> {
   return studioOf(page)
@@ -336,7 +351,8 @@ test("the bar never goes back when the assistant plans again with more steps", a
     timeout: 60_000,
   });
   const before = await barFilled(page);
-  expect(before).toBeCloseTo(2 / 3, 1);
+  expect(before).toBeCloseTo(2 / 3, 2);
+  const greenBefore = await barGreenPixels(page);
   await shot(page, "progress-before-replan");
 
   // Planned again with six steps: 2 of 6 would be a third; the bar keeps
@@ -345,7 +361,10 @@ test("the bar never goes back when the assistant plans again with more steps", a
     timeout: 30_000,
   });
   const after = await barFilled(page);
-  expect(after).toBeGreaterThanOrEqual(before - 0.02);
+  expect(after).toBeGreaterThanOrEqual(before - 0.005);
+  // In pixels as well: the gaps between segments are not taken out of the
+  // full ones when more segments arrive.
+  expect(await barGreenPixels(page)).toBeGreaterThanOrEqual(greenBefore - 0.5);
   await shot(page, "progress-after-replan");
 });
 
@@ -389,6 +408,11 @@ async function recordFrames(page: Page): Promise<void> {
           parts.push("card");
         }
         if (root.querySelector('nav[aria-label="Main"]')) parts.push("rail");
+        if (root.querySelector('[role="dialog"][aria-label="Pages"]')) {
+          parts.push("pages");
+        }
+        const chat = root.querySelector(".val-chat-editor-content");
+        if (chat !== null && chat.checkVisibility()) parts.push("chat");
         if (root.querySelector('[data-val-tour="publish"]')) {
           parts.push(
             root.querySelector('header[class*="border-border-proposal"]')
@@ -484,4 +508,48 @@ test("arriving with ?setup= for a setup with no first version goes straight to t
   const frames = await framesOf(page);
   // Never the setup's card: content said there is no setup mode.
   expect(frames.join(" → ")).not.toMatch(/(^|\+)card/);
+});
+
+test("a panel the link asks for waits behind the card", async ({ page }) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({ steps: [{ type: "pause", ms: 60_000 }] });
+  await recordFrames(page);
+  await openHttpStudio(page, "/val?setup=setup-1&panel=pages");
+  await expect(studioOf(page).getByTestId("setup-prompt-card")).toBeVisible({
+    timeout: 120_000,
+  });
+  await page.waitForTimeout(500);
+  const frames = await framesOf(page);
+  for (const frame of frames) {
+    expect(frame, `frames: ${frames.join(" → ")}`).not.toMatch(/pages|chat/);
+  }
+});
+
+test("with no setup mode after all, the Studio opens as the link asked", async ({
+  page,
+}) => {
+  const { card: _card, firstVersion: _firstVersion, ...before } = setup();
+  await mock.setup(before);
+  await mock.aiScript({ steps: [{ type: "pause", ms: 60_000 }] });
+  await recordFrames(page);
+  await openHttpStudio(page, "/val?setup=setup-1&panel=pages");
+  const studio = studioOf(page);
+  await expect(studio.locator('nav[aria-label="Main"]')).toBeVisible({
+    timeout: 120_000,
+  });
+  // The panel it asked for, which the arrival held back.
+  await expect(
+    studio.locator('[role="dialog"][aria-label="Pages"]'),
+  ).toBeVisible();
+  // And the preview as it opens without `canvas=1`: closed. The arrival
+  // showed it whatever the link said.
+  await expect(studio.locator('[data-val-tour="canvas"] iframe')).toHaveCount(
+    0,
+  );
+  const frames = await framesOf(page);
+  const firstRail = frames.findIndex((frame) => frame.includes("rail"));
+  for (const frame of frames.slice(0, Math.max(0, firstRail))) {
+    expect(frame, `frames: ${frames.join(" → ")}`).not.toMatch(/pages|chat/);
+  }
 });

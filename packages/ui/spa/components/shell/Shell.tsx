@@ -1029,9 +1029,17 @@ const ShellFrame = memo(function ShellFrame({
   }, [inProposalForInstall, installSiteUrl, install]);
   const breakpointRef = useRef(breakpoint);
   breakpointRef.current = breakpoint;
-  const [openPanel, setOpenPanelState] = useState<ShellPanel | null>(
+  const [requestedPanel, setOpenPanelState] = useState<ShellPanel | null>(
     initialPanel,
   );
+  /*
+   * None while only the preview and the card are shown: a panel a link
+   * asked for (`?setup=…&panel=pages`) is kept, and comes back if the
+   * arrival turns out to have no setup mode (`setupChrome`'s effect). Read
+   * here rather than cleared, because the first render already has it, and
+   * an effect clearing it would draw it once.
+   */
+  const openPanel = setupFrameOnly ? null : requestedPanel;
   /**
    * The assistant: a PANE of the workspace (`workspaceLayout`), open or not
    * on its own, so opening Pages or Media does not close it. Above a phone
@@ -2237,6 +2245,16 @@ const ShellFrame = memo(function ShellFrame({
        */
       contentBackFromSetupRef.current = true;
       setContentOpen(true);
+      // And the preview as it would have opened: the arrival showed it
+      // whatever the link said, and on a phone put it in front. An
+      // assistant the link asked for keeps the front (`openPanel`'s effect
+      // put it there first, in this same commit).
+      setIsCanvasOpen(initialCanvasOpen || canvasPinned);
+      const page = initialCanvasOpen ? "preview" : "content";
+      setPhone((current) => ({
+        pane: current.pane === "chat" ? "chat" : page,
+        page,
+      }));
       return;
     }
     if (setupChrome === "card" || setupChrome === "arriving") {
@@ -2261,10 +2279,18 @@ const ShellFrame = memo(function ShellFrame({
       setChatOpen(true);
       if (breakpointRef.current === "mobile") setPhonePane("chat");
     }
-  }, [setupChrome, canCanvas, aiEnabled, setPhonePane]);
+  }, [
+    setupChrome,
+    canCanvas,
+    aiEnabled,
+    setPhonePane,
+    initialCanvasOpen,
+    canvasPinned,
+  ]);
   const openPanes = useMemo(
     () => ({
-      content: contentOpen,
+      // Under the setup's card there is the preview, and nothing else.
+      content: contentOpen && !setupFrameOnly,
       // History and Logs take the preview's place: the column is there
       // either way.
       preview:
@@ -2274,9 +2300,10 @@ const ShellFrame = memo(function ShellFrame({
           : (isCanvasOpen && canCanvas) || history !== undefined),
       // A sketch is about a page, and the stage shows none
       sketch: sketchOpen && stage === undefined,
-      chat: aiEnabled && chatOpen,
+      chat: aiEnabled && chatOpen && !setupFrameOnly,
     }),
     [
+      setupFrameOnly,
       contentOpen,
       isCanvasOpen,
       canCanvas,

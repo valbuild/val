@@ -163,6 +163,17 @@ describe("the build's progress", () => {
     expect(shownFraction(after)).toBeGreaterThanOrEqual(shownFraction(seen));
   });
 
+  test("a newer transcript that leaves out a step finished live keeps it done, ahead", () => {
+    // Done live, then the chat read again: the transcript planned again
+    // before that completion was written.
+    const seen = run([plan("a", "b", "c"), done("a")]).at(-1) ?? NO_PROGRESS;
+    const after = replayed(seen, [plan("a", "b", "c"), plan("b", "c", "d")]);
+    expect(after.plan?.map((each) => each.id)).toEqual(["a", "b", "c", "d"]);
+    expect(after.finished.has("a")).toBe(true);
+    expect(doneCount(after)).toBe(1);
+    expect(shownFraction(after)).toBeGreaterThanOrEqual(shownFraction(seen));
+  });
+
   test("never goes back, whatever order the calls come in", () => {
     // A small exhaustive walk: every sequence of up to five calls from a
     // handful of plans and dones.
@@ -175,14 +186,34 @@ describe("the build's progress", () => {
       done("c"),
       done("e"),
     ];
-    const walk = (states: BuildProgress[], depth: number): void => {
+    // And a chat read again at any point, from a transcript that may be
+    // behind, ahead, or ahead without a completion this tab saw.
+    const transcripts: BuildReport[][] = [
+      [plan("a", "b", "c"), plan("b", "c", "d")],
+      [plan("a", "b"), done("a")],
+      [plan("a", "b", "c", "d"), plan("c", "d", "e"), done("c")],
+    ];
+    const walk = (
+      states: BuildProgress[],
+      depth: number,
+      readAgain: readonly BuildReport[][],
+    ): void => {
       expectNeverBack(states);
       if (depth === 0) return;
       const last = states.at(-1) ?? NO_PROGRESS;
       for (const move of moves) {
-        walk([...states, applyReport(last, move).progress], depth - 1);
+        walk(
+          [...states, applyReport(last, move).progress],
+          depth - 1,
+          readAgain,
+        );
+      }
+      for (const transcript of readAgain) {
+        walk([...states, replayed(last, transcript)], depth - 1, readAgain);
       }
     };
-    walk([NO_PROGRESS], 5);
+    walk([NO_PROGRESS], 5, []);
+    // One step shorter with the reads, or the walk takes half a minute.
+    walk([NO_PROGRESS], 4, transcripts);
   });
 });
