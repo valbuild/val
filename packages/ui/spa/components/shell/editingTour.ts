@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
-import { Internal, type SourcePath } from "@valbuild/core";
+import { Internal, type ModuleFilePath, type SourcePath } from "@valbuild/core";
 import { EDITING_TOUR_COPY } from "./tourCopy";
-import type { TourStep } from "./tourSteps";
+import type { TourRun, TourStep } from "./tourSteps";
+import { valueAtPath } from "../../hooks/sourceAtPath";
+import { markTour } from "../../hooks/tourSeen";
 
 /**
  * The editing tour (`docs/plans/onboarding-tour.md`): a minute on how
@@ -88,6 +90,59 @@ export function editingTourSteps({
 /** Where a step is in the tour; the first step for one it does not have. */
 export function editingTourIndex(step: EditingTourStep | undefined): number {
   return step === undefined ? 0 : Math.max(0, EDITING_TOUR_STEPS.indexOf(step));
+}
+
+/**
+ * The editing tour as a run for the shell (`ShellTour.start`): drawn as the
+ * assistant's (a ring, so the Studio -- and the chat -- stay usable under
+ * it), with End tour, opening at `step`. Finished, it is not offered again;
+ * ended part way from the start, it counts as turned down. A tour opened at
+ * one step to answer a question is an answer, not a refusal, when ended.
+ */
+export function editingTourRun({
+  heading,
+  sketchpadOpen,
+  step,
+}: {
+  heading: TourHeading | null;
+  sketchpadOpen: boolean;
+  step?: EditingTourStep;
+}): TourRun {
+  const startAt = editingTourIndex(step);
+  let finished = false;
+  return {
+    steps: editingTourSteps({ heading, sketchpadOpen }),
+    from: "assistant",
+    startAt,
+    endButton: true,
+    onFinish: () => {
+      finished = true;
+      markTour("completed");
+    },
+    onClose: () => {
+      if (!finished && startAt === 0) markTour("dismissed");
+    },
+  };
+}
+
+/**
+ * The heading on the page in the preview, read from the content as it is
+ * now (`readSource` gives a module's source).
+ */
+export function headingOnPreview(
+  readSource: (moduleFilePath: ModuleFilePath) => unknown,
+): TourHeading | null {
+  return pickHeading(previewPathsNow(), (path) => {
+    const [moduleFilePath, modulePath] =
+      Internal.splitModuleFilePathAndModulePath(path);
+    const source = readSource(moduleFilePath);
+    if (source === undefined) return undefined;
+    const at = valueAtPath(
+      source,
+      modulePath === "" ? undefined : Internal.splitModulePath(modulePath),
+    );
+    return at.status === "found" ? at.value : undefined;
+  });
 }
 
 /** A key that names a heading, best first. */

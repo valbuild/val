@@ -1,4 +1,13 @@
 import type { CommentStore } from "../components/comments/commentStore";
+import { OFFER_COPY } from "../components/OfferCard";
+import {
+  editingTourRun,
+  headingOnPreview,
+  type EditingTourStep,
+} from "../components/shell/editingTour";
+import { OfferSketchpadArgs, StartTourArgs } from "./onboardingOffers";
+import { markTour, mayOfferTour, tourSeenNow } from "./tourSeen";
+import { isTourOffered, readStudioSettings } from "./studioSettings";
 import type { AssistantComment } from "../components/comments/assistantComments";
 import { finishedHere } from "../proposals/finishedProposal";
 import React, {
@@ -171,6 +180,7 @@ import {
   conversationThread,
   noteThreadSessionBorn,
   promptThreadFields,
+  proposalFactsNow,
 } from "./conversationThread";
 import {
   noteTurnEnded,
@@ -563,6 +573,19 @@ export function useAI(
        * the tone of voice and sends a message expects the next message to use
        * it, not the next time the Studio is reloaded.
        */
+      /** Whether the project offers the tour (`studio.tour`). */
+      isTourOffered(): boolean {
+        const moduleFilePath = settingsModuleFilePath(
+          system?.schemaStore.all() ?? {},
+        );
+        return isTourOffered(
+          readStudioSettings(
+            moduleFilePath === null
+              ? undefined
+              : system?.sourceStore.moduleSource(moduleFilePath),
+          ),
+        );
+      },
       getAssistantSettings(): AssistantSettings {
         const moduleFilePath = settingsModuleFilePath(
           system?.schemaStore.all() ?? {},
@@ -705,6 +728,22 @@ export function useAI(
       },
     };
   }, [valSystem, asSeenAll, access, projectLocales]);
+  /**
+   * The editing tour as the screen is now: the heading the preview shows,
+   * and whether the Sketchpad is open (`editingTour.ts`).
+   */
+  const editingTourNow = useCallback(
+    (step: EditingTourStep | undefined) =>
+      editingTourRun({
+        heading: headingOnPreview((moduleFilePath) => {
+          const snapshot = valReads.getSourceSnapshot(moduleFilePath);
+          return snapshot.status === "success" ? snapshot.data : undefined;
+        }),
+        sketchpadOpen: sketchpadsStateRef.current?.getSnapshot().openId != null,
+        step,
+      }),
+    [valReads],
+  );
   /**
    * An AI write, through the store.
    *
@@ -1220,6 +1259,19 @@ export function useAI(
   shellTourRef.current = shellTour;
   // The `show_guide` cards open, by tool call. See `GuideCall`.
   const guidesRef = useRef<Map<string, GuideCall>>(new Map());
+  /**
+   * The offer cards open (`start_tour` with an offer, `offer_sketchpad`), by
+   * tool call: their buttons come through `guideActions`.
+   */
+  const offersRef = useRef<
+    Map<
+      string,
+      | { kind: "tour"; messageId: string; step: EditingTourStep | undefined }
+      | { kind: "sketchpad"; messageId: string; sessionId: string | null }
+    >
+  >(new Map());
+  /** The chats where the person said Just build it: no more sketch offers. */
+  const justBuildRef = useRef<Set<string>>(new Set());
   // Prompts whose turn has searched the web: see `webSearchGate.ts`.
   const webSearchedPromptsRef = useRef<Set<string>>(new Set());
   // Tool calls held for the person, by tool call, and which gate holds each:
@@ -1931,6 +1983,116 @@ export function useAI(
             // Waits on the person, as a question does: answered by the card.
             pendingQuestionsRef.current.set(message.toolCallId, message.id);
           }
+        } else if (message.name === "start_tour") {
+          const refuse = (error: string) => {
+            sendToolResult({
+              type: "ai_tool_result",
+              toolCallId: message.toolCallId,
+              result: { success: false, error },
+              isError: true,
+            });
+            chatRef.current?.errorToolCall(message.id, message.toolCallId);
+          };
+          const parsed = StartTourArgs.safeParse(message.arguments);
+          if (!parsed.success) {
+            refuse(`Malformed arguments: ${z.prettifyError(parsed.error)}`);
+            return;
+          }
+          const tour = shellTourRef.current;
+          const chat = chatRef.current;
+          if (tour === null || chat === null) {
+            refuse(
+              "The tour cannot be shown here. Answer the question in words instead.",
+            );
+            return;
+          }
+          if (!valReads.isTourOffered()) {
+            refuse(
+              "This project has turned the tour off. Answer the question in words instead.",
+            );
+            return;
+          }
+          const { step, offer } = parsed.data;
+          if (offer === true && !mayOfferTour(tourSeenNow())) {
+            refuse(
+              "The person has finished or turned down the tour, so it is not offered again. If they ask how something works, start it without offer at the step that answers them, or answer in words.",
+            );
+            return;
+          }
+          const proposalName = codeModeState().proposal?.name ?? null;
+          if (
+            offer === true &&
+            proposalName !== null &&
+            proposalFactsNow(proposalName).updating
+          ) {
+            refuse(
+              "The preview is being updated. Offer the tour once it is up to date, if at all.",
+            );
+            return;
+          }
+          if (offer !== true) {
+            tour.start(editingTourNow(step));
+            sendToolResult({
+              type: "ai_tool_result",
+              toolCallId: message.toolCallId,
+              result: {
+                success: true,
+                note: `The tour is open${step !== undefined ? ` at its ${step} step` : ""}. The person can still write to you while it is.`,
+              },
+            });
+            chat.completeToolCall(message.id, message.toolCallId);
+            return;
+          }
+          offersRef.current.set(message.toolCallId, {
+            kind: "tour",
+            messageId: message.id,
+            step,
+          });
+          chat.setOffer(message.id, message.toolCallId, {
+            kind: "tour",
+            text: OFFER_COPY.tour.asked,
+            state: "asking",
+          });
+          // Waits on the person, as a question does: answered by the card.
+          pendingQuestionsRef.current.set(message.toolCallId, message.id);
+        } else if (message.name === "offer_sketchpad") {
+          const refuse = (error: string) => {
+            sendToolResult({
+              type: "ai_tool_result",
+              toolCallId: message.toolCallId,
+              result: { success: false, error },
+              isError: true,
+            });
+            chatRef.current?.errorToolCall(message.id, message.toolCallId);
+          };
+          const parsed = OfferSketchpadArgs.safeParse(message.arguments);
+          if (!parsed.success) {
+            refuse(`Malformed arguments: ${z.prettifyError(parsed.error)}`);
+            return;
+          }
+          const chat = chatRef.current;
+          if (chat === null) {
+            refuse("The offer cannot be shown here. Ask in plain text.");
+            return;
+          }
+          const sessionId = sessionIdRef.current;
+          if (sessionId !== null && justBuildRef.current.has(sessionId)) {
+            refuse(
+              "The person chose Just build it in this conversation: build it now, without offering a sketch.",
+            );
+            return;
+          }
+          offersRef.current.set(message.toolCallId, {
+            kind: "sketchpad",
+            messageId: message.id,
+            sessionId,
+          });
+          chat.setOffer(message.id, message.toolCallId, {
+            kind: "sketchpad",
+            text: OFFER_COPY.sketchpad.asked,
+            state: "asking",
+          });
+          pendingQuestionsRef.current.set(message.toolCallId, message.id);
         } else if (message.name === "show_guide") {
           const refuse = (error: string) => {
             sendToolResult({
@@ -3911,6 +4073,9 @@ export function useAI(
       const threadFields = promptThreadFields(conversationThread(), sid, phase);
       /** The first version of a new site is being built: its steps are shown. */
       const setupBuild = inCodeMode && setupBuildingNow();
+      /** The editing tour can be shown: in the shell, where the project offers it. */
+      const tourAvailable =
+        shellTourRef.current !== null && valReads.isTourOffered();
       const message: AIPromptMessage = {
         type: "ai_prompt",
         message: contentBlocks,
@@ -3966,6 +4131,7 @@ export function useAI(
               projectInstructions: projectContext?.instructions ?? null,
               projectMap: projectContext?.mapText ?? null,
               setupBuild,
+              tour: tourAvailable,
             }),
             tools: assistantTools({
               guides: shellTourRef.current !== null,
@@ -3977,6 +4143,7 @@ export function useAI(
               webSearch: valReads.getAssistantSettings().webSearch === true,
               webSearchSetting: valReads.getWebSearchSetting(),
               setupBuild,
+              tour: tourAvailable,
             }),
           },
         ],
@@ -4433,20 +4600,90 @@ export function useAI(
     [answerCodeModeRequest],
   );
 
+  /**
+   * An offer card's answer (`OfferCard`): Show me starts the tour, Sketch it
+   * together lets the assistant draft; Not now and Just build it are kept,
+   * so neither is offered again. `false` when the call is not an offer.
+   */
+  const answerOffer = useCallback(
+    (toolCallId: string, accepted: boolean): boolean => {
+      const offer = offersRef.current.get(toolCallId);
+      if (offer === undefined) return false;
+      offersRef.current.delete(toolCallId);
+      pendingQuestionsRef.current.delete(toolCallId);
+      const text =
+        offer.kind === "tour"
+          ? OFFER_COPY.tour.asked
+          : OFFER_COPY.sketchpad.asked;
+      chatRef.current?.setOffer(offer.messageId, toolCallId, {
+        kind: offer.kind,
+        text,
+        state: accepted ? "accepted" : "declined",
+      });
+      let result: Record<string, unknown>;
+      if (offer.kind === "tour") {
+        if (accepted) {
+          shellTourRef.current?.start(editingTourNow(offer.step));
+          result = {
+            success: true,
+            choice: "show me",
+            note: "The tour is open. The person can still write to you while it is.",
+          };
+        } else {
+          markTour("dismissed");
+          result = {
+            success: true,
+            choice: "not now",
+            note: "Do not offer the tour again.",
+          };
+        }
+      } else if (accepted) {
+        result = {
+          success: true,
+          choice: "sketch it together",
+          next: "create_sketchpad with your first draft, then highlight_sketchpad_blocks on the blocks you most want their input on, and tell them to change what they like and press Build.",
+        };
+      } else {
+        if (offer.sessionId !== null) justBuildRef.current.add(offer.sessionId);
+        result = {
+          success: true,
+          choice: "just build it",
+          next: "Build it now, without a sketch. Do not offer a sketch again in this conversation.",
+        };
+      }
+      const sent = sendWsMessage({
+        type: "ai_tool_result",
+        toolCallId,
+        result,
+      });
+      if (!sent) {
+        failUndeliveredQuestion(offer.messageId);
+        return true;
+      }
+      chatRef.current?.completeToolCall(offer.messageId, toolCallId);
+      return true;
+    },
+    [sendWsMessage, failUndeliveredQuestion, editingTourNow],
+  );
+
   /** A `show_guide` card's buttons. See `GuideRequestCard`. */
   const guideActions = useMemo<GuideCardActions>(
     () => ({
       start: (toolCallId) => {
+        if (answerOffer(toolCallId, true)) return;
         const tour = shellTourRef.current;
         if (tour !== null) guidesRef.current.get(toolCallId)?.start(tour);
       },
-      decline: (toolCallId) => guidesRef.current.get(toolCallId)?.decline(),
+      decline: (toolCallId) => {
+        if (answerOffer(toolCallId, false)) return;
+        guidesRef.current.get(toolCallId)?.decline();
+      },
       stop: (toolCallId) => {
         const tour = shellTourRef.current;
         if (tour !== null) guidesRef.current.get(toolCallId)?.stop(tour);
       },
     }),
-    [],
+    [answerOffer],
   );
 
   // Reject any pending ask_user_question tool calls. ask_user_question sets
@@ -4470,6 +4707,7 @@ export function useAI(
         call.retire(shellTourRef.current);
       }
       guidesRef.current.clear();
+      offersRef.current.clear();
       pendingQuestionsRef.current.clear();
       codeModeRequestsRef.current.clear();
       gatedCallsRef.current.clear();

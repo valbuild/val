@@ -8,6 +8,13 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
+import { OfferCard, OFFER_COPY } from "../OfferCard";
+import { useShellTour } from "../shell/shellTour";
+import { editingTourRun, headingOnPreview } from "../shell/editingTour";
+import { markTour, mayOfferTour, useTourSeen } from "../../hooks/tourSeen";
+import { useStudioSettings } from "../../hooks/useStudioSettings";
+import { isTourOffered } from "../../hooks/studioSettings";
+import { useValSystem } from "../../stores/react/SystemContext";
 import {
   useCallback,
   useEffect,
@@ -697,6 +704,9 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
           Your site is ready
         </div>
       )}
+      {mode.status === "ready" && (mode.readyHere || mode.tellReady) && (
+        <ReadyTourOffer />
+      )}
     </div>
   );
 }
@@ -746,5 +756,46 @@ export function BuildSteps({ steps }: { steps: BuildStepView[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+/**
+ * The editing tour, offered once the first version this tab watched being
+ * built is ready (`editingTour.ts`): in the conversation that has just
+ * taken over from the card. Not on a later visit, nor to someone who has
+ * finished or turned it down on any site, nor where the project turned the
+ * tour off.
+ */
+function ReadyTourOffer() {
+  const seen = useTourSeen();
+  const tour = useShellTour();
+  const studio = useStudioSettings();
+  const system = useValSystem();
+  const [answer, setAnswer] = useState<"accepted" | "declined" | null>(null);
+  if (tour === null || !isTourOffered(studio)) return null;
+  if (answer === null && !mayOfferTour(seen)) return null;
+  return (
+    <OfferCard
+      request={{
+        kind: "tour",
+        text: OFFER_COPY.tour.ready,
+        state: answer ?? "asking",
+      }}
+      onAccept={() => {
+        setAnswer("accepted");
+        tour.start(
+          editingTourRun({
+            heading: headingOnPreview((moduleFilePath) =>
+              system?.system.sourceStore.moduleSource(moduleFilePath),
+            ),
+            sketchpadOpen: false,
+          }),
+        );
+      }}
+      onDecline={() => {
+        setAnswer("declined");
+        markTour("dismissed");
+      }}
+    />
   );
 }

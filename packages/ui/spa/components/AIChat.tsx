@@ -2,6 +2,7 @@ import type {
   AssistantComment,
   CommentTarget,
 } from "./comments/assistantComments";
+import type { OfferRequest } from "./OfferCard";
 import {
   CommentModeButton,
   CommentTray,
@@ -434,6 +435,15 @@ export type AIChatHandle = {
     messageId: string,
     toolCallId: string,
     request: GuideRequest,
+  ) => void;
+  /**
+   * Show a tool call as an offer with two answers, or move it on. See
+   * `OfferCard`.
+   */
+  setOffer: (
+    messageId: string,
+    toolCallId: string,
+    offer: OfferRequest,
   ) => void;
   /**
    * Turn a tool call's row, already shown, into a question for the person:
@@ -1774,6 +1784,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         ...t,
         guideRequest: request,
       }));
+    },
+    setOffer(messageId: string, toolCallId: string, offer: OfferRequest) {
+      updateToolActivity(messageId, toolCallId, (t) => ({ ...t, offer }));
     },
     askToolQuestions(
       messageId: string,
