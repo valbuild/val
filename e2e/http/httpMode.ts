@@ -770,6 +770,26 @@ function mockOf(target: HttpTarget) {
       await control(target, "setup", { method: "POST", body: setup });
     },
 
+    /**
+     * The person's editing tour, as content keeps it: `false` for content
+     * that does not know the messages.
+     */
+    async tour(
+      tour: { state: "completed" | "dismissed"; at: string } | null | false,
+    ): Promise<void> {
+      await control(target, "tour", { method: "POST", body: { tour } });
+    },
+
+    async tourState(): Promise<
+      { state: "completed" | "dismissed"; at: string } | null | false
+    > {
+      return (
+        await control<{
+          tour: { state: "completed" | "dismissed"; at: string } | null | false;
+        }>(target, "tour")
+      ).tour;
+    },
+
     /** The setups, with the sessions linked to each so far. */
     async setups(): Promise<
       (MockSetupInput & {

@@ -700,6 +700,12 @@ type State = {
   aiPrompts: RecordedPrompt[];
   /** Setups on val.build, by id: see {@link MockSetup}. */
   setups: Map<string, MockSetup>;
+  /**
+   * The person's editing tour, as home keeps it on their account
+   * (`ai_get_tour`, `ai_tour_update`); `false` for a content service that
+   * does not know the messages, which answers them with an error.
+   */
+  tour: { state: "completed" | "dismissed"; at: string } | null | false;
   /** Every tool call played, with the Studio's answer. */
   aiToolCalls: RecordedToolCall[];
   /**
@@ -820,6 +826,7 @@ function emptyState(): State {
     proposalAddresses: new Map(),
     aiPrompts: [],
     setups: new Map(),
+    tour: null,
     aiToolCalls: [],
     aiOffline: false,
     aiSessionSha256: true,
@@ -5944,6 +5951,18 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { ok: true });
     return;
   }
+  if (action === "tour" && req.method === "POST") {
+    const body = await readJsonBody<{
+      tour: { state: "completed" | "dismissed"; at: string } | null | false;
+    }>(req);
+    state.tour = body?.tour ?? null;
+    json(res, 200, { tour: state.tour });
+    return;
+  }
+  if (action === "tour" && req.method === "GET") {
+    json(res, 200, { tour: state.tour });
+    return;
+  }
   if (action === "setup" && req.method === "GET") {
     json(res, 200, { setups: [...state.setups.values()] });
     return;
@@ -6478,6 +6497,35 @@ aiWss.on("connection", (socket) => {
     }
     if (message.type === "ai_watch_session") {
       watchSession(socket, parsed as { sessionId?: unknown; resume?: unknown });
+      return;
+    }
+    if (
+      (message.type === "ai_get_tour" || message.type === "ai_tour_update") &&
+      typeof message.id === "string"
+    ) {
+      if (state.tour === false) {
+        socket.send(
+          JSON.stringify({
+            type: "ai_error",
+            id: message.id,
+            code: "internal_error",
+            message: `Unknown message type: ${message.type}`,
+          }),
+        );
+        return;
+      }
+      const asked = (parsed as { state?: unknown }).state;
+      if (
+        message.type === "ai_tour_update" &&
+        (asked === "completed" || asked === "dismissed") &&
+        // Forward only: completed is never turned back into dismissed.
+        state.tour?.state !== "completed"
+      ) {
+        state.tour = { state: asked, at: new Date().toISOString() };
+      }
+      socket.send(
+        JSON.stringify({ type: "ai_tour", id: message.id, tour: state.tour }),
+      );
       return;
     }
     if (message.type === "ai_setup_update" && typeof message.id === "string") {
