@@ -83,7 +83,7 @@ async function arrive(page: Page): Promise<void> {
   });
 }
 
-test("the card over the preview, closed into the assistant, nothing editable while it builds, and ready once built", async ({
+test("the card over the preview, closed into the assistant, everything editable while it builds, and ready once built", async ({
   page,
 }) => {
   await mock.setup(setup());
@@ -160,6 +160,12 @@ test("the card over the preview, closed into the assistant, nothing editable whi
   await expect(
     studio.getByText("Publish opens when the first version is done."),
   ).toHaveCount(0);
+  // With Content open there is little room over the preview: the pill still
+  // holds all it says.
+  const pill = studio.getByTestId("setup-pill");
+  await expect
+    .poll(() => pill.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeLessThanOrEqual(0);
   await shot(page, "12-setup-editing-while-it-builds");
 
   // The turn ends, and the proposal's build lands: ready.

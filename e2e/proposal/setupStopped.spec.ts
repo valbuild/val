@@ -84,6 +84,15 @@ async function expectNothingHeldBack(page: Page): Promise<void> {
   ).not.toHaveAttribute("aria-disabled", "true");
   await studio.getByRole("button", { name: "Open Content" }).click();
   await expect(studio.getByRole("textbox").first()).toBeEditable();
+  // Beside Content too, the pill holds both its buttons.
+  await expect
+    .poll(() =>
+      studio
+        .getByTestId("setup-pill")
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+    )
+    .toBeLessThanOrEqual(0);
+  await shot(page, "stopped-beside-content");
 }
 
 test("stopped halfway: on in the assistant, where asking for a fix finishes it", async ({

@@ -692,7 +692,7 @@ export function SetupBuildPill() {
       ) : (
         <Pulse />
       )}
-      <span className="shrink-0 font-medium">
+      <span className="min-w-0 truncate font-medium">
         {mode.status !== "failed"
           ? "Building your site"
           : mode.carryingOn
@@ -704,7 +704,7 @@ export function SetupBuildPill() {
                 : "The first version stopped"}
       </span>
       {mode.status === "building" && (
-        <span className="min-w-[4.5rem] truncate text-fg-secondary">
+        <span className="min-w-0 shrink-[99] truncate text-fg-secondary">
           {mode.current?.doing ?? <PillDoing mode={mode} />}
         </span>
       )}
