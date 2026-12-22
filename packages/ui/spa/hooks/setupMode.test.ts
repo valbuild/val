@@ -19,6 +19,7 @@ import {
   leaveSetup,
   noteFirstTurnSent,
   noteSetupReady,
+  noteBuildCall,
   noteTurnEnded,
   noteWatchedTurn,
   replaySetupSession,
@@ -696,6 +697,61 @@ describe("the turn that builds it is the latest one, wherever it runs", () => {
         failure: BUILD_INCOMPLETE,
         steps: [{ state: "done" }, { state: "done" }, { state: "doing" }],
       });
+    });
+
+    const edit: AITranscriptEntry = {
+      kind: "tool_call",
+      seq: 0,
+      turnId: "t2",
+      iteration: 1,
+      toolCallId: "c2",
+      name: "edit_file",
+      arguments: { path: "/src/a.tsx" },
+    };
+    const look: AITranscriptEntry = { ...edit, name: "read_file" };
+
+    test("every step reported and then a failure: a turn that only changes code finishes it", () => {
+      const allReported = () => {
+        resetSetupTab();
+        doAllSteps();
+        noteFirstTurnSent();
+        noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+      };
+      allReported();
+      // A look at the site is not work on it, nor is another chat's edit.
+      noteBuildCall("read_file", { path: "/src/a.tsx" }, S1);
+      noteBuildCall("edit_file", { path: "/src/a.tsx" }, "another-chat");
+      expect(status()).toBe("failed");
+      noteBuildCall("edit_file", { path: "/src/a.tsx" }, S1);
+      expect(status()).toBe("building");
+      noteTurnEnded({ status: "failed", reason: BUILD_STOPPED }, S1);
+      expect(status()).toBe("failed");
+      noteBuildCall("edit_file", { path: "/src/a.tsx" }, S1);
+      noteTurnEnded({ status: "ok" }, S1);
+      expect(status()).toBe("ready");
+
+      const read = (call: AITranscriptEntry, reason: string) => {
+        resetSetupTab();
+        doAllSteps();
+        replay([...failed, mine, call, ended("t2", reason)]);
+        return status();
+      };
+      expect(read(edit, "done")).toBe("ready");
+      expect(read(edit, "cancelled")).toBe("failed");
+      expect(read(look, "done")).toBe("failed");
+    });
+
+    test("code changed with steps left: still stopped", () => {
+      stopHalfway();
+      noteBuildCall("edit_file", { path: "/src/a.tsx" }, S1);
+      noteTurnEnded({ status: "ok" }, S1);
+      expect(status()).toBe("failed");
+    });
+
+    test("code changed after a build that was done is not a part of it", () => {
+      resetSetupTab();
+      replay([...built, mine, edit, ended("t2", "cancelled")]);
+      expect(status()).toBe("ready");
     });
 
     test("a fix to a build that was done needs no steps it left out", () => {

@@ -183,6 +183,13 @@ async function expectOrdinaryProposal(page: Page): Promise<void> {
 
 /** Reload, wait for `stage`, and answer every stage drawn on the way. */
 async function reloadTo(page: Page, stage: Stage): Promise<Stage[]> {
+  if (stage === "studio") {
+    // The address follows the panes a moment later (`useWriteShellUrlState`),
+    // and a reload before that has the assistant closed.
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("panel"))
+      .toBe("ai");
+  }
   await page.reload();
   await expectStage(page, stage);
   // Long enough for the thread and the proposal's own read to be in, and for
@@ -304,10 +311,6 @@ test("ready while the card is open, and reloaded: an ordinary proposal, not the 
   // It goes into the assistant by itself.
   await expect(studioOf(page).getByTestId("setup-ready")).toBeVisible();
   await expect(studioOf(page).getByTestId("setup-prompt-card")).toHaveCount(0);
-  // The address follows the panes a moment later (`useWriteShellUrlState`).
-  await expect
-    .poll(() => new URL(page.url()).searchParams.get("panel"))
-    .toBe("ai");
   await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
   await expectOrdinaryProposal(page);
@@ -396,6 +399,31 @@ test("stopped, and reloaded: still stopped, with Try again, which finishes it", 
     .getByTestId("setup-pill")
     .getByRole("button", { name: "Try again" })
     .click();
+  await expectStage(page, "ready");
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+});
+
+test("every step reported and then a failure: asked to fix it in the person's own words, with nothing left to report, it is ready", async ({
+  page,
+}) => {
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.serverBuilds({ delayMs: 300 });
+  await mock.aiScript({
+    steps: [report(PLAN), ...PLAN.steps.map(({ id }) => report({ done: id }))],
+    fail: "The model is overloaded",
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "failed");
+
+  await mock.aiScript({
+    steps: [writeFile('export const hero = "Bakery";\n'), hold("fix")],
+    response: ANSWER,
+  });
+  await send(page, "Fix it");
+  await expectStage(page, "building");
+  await mock.aiRelease("fix");
   await expectStage(page, "ready");
   await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
