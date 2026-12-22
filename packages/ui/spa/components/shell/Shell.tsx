@@ -1671,7 +1671,12 @@ const ShellFrame = memo(function ShellFrame({
         // Out from under a panel first, at every size: a panel floats over
         // the editor on a tablet as it does on a phone.
         setOpenPanel(null);
-        if (breakpointRef.current !== "mobile") {
+        if (breakpointRef.current === "mobile") {
+          // Its pane in front, whether or not it has to be opened: a field
+          // that was open before the tour is still there, behind the
+          // Preview the last step showed.
+          setPhonePane("content");
+        } else {
           revealContentForTourRef.current();
         }
         // Opened only if it is not on the page at all: one scrolled away is

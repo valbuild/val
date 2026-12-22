@@ -472,4 +472,42 @@ test.describe("on a phone", () => {
     }
     await expect(tourCard(page)).toHaveCount(0);
   });
+
+  test("a field that was open before the tour is shown at its step", async ({
+    page,
+  }) => {
+    const tour = {
+      steps: [{ type: "tool" as const, name: "start_tour", arguments: {} }],
+      response: "Have a look.",
+    };
+    const field = studioOf(page)
+      .locator("[data-val-studio-path]", {
+        hasText: "The first thing on the page",
+      })
+      .first();
+    const toFields = async () => {
+      await expect(tourCard(page)).toContainText("“Content as code”", {
+        timeout: 60_000,
+      });
+      // The Preview is in front, and the field, where open, is behind it.
+      await expect(field).not.toBeInViewport();
+      await tourCard(page).getByRole("button", { name: "Next" }).click();
+      await expect(tourCard(page)).toContainText("2 / 6");
+      await expect(field).toBeInViewport({ timeout: 15_000 });
+    };
+    await mock.aiScript(tour);
+    await openHttpStudio(page, "/val?panel=ai");
+    await composer(page);
+    await send(page, "How does this work?");
+    await toFields();
+    await tourCard(page).getByRole("button", { name: "End tour" }).click();
+
+    // Again, with the field still open from the first time.
+    await mock.aiScript(tour);
+    await studioOf(page)
+      .getByRole("button", { name: "Assistant", exact: true })
+      .click();
+    await send(page, "Show me again");
+    await toFields();
+  });
 });
