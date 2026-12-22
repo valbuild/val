@@ -8,9 +8,11 @@ import type {
 } from "../components/AIChatThread";
 import {
   setupIdOf,
+  useCodeModeState,
   withSetupParam,
   withoutSetupParam,
 } from "../proposals/codeMode";
+import { finishedHere } from "../proposals/finishedProposal";
 import {
   CONTENT_WELCOME,
   briefSent,
@@ -29,6 +31,7 @@ import {
   type SetupForStudio,
   type SiteLinks,
   type StudioPhase,
+  type ThreadQuery,
 } from "./conversationThread";
 import {
   firstVersionUnfinished,
@@ -44,9 +47,11 @@ import {
  * between its sessions as code mode goes on and off, and what to show of it.
  *
  * - **Finding it.** With `?setup=<id>` in the address, by the setup, before
- *   anything else; otherwise by the session the chat opens. Content answers
- *   `null` for a chat that is in no thread, and so does an older content
- *   service, by not answering: a normal chat either way.
+ *   anything else; otherwise by the session the chat opens; and with
+ *   neither, by the proposal the Studio is in, for a person who opened it
+ *   from the list while its first version is being built. Content answers
+ *   `null` for a chat that is in no thread, and an older one that does not
+ *   know the question answers `null` or not at all: a normal chat either way.
  * - **Moving.** The chat is put where `threadPosition` says for the phase
  *   the Studio is in: the last session, when it is of this phase; a new one
  *   otherwise, which carries the last one on. Never while a turn runs.
@@ -124,6 +129,10 @@ export function useThreadInChat({
    * in it or loads into it.
    */
   const leaveOpenChatRef = useRef(false);
+  /** The proposal this Studio is in, once it has been read. */
+  const here = useCodeModeState().proposal?.name ?? null;
+  /** The proposals asked about by name: once each, at arrival. */
+  const proposalsAskedRef = useRef(new Set<string>());
   useEffect(() => {
     const now = threadRef.current;
     if (currentSessionId !== null && now !== null) {
@@ -133,14 +142,26 @@ export function useThreadInChat({
      * The setup first: the session the chat opened with may be any chat,
      * and the setup in the address is the one the person came here for.
      */
-    const query =
+    const query: ThreadQuery | null =
       setupId !== null && !setupAnsweredRef.current
         ? { setupId }
         : currentSessionId !== null
           ? { sessionId: currentSessionId }
-          : null;
+          : setupId === null &&
+              now === null &&
+              leftRef.current === 0 &&
+              here !== null &&
+              !proposalsAskedRef.current.has(here) &&
+              finishedHere(here) === null
+            ? { proposal: here }
+            : null;
     if (query === null) return;
-    const key = "setupId" in query ? `setup:${query.setupId}` : query.sessionId;
+    const key =
+      "setupId" in query
+        ? `setup:${query.setupId}`
+        : "proposal" in query
+          ? `proposal:${query.proposal}`
+          : query.sessionId;
     if (askedRef.current === key) return;
     askedRef.current = key;
     let stale = false;
@@ -149,6 +170,12 @@ export function useThreadInChat({
     void readThread(query).then((found) => {
       if (stale || left !== leftRef.current) return;
       answered = true;
+      if ("proposal" in query) {
+        proposalsAskedRef.current.add(query.proposal);
+        // Only a first version still to be built: once it is there, the
+        // proposal is any other, and opens with no chat.
+        if (found?.setup.firstVersion?.status !== "building") return;
+      }
       if ("setupId" in query) {
         setupAnsweredRef.current = true;
         leaveOpenChatRef.current = found !== null;
@@ -162,7 +189,7 @@ export function useThreadInChat({
       // Asked again for the same key if this one was dropped unanswered.
       if (!answered && askedRef.current === key) askedRef.current = null;
     };
-  }, [setupId, currentSessionId]);
+  }, [setupId, currentSessionId, here]);
 
   /*
    * Where the chat should be, for the phase it is in. A ref keeps one move

@@ -12,4 +12,6 @@
 
 **The "Your site is ready" label over the preview is gone.** The assistant tells you instead.
 
+**Opening the proposal from the list shows its setup too.** While the first version is being built, it no longer matters whether you came by the link from val.build or picked the proposal yourself.
+
 **Reloading while your first version is being built keeps the Studio in setup** from the first moment, instead of briefly showing the full Studio.

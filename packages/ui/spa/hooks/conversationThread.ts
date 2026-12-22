@@ -363,8 +363,14 @@ export function studioPhase(
   return codeMode.on ? "code" : "content";
 }
 
-/** What a thread is asked for by: the setup on arrival, a session after. */
-export type ThreadQuery = { setupId: string } | { sessionId: string };
+/**
+ * What a thread is asked for by: the setup on arrival, a session after, and
+ * the proposal the Studio is in where nothing names either.
+ */
+export type ThreadQuery =
+  | { setupId: string }
+  | { sessionId: string }
+  | { proposal: string };
 
 /**
  * Asks content for a thread over the AI socket (`ai_get_thread`), registered
@@ -382,6 +388,7 @@ export type AIGetThreadMessage = {
   id: string;
   setupId?: string;
   sessionId?: string;
+  proposal?: string;
 };
 
 /** Content's answer; `thread` is read by {@link parseConversationThread}. */

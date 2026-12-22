@@ -6520,16 +6520,30 @@ function updateSetup(update: {
   return withoutSegments;
 }
 
-/** `ai_get_thread`: the setup a setup id or a session id is in, or `null`. */
-function threadOf(query: { setupId?: unknown; sessionId?: unknown }): unknown {
+/**
+ * `ai_get_thread`: the setup a setup id or a session id is in, or the one
+ * that builds its first version in a proposal; or `null`.
+ */
+function threadOf(query: {
+  setupId?: unknown;
+  sessionId?: unknown;
+  proposal?: unknown;
+}): unknown {
+  const setups = [...state.setups.values()];
   const setup =
     typeof query.setupId === "string"
       ? state.setups.get(query.setupId)
-      : [...state.setups.values()].find((each) =>
-          each.segments.some(
-            (segment) => segment.sessionId === query.sessionId,
-          ),
-        );
+      : typeof query.sessionId === "string"
+        ? setups.find((each) =>
+            each.segments.some(
+              (segment) => segment.sessionId === query.sessionId,
+            ),
+          )
+        : typeof query.proposal === "string"
+          ? setups.find(
+              (each) => each.firstVersion?.proposal === query.proposal,
+            )
+          : undefined;
   if (setup === undefined) return null;
   const { segments, ...withoutSegments } = setup;
   return { setup: withoutSegments, segments };
