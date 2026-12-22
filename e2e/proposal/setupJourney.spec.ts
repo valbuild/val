@@ -615,6 +615,57 @@ test("from the site, code mode with a setup lands in the proposal, in setup mode
   expect(await stagesOf(page)).toEqual(["arriving", "card"]);
 });
 
+test("opened from the list of proposals, with nothing of the setup in the address: the card, and building once it is closed", async ({
+  page,
+}) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({
+    steps: [report(PLAN), report({ done: "hero" }), hold("list")],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val");
+  // Nobody had landed in it yet: the brief goes from here.
+  await expectStage(page, "card");
+  const studio = studioOf(page);
+  await expect(studio.getByText("Step 2 of 3", { exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  await shot(page, "8-from-the-list");
+  await page.keyboard.press("Escape");
+  await expectStage(page, "building");
+  await expect
+    .poll(async () => (await mock.setups())[0].card)
+    .toEqual({ closed: true });
+
+  // Another tab, from the list again: not the card, the building.
+  const other = await page.context().newPage();
+  await recordStages(other);
+  await other.goto(new URL("/val", page.url()).href);
+  await expectStage(other, "building");
+  expect(await stagesOf(other)).not.toContain("card");
+  await expect(studioOf(other).getByTestId("setup-pill")).toContainText("2/3", {
+    timeout: 30_000,
+  });
+  await other.close();
+
+  await mock.aiRelease("list");
+  await expect(studio.getByText(ANSWER)).toBeVisible({ timeout: 60_000 });
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await expectStage(page, "ready");
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expect(
+    (await mock.aiState()).prompts.filter((each) => !each.hidden),
+  ).toHaveLength(1);
+
+  // And once it is ready, from the list: an ordinary proposal, at once.
+  await page.goto(new URL("/val", page.url()).href);
+  await expectStage(page, "studio");
+  await page.waitForTimeout(2_000);
+  expect(await stagesOf(page)).toEqual(["studio"]);
+});
+
 test.describe("no setup mode", () => {
   /** Nothing of the setup but, with `?setup=`, the moment before it is known. */
   async function expectNeverInSetup(page: Page): Promise<void> {

@@ -13,6 +13,7 @@ import {
   type StudioPhase,
   type ThreadQuery,
 } from "./conversationThread";
+import { reportCodeMode } from "../proposals/codeMode";
 import type { ChatMessage } from "../components/AIChat";
 
 /**
@@ -145,6 +146,7 @@ afterEach(() => {
   registerThreadRequester(null);
   setConversationThread(null);
   reportProposalFacts(new Map(), { url: null, domainsUrl: null });
+  reportCodeMode(null);
   at("/val");
 });
 
@@ -389,6 +391,70 @@ test("code mode off before anything is sent: the address names the setup, and a 
   expect(again.loadSession).not.toHaveBeenCalled();
   expect(again.sendBrief).not.toHaveBeenCalled();
   expect(again.result.current.view?.welcome).toMatch(/^Code mode is off/);
+});
+
+describe("opened from the list of proposals, with no setup in the address", () => {
+  const building = (proposal: string) =>
+    thread([], {
+      card: { closed: false },
+      firstVersion: { status: "building", proposal },
+    });
+  const nothingOpen = { phase: null, currentSessionId: null, busy: false };
+
+  test("asked for by the proposal, once it is known, and once", async () => {
+    const asked = content(() => building("p1"));
+    const { rerender } = chat(nothingOpen);
+    expect(asked).toEqual([]);
+    act(() => reportCodeMode({ name: "p1", displayName: "P", on: false }));
+    await waitFor(() => expect(conversationThread()).toEqual(building("p1")));
+    // The address says so from here on, so a reload starts in it.
+    expect(new URL(window.location.href).searchParams.get("setup")).toBe(
+      "setup-1",
+    );
+    act(() => reportCodeMode({ name: "p1", displayName: "P", on: true }));
+    rerender({ ...nothingOpen, phase: "code" });
+    expect(asked).toEqual([{ proposal: "p1" }]);
+  });
+
+  test("a first version that is ready is an ordinary proposal, with no chat opened", async () => {
+    reportCodeMode({ name: "p1", displayName: "P", on: true });
+    const asked = content(() =>
+      thread([{ phase: "code", sessionId: S1 }], {
+        firstVersion: { status: "ready", proposal: "p1" },
+      }),
+    );
+    const { result, loadSession } = chat({ ...nothingOpen, phase: "code" });
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await act(async () => {});
+    expect(conversationThread()).toBe(null);
+    expect(result.current.view).toBe(null);
+    expect(loadSession).not.toHaveBeenCalled();
+  });
+
+  test("content that does not know the question: as before", async () => {
+    reportCodeMode({ name: "p1", displayName: "P", on: true });
+    const asked = content(() => null);
+    const { result, sendBrief } = chat({ ...nothingOpen, phase: "code" });
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await act(async () => {});
+    expect(result.current.view).toBe(null);
+    expect(sendBrief).not.toHaveBeenCalled();
+  });
+
+  test("not with a chat open, nor after New chat", async () => {
+    reportCodeMode({ name: "p1", displayName: "P", on: true });
+    const asked = content(() => null);
+    const { result, rerender } = chat({
+      phase: "code",
+      currentSessionId: OTHER,
+      busy: false,
+    });
+    await waitFor(() => expect(asked).toEqual([{ sessionId: OTHER }]));
+    act(() => result.current.onNewSession());
+    rerender({ ...nothingOpen, phase: "code" });
+    await act(async () => {});
+    expect(asked).toEqual([{ sessionId: OTHER }]);
+  });
 });
 
 test("content without threads: an ordinary chat", async () => {

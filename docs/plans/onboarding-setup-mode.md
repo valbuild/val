@@ -102,6 +102,14 @@ The hand-off lands directly at the proposal's address:
 No `mode=code`: setup mode turns code mode on by itself (the first version is
 built in code mode) and never shows the switch.
 
+A person who opens the proposal from the list instead has nothing of the setup
+in the address. The Studio then asks content by the proposal's name
+(`ai_get_thread { proposal }`), once, when no chat is open, and is in setup mode
+if the answer is a first version still being built. It draws its ordinary
+chrome until then, since it cannot know from its first frame. A content service
+that does not know the question answers no thread, and the Studio stays an
+ordinary one.
+
 ## Where it lives
 
 - `packages/ui/spa/hooks/setupMode.ts` — the tab's store (steps, first turn,
