@@ -2,18 +2,11 @@ import {
   ReactNode,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import {
-  Eye,
-  ListTree,
-  LucideIcon,
-  MousePointerSquareDashed,
-  X,
-} from "lucide-react";
+import { Eye, ListTree, X } from "lucide-react";
 import { cn } from "../../designSystem/cn";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 import {
@@ -25,6 +18,7 @@ import {
 import { usePickingDefault } from "./usePickingDefault";
 import { useFieldShownInColumn } from "./useFieldShownInColumn";
 import { CanvasPage } from "./CanvasPage";
+import { isSourcePath } from "../../../utils/sourcePath";
 import { FieldsPanel } from "./FieldsPanel";
 import {
   CanvasFields,
@@ -146,8 +140,21 @@ export type PageWorkspaceProps = {
   onTransformChange?: (transform: CanvasTransform) => void;
   isCanvasOpen: boolean;
   onCloseCanvas: () => void;
+  /**
+   * What the column holds: `fields` (On this page) while the preview is open,
+   * `normal` (the module's structure) while it is closed. The shell derives it
+   * from the preview being open; nothing here switches it.
+   */
   view: CanvasView;
-  onViewChange: (view: CanvasView) => void;
+  /**
+   * A field's name in On this page was clicked: open it in Content.
+   *
+   * The way from what is on the page to where it lives. The caller closes the
+   * preview and puts the editor on the path, so the column turns to the
+   * module's structure at that field. Typing in the row's own editor does not
+   * call this -- that is editing in place, and stays where it is.
+   */
+  onOpenInContent?: (path: SourcePath) => void;
   /**
    * Which of the phone's two panes is on screen. Ignored above that breakpoint,
    * where both are.
@@ -293,8 +300,6 @@ const PHONE_STRIP_CLEARANCE = `calc(${PHONE_STRIP_TOP} + ${PHONE_STRIP_CONTROL_H
  * phone's other panes slide the same way (`phoneTrack`).
  */
 const OPEN_MS = SLIDE_MS;
-/** The switch thumb moves faster: it is a short distance and a direct answer. */
-const SWITCH_MS = 200;
 const OPEN_EASE = SLIDE_EASE;
 
 /**
@@ -330,7 +335,7 @@ export function PageWorkspace({
   isCanvasOpen,
   onCloseCanvas,
   view,
-  onViewChange,
+  onOpenInContent,
   pane,
   onPaneChange,
   isDevMode,
@@ -436,13 +441,13 @@ export function PageWorkspace({
     selectedCanvasPath ?? null,
     editingCanvasPath,
   );
-  const whenEditingStarts = useRef({ onViewChange, changedFieldsOnly });
-  whenEditingStarts.current = { onViewChange, changedFieldsOnly };
+  const whenEditingStarts = useRef({ changedFieldsOnly });
+  whenEditingStarts.current = { changedFieldsOnly };
   useEffect(() => {
     if (editingCanvasPath === null) return;
-    const { onViewChange, changedFieldsOnly } = whenEditingStarts.current;
-    onViewChange("fields");
-    if (changedFieldsOnly) setPickToReveal(editingCanvasPath);
+    if (whenEditingStarts.current.changedFieldsOnly) {
+      setPickToReveal(editingCanvasPath);
+    }
   }, [editingCanvasPath]);
 
   /**
@@ -576,26 +581,23 @@ export function PageWorkspace({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, isPicking, setContentSelect]);
-  /*
-   * Content's Select, in Content's header: on the right of the column, the
-   * side the preview is on. Only while there is a preview to pick on.
-   */
   /**
    * Content is a column the layout placed, at the width the layout decided,
    * and a drag of its edge goes back to the layout (`onContentWidthChange`).
    */
   const layoutPlacesContent =
     onContentWidthChange !== undefined && contentPlacement?.kind === "column";
-  /**
-   * Whether "Select" can be written beside the icon, in the header beside
-   * the preview: the view switch takes about 260px of it, the padding 48px
-   * and, on a desktop, the rail another 88px. Below that the word goes and
-   * the icon stays, rather than the switch's count being cut off.
-   */
+  /** How wide the column is, rail or gutter included. */
   const columnWidth = layoutPlacesContent
     ? contentPlacement.width + (breakpoint === "desktop" ? RAIL_WIDTH : GUTTER)
     : (columnPx ?? Math.min(520, Math.max(340, splitWidth * 0.34)));
-  const selectHasRoom = columnWidth >= (breakpoint === "desktop" ? 470 : 390);
+  /**
+   * Content's Select, in the preview's header: the page is what it picks on,
+   * so it sits where the pick is made and where it is stopped, beside Exit
+   * Preview. It used to be in Content's header, where it pointed across the
+   * column at a page beside it. With the word on a desktop, where the
+   * preview's header has the room; the icon alone on a phone.
+   */
   const contentSelectButton = (compact: boolean) => (
     <SelectButton
       selectFor="content"
@@ -651,7 +653,6 @@ export function PageWorkspace({
   const onPicked = useCallback(
     (path: SourcePath | null, how?: PickedHow) => {
       if (!isPicking) return;
-      onViewChange("fields");
       if (isPhone) onPaneChange("editor");
       // The column the field opened in, wherever the layout had put it --
       // in this same render, so the field is on screen to be focused.
@@ -671,14 +672,7 @@ export function PageWorkspace({
         }));
       }
     },
-    [
-      isPicking,
-      onViewChange,
-      isPhone,
-      onPaneChange,
-      onRevealContent,
-      changedFieldsOnly,
-    ],
+    [isPicking, isPhone, onPaneChange, onRevealContent, changedFieldsOnly],
   );
 
   /**
@@ -698,17 +692,8 @@ export function PageWorkspace({
       : undefined;
 
   /**
-   * The switch that decides what the column holds.
-   *
-   * Always both options, even before the page has reported anything. It used to
-   * appear only once there was a list to show, which meant the one state where
-   * someone needs to be told something — the page is not in preview mode, so it
-   * mounts none of Val's client code and tags nothing — was the state with no
-   * way to ask. The control went missing rather than explaining itself, and a
-   * missing control cannot say why.
-   *
-   * The count is held back until there is one, so the tab does not read "On
-   * page 0" at a page that simply has not answered yet.
+   * What the page reported, and how many: the list On this page shows, and
+   * the count beside its heading.
    */
   const { paths: reportedPaths, offPage: offPagePaths } =
     useRetainedCanvasPaths(canvasPaths ?? NO_PATHS, {
@@ -728,41 +713,8 @@ export function PageWorkspace({
   const fieldCount = page
     ? Object.keys(page.fields).length
     : listedPaths.length;
-  const viewToggle = (
-    <ViewToggle
-      view={view}
-      onChange={onViewChange}
-      fieldCount={fieldCount > 0 ? fieldCount : undefined}
-      animate={!reducedMotion}
-    />
-  );
-
-  /**
-   * The phone's one switch, and the three places it can put you.
-   *
-   * On a phone the view and the pane are not two questions. "Structure or on
-   * page" only ever describes the left pane, and "editor or canvas" only ever
-   * moves between that pane and the page — so asking them separately produced a
-   * control whose two halves each changed meaning depending on the other, which
-   * is how "Editor" came to mean "not the page" rather than anything about the
-   * editor. One control over the three states there actually are says what it
-   * does at every press: Structure is the module's own content, On page is what
-   * this page reported having on it, Preview is the page. Leaving is the X
-   * beside it, and nothing else.
-   *
-   * All three always, the same rule the desktop switch follows. On page used to
-   * appear only once the page had reported some, which took the control away in
-   * the one state where someone needs to be told something — and a tab that
-   * comes and goes cannot explain its own absence. It explains itself instead;
-   * see {@link FieldsAwaitingPage}.
-   */
-  const mobileMode: MobileMode = view === "fields" ? "fields" : "normal";
-  const setMobileMode = useCallback(
-    (next: MobileMode) => {
-      onPaneChange("editor");
-      onViewChange(next);
-    },
-    [onPaneChange, onViewChange],
+  const heading = (
+    <OnThisPageHeading fieldCount={fieldCount > 0 ? fieldCount : undefined} />
   );
 
   /**
@@ -899,6 +851,13 @@ export function PageWorkspace({
           onAttachField={attachField}
           attachedFieldIds={attachedFieldIds}
           isDevMode={isDevMode}
+          onOpenInContent={
+            onOpenInContent
+              ? (sourcePath) => {
+                  if (isSourcePath(sourcePath)) onOpenInContent(sourcePath);
+                }
+              : undefined
+          }
         />
       ) : listedPaths.length > 0 ? (
         <CanvasFields
@@ -911,6 +870,7 @@ export function PageWorkspace({
           onPickRevealed={clearPickToReveal}
           selectedPath={fieldShownInColumn}
           onSelect={onSelectCanvasPath}
+          onOpenInContent={onOpenInContent}
         />
       ) : (
         <FieldsAwaitingPage
@@ -949,10 +909,7 @@ export function PageWorkspace({
               <X size={15} />
             </button>
           )}
-          {viewToggle}
-          <div className="flex-1" />
-          {/* Nothing to pick on while History is in the preview's place. */}
-          {replacePreview === undefined && contentSelectButton(!selectHasRoom)}
+          {heading}
         </div>
       )}
       {view === "fields" && open ? (
@@ -1007,20 +964,21 @@ export function PageWorkspace({
        */
       headerEnd={
         <>
-          {/*
-           * On a phone the preview is a pane of its own, away from Content's
-           * strip, and the page is what a Select picks on: so Content's Select
-           * is here too, where a pick is made and where it is stopped.
-           */}
           {previewStatus}
-          {isPhone && contentSelectButton(true)}
+          {/*
+           * Not while History or Logs are in the preview's place: this pane
+           * is not on screen then, and there is no page to pick on.
+           */}
+          <span className="ml-auto flex shrink-0">
+            {contentSelectButton(isPhone)}
+          </span>
           <button
             type="button"
             aria-label="Exit Preview"
             title="Close the preview, and stop the page"
             onClick={onCloseCanvas}
             className={cn(
-              "ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-md",
               // On a phone the height of the Select beside it.
               isPhone
                 ? "h-[2.125rem] w-[2.125rem] justify-center"
@@ -1198,16 +1156,7 @@ export function PageWorkspace({
             className="absolute inset-x-3 z-window flex items-center gap-2"
             style={{ top: PHONE_STRIP_TOP }}
           >
-            <MobileModeToggle
-              mode={mobileMode}
-              onChange={setMobileMode}
-              // Held back until there is one, so the tab does not read
-              // "On page 0" at a page that has not answered yet.
-              fieldCount={fieldCount > 0 ? fieldCount : undefined}
-              animate={!reducedMotion}
-            />
-            <div className="ml-auto" />
-            {contentSelectButton(true)}
+            {heading}
           </div>
         )}
       </div>
@@ -1397,272 +1346,31 @@ function FieldsAwaitingPage({
 export type WorkspacePane = "editor" | "canvas";
 
 /**
- * Where a phone is looking: one of the two left-hand views, or the page.
+ * The column's heading while the preview is open: what it holds, and how many.
  *
- * The view and the pane, as the one question they are on a screen that can only
- * show one of them at a time. See `mobileMode` in `PageWorkspace`.
+ * It used to be a switch between Content and On this page. Two views of one
+ * column, chosen by hand, beside a preview that already says which one you
+ * want: with the page in front of you, you are working on what is ON it, and
+ * with the page closed you are working on the module. So the preview decides,
+ * and this only names what it decided. The way to the module's structure is a
+ * field's name in the list (`onOpenInContent`), and closing the preview.
+ *
+ * The count is held back until there is one, so it does not read "0" at a
+ * page that simply has not answered yet.
  */
-type MobileMode = "normal" | "fields";
-
-/** One option on {@link MobileModeToggle}. */
-type MobileModeOption = {
-  value: MobileMode;
-  label: string;
-  icon: LucideIcon;
-  badge?: number;
-};
-
-/** Where the thumb sits, in pixels from the inside of the control's border. */
-type SegmentedThumb = { left: number; width: number };
-
-/**
- * A switch whose selected state travels between the options.
- *
- * The thumb moves rather than the highlight jumping, because on a phone the
- * switch and the panes do the same thing — the track slides to the mode the
- * thumb slid to — and a control that slides says that, where one that blinks
- * between two colours does not.
- *
- * Each option is as wide as what is written on it, so every label gets the
- * SAME padding either side of it. Equal columns (`auto-cols-fr`) did not: the
- * widest option decides the column, so it ends up flush against its own
- * padding while every shorter one is centred in the slack left over. On the
- * canvas switch that is "On page 18" against "Structure" — the count made the
- * on-page option the wide one, so the selected pill looked tight around
- * "On page 18" and roomy around "Structure", from the same `px-4`.
- *
- * The price is that the thumb can no longer be "one column, moved by one
- * column": it is measured off the selected button instead, which is what
- * {@link SegmentedThumb} holds.
- */
-function SegmentedControl<T extends string>({
-  label,
-  value,
-  onChange,
-  options,
-  animate,
-  compact,
-}: {
-  label: string;
-  value: T;
-  onChange: (value: T) => void;
-  options: ReadonlyArray<{
-    value: T;
-    label: string;
-    icon: LucideIcon;
-    /** Shown after the label, held back. */
-    badge?: number;
-  }>;
-  animate: boolean;
-  /**
-   * The tighter padding, for where the room is not there.
-   *
-   * The phone strip carries three options and the exit button on one line that
-   * does not wrap, in `viewport - 24`; at the roomier padding that line runs off
-   * a 390px screen and takes Preview — the only visible way to the page — with
-   * it. Every option still gets the same padding as every other, which is what
-   * this control is for; there is just less of it.
-   */
-  compact?: boolean;
-}) {
-  const index = Math.max(
-    0,
-    options.findIndex((option) => option.value === value),
-  );
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const [thumb, setThumb] = useState<SegmentedThumb | null>(null);
-
-  /*
-   * Measured, and re-measured whenever a label's width can have changed.
-   *
-   * A layout effect rather than an effect: the first measurement has to land
-   * before the browser paints, or the thumb is drawn at zero width and then
-   * springs open. The observer covers the rest — a webfont arriving, the badge
-   * going from 9 to 10, the control being laid out in a narrower column.
-   */
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (list === null) {
-      return;
-    }
-    const measure = () => {
-      const buttons = list.querySelectorAll("button");
-      const selected = buttons[index];
-      if (selected === undefined) {
-        return;
-      }
-      // Against the padding box, which is what `absolute; left: 0` is measured
-      // from — `clientLeft` takes the border back off.
-      const left =
-        selected.getBoundingClientRect().left -
-        list.getBoundingClientRect().left -
-        list.clientLeft;
-      const width = selected.getBoundingClientRect().width;
-      setThumb((current) =>
-        current !== null && current.left === left && current.width === width
-          ? current
-          : { left, width },
-      );
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(list);
-    list
-      .querySelectorAll("button")
-      .forEach((button) => observer.observe(button));
-    return () => observer.disconnect();
-    // `options.length` rather than `options`: the array is a literal at every
-    // call site, so depending on it would tear down and re-observe on every
-    // render. What the effect reads off it is how many buttons there are; a
-    // label or badge that changes width is what the observer is for.
-  }, [index, options.length]);
-
+function OnThisPageHeading({ fieldCount }: { fieldCount?: number }) {
   return (
-    <div
-      ref={listRef}
-      role="tablist"
-      aria-label={label}
-      className="relative inline-flex rounded-md border border-border-float bg-bg-float p-0.5"
+    <h2
+      data-val-column-heading
+      className="flex h-8 min-w-0 items-center gap-1.5 text-[0.8125rem] font-medium text-fg-primary"
     >
-      {/*
-       * Only once there is a measurement to draw it at.
-       *
-       * Not `width: 0` until then: a transition runs off the style the element
-       * was last painted with, and measuring forces a style recalculation — so
-       * a thumb that exists at zero width has a zero width to animate FROM,
-       * and every mount of the control played the pill growing out of nothing.
-       * A node that was not there has no previous style, so its first paint is
-       * simply where it belongs.
-       */}
-      {thumb !== null && (
-        <span
-          aria-hidden
-          style={{
-            width: thumb.width,
-            transform: `translateX(${thumb.left}px)`,
-            transition: animate
-              ? `transform ${SWITCH_MS}ms ${OPEN_EASE}, width ${SWITCH_MS}ms ${OPEN_EASE}`
-              : undefined,
-          }}
-          className="absolute inset-y-0.5 left-0 rounded bg-bg-float-raised shadow-sm"
-        />
+      <ListTree size={15} className="shrink-0 text-fg-secondary" />
+      <span className="truncate">On this page</span>
+      {fieldCount !== undefined && (
+        <span className="rounded-full bg-bg-float-raised px-1.5 text-[0.6875rem] tabular-nums text-fg-secondary">
+          {fieldCount}
+        </span>
       )}
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          role="tab"
-          aria-selected={value === option.value}
-          onClick={() => onChange(option.value)}
-          className={cn(
-            // Above the thumb, which is painted behind the whole row.
-            "relative inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded text-[0.6875rem] transition-colors",
-            compact ? "px-2.5" : "px-4",
-            value === option.value
-              ? "font-medium text-fg-primary"
-              : "text-fg-secondary hover:text-fg-primary",
-          )}
-        >
-          <option.icon size={12} />
-          {option.label}
-          {option.badge !== undefined && (
-            <span className="tabular-nums text-fg-secondary-alt">
-              {option.badge}
-            </span>
-          )}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/**
- * The phone's one switch: the module's own content, the fields the page
- * reported, or the page.
- *
- * Three options in reading order, left to right, matching where each one puts
- * you. Structure and On page are both the left pane and sit together on the
- * left; Preview is the pane to their right and sits on the right. Every option
- * names a destination — there is no "Editor" meaning "away from the page",
- * which is what the pair of two-state switches this replaces ended up saying.
- */
-function MobileModeToggle({
-  mode,
-  onChange,
-  fieldCount,
-  animate,
-}: {
-  mode: MobileMode;
-  onChange: (mode: MobileMode) => void;
-  /** How many fields the page reported. Absent shows On page with no count. */
-  fieldCount?: number;
-  animate: boolean;
-}) {
-  const options: ReadonlyArray<MobileModeOption> = [
-    { value: "normal", label: "Content", icon: MousePointerSquareDashed },
-    {
-      value: "fields",
-      label: "On this page",
-      icon: ListTree,
-      badge: fieldCount,
-    },
-  ];
-  return (
-    <SegmentedControl
-      label="Workspace view"
-      value={mode}
-      onChange={onChange}
-      animate={animate}
-      options={options}
-      // Only ever on the phone strip, which is where the room runs out.
-      compact
-    />
-  );
-}
-
-/**
- * The module's own content, or the fields Val found on the page.
- *
- * Two labelled states rather than one button that toggles, so the control
- * says which view you are in as well as where you can go.
- *
- * "Structure" and "On page" name what each one holds, which the pair they
- * replace did not: "Normal" said only that the other one was not, and
- * "Fields" is what both of them are made of. The difference is scope — one is
- * everything in this module, the other is what this page rendered — and the
- * labels are the only place a reader can learn that.
- */
-function ViewToggle({
-  view,
-  onChange,
-  fieldCount,
-  animate,
-}: {
-  view: CanvasView;
-  onChange: (view: CanvasView) => void;
-  /** How many fields the page reported. Shown on the Fields tab. */
-  fieldCount?: number;
-  animate: boolean;
-}) {
-  return (
-    <SegmentedControl
-      label="Preview view"
-      value={view}
-      onChange={onChange}
-      animate={animate}
-      options={[
-        {
-          value: "normal",
-          label: "Content",
-          icon: MousePointerSquareDashed,
-        },
-        {
-          value: "fields",
-          label: "On this page",
-          icon: ListTree,
-          badge: fieldCount,
-        },
-      ]}
-    />
+    </h2>
   );
 }

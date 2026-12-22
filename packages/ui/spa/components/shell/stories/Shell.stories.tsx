@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import {
   DEFAULT_SELECT_MODE,
   type CanvasSelectMode,
@@ -34,7 +35,6 @@ import {
   mockShellData,
 } from "../mockShellData";
 import { ShellDeployment } from "../types";
-import { CanvasView } from "../canvas/PageWorkspace";
 import { mockCanvasPage } from "../canvas/mockCanvasPage";
 import {
   AssistantSettingsFields,
@@ -223,12 +223,6 @@ const meta: Meta<typeof ShellHarness> = {
       description:
         "A failed payment has made the Studio read-only. An owner is offered Billing; anyone else, the owners to ask.",
     },
-    canvasView: {
-      control: "inline-radio",
-      options: ["normal", "fields"],
-      description:
-        "Normal shows the page as a visitor sees it; Fields swaps the module column for the fields found on the page",
-    },
     canvasReported: {
       control: "boolean",
       description:
@@ -279,8 +273,11 @@ type HarnessProps = {
   deployments: DeploymentsFixture;
   deploymentsOpen: boolean;
   simulatePublish: boolean;
+  /**
+   * The preview, open on mount. With it open the column is On this page;
+   * closed, it is Content. There is no switch between the two.
+   */
   canvasOpen: boolean;
-  canvasView: CanvasView;
   canvasReported: boolean;
   /**
    * The Assistant's Select (`SelectButton`), with a stand-in chat: off,
@@ -449,7 +446,6 @@ function ShellHarness({
   deploymentsOpen,
   simulatePublish,
   canvasOpen,
-  canvasView,
   canvasReported,
   readOnly = "",
   plan = "",
@@ -561,7 +557,7 @@ function ShellHarness({
           onOpenEntry={onSelectExternalPage}
         />
       )}
-      key={`${openPanel}-${selectionId}-${empty}-${noPendingChanges}-${withoutRouters}-${aiEnabled}-${searchOpen}-${tourOpen}-${isLoading}-${loadError}-${mode}-${deployments}-${deploymentsOpen}-${canvasOpen}-${canvasView}-${canvasReported}`}
+      key={`${openPanel}-${selectionId}-${empty}-${noPendingChanges}-${withoutRouters}-${aiEnabled}-${searchOpen}-${tourOpen}-${isLoading}-${loadError}-${mode}-${deployments}-${deploymentsOpen}-${canvasOpen}-${canvasReported}`}
       data={data}
       renderPlanStatus={planStatus}
       notice={
@@ -649,7 +645,10 @@ function ShellHarness({
       initialDeploymentsOpen={deploymentsOpen}
       canvasPage={canvasReported ? mockCanvasPage : undefined}
       initialCanvasOpen={canvasOpen}
-      initialCanvasView={canvasView}
+      // A field's name in On this page: the shell closes the preview and
+      // the column turns to Content. The editor here is the selection's, so
+      // the path is only logged.
+      onSelectCanvasPath={(path) => console.log("Open in Content", path)}
       // All three page writes, so the Pages panel shows the New page button and
       // both items of the per-row actions menu. The mock routes carry the URLs
       // already in `mockPages`, so the "already exists" state is reachable in
@@ -748,7 +747,6 @@ export const Default: Story = {
     deploymentsOpen: false,
     simulatePublish: false,
     canvasOpen: false,
-    canvasView: "normal",
   },
 };
 
@@ -1266,36 +1264,130 @@ export const PageWithCanvasAvailable: Story = {
 };
 
 /**
- * Canvas added. The module editor does not go anywhere — it narrows, and the
- * page arrives beside it. Links on the page work; nothing is outlined,
- * because in this view the page is for reading, not for aiming at.
+ * Preview open: the column is On this page, and only that.
+ *
+ * There is no Content / On this page switch. With the page in front of you,
+ * what is on it is what you are working on, so the preview decides what the
+ * column holds and the heading only names it. Every field's name is a link
+ * (↗) to where the field lives in Content; typing in the field edits it here.
  */
-export const CanvasNormalView: Story = {
+export const PreviewOpenShowsOnThisPage: Story = {
   args: {
     ...Default.args,
     selectionId: mockSelectionIds.home,
     canvasOpen: true,
   },
+  play: async ({ canvasElement }) => {
+    const shell = within(canvasElement);
+    await expect(
+      await shell.findByRole("heading", { name: /On this page/ }),
+    ).toBeInTheDocument();
+    await expect(
+      shell.queryByRole("radiogroup", { name: "Preview view" }),
+    ).toBeNull();
+  },
 };
 
 /**
- * The switch on the canvas: the module column is swapped for the fields Val
- * actually found on the page, and every one of them is outlined over there.
- * Clicking either side selects in both.
+ * Select & edit lives in the preview's own header, beside Exit Preview: the
+ * page is what it picks on. Content's header holds only "On this page".
  */
-export const CanvasFieldsView: Story = {
+export const SelectInPreviewHeader: Story = {
+  args: PreviewOpenShowsOnThisPage.args,
+  play: async ({ canvasElement }) => {
+    const shell = within(canvasElement);
+    const select = await shell.findByRole("button", {
+      name: "Choose what selecting on the page does",
+    });
+    await expect(select.closest("[data-val-site-preview]")).not.toBeNull();
+  },
+};
+
+/**
+ * Preview closed: the column is Content, the module's structure. The same
+ * page as above, with the Preview button pressed once.
+ */
+export const PreviewClosedShowsContent: Story = {
   args: {
     ...Default.args,
     selectionId: mockSelectionIds.home,
-    canvasOpen: true,
-    canvasView: "fields",
+    canvasOpen: false,
+  },
+  play: async ({ canvasElement }) => {
+    const shell = within(canvasElement);
+    await expect(
+      shell.queryByRole("heading", { name: /On this page/ }),
+    ).toBeNull();
+  },
+};
+
+/**
+ * A field's name in On this page goes to Content.
+ *
+ * Clicks "Title ↗": the preview closes and the column turns to the
+ * module's structure, which in the app is scrolled to that field.
+ */
+export const FieldNameOpensContent: Story = {
+  args: PreviewOpenShowsOnThisPage.args,
+  play: async ({ canvasElement }) => {
+    const shell = within(canvasElement);
+    await userEvent.click(
+      await shell.findByTitle(
+        'Open in Content: /app/page.val.ts?p="/"."hero"."title"',
+      ),
+    );
+    await waitFor(() =>
+      expect(shell.queryByRole("heading", { name: /On this page/ })).toBeNull(),
+    );
+  },
+};
+
+/** Review closes the preview: coming back from it lands on Content. */
+export const ReviewClosesPreview: Story = {
+  args: PreviewOpenShowsOnThisPage.args,
+  play: async ({ canvasElement }) => {
+    const shell = within(canvasElement);
+    await shell.findByRole("heading", { name: /On this page/ });
+    await userEvent.click(
+      await shell.findByRole("button", { name: /^Review/ }),
+    );
+    await waitFor(() =>
+      expect(shell.queryByRole("heading", { name: /On this page/ })).toBeNull(),
+    );
+  },
+};
+
+/**
+ * The left nav, with the preview open. Pick a page: the preview stays and
+ * goes there. Pick anything else -- a data module, a gallery: the preview
+ * closes and the column is Content for what you picked.
+ */
+export const NavWithPreviewOpen: Story = {
+  args: {
+    ...PreviewOpenShowsOnThisPage.args,
+    openPanel: "data",
+  },
+};
+
+/** Picking a data module in the nav closes the preview. */
+export const NavToDataModuleClosesPreview: Story = {
+  args: NavWithPreviewOpen.args,
+  play: async ({ canvasElement }) => {
+    const shell = within(canvasElement);
+    await shell.findByRole("heading", { name: /On this page/ });
+    await userEvent.click(
+      await shell.findByTitle("/content/shop/products.val.ts"),
+    );
+    await waitFor(() =>
+      expect(shell.queryByRole("heading", { name: /On this page/ })).toBeNull(),
+    );
   },
 };
 
 /**
  * The assistant beside the preview, with its Select in its header: on the
- * left, toward the preview. Content's Select is in Content's header, on the
- * right, toward the preview -- and the preview's toolbar has none. The
+ * left, toward the preview. Content's Select is in the preview's own header,
+ * beside Exit Preview -- the page is what it picks on. The
  * assistant is docked beside the preview rather than floating over it, so
  * what it is pointed at is never under it.
  */
@@ -1352,10 +1444,9 @@ export const CanvasNotReported: Story = {
  *
  * The canvas is offered everywhere — the Preview button does not come and go
  * with the selection — so a link can put it beside anything, and with no page
- * selected it shows the site's root. *Picking* a data module in the navigation
- * is a different act, and closes it: that is a decision to go and edit the
- * module, and in the fields view the canvas was covering the very thing that
- * was just picked.
+ * selected it shows the site's root, with On this page beside it. *Picking* a
+ * data module in the navigation is a different act, and closes it: see
+ * `NavToDataModuleClosesPreview`.
  */
 export const CanvasOnADataModule: Story = {
   args: {
@@ -1365,13 +1456,18 @@ export const CanvasOnADataModule: Story = {
   },
 };
 
-/** On a phone the two halves are panes you swipe between, canvas second. */
+/**
+ * On a phone the two halves are panes you swipe between, canvas second. With
+ * the preview open, the pane beside it is On this page -- the same rule, and
+ * no switch on the strip either.
+ */
 export const CanvasOnMobile: Story = {
   args: {
     ...Default.args,
     selectionId: mockSelectionIds.home,
     canvasOpen: true,
   },
+  globals: { viewport: { value: "mobile1", isRotated: false } },
 };
 
 /**
@@ -1441,7 +1537,6 @@ export const ThemedCanvas: Story = {
   args: {
     ...ThemedStudio.args,
     canvasOpen: true,
-    canvasView: "fields",
   },
 };
 

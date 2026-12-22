@@ -20,7 +20,7 @@ test.describe("the page's log", () => {
     await openStudio(page);
     await page.getByRole("button", { name: "Open the canvas" }).click();
     await expect(
-      page.getByRole("tab", { name: /On this page \d/ }),
+      page.getByRole("heading", { name: /On this page \d/ }),
     ).toBeVisible({ timeout: 60_000 });
 
     // Break the page: an error, a request that 404s, an image that will not

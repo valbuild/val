@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Internal, SourcePath } from "@valbuild/core";
 import { replayKeysIntoField, type HeldKey } from "@valbuild/shared/internal";
-import { Search } from "lucide-react";
+import { ArrowUpRight, Search } from "lucide-react";
 import { useValSystem } from "../../../stores/react/SystemContext";
 import { noOpSourcePathsOf } from "../../ValProvider";
 import { useLateStoreValue } from "../../../stores/react/useStoreValue";
@@ -92,6 +92,7 @@ export function CanvasFields({
   focusRequest,
   selectedPath,
   onSelect,
+  onOpenInContent,
 }: {
   paths: readonly SourcePath[];
   /**
@@ -118,6 +119,11 @@ export function CanvasFields({
   /** The field the editor is on, highlighted here to match. */
   selectedPath?: SourcePath | null;
   onSelect?: (path: SourcePath) => void;
+  /**
+   * A field's name was clicked: open it in Content, the module's structure.
+   * Without it the name only selects, as focusing the field does.
+   */
+  onOpenInContent?: (path: SourcePath) => void;
 }) {
   const [query, setQuery] = useState("");
   const changedPaths = useChangedPaths(paths);
@@ -312,8 +318,14 @@ export function CanvasFields({
       if (focusAdded && input.getAttribute("role") === "combobox") {
         openSelect(input);
       }
-      // In the same task as the focus, so they go in before any key
-      // pressed after it, which the field now hears itself.
+      /*
+       * In the same task as the focus, so they go in before any key pressed
+       * after it, which the field now hears itself. But in a microtask, not
+       * here: when the row is already in the column this runs inside React's
+       * effect, where each key's state update waits for the effect to end,
+       * React puts the input back to its last value after every key, and only
+       * the last key is kept. A microtask still comes before any other event.
+       */
       const keys = typed.current;
       if (keys !== null && keys.id === focusId) {
         typed.current = null;
@@ -321,7 +333,7 @@ export function CanvasFields({
           input instanceof HTMLInputElement ||
           input instanceof HTMLTextAreaElement
         ) {
-          replayKeysIntoField(input, keys.keys);
+          queueMicrotask(() => replayKeysIntoField(input, keys.keys));
         }
       }
       // A field deep in a component's row may be below the row's top, which
@@ -401,26 +413,21 @@ export function CanvasFields({
     <div className="flex h-full min-h-0 flex-col rounded-xl border border-border-float bg-bg-float">
       <div className="shrink-0 border-b border-border-float px-3 py-2.5">
         {/*
-         * The toggle sits on the title's row rather than on a row of its own,
-         * so it costs no height: on a phone this column is already a header,
-         * a filter and a switch strip above the first field.
+         * No title: the column's own heading already says On this page, with
+         * the count (`OnThisPageHeading`). The toggle sits on the hint's row
+         * rather than on a row of its own, so it costs no height: on a phone
+         * this column is already a heading and a filter above the first field.
          */}
         <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium text-fg-primary">
-            On this page
-            <span className="ml-1.5 font-normal text-fg-secondary-alt">
-              {paths.length}
-            </span>
-          </h2>
+          <p className="min-w-0 flex-1 text-[0.6875rem] leading-relaxed text-fg-secondary-alt">
+            Edit here, or click an element on the page.
+          </p>
           <ChangedOnlyToggle
             pressed={changedOnly}
             count={changedPaths.size}
             onPressedChange={onChangedOnlyChange}
           />
         </div>
-        <p className="mt-1 text-[0.6875rem] leading-relaxed text-fg-secondary-alt">
-          Edit here, or click an element on the page.
-        </p>
       </div>
       <div className="shrink-0 border-b border-border-float px-2 py-2">
         <div className="flex h-7 items-center gap-1.5 rounded-md bg-bg-float-raised px-2 focus-within:ring-2 focus-within:ring-border-focus">
@@ -464,6 +471,7 @@ export function CanvasFields({
                     changed={changedPaths.has(path)}
                     offPage={offPagePaths?.has(path) ?? false}
                     onSelect={onSelect}
+                    onOpenInContent={onOpenInContent}
                   />
                 ))}
               </div>
@@ -494,6 +502,7 @@ const CanvasFieldRow = memo(function CanvasFieldRow({
   changed,
   offPage,
   onSelect,
+  onOpenInContent,
 }: {
   path: SourcePath;
   selected: boolean;
@@ -506,6 +515,7 @@ const CanvasFieldRow = memo(function CanvasFieldRow({
    */
   offPage: boolean;
   onSelect?: (path: SourcePath) => void;
+  onOpenInContent?: (path: SourcePath) => void;
 }) {
   const schemaAtPath = useSchemaAtPath(path);
   const missingIsSettled = useLasted(
@@ -539,13 +549,37 @@ const CanvasFieldRow = memo(function CanvasFieldRow({
       <div className="mb-1.5 flex items-center gap-1.5">
         <button
           type="button"
-          onClick={() => onSelect?.(path)}
-          title={path}
+          /*
+           * No focus from a press when the name leads to Content. Focus is
+           * what selects the row (`onFocusCapture`), and selecting opens the
+           * field, which re-renders the column between the press and the
+           * release: the click then lands on nothing and the preview stays
+           * open. The click opens the field anyway. A keyboard still reaches it.
+           */
+          onMouseDown={
+            onOpenInContent ? (event) => event.preventDefault() : undefined
+          }
+          onClick={() =>
+            onOpenInContent ? onOpenInContent(path) : onSelect?.(path)
+          }
+          // The name is where the field LIVES, one click away; the field
+          // below it is for editing here. So the name says where it goes.
+          title={onOpenInContent ? `Open in Content: ${path}` : path}
           // Its own ring, because the row's accent steps aside for it: a
           // keyboard focus on the label would otherwise show nothing at all.
-          className="block min-w-0 truncate rounded-sm text-left text-[0.8125rem] font-medium text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
+          className={cn(
+            "group/name flex min-w-0 items-center gap-1 rounded-sm text-left text-[0.8125rem] font-medium text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus",
+            onOpenInContent && "hover:underline",
+          )}
         >
-          {fieldLabel(path)}
+          <span className="truncate">{fieldLabel(path)}</span>
+          {onOpenInContent && (
+            <ArrowUpRight
+              size={13}
+              aria-hidden
+              className="shrink-0 text-fg-secondary-alt group-hover/name:text-fg-primary"
+            />
+          )}
         </button>
         {changed && (
           <span

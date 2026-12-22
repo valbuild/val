@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { contentSelect, contentSelectOn, openStudio, test } from "../studio";
+import { contentSelectOn, openStudio, test } from "../studio";
 
 /**
  * The two Selects, one each side of the preview (`SelectButton`).
@@ -26,15 +26,16 @@ test.describe("pointing at the page", () => {
     // The canvas turns preview mode on by itself; the page reporting its
     // fields is when there is something to pick.
     await expect(
-      page.getByRole("tab", { name: /On this page \d/ }),
+      page.getByRole("heading", { name: /On this page \d/ }),
     ).toBeVisible({
       timeout: 60_000,
     });
 
-    const select = contentSelect(page);
-    await expect(select, "Content's Select is in its header").toBeVisible();
-    await select.click();
-    await expect(contentSelectOn(page)).toHaveAttribute("aria-pressed", "true");
+    // Content's Select, in the preview's header, and on from the start.
+    await expect(
+      contentSelectOn(page.locator("[data-val-site-preview]")),
+      "Content's Select is not on, in the preview's header",
+    ).toHaveAttribute("aria-pressed", "true");
 
     await page.getByRole("button", { name: "AI assistant" }).first().click();
     const assistantSelect = page.getByRole("button", {

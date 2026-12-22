@@ -68,7 +68,9 @@ async function openOnLogin(page: Page): Promise<void> {
   await page.goto("/api/val/enable?redirect_to=%2F");
   await openStudio(page, STUDIO_ON_DASHBOARD);
   await expect(
-    page.locator("#val-shadow-root").getByRole("tab", { name: /On this page/ }),
+    page
+      .locator("#val-shadow-root")
+      .getByRole("heading", { name: /On this page/ }),
   ).toBeVisible({ timeout: 60_000 });
 }
 

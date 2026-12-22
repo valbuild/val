@@ -218,13 +218,12 @@ test("the canvas", async ({ page }) => {
   await page.waitForTimeout(800);
   await shot(page, "10-canvas-loading");
 
-  const fieldsTab = studio.getByRole("tab", { name: /On this page/ });
-  await expect(fieldsTab).toBeVisible({ timeout: 60000 });
+  const onThisPage = studio.getByRole("heading", { name: /On this page/ });
+  await expect(onThisPage).toBeVisible({ timeout: 60000 });
   await page.waitForTimeout(2000);
   await shot(page, "11-canvas-normal");
 
-  // The fields view: real fields, beside the real page.
-  await fieldsTab.click();
+  // On this page: real fields, beside the real page, once they have filled in.
   await page.waitForTimeout(3000);
   await shot(page, "12-canvas-fields");
 

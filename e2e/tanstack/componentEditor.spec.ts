@@ -6,7 +6,7 @@ import {
 } from "@playwright/test";
 import {
   chooseSelectMode,
-  contentSelect,
+  contentSelectOn,
   discardAll,
   openStudio,
   test,
@@ -67,11 +67,14 @@ function sectionsOf(frame: FrameLocator) {
 async function openLanding(page: Page): Promise<FrameLocator> {
   await openStudio(page, STUDIO);
   await page.getByRole("button", { name: "Open the canvas" }).click();
-  await expect(page.getByRole("tab", { name: /On this page \d/ })).toBeVisible({
+  await expect(
+    page.getByRole("heading", { name: /On this page \d/ }),
+  ).toBeVisible({
     timeout: 60_000,
   });
-  // The controls are drawn only while Select is on.
-  await contentSelect(page).click();
+  // The controls are drawn only while Select is on, which it is from the
+  // start with the preview open.
+  await expect(contentSelectOn(page)).toHaveAttribute("aria-pressed", "true");
   return page.frameLocator('iframe[title="Preview of /landing"]');
 }
 

@@ -70,9 +70,8 @@ function shell() {
             onThemeChange={() => undefined}
             initialSelectionId={mockSelectionIds.home}
             canvasPage={mockCanvasPage}
+            // On this page, which is where Select is on from the start.
             initialCanvasOpen
-            // On this page: where Select is on from the start.
-            initialCanvasView="fields"
             skipTransition
           />
         </TooltipProvider>

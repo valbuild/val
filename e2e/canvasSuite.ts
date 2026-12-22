@@ -215,8 +215,11 @@ export function defineCanvasSuite(): void {
       const floored = await dragTo(0);
       expect(floored).toBeGreaterThan(200);
 
-      // The editor is still an editor at every stop along the way.
-      await expect(studio.locator("input").first()).toHaveValue("Blog 1");
+      // The column is still fields at every stop along the way: On this page,
+      // which is what it holds while the preview is open.
+      await expect(
+        studio.locator("[data-canvas-field] input").first(),
+      ).toHaveValue("Blog 1");
     });
 
     /**
@@ -245,17 +248,15 @@ export function defineCanvasSuite(): void {
       // on a spinner or wait for a button to be pressed.
 
       /**
-       * The switch to the fields view appears once the page has reported what is
-       * on it — which is the real assertion here. It only exists if the enable
+       * On this page counts the fields once the page has reported what is on
+       * it — which is the real assertion here. It only counts if the enable
        * round trip worked, the page came back in draft mode, Val tagged its
        * content, and the frame's message reached the studio.
        */
-      const fieldsTab = studio.getByRole("tab", { name: /On this page/ });
       await expect(
-        fieldsTab,
+        studio.getByRole("heading", { name: /On this page \d/ }),
         "the page never reported any content, so preview mode did not take",
       ).toBeVisible({ timeout: 60000 });
-      await fieldsTab.click();
 
       /**
        * The reported fields, as real editable fields.
@@ -274,16 +275,8 @@ export function defineCanvasSuite(): void {
         "the fields column did not render the reported fields",
       ).toBeVisible();
 
-      // Picking from the column opens that field in the editor.
-      await contentRow.click();
-      await expect
-        .poll(() => decodeURIComponent(page.url()), {
-          message: "picking a field from the list did not open it",
-        })
-        .toContain('."content"');
-
       /**
-       * And picking on the page itself, which is the point of the canvas.
+       * Picking on the page itself, which is the point of the canvas.
        *
        * Clicked inside the frame, so this also proves the capture-phase handler
        * is intercepting: the element clicked here sits inside a link, and without
@@ -311,6 +304,18 @@ export function defineCanvasSuite(): void {
           message: "clicking the page did not open the field it belongs to",
         })
         .toContain(picked!.split(",")[0]);
+
+      // A field's name in the column opens it in Content, closing the preview.
+      await contentRow.click();
+      await expect
+        .poll(() => decodeURIComponent(page.url()), {
+          message: "picking a field from the list did not open it",
+        })
+        .toContain('."content"');
+      await expect(
+        studio.getByRole("heading", { name: /On this page/ }),
+        "the preview stayed open after a field's name was clicked",
+      ).toBeHidden();
     });
 
     /**
@@ -331,9 +336,9 @@ export function defineCanvasSuite(): void {
       await studio.getByRole("button", { name: /Open the canvas/ }).click();
 
       // The canvas turns preview mode on by itself (`CanvasPreviewNotice`).
-      const fieldsTab = studio.getByRole("tab", { name: /On this page/ });
-      await expect(fieldsTab).toBeVisible({ timeout: 60000 });
-      await fieldsTab.click();
+      await expect(
+        studio.getByRole("heading", { name: /On this page/ }),
+      ).toBeVisible({ timeout: 60000 });
 
       // Move the zoom off the fitted default, so restoring it proves something.
       await studio.getByRole("button", { name: "Zoom in" }).click();
@@ -839,9 +844,9 @@ export function defineCanvasSuite(): void {
       await studio.getByRole("button", { name: /Open the canvas/ }).click();
 
       // The canvas turns preview mode on by itself (`CanvasPreviewNotice`).
-      const fieldsTab = studio.getByRole("tab", { name: /On this page/ });
-      await expect(fieldsTab).toBeVisible({ timeout: 60000 });
-      await fieldsTab.click();
+      await expect(
+        studio.getByRole("heading", { name: /On this page/ }),
+      ).toBeVisible({ timeout: 60000 });
 
       // A field nested inside the page, so the ancestor the editor opens at is
       // several steps up rather than the field's own parent.
@@ -869,8 +874,8 @@ export function defineCanvasSuite(): void {
       ).toBe('"/blogs/blog1"');
       expect(params.get("field")).toContain('"link"."label"');
 
-      // Back in the module editor: the whole page, with the field still marked.
-      await studio.getByRole("tab", { name: /^Content$/ }).click();
+      // The name opened it in Content, which closed the preview: the whole
+      // page, with the field still marked.
       await expect(
         studio.locator("[data-val-studio-path*='\"content\"']").first(),
         "the editor showed the picked field alone, without the rest of its page",
@@ -916,14 +921,14 @@ export function defineCanvasSuite(): void {
     });
 
     /**
-     * Picking has its own control.
+     * Picking has its own control, in the preview's own header.
      *
-     * It used to follow from the view, so selecting something on the page cost you
-     * the module editor, and reading the page normally cost you the ability to
-     * point at any of it. The view still sets the default — each has an obvious
-     * one — and the button is how you disagree with it.
+     * The page is what Select picks on, so it sits beside Exit Preview rather
+     * than in Content's header across the column. With the preview open the
+     * column is On this page, which exists to aim at things, so Select starts
+     * on; the button is how you turn it off to use the page like a visitor.
      */
-    test("lets picking be turned on without leaving the normal view", async ({
+    test("has Select in the preview's header, on until it is turned off", async ({
       page,
     }) => {
       await openStudio(page);
@@ -935,29 +940,21 @@ export function defineCanvasSuite(): void {
 
       // The canvas turns preview mode on by itself (`CanvasPreviewNotice`).
       await expect(
-        studio.getByRole("tab", { name: /On this page/ }),
-      ).toBeVisible({
-        timeout: 60000,
-      });
+        studio.getByRole("heading", { name: /On this page \d/ }),
+      ).toBeVisible({ timeout: 60000 });
 
-      // Off in the normal view: the page is there to be read and clicked through
-      // like a page.
-      const pick = contentSelect(studio);
-      await expect(pick, "picking had no control of its own").toBeVisible();
-      await pick.click();
-
+      const preview = studio.locator("[data-val-site-preview]");
       await expect(
-        contentSelectOn(studio),
-        "the button did not turn picking on",
+        contentSelectOn(preview),
+        "Select was not on, in the preview's header",
       ).toBeVisible();
-      // Still the normal view — that is the whole point of the button.
+      await contentSelectOn(preview).click();
       await expect(
-        studio.getByRole("tab", { name: /^Content$/ }),
-      ).toHaveAttribute("aria-selected", "true");
-
-      // Switching to the fields view still turns it on by itself.
-      await studio.getByRole("tab", { name: /On this page/ }).click();
-      await expect(contentSelectOn(studio)).toBeVisible();
+        contentSelect(preview),
+        "the button did not turn picking off",
+      ).toBeVisible();
+      await contentSelect(preview).click();
+      await expect(contentSelectOn(preview)).toBeVisible();
     });
   });
 }
