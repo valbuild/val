@@ -382,16 +382,18 @@ export function useAI(
       const turnsSeen = setupTurnsSeen();
       const [res, transcript] = await Promise.all([
         aiGetSessionMessages(sessionId),
-        aiGetSessionTranscript(sessionId).catch((err: unknown) => {
-          Internal.log.debug("Could not read the chat's transcript:", err);
-          return null;
-        }),
+        aiGetSessionTranscript(sessionId)
+          .then((res) => {
+            // The first version's steps, and how the turn that builds it
+            // ended, when this is a part of its conversation.
+            replaySetupSession(sessionId, res?.entries ?? null, turnsSeen);
+            return res;
+          })
+          .catch((err: unknown) => {
+            Internal.log.debug("Could not read the chat's transcript:", err);
+            return null;
+          }),
       ]);
-      // The first version's steps, and how the turn that builds it ended,
-      // when this is a part of its conversation.
-      if (transcript !== null) {
-        replaySetupSession(sessionId, transcript.entries, turnsSeen);
-      }
       return {
         messages: res.messages,
         shown: chatMessagesOf(
@@ -2885,7 +2887,10 @@ export function useAI(
           chatRef.current?.completeToolCall(message.id, message.toolCallId);
         } else if (message.name === "report_build_steps") {
           // The first version's steps (`setupMode.ts`): shown at once.
-          const answer = reportBuildSteps(message.arguments);
+          const answer = reportBuildSteps(
+            message.arguments,
+            sessionIdRef.current,
+          );
           sendToolResult({
             type: "ai_tool_result",
             toolCallId: message.toolCallId,

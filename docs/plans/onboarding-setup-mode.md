@@ -94,6 +94,17 @@ starts anywhere sets the earlier outcome aside, and the site is ready only when
 that turn has ended well and its build is served. It is the same record whether
 the turn was sent here, watched from another tab or read after a reload.
 
+A turn asked for in the person's own words builds it too when it reports the
+build's steps (`report_build_steps`). After one that did not finish, every step
+has to be done when it ends. No turn counts that failed or was stopped,
+whatever it reported. One that the log has no end of, with nobody at work on
+it, is stopped as well: the content service went down under it, and there is
+Try again.
+
+Ready is told to content and is for good, so it waits until every part of the
+conversation after the turn known has been read: any of them can have a later
+turn. A part that cannot be read is asked for again.
+
 **Where it stopped, the person goes on either way.** Closing the card keeps
 Try again within reach: the pill stays, also after a reload, until a retry
 gets there. Its ✕ ends the setup without a first version (`leaveSetup`): an

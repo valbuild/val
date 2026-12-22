@@ -492,6 +492,25 @@ async function stopAndContinue(page: Page): Promise<void> {
     .toBe("ai");
 }
 
+/** A question with code mode off, and on again: the next turn is a new part. */
+async function askWithCodeModeOff(page: Page): Promise<void> {
+  const studio = studioOf(page);
+  await studio.getByRole("button", { name: "Code mode is on" }).click();
+  await studio.getByRole("menuitem", { name: /Turn off code mode/ }).click();
+  await expect(studio.getByRole("separator", { name: "Content" })).toBeVisible({
+    timeout: 60_000,
+  });
+  await mock.aiScript({ steps: [], response: "Open from 8 to 16." });
+  await send(page, "When are we open?");
+  await expect(studio.getByText("Open from 8 to 16.")).toBeVisible({
+    timeout: 60_000,
+  });
+  await studio.getByRole("button", { name: "Turn on code mode" }).click();
+  await expect(
+    studio.getByRole("button", { name: "Code mode is on" }),
+  ).toBeVisible({ timeout: 60_000 });
+}
+
 /** The card is gone, the assistant has the conversation, nothing is held. */
 async function expectStoppedPill(page: Page): Promise<void> {
   const studio = studioOf(page);
@@ -650,20 +669,7 @@ test("tried again after a turn with code mode off, and reloaded while it runs: r
 }) => {
   await stopAndContinue(page);
   const studio = studioOf(page);
-  await studio.getByRole("button", { name: "Code mode is on" }).click();
-  await studio.getByRole("menuitem", { name: /Turn off code mode/ }).click();
-  await expect(studio.getByRole("separator", { name: "Content" })).toBeVisible({
-    timeout: 60_000,
-  });
-  await mock.aiScript({ steps: [], response: "Open from 8 to 16." });
-  await send(page, "When are we open?");
-  await expect(studio.getByText("Open from 8 to 16.")).toBeVisible({
-    timeout: 60_000,
-  });
-  await studio.getByRole("button", { name: "Turn on code mode" }).click();
-  await expect(
-    studio.getByRole("button", { name: "Code mode is on" }),
-  ).toBeVisible({ timeout: 60_000 });
+  await askWithCodeModeOff(page);
 
   await mock.aiScript({
     steps: [report({ done: "menu" }), hold("later"), report({ done: "hours" })],
@@ -686,6 +692,67 @@ test("tried again after a turn with code mode off, and reloaded while it runs: r
   await expectStage(page, "ready");
   await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+});
+
+test("a retry stopped in a later part of the conversation: still stopped after a reload, whichever part is read first", async ({
+  page,
+}) => {
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.serverBuilds({ delayMs: 300, fail: "Unexpected token" });
+  await mock.aiScript({
+    steps: [
+      report(PLAN),
+      writeFile('export const hero = "Bakery";\n'),
+      ...PLAN.steps.map(({ id }) => report({ done: id })),
+    ],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "failed");
+  await askWithCodeModeOff(page);
+
+  await mock.serverBuilds({ delayMs: 300 });
+  await mock.aiScript({
+    steps: [writeFile('export const hero = "Bergen Bakery";\n')],
+    fail: "The model is overloaded",
+  });
+  const studio = studioOf(page);
+  await studio
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  await expect
+    .poll(async () => (await mock.setups())[0].segments)
+    .toHaveLength(3);
+  await expect(studio.getByText("The model is overloaded").first()).toBeVisible(
+    {
+      timeout: 60_000,
+    },
+  );
+  await expectStage(page, "failed");
+  const segments = (await mock.setups())[0].segments;
+
+  let late = segments[2].sessionId;
+  let held = 0;
+  await page.route("**/ai/transcript/**", async (route) => {
+    if (route.request().url().includes(late)) {
+      held += 1;
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+    }
+    await route.fallback();
+  });
+  for (const segment of [segments[2], segments[0]]) {
+    late = segment.sessionId;
+    held = 0;
+    await page.reload();
+    await expect.poll(() => held, { timeout: 60_000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(9_000);
+    await expectStage(page, "failed");
+    expect(await stagesOf(page)).not.toContain("ready");
+    expect(await firstVersion()).toBe("building");
+  }
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("from the site, code mode with a setup lands in the proposal, in setup mode", async ({
