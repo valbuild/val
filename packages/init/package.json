@@ -1,6 +1,6 @@
 {
   "name": "@valbuild/init",
-  "version": "0.153.6",
+  "version": "0.165.2",
   "description": "Initialize a new val.build project",
   "repository": {
     "type": "git",

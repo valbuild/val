@@ -1,6 +1,6 @@
 {
   "name": "@valbuild/eslint-plugin",
-  "version": "0.150.13",
+  "version": "0.165.2",
   "description": "ESLint rules for val",
   "repository": {
     "type": "git",
