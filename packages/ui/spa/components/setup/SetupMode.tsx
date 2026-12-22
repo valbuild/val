@@ -10,12 +10,11 @@ import {
 } from "lucide-react";
 import { OfferCard, OFFER_COPY } from "../OfferCard";
 import { useShellTour } from "../shell/shellTour";
-import { editingTourRun, tourPlaceOf } from "../shell/editingTour";
+import { editingTourRun } from "../shell/editingTour";
 import { markTour, mayOfferTour, useTourSeen } from "../../hooks/tourSeen";
 import { useStudioSettings } from "../../hooks/useStudioSettings";
 import { isTourOffered } from "../../hooks/studioSettings";
 import { useValSystem } from "../../stores/react/SystemContext";
-import { useCurrentProposal, useValMode } from "../ValProvider";
 import {
   useCallback,
   useEffect,
@@ -847,7 +846,6 @@ function ReadyTourOffer() {
   const tour = useShellTour();
   const studio = useStudioSettings();
   const system = useValSystem();
-  const place = tourPlaceOf(useValMode(), useCurrentProposal());
   const [answer, setAnswer] = useState<"accepted" | "declined" | null>(null);
   if (tour === null || !isTourOffered(studio)) return null;
   if (answer === null && !mayOfferTour(seen)) return null;
@@ -862,7 +860,8 @@ function ReadyTourOffer() {
         setAnswer("accepted");
         tour.start(
           editingTourRun({
-            place,
+            // Setup mode is only ever on at the setup's own proposal.
+            place: "proposal",
             readSource: (moduleFilePath) =>
               system?.system.sourceStore.moduleSource(moduleFilePath),
             sketchpadOpen: false,
