@@ -15,12 +15,42 @@ Drawn after valbuild/home's prototype (`prototypes/onboarding-flow`, the
 | State                    | The Studio                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Arriving**             | Before it is known whether the setup puts the Studio in setup mode (the proposal's own read, and content's answer for the setup): the same frame, minimal top bar and preview, with the card waiting ("Opening your site"). Never the Studio's own chrome, which used to flash, first as the site and then as the proposal, before the card. If content says there is no setup mode, the Studio opens as usual; if nothing answers in `ARRIVAL_TIMEOUT_MS`, too. |
-| **Card** (arrival)       | Only the preview, under a minimal top bar (the mark, the site's name and address, the person). The prompt card over it: the brief, its picture, "Building your site", the step being worked on and "n of N". No rail, no panels, no assistant, no status bar, no canvas toolbar, no proposal colour, no code mode.                                                                                                                                               |
+| **Card** (arrival)       | Only the preview, under a minimal top bar (the mark, the site's name and address, the person). The prompt card over it: the brief, its picture, "Building your site", the step being worked on and "n of N", the bar, and the window with what the assistant does (below). No rail, no panels, no assistant, no status bar, no canvas toolbar, no proposal colour, no code mode.                                                                                 |
 | **Closed**, building     | Close (the button, the ✕ or Esc) puts the card away into the assistant, which opens with the prompt as its first message. The rail and the top bar come back; Content stays behind its switch. Fields are read-only and say so; Publish is locked and says when it opens; the chat stays open, and says a message waits for it.                                                                                                                                  |
 | **Ready**                | The pill turns green, the steps fold into one row, the top bar becomes the proposal's with Publish on. No modal. Ready while the card is still open: the card goes into the assistant by itself, as Close takes it, and is closed for good; not while it shows a failure, whose Try again is on it.                                                                                                                                                              |
 | **Stopped** (turn error) | The card or the pill says the first version could not be finished, with **Try again**, which asks the assistant to carry on. What was built is kept.                                                                                                                                                                                                                                                                                                             |
 
 Section-by-section build-up in the preview is not part of this step.
+
+## What is going on
+
+A step takes minutes, and a card that shows only the steps looks stuck in
+between. So the card has a small window: one line per thing the assistant does,
+the last of them always what happens now, with its seconds.
+
+- **Made of what arrives anyway**: the turn's events on the assistant's socket,
+  the setup's own choices (`setup.progress`) and the preview's build
+  (`build-progress`). Nothing is asked for, and nothing is made up. There is no
+  "Creating the repository" or "Installing", because a setup does neither.
+- **In the person's words**, not files' and tools': `src/routes/menu.tsx` is "the
+  Menu page" (`setupWords.ts`). Reads in a row are one line, counted. Of what the
+  assistant says, the first sentence. Never its thinking: while it thinks, the
+  line is "Planning the pages" or "Working out what to do next".
+- **A failed call is not a line.** The assistant sees why, and does it again. The
+  one that ran when the turn stopped is, crossed.
+- **The same after a reload**: the transcript's entries become the same events
+  and go through the same reducer (`setupLog.ts`). Only the seconds start over,
+  because the transcript has no times.
+- **Quiet is explained**: nothing for 30 s says "Still working", and a lost
+  connection "Reconnecting to the assistant".
+
+The bar has three parts: a short start until the plan is made, the steps, and
+the last tenth, which is the preview's build. It moves when something happened,
+never with time and never back. Each call that ends fills some of what is left
+of the step's segment (`within` in `buildProgress.ts`), which only fills whole
+when the step is reported done.
+
+After Close there is no window: the chat shows the same work as it goes.
 
 ## Who keeps what
 
@@ -69,14 +99,23 @@ built in code mode) and never shows the switch.
 - `packages/ui/spa/hooks/setupMode.ts` — the tab's store (steps, first turn,
   closed/ready here), `setupModeOf` (pure), `useSetupMode`, the tool and the
   prompt section.
+- `packages/ui/spa/hooks/setupLog.ts` — what the assistant did, live and from the
+  transcript, the window's lines, and the bar; `setupWords.ts`, its words.
 - `packages/ui/spa/hooks/conversationThread.ts` — `card`, `firstVersion`,
   `ai_setup_update`, `writeSetup`.
 - `packages/ui/spa/components/setup/SetupMode.tsx` — the card, the minimal top
   bar, the pill, the status bar's words, the note over the fields, the steps in
   the chat, and `setupChromeOf`, which is all the shell reads.
+- `packages/ui/spa/components/setup/SetupWindow.tsx` — the window;
+  `SetupStopped.tsx`, the card where it stopped, with what helps for each reason.
+- `ValApp` in `@valbuild/tanstack` and `@valbuild/next` — "Opening your site…"
+  under the spinner, before the Studio has loaded.
+- `e2e/proposal/setupWindow.spec.ts` — the window, live and after a reload.
 - `e2e/proposal/setupMode.spec.ts` — each state in a real browser, against the
   mock content host, which keeps `card` and `firstVersion`.
 
 The shell reads one string (`useSetupModeFact(setupChromeOf)`), so it renders
 only when setup mode changes state, never per step or per write
-(`architecture/stores.md`).
+(`architecture/stores.md`). The window and the bar have stores of their own, which
+only what draws them subscribes to, and text arriving many times a second tells
+nobody until a line changes.

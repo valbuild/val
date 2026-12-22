@@ -34,6 +34,16 @@ import {
   type BuildStepView,
   type SetupMode,
 } from "../../hooks/setupMode";
+import {
+  BAR_PREVIEW,
+  BAR_START,
+  BAR_STEPS,
+  READ_PROMPT,
+  useSetupBar,
+  type SetupLogLine,
+} from "../../hooks/setupLog";
+import { SetupStopped } from "./SetupStopped";
+import { SetupWindow, useSetupWindowLines } from "./SetupWindow";
 
 /**
  * Setup mode's pieces (`hooks/setupMode.ts`), drawn where the shell puts
@@ -246,14 +256,18 @@ export function PromptCard({
           <span className="ml-auto flex items-center gap-1">{right}</span>
         )}
       </div>
-      <div
-        className={cn(
-          "[overflow-wrap:anywhere]",
-          pad,
-          small ? "pt-2 text-sm leading-normal" : "pt-2.5 text-base leading-6",
-        )}
-      >
-        {brief}
+      <div className={cn(pad, small ? "pt-2" : "pt-2.5")}>
+        <div
+          className={cn(
+            "[overflow-wrap:anywhere]",
+            small
+              ? "text-sm leading-normal"
+              : // Two lines on a phone: what is going on fits under them.
+                "text-base leading-6 line-clamp-2 sm:line-clamp-none",
+          )}
+        >
+          {brief}
+        </div>
       </div>
       {picture !== null && (
         <div className={cn("flex", pad, small ? "pt-2.5" : "pt-3")}>
@@ -427,12 +441,16 @@ function ArrivingCard() {
 
 /**
  * What is happening when no step is: the prompt being read, before the
- * plan, or the preview being updated, after the last step.
+ * plan, or the preview being built, after the last step.
  */
-function waitingWords(mode: Extract<SetupMode, { kind: "on" }>): string {
-  return mode.steps.length === 0
-    ? "Reading your prompt"
-    : "Updating the preview";
+function waitingWords(
+  mode: Extract<SetupMode, { kind: "on" }>,
+  lines: readonly SetupLogLine[],
+): string {
+  if (mode.steps.length > 0) return "Building the preview";
+  return lines.some((line) => line.id === READ_PROMPT)
+    ? "Planning the pages"
+    : "Reading your prompt";
 }
 
 /** How long the card takes to go into the assistant. */
@@ -447,6 +465,7 @@ function CardStatus({
   onClose: () => void;
   onTryAgain: () => void;
 }) {
+  const lines = useSetupWindowLines(mode);
   const rule = <div className="-mx-[18px] mb-1 h-px bg-border-float" />;
   const closeRow = (label: string, primary = false) => (
     <div className="mt-0.5 flex items-center gap-2">
@@ -490,43 +509,11 @@ function CardStatus({
   }
   if (mode.status === "failed") {
     return (
-      <div className="flex flex-col gap-2.5" data-testid="setup-card-failed">
-        {rule}
-        <div className="flex items-center gap-2.5 text-sm">
-          <TriangleAlert
-            size={15}
-            className="shrink-0 text-fg-warning-primary-alt"
-          />
-          <b className="font-semibold">
-            The first version could not be finished
-          </b>
-        </div>
-        {mode.failure !== null && (
-          <p className="m-0 pl-[25px] text-[12.5px] leading-normal text-fg-secondary">
-            {mode.failure}
-          </p>
-        )}
-        <p className="m-0 text-[12.5px] leading-normal text-fg-secondary-alt">
-          What was built so far is kept. Try again to let the assistant carry on
-          from there.
-        </p>
-        <div className="mt-0.5 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onTryAgain}
-            className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-full border border-transparent bg-[#38cd98] px-3.5 text-[13px] font-semibold text-[#08130e] hover:bg-[#4fd8a7]"
-          >
-            <RotateCcw size={13} /> Try again
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-9 items-center whitespace-nowrap rounded-full border border-border-float bg-bg-float-raised px-3.5 text-[13px] font-medium text-fg-primary hover:brightness-110"
-          >
-            Close
-          </button>
-        </div>
-      </div>
+      <SetupStopped
+        stop={{ kind: "turn-failed", message: mode.failure, onTryAgain }}
+        lines={lines}
+        onClose={onClose}
+      />
     );
   }
   const current = mode.current;
@@ -542,14 +529,19 @@ function CardStatus({
             Step {current.index + 1} of {current.total}
           </span>
         )}
+        {current === null && total > 0 && (
+          <span className="ml-auto text-xs text-fg-secondary-alt">
+            Almost done
+          </span>
+        )}
       </div>
       <div className="-mt-1 pl-[18px] text-[13.5px] text-fg-secondary">
-        {`${current?.doing ?? waitingWords(mode)}…`}
+        {`${current?.doing ?? waitingWords(mode, lines)}…`}
       </div>
       <BuildProgress steps={mode.steps} />
+      <SetupWindow lines={lines} />
       <p className="m-0 text-[12.5px] leading-normal text-fg-secondary-alt">
-        It is coming together behind this card. Close it to follow along with
-        the AI assistant; you can edit as soon as the first version is done.
+        You can edit as soon as the first version is done.
       </p>
       {closeRow("Close")}
       <span className="sr-only" aria-live="polite">
@@ -564,34 +556,88 @@ function CardStatus({
 /**
  * A segment per step: done, being done, still to do. Each as wide as its
  * share, so a plan that grows gives its new steps what is left of the bar
- * and nothing already full gets narrower (`buildProgress.ts`).
+ * and nothing already full gets narrower (`buildProgress.ts`). Before them
+ * a short one for the time until the plan, and after them the preview's
+ * build, so the bar is full when the site can be seen and not before.
+ *
+ * It moves when something happened and not by itself: the segment being
+ * worked on is as full as the assistant's work makes it (`useSetupBar`).
  *
  * The space between segments is inside each column (its padding), not a
  * grid gap: a gap is taken off the width before the shares divide it, so
  * more segments made every full one narrower.
  */
 function BuildProgress({ steps }: { steps: BuildStepView[] }) {
-  const segments =
-    steps.length > 0
-      ? steps.map((step) => ({ state: step.state, share: step.share }))
-      : [{ state: "doing" as const, share: 1 }];
+  const bar = useSetupBar();
+  const planned = steps.length > 0;
+  const allDone = planned && steps.every((step) => step.state === "done");
+  const percent = (share: number) => `${share * 100}%`;
   return (
     <div
-      className="-mx-0.5 grid"
-      data-testid="setup-progress"
-      style={{
-        gridTemplateColumns: segments
-          .map((segment) => `minmax(0, ${segment.share}fr)`)
-          .join(" "),
-      }}
-      aria-hidden="true"
+      className="-mx-0.5 flex"
+      role="progressbar"
+      aria-label="The first version"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(bar.all * 100)}
     >
-      {segments.map((segment, index) => (
-        <span key={index} className="flex px-0.5" data-state={segment.state}>
-          <span className="val-build-seg w-full" data-state={segment.state} />
-        </span>
-      ))}
+      <Segment
+        width={percent(BAR_START + BAR_STEPS * bar.lead)}
+        state={planned ? "done" : "doing"}
+        fill={bar.start}
+      />
+      <div
+        className="grid min-w-0"
+        data-testid="setup-progress"
+        style={{
+          width: percent(BAR_STEPS * (1 - bar.lead)),
+          gridTemplateColumns: planned
+            ? steps.map((step) => `minmax(0, ${step.share}fr)`).join(" ")
+            : "minmax(0, 1fr)",
+        }}
+      >
+        {planned ? (
+          steps.map((step) => (
+            <Segment key={step.id} state={step.state} fill={bar.within} />
+          ))
+        ) : (
+          <Segment state="todo" fill={0} />
+        )}
+      </div>
+      <Segment
+        width={percent(BAR_PREVIEW)}
+        state={allDone ? "doing" : "todo"}
+        fill={bar.preview}
+      />
     </div>
+  );
+}
+
+/** One segment of the bar; `fill` is how much of it is full while `doing`. */
+function Segment({
+  state,
+  fill,
+  width,
+}: {
+  state: BuildStepView["state"];
+  fill: number;
+  width?: string;
+}) {
+  return (
+    <span
+      className="flex min-w-0 px-0.5"
+      data-state={state}
+      style={width !== undefined ? { width } : undefined}
+    >
+      <span className="val-build-seg w-full" data-state={state}>
+        {state === "doing" && (
+          <span
+            className="val-build-fill"
+            style={{ width: `${Math.min(1, fill) * 100}%` }}
+          />
+        )}
+      </span>
+    </span>
   );
 }
 
@@ -635,7 +681,7 @@ export function SetupBuildPill() {
       </span>
       {mode.status === "building" && (
         <span className="min-w-[4.5rem] truncate text-fg-secondary">
-          {mode.current?.doing ?? waitingWords(mode)}
+          {mode.current?.doing ?? <PillDoing mode={mode} />}
         </span>
       )}
       {mode.status === "building" && mode.current !== null && (
@@ -645,6 +691,15 @@ export function SetupBuildPill() {
       )}
       {mode.status === "failed" && <TryAgainButton />}
     </span>
+  );
+}
+
+/** What happens now, in the pill, while no step says it. */
+function PillDoing({ mode }: { mode: Extract<SetupMode, { kind: "on" }> }) {
+  const lines = useSetupWindowLines(mode);
+  const last = lines.at(-1);
+  return (
+    <>{last?.state === "running" ? last.text : waitingWords(mode, lines)}</>
   );
 }
 
@@ -668,9 +723,9 @@ function TryAgainButton() {
 /** The status bar's words while the first version is built. */
 export function SetupStatusNotice() {
   const mode = useSetupMode();
+  // The card's own bar, so the two never say different things.
+  const share = useSetupBar().all;
   if (mode.kind !== "on" || mode.status === "ready") return null;
-  // Forward only, as the card's bar (`buildProgress.ts`).
-  const share = mode.progress;
   return (
     <span
       data-testid="setup-status"

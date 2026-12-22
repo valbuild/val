@@ -1,0 +1,509 @@
+import type { AITranscriptEntry } from "@valbuild/shared/internal";
+import { reportCodeMode } from "../proposals/codeMode";
+import {
+  resetProposalBuild,
+  setProposalBuildState,
+} from "../proposals/proposalBuildStore";
+import {
+  resetConversationThreads,
+  setConversationThread,
+  type ConversationThread,
+  type SetupForStudio,
+} from "./conversationThread";
+import {
+  EMPTY_LOG,
+  linesOf,
+  logged,
+  noteSetupEvent,
+  noteSetupMessage,
+  previewBuildNow,
+  replaySetup,
+  resetSetupLog,
+  setupBarNow,
+  setupLogEntriesNow,
+  windowLines,
+  type SetupLogEvent,
+  type SetupWindowInput,
+} from "./setupLog";
+import { reportBuildSteps, resetSetupTab } from "./setupMode";
+import type { AIServerMessage } from "./useAIWebSocket";
+
+/**
+ * The window's log, through what the Studio calls: the socket's messages
+ * (`noteSetupMessage`), the answers to this tab's own calls
+ * (`noteSetupEvent`), and the transcript after a reload (`replaySetup`).
+ */
+const SESSION = "11111111-1111-4111-8111-111111111111";
+const PLAN = {
+  steps: [
+    { id: "hero", doing: "Writing the hero", done: "Hero" },
+    { id: "menu", doing: "Adding the menu", done: "Menu" },
+  ],
+};
+
+function thread(segments: ConversationThread["segments"]): ConversationThread {
+  const setup: SetupForStudio = {
+    id: "setup-1",
+    brief: "A site for my bakery in Bergen",
+    picture: null,
+    summary: "",
+    features: [],
+    progress: [],
+    proposal: { name: "p1", status: "building", reason: null, removing: [] },
+    card: { closed: false },
+    firstVersion: { status: "building", proposal: "p1" },
+  };
+  return { setup, segments };
+}
+
+beforeEach(() => {
+  resetSetupTab();
+  resetSetupLog();
+  resetProposalBuild();
+  resetConversationThreads();
+  reportCodeMode({ name: "p1", displayName: "First version", on: true });
+  setConversationThread(thread([]));
+});
+afterEach(() => reportCodeMode(null));
+
+const say = (chunk: string) =>
+  noteSetupMessage({ type: "ai_streaming", id: "t", chunk }, SESSION);
+const writing = (toolCallId: string, name: string, path?: string) =>
+  noteSetupMessage(
+    {
+      type: "ai_tool_call_progress",
+      id: "t",
+      toolCallId,
+      name,
+      status: "writing",
+      ...(path !== undefined ? { arguments: { path } } : {}),
+    },
+    SESSION,
+  );
+const call = (toolCallId: string, name: string, args: unknown) => {
+  noteSetupMessage(
+    { type: "ai_tool_call", id: "t", toolCallId, name, arguments: args },
+    SESSION,
+  );
+  // As the tool itself does when it runs.
+  if (name === "report_build_steps") reportBuildSteps(args);
+};
+const answered = (id: string, ok = true) =>
+  noteSetupEvent({ type: "call-ended", id, ok }, SESSION);
+
+const texts = () =>
+  linesOf(setupLogEntriesNow()).map((line) =>
+    line.state === "done" ? line.text : `${line.state}: ${line.text}`,
+  );
+
+/** A turn as it goes: read, plan, say, write, finish, write more. */
+function aTurn(): void {
+  call("c1", "get_all_schema", {});
+  answered("c1");
+  for (const [id, path] of [
+    ["c2", "/src/routes/index.tsx"],
+    ["c3", "/src/components/Hero.tsx"],
+    ["c4", "/src/styles.css"],
+  ]) {
+    call(id, "read_file", { path });
+    answered(id);
+  }
+  call("c5", "report_build_steps", PLAN);
+  answered("c5");
+  say("I'll start with ");
+  say("the front page. It needs a new hero.");
+  writing("c6", "write_files");
+  writing("c6", "write_files", "/src/components/Hero.tsx");
+  call("c6", "write_files", { files: [{ path: "/src/components/Hero.tsx" }] });
+  answered("c6");
+  call("c7", "typecheck", {});
+  answered("c7", false);
+  call("c8", "typecheck", {});
+  answered("c8");
+  call("c9", "report_build_steps", { done: "hero" });
+  answered("c9");
+  writing("c10", "edit_file", "/src/routes/menu.tsx");
+}
+const A_TURN = [
+  "Read 3 files",
+  "Planned 2 steps",
+  "said: I'll start with the front page.",
+  "Wrote the Hero section",
+  "Checked the work",
+  "Finished: Hero",
+  "running: Writing the Menu page",
+];
+
+/** The same turn, as content's transcript has it. */
+function transcriptOfATurn(): AITranscriptEntry[] {
+  let seq = 0;
+  const at = () => ({ seq: ++seq, turnId: "turn-1" });
+  const tool = (
+    toolCallId: string,
+    name: string,
+    args: unknown,
+    isError = false,
+  ): AITranscriptEntry[] => [
+    {
+      ...at(),
+      kind: "tool_call",
+      iteration: 1,
+      toolCallId,
+      name,
+      arguments: args,
+    },
+    {
+      ...at(),
+      kind: "tool_result",
+      iteration: 1,
+      toolCallId,
+      name,
+      isError,
+      output: "",
+      truncated: false,
+    },
+  ];
+  return [
+    {
+      ...at(),
+      kind: "user",
+      from: "person",
+      messageId: null,
+      content: "A site for my bakery",
+      authorId: null,
+    },
+    { ...at(), kind: "thinking", iteration: 1, text: "Let me see." },
+    ...tool("c1", "get_all_schema", {}),
+    ...tool("c2", "read_file", { path: "/src/routes/index.tsx" }),
+    ...tool("c3", "read_file", { path: "/src/components/Hero.tsx" }),
+    ...tool("c4", "read_file", { path: "/src/styles.css" }),
+    ...tool("c5", "report_build_steps", PLAN),
+    {
+      ...at(),
+      kind: "text",
+      iteration: 2,
+      text: "I'll start with the front page. It needs a new hero.",
+      partial: false,
+    },
+    ...tool("c6", "write_files", {
+      files: [{ path: "/src/components/Hero.tsx" }],
+    }),
+    ...tool("c7", "typecheck", {}, true),
+    ...tool("c8", "typecheck", {}),
+    ...tool("c9", "report_build_steps", { done: "hero" }),
+  ];
+}
+
+test("a turn, one line per thing", () => {
+  aTurn();
+  expect(texts()).toEqual(A_TURN);
+});
+
+test("the same after a reload, and the bar where it was", () => {
+  aTurn();
+  const bar = setupBarNow().all;
+  // The page is loaded again: nothing is known, and the chat is read.
+  resetSetupTab();
+  resetSetupLog();
+  replaySetup(transcriptOfATurn());
+  expect(texts()).toEqual(A_TURN.slice(0, -1));
+  expect(setupBarNow().all).toBeCloseTo(bar);
+  // And goes on from there with what arrives.
+  writing("c10", "edit_file", "/src/routes/menu.tsx");
+  expect(texts()).toEqual(A_TURN);
+});
+
+test("read again while it is shown, it adds nothing twice and loses nothing", () => {
+  aTurn();
+  const bar = setupBarNow().all;
+  replaySetup(transcriptOfATurn());
+  expect(texts()).toEqual(A_TURN);
+  expect(setupBarNow().all).toBeCloseTo(bar);
+  // From a transcript that is behind, as well.
+  replaySetup(transcriptOfATurn().slice(0, 6));
+  expect(texts()).toEqual(A_TURN);
+});
+
+test("text that changes no line tells nobody", () => {
+  aTurn();
+  say("Now the menu, which has");
+  const before = setupLogEntriesNow();
+  say(" four kinds of cake");
+  noteSetupMessage({ type: "ai_thinking", id: "t", chunk: "Hm" }, SESSION);
+  noteSetupMessage(
+    { type: "ai_usage", id: "t", outputTokens: 20, estimated: true },
+    SESSION,
+  );
+  expect(setupLogEntriesNow()).toBe(before);
+  say(". Then");
+  expect(texts()).toContain(
+    "said: Now the menu, which has four kinds of cake.",
+  );
+});
+
+test("a call that came to nothing is taken away again", () => {
+  writing("c1", "write_files", "/src/routes/menu.tsx");
+  expect(texts()).toEqual(["running: Writing the Menu page"]);
+  noteSetupMessage(
+    {
+      type: "ai_tool_call_progress",
+      id: "t",
+      toolCallId: "c1",
+      name: "write_files",
+      status: "dropped",
+    },
+    SESSION,
+  );
+  expect(texts()).toEqual([]);
+});
+
+test("a turn that failed crosses what it was doing", () => {
+  call("c1", "report_build_steps", PLAN);
+  call("c2", "write_files", { files: [{ path: "/src/routes/menu.tsx" }] });
+  const failed: AIServerMessage = {
+    type: "ai_error",
+    id: "t",
+    code: "internal_error",
+    message: "The model is overloaded",
+  };
+  noteSetupMessage(failed, SESSION);
+  expect(texts()).toEqual(["Planned 2 steps", "failed: Writing the Menu page"]);
+});
+
+test("another chat, and the Studio outside setup mode, are not logged", () => {
+  setConversationThread(thread([{ phase: "code", sessionId: SESSION }]));
+  noteSetupMessage(
+    {
+      type: "ai_tool_call",
+      id: "t",
+      toolCallId: "x",
+      name: "read_file",
+      arguments: { path: "/a.ts" },
+    },
+    "22222222-2222-4222-8222-222222222222",
+  );
+  expect(texts()).toEqual([]);
+  resetConversationThreads();
+  call("c1", "read_file", { path: "/src/routes/index.tsx" });
+  expect(texts()).toEqual([]);
+});
+
+test("the bar: before the plan, a step's work, and the preview's build", () => {
+  const seen = [setupBarNow().all];
+  const see = () => {
+    const now = setupBarNow().all;
+    expect(now).toBeGreaterThan(seen[seen.length - 1]);
+    seen.push(now);
+  };
+  expect(seen[0]).toBe(0);
+  call("c1", "get_all_schema", {});
+  answered("c1");
+  see();
+  call("c2", "report_build_steps", PLAN);
+  see();
+  call("c3", "read_file", { path: "/src/styles.css" });
+  answered("c3");
+  see();
+  for (const [id, done] of [
+    ["c4", "hero"],
+    ["c5", "menu"],
+  ]) {
+    call(id, "report_build_steps", { done });
+    see();
+  }
+  // Every step is done, and the site cannot be seen yet: not full.
+  expect(seen[seen.length - 1]).toBeCloseTo(0.9);
+  const building = (index: number) =>
+    setProposalBuildState({
+      building: true,
+      startedAt: 1,
+      step: {
+        kind: "on-server",
+        since: 1,
+        progress: {
+          queued: null,
+          step: { label: `Step ${index}`, index, of: 4 },
+          built: false,
+        },
+      },
+    });
+  building(1);
+  see();
+  building(3);
+  see();
+  // A second build starts over; the bar does not.
+  building(1);
+  expect(setupBarNow().all).toBe(seen[seen.length - 1]);
+  expect(setupBarNow().all).toBeLessThan(1);
+});
+
+test("the preview's build: what it did, and what it does", () => {
+  const building = (label: string, index: number) =>
+    setProposalBuildState({
+      building: true,
+      startedAt: 1,
+      step: {
+        kind: "on-server",
+        since: 1,
+        progress: {
+          queued: null,
+          step: { label, index, of: 4 },
+          built: false,
+        },
+      },
+    });
+  setProposalBuildState({
+    building: true,
+    startedAt: 1,
+    step: {
+      kind: "on-server",
+      since: 1,
+      progress: { queued: 2, step: null, built: false },
+    },
+  });
+  expect(previewBuildNow().doing).toBe("Waiting for Val Build: 2 builds ahead");
+  building("Reading the site", 1);
+  previewBuildNow();
+  building("Building the site", 3);
+  expect(previewBuildNow()).toMatchObject({
+    done: ["Reading the site"],
+    doing: "Building the site (3 of 4)",
+  });
+  // The same object until it says something else.
+  expect(previewBuildNow()).toBe(previewBuildNow());
+  // Failed: where it was is kept, for the card to cross.
+  setProposalBuildState({ building: false, error: "No export", step: null });
+  expect(previewBuildNow()).toMatchObject({
+    doing: null,
+    failed: "Building the site (3 of 4)",
+  });
+});
+
+describe("the last line is always what happens now", () => {
+  const input = (over: Partial<SetupWindowInput> = {}): SetupWindowInput => ({
+    choices: [],
+    entries: [],
+    changedAt: null,
+    status: "building",
+    planned: false,
+    allDone: false,
+    working: true,
+    connected: true,
+    build: { done: [], doing: null, since: null, failed: null },
+    packages: null,
+    ...over,
+  });
+  const entriesOf = (events: SetupLogEvent[]) =>
+    events.reduce((log, event) => logged(log, event, 1), EMPTY_LOG).entries;
+  const reading = entriesOf([
+    { type: "call", id: "1", name: "read_file", arguments: { path: "/a.css" } },
+  ]);
+  const read = entriesOf([
+    { type: "call", id: "1", name: "read_file", arguments: { path: "/a.css" } },
+    { type: "call-ended", id: "1", ok: true },
+  ]);
+  test.each<[string, Partial<SetupWindowInput>, string]>([
+    ["before anything", { working: false }, "Reading your prompt"],
+    ["a call that runs", { entries: reading }, "Reading the styles"],
+    ["thinking, before the plan", { entries: read }, "Planning the pages"],
+    [
+      "thinking, with a plan",
+      { entries: read, planned: true },
+      "Working out what to do next",
+    ],
+    [
+      "thinking, after the last step",
+      { entries: read, planned: true, allDone: true },
+      "Finishing up",
+    ],
+    [
+      "the turn is over",
+      { entries: read, planned: true, allDone: true, working: false },
+      "Updating the preview",
+    ],
+    [
+      "the preview is built",
+      {
+        entries: read,
+        planned: true,
+        allDone: true,
+        working: false,
+        build: {
+          done: [],
+          doing: "Building the site (3 of 4)",
+          since: 1,
+          failed: null,
+        },
+      },
+      "Building the site (3 of 4)",
+    ],
+    [
+      "new packages",
+      {
+        entries: read,
+        planned: true,
+        working: false,
+        packages: { title: "Installing packages", since: 1 },
+      },
+      "Installing packages",
+    ],
+    [
+      "the connection is lost",
+      { entries: reading, connected: false },
+      "Reconnecting to the assistant",
+    ],
+  ])("%s", (_name, over, text) => {
+    expect(windowLines(input(over)).at(-1)).toMatchObject({
+      state: "running",
+      text,
+    });
+  });
+  test("once it stopped, nothing is said to go on", () => {
+    const lines = windowLines(input({ status: "failed", entries: read }));
+    expect(lines.map((line) => line.state)).toEqual(["done", "done"]);
+  });
+  test("the setup's choices come first, without those that were not made", () => {
+    const lines = windowLines(
+      input({
+        choices: [
+          {
+            kind: "preset",
+            preset: { id: "bakery", name: "Bakery" },
+            text: "Started from a pre-made site: Bakery",
+            change: null,
+          },
+          {
+            kind: "name",
+            name: "Nordnes",
+            applied: false,
+            reason: "It could not be written",
+            text: "Named it Nordnes",
+            change: null,
+          },
+          {
+            kind: "look",
+            swatches: ["#fff", "#a00", "#000"],
+            applied: true,
+            reason: null,
+            text: "Colours from shopfront.jpg",
+            change: null,
+          },
+          {
+            kind: "building",
+            proposal: "p1",
+            status: "building",
+            reason: null,
+            text: "Building the first version",
+            change: null,
+          },
+        ],
+      }),
+    );
+    expect(lines.map((line) => line.text)).toEqual([
+      "Started from a pre-made site: Bakery",
+      "Colours from shopfront.jpg",
+      "Reading your prompt",
+    ]);
+    expect(lines[1].swatches).toEqual(["#fff", "#a00", "#000"]);
+  });
+});

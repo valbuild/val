@@ -91,6 +91,7 @@ import {
   toolErrorText,
   chatMessagesOf,
   snapshotEntries,
+  withSnapshot,
   type TurnSnapshot,
 } from "./transcriptMessages";
 import { AskUserQuestionArgs } from "./askUserQuestion";
@@ -174,11 +175,16 @@ import {
 } from "./conversationThread";
 import {
   noteTurnEnded,
-  replayBuildSteps,
   reportBuildSteps,
   reportSetupTurnRunning,
   setupBuildingNow,
 } from "./setupMode";
+import {
+  noteSetupEvent,
+  noteSetupMessage,
+  replaySetup,
+  reportAssistantConnected,
+} from "./setupLog";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAIValidation } from "./useAIValidation";
@@ -381,12 +387,17 @@ export function useAI(
           return null;
         }),
       ]);
-      // The first version's steps, from the session that built it.
+      // The first version's steps, and what was done of them, from the
+      // session that built it.
       if (
         transcript !== null &&
         conversationThread()?.segments[0]?.sessionId === sessionId
       ) {
-        replayBuildSteps(transcript.entries);
+        replaySetup(
+          snapshot === undefined
+            ? transcript.entries
+            : withSnapshot(transcript.entries, snapshot),
+        );
       }
       return {
         messages: res.messages,
@@ -1299,6 +1310,14 @@ export function useAI(
       if (error !== undefined) {
         chatRef.current?.noteToolError(toolResult.toolCallId, error);
       }
+      noteSetupEvent(
+        {
+          type: "call-ended",
+          id: toolResult.toolCallId,
+          ok: toolResult.isError !== true,
+        },
+        sessionIdRef.current,
+      );
       // A write's answer is kept, so a reload before it reaches the content
       // service sends it again rather than run the write again.
       rememberAnswer(
@@ -1504,6 +1523,8 @@ export function useAI(
       if (message.type === "ai_watched") {
         if (message.sessionId !== sessionIdRef.current) return;
         const sessionId = message.sessionId;
+        // The first version, built from another tab: this one tells of it too.
+        noteSetupMessage(message.event, sessionId);
         applyWatchedEvent(message.event, {
           chat: chatRef.current,
           activeId: watchedActiveIdRef,
@@ -1543,6 +1564,7 @@ export function useAI(
       if ("id" in message && !ownedPromptIdsRef.current.has(message.id)) {
         return;
       }
+      noteSetupMessage(message, sessionIdRef.current);
       if (message.type === "ai_tool_activity") {
         // A tool of this turn the server ran itself, as this Studio let it
         // (`SERVER_TOOLS`): a row to draw, never a call to answer.
@@ -4795,6 +4817,13 @@ export function useAI(
   useEffect(() => {
     reportSetupTurnRunning(anyTurnRunning);
   }, [anyTurnRunning]);
+  // Lost, and coming back by itself: the setup's window says so. Not before
+  // it was ever up, which is the Studio opening.
+  const everConnectedRef = useRef(false);
+  useEffect(() => {
+    if (isWsConnected) everConnectedRef.current = true;
+    reportAssistantConnected(isWsConnected || !everConnectedRef.current);
+  }, [isWsConnected]);
 
   return {
     sendMessage,

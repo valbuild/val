@@ -454,6 +454,28 @@ function turnStatsOf(
 }
 
 /**
+ * A chat's log with its running turn as `snapshot` has it: the log up to
+ * `afterSeq`, then the snapshot. What the log has of the turn above it comes
+ * as live events instead.
+ */
+export function withSnapshot(
+  entries: readonly AITranscriptEntry[],
+  snapshot: TurnSnapshot,
+): AITranscriptEntry[] {
+  const after = snapshot.afterSeq ?? 0;
+  return [
+    ...entries.filter(
+      (entry) =>
+        entry.turnId !== snapshot.turnId ||
+        (snapshot.afterSeq !== null && entry.seq <= snapshot.afterSeq),
+    ),
+    ...snapshot.entries.map(
+      (entry, i): AITranscriptEntry => ({ ...entry, seq: after + i + 1 }),
+    ),
+  ];
+}
+
+/**
  * What a chat opened again shows: its transcript when the content service
  * has the whole of it, and otherwise what `GET .../messages` has -- a chat
  * from before the transcript was kept, or a content service from before it
@@ -480,18 +502,9 @@ export function chatMessagesOf(
         participantOf,
       );
     }
-    const logged = transcript.entries.filter(
-      (entry) =>
-        entry.turnId !== snapshot.turnId ||
-        (snapshot.afterSeq !== null && entry.seq <= snapshot.afterSeq),
-    );
-    const after = snapshot.afterSeq ?? 0;
-    const unwritten = snapshot.entries.map(
-      (entry, i): AITranscriptEntry => ({ ...entry, seq: after + i + 1 }),
-    );
     return transcriptToChatMessages(
       sessionId,
-      [...logged, ...unwritten],
+      withSnapshot(transcript.entries, snapshot),
       participantOf,
       {
         ...(snapshot.id !== undefined ? { id: snapshot.id } : {}),

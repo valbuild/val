@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react";
 import {
   NO_PROGRESS,
+  applyAction,
   applyReport,
   doneCount,
   replayed,
   shownFraction,
   stepShares,
+  type BuildEvent,
   type BuildProgress,
   type BuildReport,
   type BuildStep,
@@ -134,7 +136,8 @@ function set(next: SetupTabState): void {
   for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void): () => void {
+/** Told when anything this tab knows of the setup moves. */
+export function subscribeSetupTab(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -151,7 +154,7 @@ export function setupTabState(): SetupTabState {
 }
 
 export function useSetupTab(): SetupTabState {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
+  return useSyncExternalStore(subscribeSetupTab, snapshot, snapshot);
 }
 
 /** For tests and stories: forget everything this tab knew. */
@@ -238,8 +241,16 @@ export function reportBuildSteps(args: unknown): BuildStepsAnswer {
 export function replayBuildSteps(
   entries: readonly { kind: string; name?: string; arguments?: unknown }[],
 ): void {
-  const reports: BuildReport[] = [];
+  const reports: BuildEvent[] = [];
   for (const entry of entries) {
+    // What it did besides reporting moves the bar between two steps.
+    if (
+      entry.kind === "tool_result" &&
+      entry.name !== REPORT_BUILD_STEPS_TOOL.name
+    ) {
+      reports.push({ acted: true });
+      continue;
+    }
     if (
       entry.kind !== "tool_call" ||
       entry.name !== REPORT_BUILD_STEPS_TOOL.name
@@ -251,6 +262,12 @@ export function replayBuildSteps(
   }
   // Forward only: a transcript behind what this tab saw adds, never takes.
   const build = replayed(tab.build, reports);
+  if (build !== tab.build) set({ ...tab, build });
+}
+
+/** One of the assistant's calls ended while it builds: the bar moves on. */
+export function noteBuildAction(): void {
+  const build = applyAction(tab.build);
   if (build !== tab.build) set({ ...tab, build });
 }
 
@@ -543,7 +560,7 @@ function subscribeSetupMode(listener: () => void): () => void {
     }, ARRIVAL_TIMEOUT_MS);
   }
   const stops = [
-    subscribe(listener),
+    subscribeSetupTab(listener),
     subscribeConversationThread(listener),
     subscribeProposalFacts(listener),
     subscribeCodeMode(listener),
