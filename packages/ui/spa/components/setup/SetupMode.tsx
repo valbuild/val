@@ -36,6 +36,7 @@ import {
   noteReadyOnCard,
   noteSetupLeft,
   noteSetupReady,
+  setupTabState,
   useSetupMode,
   useSetupModeFact,
   whenChatInCodeMode,
@@ -760,7 +761,8 @@ const CHAT_WAIT_MS = 30_000;
 
 /**
  * Runs what asks the assistant to build, in code mode: turned on first where
- * it is off. The assistant has the tools for the site's code only there, so
+ * it is off, and only once the chat is in its code part, however many times
+ * it is asked. The assistant has the tools for the site's code only there, so
  * asked without it, it built nothing and its answer still ended well.
  */
 export function useInCodeMode(): {
@@ -774,7 +776,8 @@ export function useInCodeMode(): {
   const run = useCallback(
     async (ask: () => void): Promise<void> => {
       if (askedRef.current) return;
-      if (codeModeState().proposal?.on !== false) {
+      const on = codeModeState().proposal?.on;
+      if (on === undefined || (on && setupTabState().chatPhase === "code")) {
         ask();
         return;
       }
@@ -782,7 +785,7 @@ export function useInCodeMode(): {
       setTurningOn(true);
       // The chat is what the message is sent from, in its own part.
       openAIChat();
-      const refused = await turnOnCodeMode();
+      const refused = on ? null : await turnOnCodeMode();
       const there =
         refused === null && (await whenChatInCodeMode(CHAT_WAIT_MS));
       askedRef.current = false;

@@ -13,6 +13,14 @@ import {
   type StudioPhase,
   type ThreadQuery,
 } from "./conversationThread";
+import {
+  replaySetupSession,
+  resetSetupTab,
+  setArrivalSetupId,
+  setupModeNow,
+  setupTabState,
+  setupTurnsSeen,
+} from "./setupMode";
 import { reportCodeMode } from "../proposals/codeMode";
 import type { ChatMessage } from "../components/AIChat";
 
@@ -148,6 +156,7 @@ afterEach(() => {
   reportProposalFacts(new Map(), { url: null, domainsUrl: null });
   reportCodeMode(null);
   at("/val");
+  resetSetupTab();
 });
 
 test("arriving from the setup: the brief, its progress, and the brief sent once for the person", async () => {
@@ -454,6 +463,95 @@ describe("opened from the list of proposals, with no setup in the address", () =
     rerender({ ...nothingOpen, phase: "code" });
     await act(async () => {});
     expect(asked).toEqual([{ sessionId: OTHER }]);
+  });
+});
+
+test("a first version made ready by a retry, opened again: the retry's steps count, though its chat was read before the thread was known", async () => {
+  setArrivalSetupId(null);
+  reportCodeMode({ name: "p1", displayName: "P", on: true });
+  at(`/val?session=${S2}`);
+  content(() =>
+    thread(
+      [
+        { phase: "code", sessionId: S1 },
+        { phase: "code", sessionId: S2 },
+      ],
+      { firstVersion: { status: "ready", proposal: "p1" } },
+    ),
+  );
+  const report = (args: unknown) => ({
+    kind: "tool_call" as const,
+    seq: 1,
+    turnId: "t1",
+    iteration: 1,
+    toolCallId: "c1",
+    name: "report_build_steps",
+    arguments: args,
+  });
+  const step = (id: string) => ({ id, doing: id, done: id });
+  const reports: Record<string, unknown[]> = {
+    [S1]: [{ steps: [step("hero"), step("menu")] }, { done: "hero" }],
+    [S2]: [{ done: "menu" }],
+  };
+  const { readChat } = chat({
+    phase: "code",
+    currentSessionId: S2,
+    busy: false,
+  });
+  // As `useAI` reads a chat.
+  readChat.mockImplementation(async (sessionId) => {
+    replaySetupSession(
+      sessionId,
+      { complete: true, entries: (reports[sessionId] ?? []).map(report) },
+      setupTurnsSeen(),
+    );
+    return CODE_SESSION;
+  });
+  await waitFor(() =>
+    expect(setupModeNow()).toMatchObject({
+      status: "ready",
+      steps: [{ id: "hero" }, { id: "menu" }],
+    }),
+  );
+  await waitFor(() => expect(setupTabState().partsRead.size).toBe(2));
+  expect(setupTabState().build.finished.size).toBe(2);
+});
+
+describe("whether the chat is in the part it goes on in (`chatPhase`)", () => {
+  const code = { phase: "code" as const, sessionId: S1 };
+  const words = { phase: "content" as const, sessionId: S2 };
+  const phaseNow = () => setupTabState().chatPhase;
+
+  test("not while it moves to a new part, then there", () => {
+    setConversationThread(thread([code, words]));
+    const props = { phase: "content" as const, busy: false };
+    const { rerender, newSession, unmount } = chat({
+      ...props,
+      currentSessionId: S2,
+    });
+    expect(phaseNow()).toBe("content");
+    rerender({ phase: "code", currentSessionId: S2, busy: false });
+    expect(newSession).toHaveBeenCalled();
+    expect(phaseNow()).toBe(null);
+    rerender({ phase: "code", currentSessionId: null, busy: false });
+    expect(phaseNow()).toBe("code");
+    unmount();
+    expect(phaseNow()).toBe(null);
+  });
+
+  test("not while its part loads; a part that could not be loaded leaves a new one", () => {
+    setConversationThread(thread([code]));
+    const { rerender, loadSession } = chat({
+      phase: "code",
+      currentSessionId: null,
+      busy: false,
+    });
+    expect(loadSession).toHaveBeenCalledWith(S1);
+    expect(phaseNow()).toBe(null);
+    rerender({ phase: "code", currentSessionId: S1, busy: true });
+    expect(phaseNow()).toBe(null);
+    rerender({ phase: "code", currentSessionId: null, busy: false });
+    expect(phaseNow()).toBe("code");
   });
 });
 

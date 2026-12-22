@@ -401,6 +401,23 @@ describe("Try again with code mode off", () => {
     });
   });
 
+  test("on, and the chat not there in time: the next press waits for it too", async () => {
+    registerCodeModeTurnOn(() => {
+      reportCodeMode({ name: "p1", displayName: "First version", on: true });
+      return Promise.resolve(null);
+    });
+    stopped();
+    act(() => reportChatPhase(null));
+    await tryAgain();
+    await act(async () => {
+      jest.advanceTimersByTime(60_000);
+    });
+    await tryAgain();
+    expect(setupTabState().awaitingFirstTurn).toBe(false);
+    await act(async () => reportChatPhase("code"));
+    expect(setupTabState().awaitingFirstTurn).toBe(true);
+  });
+
   test("not turned on: nothing is asked, and it is still stopped", async () => {
     registerCodeModeTurnOn(() => Promise.resolve("You may not turn it on."));
     stopped();
