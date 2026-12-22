@@ -681,6 +681,8 @@ function heldTarget(held: Held): Target {
           return [{ pause: step.ms }];
         case "usage":
           return [];
+        case "hold":
+          throw new Error("The held loop's model has no `hold`: use a pause.");
       }
     });
   const queue = async (script: AiScript) => {

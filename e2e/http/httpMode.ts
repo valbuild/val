@@ -371,7 +371,9 @@ export type AiScriptStep =
    */
   | { type: "usage"; outputTokens: number; estimated?: boolean }
   /** The model thinking between two steps: nothing is sent for `ms`. */
-  | { type: "pause"; ms: number };
+  | { type: "pause"; ms: number }
+  /** The model still working until `mock.aiRelease(name)`. */
+  | { type: "hold"; name: string };
 
 export type AiScript = {
   steps: AiScriptStep[];
@@ -768,6 +770,22 @@ function mockOf(target: HttpTarget) {
      */
     async setup(setup: MockSetupInput): Promise<void> {
       await control(target, "setup", { method: "POST", body: setup });
+    },
+
+    /** Let a scripted turn go on past its `hold` named `name`. */
+    async aiRelease(name: string): Promise<void> {
+      await control(target, "ai-release", { method: "POST", body: { name } });
+    },
+
+    /**
+     * The next `count` things the Studio tells content about a setup are
+     * lost on the way: not kept, and not answered.
+     */
+    async loseSetupUpdates(count: number): Promise<void> {
+      await control(target, "setup-updates-lost", {
+        method: "POST",
+        body: { count },
+      });
     },
 
     /** The setups, with the sessions linked to each so far. */

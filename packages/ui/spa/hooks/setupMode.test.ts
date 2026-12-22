@@ -1,12 +1,22 @@
+import type { AITranscriptEntry } from "@valbuild/shared/internal";
 import {
+  registerSetupWriter,
   resetConversationThreads,
   setConversationThread,
   type SetupForStudio,
+  type SetupUpdate,
 } from "./conversationThread";
 import { reportCodeMode } from "../proposals/codeMode";
+import { setupChromeOf } from "../components/setup/SetupMode";
 import {
+  BUILD_FAILED,
+  BUILD_STOPPED,
+  CARRY_ON_BUILDING,
+  announcesReady,
   noteFirstTurnSent,
+  noteSetupReady,
   noteTurnEnded,
+  replayFirstTurn,
   reportBuildSteps,
   reportSetupTurnRunning,
   resetSetupTab,
@@ -301,5 +311,165 @@ describe("setup mode", () => {
       }),
     );
     expect(ready.kind === "on" && ready.progress).toBe(1);
+  });
+});
+
+describe("ready is said once, in the visit that found it", () => {
+  const readyByContent = (card: SetupForStudio["card"]) =>
+    input({
+      setup: setup({
+        card,
+        firstVersion: { status: "ready", proposal: "p1" },
+      }),
+    });
+
+  test("the tab that found it says so, before and after content is told", () => {
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "ok" }, S1);
+    const found = setupModeOf(
+      input({ built: true, setup: setup({ card: { closed: true } }) }),
+    );
+    expect(announcesReady(found)).toBe(true);
+    expect(setupChromeOf(found)).toBe("ready");
+    resetSetupTab({ readyHere: true });
+    const told = setupModeOf(readyByContent({ closed: true }));
+    expect(announcesReady(told)).toBe(true);
+    expect(setupChromeOf(told)).toBe("ready");
+  });
+
+  test("on the next open it is content's word alone: an ordinary Studio", () => {
+    const reloaded = setupModeOf(readyByContent({ closed: true }));
+    expect(announcesReady(reloaded)).toBe(false);
+    expect(setupChromeOf(reloaded)).toBe("off");
+  });
+
+  test("also when content never heard that the card was closed", () => {
+    expect(setupChromeOf(setupModeOf(readyByContent({ closed: false })))).toBe(
+      "off",
+    );
+  });
+});
+
+describe("content is told until it keeps it", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    registerSetupWriter(null);
+    jest.useRealTimers();
+  });
+
+  test("an update that got no answer is told again, and then no more", async () => {
+    const told: SetupUpdate[] = [];
+    registerSetupWriter(async (_setupId, update) => {
+      told.push(update);
+      return told.length < 3
+        ? null
+        : setup({ firstVersion: { status: "ready", proposal: "p1" } });
+    });
+    noteSetupReady("setup-1");
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(told).toEqual([
+      { firstVersion: "ready" },
+      { firstVersion: "ready" },
+      { firstVersion: "ready" },
+    ]);
+  });
+
+  test("content that does not keep it is not asked for ever", async () => {
+    const writer = jest.fn(async () => null);
+    registerSetupWriter(writer);
+    noteSetupReady("setup-1");
+    await jest.advanceTimersByTimeAsync(10 * 60_000);
+    expect(writer.mock.calls.length).toBeLessThanOrEqual(5);
+  });
+});
+
+describe("the turn that builds it, from the transcript after a reload", () => {
+  const says = (turnId: string, content: string): AITranscriptEntry => ({
+    kind: "user",
+    seq: 0,
+    turnId,
+    from: "person",
+    messageId: null,
+    content,
+    authorId: null,
+  });
+  const ended = (turnId: string, reason: string): AITranscriptEntry => ({
+    kind: "turn_ended",
+    seq: 0,
+    turnId,
+    reason,
+    outputTokens: null,
+    elapsedMs: null,
+  });
+
+  test("ended well with a step never reported: ready once built, not building for ever", () => {
+    reportBuildSteps(PLAN);
+    replayFirstTurn([says("t1", "A bakery"), ended("t1", "done")]);
+    expect(setupModeOf(input()).kind === "on").toBe(true);
+    expect(setupModeOf(input())).toMatchObject({ status: "building" });
+    expect(setupModeOf(input({ built: true }))).toMatchObject({
+      status: "ready",
+      tellReady: true,
+    });
+  });
+
+  test("still running: nothing is known yet", () => {
+    replayFirstTurn([says("t1", "A bakery")]);
+    expect(tabNow().firstTurn).toBe(null);
+  });
+
+  test("stopped: still stopped, and Try again's turn is the one that counts after", () => {
+    const stopped = [says("t1", "A bakery"), ended("t1", "cancelled")];
+    replayFirstTurn(stopped);
+    expect(setupModeOf(input({ built: true }))).toMatchObject({
+      status: "failed",
+      failure: BUILD_STOPPED,
+    });
+    resetSetupTab();
+    replayFirstTurn([...stopped, says("t2", CARRY_ON_BUILDING)]);
+    expect(tabNow().firstTurn).toBe(null);
+    replayFirstTurn([
+      ...stopped,
+      says("t2", CARRY_ON_BUILDING),
+      ended("t2", "done"),
+    ]);
+    expect(tabNow().firstTurn).toEqual({ status: "ok" });
+  });
+
+  test("another message's turn is not the one that builds it", () => {
+    replayFirstTurn([
+      says("t1", "A bakery"),
+      ended("t1", "error"),
+      says("t2", "What colours did you pick?"),
+      ended("t2", "done"),
+    ]);
+    expect(tabNow().firstTurn).toMatchObject({ status: "failed" });
+  });
+
+  test("what this tab saw stands", () => {
+    noteFirstTurnSent();
+    replayFirstTurn([says("t1", "A bakery"), ended("t1", "cancelled")]);
+    expect(tabNow().firstTurn).toBe(null);
+  });
+});
+
+describe("what the assistant made could not be built", () => {
+  const failed = { built: true, updating: true, buildFailed: true };
+
+  test("is stopped once its turn is over, with a reason", () => {
+    noteFirstTurnSent();
+    expect(setupModeOf(input(failed))).toMatchObject({ status: "building" });
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(setupModeOf(input(failed))).toMatchObject({
+      status: "failed",
+      failure: BUILD_FAILED,
+    });
+  });
+
+  test("not while a turn runs, which may be fixing it", () => {
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "ok" }, S1);
+    reportSetupTurnRunning(true);
+    expect(setupModeOf(input(failed))).toMatchObject({ status: "building" });
   });
 });

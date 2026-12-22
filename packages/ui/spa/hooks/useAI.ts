@@ -174,7 +174,9 @@ import {
 } from "./conversationThread";
 import {
   noteTurnEnded,
+  BUILD_STOPPED,
   replayBuildSteps,
+  replayFirstTurn,
   reportBuildSteps,
   reportSetupTurnRunning,
   setupBuildingNow,
@@ -381,12 +383,14 @@ export function useAI(
           return null;
         }),
       ]);
-      // The first version's steps, from the session that built it.
+      // The first version's steps, and how the turn that builds it ended,
+      // from the session that built it.
       if (
         transcript !== null &&
         conversationThread()?.segments[0]?.sessionId === sessionId
       ) {
         replayBuildSteps(transcript.entries);
+        replayFirstTurn(transcript.entries);
       }
       return {
         messages: res.messages,
@@ -1590,7 +1594,7 @@ export function useAI(
                   reason:
                     message.type === "ai_error"
                       ? message.message
-                      : "The build was stopped.",
+                      : BUILD_STOPPED,
                 },
             sessionIdRef.current,
           );

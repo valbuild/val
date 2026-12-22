@@ -1,0 +1,527 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+  HTTP_APP_PORT,
+  MOCK_PROPOSAL,
+  PROPOSAL_APP_PORT,
+} from "../http/config";
+import {
+  openHttpStudio as openSiteStudio,
+  type MockSetupInput,
+} from "../http/httpMode";
+import { send } from "../http/assistant";
+import { mock, openHttpStudio, sessionCookie } from "./codeModeStudio";
+
+/**
+ * The whole way through setup mode (`packages/ui/spa/hooks/setupMode.ts`),
+ * from the person landing in the proposal a setup on val.build opened to an
+ * ordinary proposal, and what a reload shows at each point of it.
+ *
+ *     arriving → card → building → ready → studio
+ *                              ↘ failed ↗
+ *
+ * `setupMode.spec.ts` looks at each of these closely. This one is about the
+ * order, which is only ever forward, and about the end: "Your site is ready"
+ * is said when it becomes so, in the visit it does, and never again. What
+ * decides that is content's (`firstVersion.status`, by `ai_setup_update`),
+ * so a reload, another tab and another day all open an ordinary proposal.
+ *
+ * What a person sees is recorded frame by frame (`recordStages`), because
+ * what went wrong here was on screen for a moment: a card that came back, an
+ * announcement repeated on every open, the Studio unlocked before it knew.
+ */
+test.use({
+  storageState: { cookies: [sessionCookie("ada")], origins: [] },
+  viewport: { width: 1600, height: 1000 },
+});
+
+// The first test compiles the Studio for this server.
+test.setTimeout(300_000);
+
+const BRIEF = "A site for my bakery in Bergen: the menu and opening hours.";
+const ANSWER = "Bergen Bakery is up: a front page and a Menu page.";
+const PLAN = {
+  steps: [
+    { id: "hero", doing: "Writing the hero", done: "Hero" },
+    { id: "menu", doing: "Adding the menu", done: "Menu" },
+    { id: "hours", doing: "Adding the opening hours", done: "Opening hours" },
+  ],
+};
+const report = (args: unknown) => ({
+  type: "tool" as const,
+  name: "report_build_steps",
+  arguments: args,
+});
+const writeFile = (content: string) => ({
+  type: "tool" as const,
+  name: "write_files",
+  arguments: {
+    files: { "src/components/Hero.tsx": content },
+    message: "Write the hero",
+  },
+});
+const hold = (name: string) => ({ type: "hold" as const, name });
+
+function setup(over: Partial<MockSetupInput> = {}): MockSetupInput {
+  return {
+    id: "setup-1",
+    brief: BRIEF,
+    picture: null,
+    summary: "A bakery in Bergen.",
+    features: [],
+    progress: [],
+    proposal: { name: MOCK_PROPOSAL, status: "building", removing: [] },
+    card: { closed: false },
+    firstVersion: { status: "building", proposal: MOCK_PROPOSAL },
+    ...over,
+  };
+}
+
+test.beforeEach(async () => {
+  await mock.reset();
+  await mock.proposal(MOCK_PROPOSAL);
+});
+
+/**
+ * Where the person is, by what is on screen. `studio` is the Studio's own
+ * top bar with nothing of the setup's: an ordinary proposal.
+ */
+type Stage =
+  | "arriving"
+  | "card"
+  | "building"
+  | "failed"
+  | "ready"
+  | "studio"
+  | "nothing";
+
+const ORDER: Stage[] = ["arriving", "card", "building", "ready", "studio"];
+
+/** Every stage drawn since the document loaded, each change once, in order. */
+async function recordStages(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    Reflect.set(window, "__stages", seen);
+    const tick = () => {
+      const root = document.getElementById("val-shadow-root")?.shadowRoot;
+      const has = (selector: string) => root?.querySelector(selector) != null;
+      const pill = root
+        ?.querySelector('[data-testid="setup-pill"]')
+        ?.getAttribute("data-state");
+      const stage = has(
+        '[data-testid="setup-ready"], [data-testid="setup-card-ready"], [data-testid="setup-pill"][data-state="ready"]',
+      )
+        ? "ready"
+        : has('[data-testid="setup-arriving-card"]')
+          ? "arriving"
+          : has('[data-testid="setup-prompt-card"]')
+            ? "card"
+            : (pill ??
+              (has('[data-val-tour="publish"]') ? "studio" : "nothing"));
+      if (seen[seen.length - 1] !== stage) seen.push(stage);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+async function stagesOf(page: Page): Promise<Stage[]> {
+  const seen = await page.evaluate<Stage[]>(() =>
+    Reflect.get(window, "__stages"),
+  );
+  // Before the Studio's first paint, and between two of its commits.
+  return seen.filter((stage) => stage !== "nothing");
+}
+
+/** Only forward: no stage is drawn after one that comes later. */
+function expectForward(stages: Stage[]): void {
+  const places = stages.map((stage) => ORDER.indexOf(stage));
+  expect(places, stages.join(" → ")).toEqual([...places].sort((a, b) => a - b));
+}
+
+function studioOf(page: Page) {
+  return page.locator("#val-shadow-root");
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  const dir = process.env.VAL_E2E_SCREENSHOTS;
+  if (dir) await page.screenshot({ path: `${dir}/journey-${name}.png` });
+}
+
+/** Wait for `stage` to be what is on screen now. */
+async function expectStage(page: Page, stage: Stage): Promise<void> {
+  await expect
+    .poll(async () => (await stagesOf(page)).at(-1), { timeout: 120_000 })
+    .toBe(stage);
+}
+
+/**
+ * An ordinary proposal, and nothing of the setup's but the conversation: the
+ * chat still begins with the prompt, and says nothing is ready.
+ */
+async function expectOrdinaryProposal(page: Page): Promise<void> {
+  const studio = studioOf(page);
+  await expectStage(page, "studio");
+  await expect(
+    studio.getByRole("button", { name: "Publish", exact: true }),
+  ).not.toHaveAttribute("aria-disabled", "true");
+  await expect(
+    studio.getByRole("button", { name: "Code mode is on" }),
+  ).toBeVisible({ timeout: 30_000 });
+  for (const id of [
+    "setup-top-bar",
+    "setup-prompt-card",
+    "setup-arriving-card",
+    "setup-pill",
+    "setup-ready",
+    "setup-status",
+    "setup-being-built",
+  ]) {
+    await expect(studio.getByTestId(id), id).toHaveCount(0);
+  }
+  await expect(studio.getByText(/site is ready/i)).toHaveCount(0);
+  // Editable: an assistant that waits for nothing.
+  await expect(studio.getByTestId("ai-composer-hint")).toHaveCount(0);
+}
+
+/** Reload, wait for `stage`, and answer every stage drawn on the way. */
+async function reloadTo(page: Page, stage: Stage): Promise<Stage[]> {
+  await page.reload();
+  await expectStage(page, stage);
+  // Long enough for the thread and the proposal's own read to be in, and for
+  // anything that would come back late to have done so.
+  await expect(
+    studioOf(page).getByText(BRIEF).filter({ visible: true }).first(),
+  ).toBeVisible({ timeout: 60_000 });
+  await page.waitForTimeout(1_500);
+  await expectStage(page, stage);
+  return stagesOf(page);
+}
+
+/** The setup, from landing with `?setup=` to the card over the preview. */
+async function land(page: Page): Promise<void> {
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "card");
+}
+
+async function firstVersion() {
+  return (await mock.setups())[0].firstVersion?.status;
+}
+
+test("from landing to an ordinary proposal, only forward, with a reload at every stage", async ({
+  page,
+}) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({
+    steps: [
+      report(PLAN),
+      report({ done: "hero" }),
+      hold("card"),
+      report({ done: "menu" }),
+      hold("closed"),
+      report({ done: "hours" }),
+    ],
+    response: ANSWER,
+  });
+  await land(page);
+  const studio = studioOf(page);
+
+  // The card, and the same card after a reload, as far along as it was.
+  await expect(studio.getByText("Step 2 of 3", { exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  expect(await stagesOf(page)).toEqual(["arriving", "card"]);
+  expect(await reloadTo(page, "card")).toEqual(["arriving", "card"]);
+  await expect(studio.getByText("Step 2 of 3", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await shot(page, "1-card-reloaded");
+  await mock.aiRelease("card");
+  await expect(studio.getByText("Step 3 of 3", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  // Closed: building, in the assistant. A reload does not open the card.
+  await page.keyboard.press("Escape");
+  await expectStage(page, "building");
+  await expect(studio.getByTestId("setup-pill")).toContainText("3/3");
+  await expect
+    .poll(async () => (await mock.setups())[0].card)
+    .toEqual({ closed: true });
+  const reloaded = await reloadTo(page, "building");
+  expectForward(reloaded);
+  expect(reloaded).not.toContain("card");
+  await expect(studio.getByTestId("setup-pill")).toContainText("3/3", {
+    timeout: 30_000,
+  });
+  await expect(
+    studio.getByRole("button", { name: "Publish", exact: true }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await shot(page, "2-building-reloaded");
+
+  // The turn is over and the preview is not there yet: still building, and
+  // after a reload too, with nobody having seen the turn end.
+  await mock.aiRelease("closed");
+  await expect(studio.getByText(ANSWER)).toBeVisible({ timeout: 60_000 });
+  await expectStage(page, "building");
+  const waiting = await reloadTo(page, "building");
+  expectForward(waiting);
+  expect(await firstVersion()).toBe("building");
+
+  // The build lands: ready, said here, and told to content.
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await expectStage(page, "ready");
+  await expect(studio.getByTestId("setup-ready")).toBeVisible();
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expectForward(await stagesOf(page));
+  await shot(page, "3-ready");
+
+  // And from then on an ordinary proposal: not a frame of the setup, on the
+  // first reload or the next.
+  for (const time of ["first", "second"]) {
+    expect(await reloadTo(page, "studio"), `the ${time} reload`).toEqual([
+      "studio",
+    ]);
+    await expectOrdinaryProposal(page);
+  }
+  await expect(studio.getByText(ANSWER)).toBeVisible();
+  await shot(page, "4-ready-reloaded");
+  // The brief went once in all of it.
+  expect(
+    (await mock.aiState()).prompts.filter((each) => !each.hidden),
+  ).toHaveLength(1);
+});
+
+test("ready while the card is open, and reloaded: an ordinary proposal, not the card again", async ({
+  page,
+}) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await mock.aiScript({
+    steps: [report(PLAN), ...PLAN.steps.map(({ id }) => report({ done: id }))],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "ready");
+  expect(await stagesOf(page)).toContain("card");
+  // It goes into the assistant by itself.
+  await expect(studioOf(page).getByTestId("setup-ready")).toBeVisible();
+  await expect(studioOf(page).getByTestId("setup-prompt-card")).toHaveCount(0);
+  // The address follows the panes a moment later (`useWriteShellUrlState`).
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("panel"))
+    .toBe("ai");
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+  await expectOrdinaryProposal(page);
+});
+
+test("ready, with content not hearing it at first: told again until it is kept, and a reload is ordinary", async ({
+  page,
+}) => {
+  // The card is closed before the site is ready, so the lost one is ready's.
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await mock.loseSetupUpdates(1);
+  await mock.aiScript({ steps: [report(PLAN)], response: ANSWER });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "ready");
+  await expect.poll(firstVersion, { timeout: 40_000 }).toBe("ready");
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+  await expectOrdinaryProposal(page);
+});
+
+test("the turn ended while nobody was looking, with a step never reported: ready on the next open, not building for ever", async ({
+  page,
+}) => {
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({
+    // Two of three: models leave the last one out.
+    steps: [report(PLAN), report({ done: "hero" }), hold("away")],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "building");
+  await expect(studioOf(page).getByTestId("setup-pill")).toContainText("2/3", {
+    timeout: 60_000,
+  });
+  const address = page.url();
+  await page.goto("about:blank");
+  await mock.aiRelease("away");
+  await expect
+    .poll(async () => (await mock.aiState()).runningTurns.length)
+    .toBe(0);
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await page.goto(address);
+  await expectStage(page, "ready");
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expectForward(await stagesOf(page));
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+});
+
+test("stopped, and reloaded: still stopped, with Try again, which finishes it", async ({
+  page,
+}) => {
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await mock.aiScript({
+    steps: [report(PLAN), report({ done: "hero" }), hold("never")],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "building");
+  const studio = studioOf(page);
+  await expect(studio.getByTestId("setup-pill")).toContainText("2/3", {
+    timeout: 60_000,
+  });
+  await studio.getByRole("button", { name: "Stop generating" }).click();
+  await expectStage(page, "failed");
+
+  await page.reload();
+  await expectStage(page, "failed");
+  await page.waitForTimeout(1_500);
+  await expectStage(page, "failed");
+  await shot(page, "5-stopped-reloaded");
+
+  await mock.aiScript({
+    steps: [report({ done: "menu" }), report({ done: "hours" })],
+    response: ANSWER,
+  });
+  await studio
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  await expectStage(page, "ready");
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+});
+
+test("what the assistant made could not be built: stopped, with Try again, not building for ever", async ({
+  page,
+}) => {
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.serverBuilds({ delayMs: 300, fail: "Unexpected token" });
+  await mock.aiScript({
+    steps: [
+      report(PLAN),
+      writeFile('export const hero = "Bakery";\n'),
+      ...PLAN.steps.map(({ id }) => report({ done: id })),
+    ],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "failed");
+  expect(await stagesOf(page)).not.toContain("ready");
+  await page.reload();
+  await expectStage(page, "failed");
+  expect(await firstVersion()).toBe("building");
+
+  await mock.serverBuilds({ delayMs: 300 });
+  await mock.aiScript({
+    steps: [writeFile('export const hero = "Bergen Bakery";\n')],
+    response: ANSWER,
+  });
+  await studioOf(page)
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  await expectStage(page, "ready");
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+});
+
+test("from the site, code mode with a setup lands in the proposal, in setup mode", async ({
+  page,
+}) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({ steps: [report(PLAN), hold("never")] });
+  await mock.proposalAddress(
+    MOCK_PROPOSAL,
+    `http://localhost:${PROPOSAL_APP_PORT}`,
+  );
+  await recordStages(page);
+  await openSiteStudio(
+    page,
+    `http://localhost:${HTTP_APP_PORT}/val?mode=code&setup=setup-1`,
+  );
+  await page.waitForURL((url) => url.port === String(PROPOSAL_APP_PORT), {
+    timeout: 120_000,
+  });
+  await expectStage(page, "card");
+  expect(await stagesOf(page)).toEqual(["arriving", "card"]);
+});
+
+test.describe("no setup mode", () => {
+  /** Nothing of the setup but, with `?setup=`, the moment before it is known. */
+  async function expectNeverInSetup(page: Page): Promise<void> {
+    await expectStage(page, "studio");
+    await page.waitForTimeout(2_000);
+    const stages = await stagesOf(page);
+    expect(
+      stages.filter((stage) => stage !== "arriving"),
+      stages.join(" → "),
+    ).toEqual(["studio"]);
+    expectForward(stages);
+    await expect(
+      studioOf(page).getByRole("button", { name: "Publish", exact: true }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    await expect(studioOf(page).getByText(/site is ready/i)).toHaveCount(0);
+  }
+
+  test("an ordinary proposal, and its chat", async ({ page }) => {
+    // The project has a setup, of another proposal.
+    await mock.setup(
+      setup({ firstVersion: { status: "building", proposal: "another" } }),
+    );
+    await recordStages(page);
+    await openHttpStudio(page, "/val?panel=ai");
+    await expectStage(page, "studio");
+    await mock.aiScript({ steps: [], response: "The heading reads Hello." });
+    await send(page, "Change the heading to Hello");
+    await expect(
+      studioOf(page).getByText("The heading reads Hello."),
+    ).toBeVisible({ timeout: 60_000 });
+    expect(await stagesOf(page)).toEqual(["studio"]);
+    await expectNeverInSetup(page);
+    // Nothing of a setup went with the message, nor to content.
+    expect((await mock.aiState()).prompts[0]).toMatchObject({ setup: null });
+    expect(await firstVersion()).toBe("building");
+  });
+
+  test("a setup that is done, opened again by its link", async ({ page }) => {
+    // The link val.build handed over, from history or a bookmark. Its card
+    // never said it was closed.
+    await mock.setup(
+      setup({ firstVersion: { status: "ready", proposal: MOCK_PROPOSAL } }),
+    );
+    await recordStages(page);
+    await openHttpStudio(page, "/val?setup=setup-1");
+    await expectNeverInSetup(page);
+  });
+
+  test("a setup that is another proposal's", async ({ page }) => {
+    await mock.setup(
+      setup({ firstVersion: { status: "building", proposal: "another" } }),
+    );
+    await recordStages(page);
+    await openHttpStudio(page, "/val?setup=setup-1");
+    await expectNeverInSetup(page);
+  });
+
+  test("a setup that is another person's", async ({ page }) => {
+    // Content answers `null` to anyone but the person who ran the setup, as
+    // it does for a setup it does not have (valbuild/home `setup/thread.ts`).
+    await recordStages(page);
+    await openHttpStudio(page, "/val?setup=somebody-elses");
+    await expectNeverInSetup(page);
+    expect((await mock.aiState()).prompts).toHaveLength(0);
+  });
+});

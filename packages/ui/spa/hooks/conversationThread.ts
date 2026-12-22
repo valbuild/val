@@ -588,6 +588,7 @@ export function writeSetup(
         } else if (setup !== null && last?.setup.id === setup.id) {
           // Left by the chat, still the tab's: setup mode reads it.
           last = { ...last, setup };
+          noteSetupDone(setup);
           for (const listener of listeners) listener();
         }
         return setup;
@@ -759,7 +760,10 @@ export function conversationThread(): ConversationThread | null {
 export function setConversationThread(thread: ConversationThread | null): void {
   if (thread === current) return;
   current = thread;
-  if (thread !== null) last = thread;
+  if (thread !== null) {
+    last = thread;
+    noteSetupDone(thread.setup);
+  }
   for (const listener of listeners) listener();
 }
 
@@ -818,7 +822,9 @@ let facts: {
   site: SiteLinks;
   /** The proposal whose code is being built now, as the top bar knows. */
   updating: string | null;
-} = { byName: new Map(), site: NO_SITE_LINKS, updating: null };
+  /** That code could not be built, and nothing is on its way (`codeFailed`). */
+  failed: boolean;
+} = { byName: new Map(), site: NO_SITE_LINKS, updating: null, failed: false };
 const factListeners = new Set<() => void>();
 
 export function reportProposalFacts(
@@ -849,13 +855,16 @@ export function reportProposalFacts(
 
 /**
  * The proposal this Studio is in has code not served yet (`codeOutstanding`:
- * being built, due a build, installing, or failed), or `null`. What says
- * whether a first version that was built is the one with the assistant's
- * changes (`setupMode.ts`).
+ * being built, due a build, installing, or failed), or `null`; and whether
+ * it failed (`codeFailed`). What says whether a first version that was built
+ * is the one with the assistant's changes (`setupMode.ts`).
  */
-export function reportProposalUpdating(name: string | null): void {
-  if (facts.updating === name) return;
-  facts = { ...facts, updating: name };
+export function reportProposalUpdating(
+  name: string | null,
+  failed = false,
+): void {
+  if (facts.updating === name && facts.failed === failed) return;
+  facts = { ...facts, updating: name, failed };
   for (const listener of factListeners) listener();
 }
 
@@ -863,10 +872,12 @@ export function reportProposalUpdating(name: string | null): void {
 export function proposalFactsNow(name: string): {
   facts: ProposalFacts | null;
   updating: boolean;
+  buildFailed: boolean;
 } {
   return {
     facts: facts.byName.get(name) ?? null,
     updating: facts.updating === name,
+    buildFailed: facts.updating === name && facts.failed,
   };
 }
 
@@ -903,6 +914,31 @@ export function pictureFile(picture: { name: string; dataUrl: string }): File {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
   return new File([bytes], picture.name, { type: mimeType });
+}
+
+/*
+ * The setups content has said are over, remembered in this browser. Content
+ * is what decides it (`firstVersion.status`); this only spares a link that
+ * still names one (`?setup=`) the wait for content to say so again, with the
+ * setup's card on screen meanwhile (`setupMode.ts`, `arriving`). Without it
+ * the Studio asks, as it does the first time.
+ */
+export function noteSetupDone(setup: SetupForStudio): void {
+  if (setup.firstVersion?.status !== "ready") return;
+  try {
+    localStorage.setItem(`val:setup-done:${setup.id}`, "1");
+  } catch {
+    // Storage off: content is asked.
+  }
+}
+
+/** Whether content has said, in this browser, that setup `id` is over. */
+export function setupKnownDone(id: string): boolean {
+  try {
+    return localStorage.getItem(`val:setup-done:${id}`) !== null;
+  } catch {
+    return false;
+  }
 }
 
 /**
