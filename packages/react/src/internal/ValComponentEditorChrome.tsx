@@ -67,9 +67,51 @@ export function isHorizontal(rects: readonly ItemRect[]): boolean {
   return second.left >= first.left + first.width / 2;
 }
 
+/** How wide the outline around an item is. */
+const OUTLINE_WIDTH = 2;
+
+/**
+ * The room between an item and its outline. The boxes around the fields in it
+ * are drawn OUTSIDE the fields - up to 3px, when one is hovered or is the one
+ * the Studio is on (`ValCanvasBridge`) - so a field that fills its component
+ * reaches this far past the component's edge, and the outline goes around
+ * that rather than through it.
+ */
+const OUTLINE_GAP = 3;
+
+/** The sides of the window, in the same coordinates as the items. */
+type Bounds = { top: number; left: number; right: number; bottom: number };
+
+/**
+ * The box of an item's outline, its outer edge: around the item and the boxes
+ * of the fields in it.
+ *
+ * A side that would be drawn outside the window is pulled back to the
+ * window's edge, or a section as wide as the page would have no sides. Never
+ * further in than the item's own edge: a section that is scrolled partly out
+ * of view does not end where the window does.
+ */
+export function outlineRect(rect: ItemRect, bounds: Bounds): ItemRect {
+  const grow = OUTLINE_GAP + OUTLINE_WIDTH;
+  const right = rect.left + rect.width;
+  const bottom = rect.top + rect.height;
+  const outer = {
+    top: Math.max(rect.top - grow, Math.min(rect.top, bounds.top)),
+    left: Math.max(rect.left - grow, Math.min(rect.left, bounds.left)),
+    right: Math.min(right + grow, Math.max(right, bounds.right)),
+    bottom: Math.min(bottom + grow, Math.max(bottom, bounds.bottom)),
+  };
+  return {
+    top: outer.top,
+    left: outer.left,
+    width: outer.right - outer.left,
+    height: outer.bottom - outer.top,
+  };
+}
+
 /**
  * How far in from an item's edge its outline can be grabbed to drag it. Wider
- * than the 2px outline that is drawn, so it can be hit, and narrow enough to
+ * than the outline that is drawn, so it can be hit, and narrow enough to
  * leave what the component has near its edge clickable.
  */
 const BORDER_GRAB = 8;
@@ -78,49 +120,62 @@ const BORDER_GRAB = 8;
 const VAL_COMPONENT_BORDER_ATTRIBUTE = "data-val-component-border";
 
 /**
- * The four strips along the inside of an item's outline. A side shorter than
- * twice the grab width is all strip, which is still only the item itself.
+ * The four strips along an item's outline: from the outline's outer edge
+ * (`outline`, see {@link outlineRect}) to {@link BORDER_GRAB} inside the item,
+ * with no gap between them for the pointer to fall through. A side shorter
+ * than twice the grab width is all strip.
  */
 export function borderStrips(
   rect: ItemRect,
+  outline: ItemRect,
 ): { edge: "top" | "right" | "bottom" | "left"; style: CSSProperties }[] {
   const grabX = Math.min(BORDER_GRAB, rect.width / 2);
   const grabY = Math.min(BORDER_GRAB, rect.height / 2);
+  const right = outline.left + outline.width;
+  const bottom = outline.top + outline.height;
+  // What is left in the middle, inside all four strips
+  const inner = {
+    top: rect.top + grabY,
+    left: rect.left + grabX,
+    right: rect.left + rect.width - grabX,
+    bottom: rect.top + rect.height - grabY,
+  };
+  const innerHeight = inner.bottom - inner.top;
   return [
     {
       edge: "top",
       style: {
-        top: rect.top,
-        left: rect.left,
-        width: rect.width,
-        height: grabY,
+        top: outline.top,
+        left: outline.left,
+        width: outline.width,
+        height: inner.top - outline.top,
       },
     },
     {
       edge: "bottom",
       style: {
-        top: rect.top + rect.height - grabY,
-        left: rect.left,
-        width: rect.width,
-        height: grabY,
+        top: inner.bottom,
+        left: outline.left,
+        width: outline.width,
+        height: bottom - inner.bottom,
       },
     },
     {
       edge: "left",
       style: {
-        top: rect.top + grabY,
-        left: rect.left,
-        width: grabX,
-        height: Math.max(rect.height - 2 * grabY, 0),
+        top: inner.top,
+        left: outline.left,
+        width: inner.left - outline.left,
+        height: innerHeight,
       },
     },
     {
       edge: "right",
       style: {
-        top: rect.top + grabY,
-        left: rect.left + rect.width - grabX,
-        width: grabX,
-        height: Math.max(rect.height - 2 * grabY, 0),
+        top: inner.top,
+        left: inner.right,
+        width: right - inner.right,
+        height: innerHeight,
       },
     },
   ];
@@ -352,6 +407,28 @@ function rectOf(element: HTMLElement): ItemRect {
   return { top, left, width, height };
 }
 
+/** Where the controls' layer is in the window: see {@link relativeTo}. */
+function originOf(layer: HTMLElement | null): { x: number; y: number } {
+  const rect = layer?.getBoundingClientRect();
+  return { x: rect?.left ?? 0, y: rect?.top ?? 0 };
+}
+
+/** Before anything is measured. Nothing is drawn then either. */
+const NO_BOUNDS: Bounds = { top: 0, left: 0, right: 0, bottom: 0 };
+
+/**
+ * The window, less its scrollbars, as offsets from `origin`.
+ */
+function windowBounds(origin: { x: number; y: number }): Bounds {
+  const { clientWidth, clientHeight } = document.documentElement;
+  return {
+    top: -origin.y,
+    left: -origin.x,
+    right: clientWidth - origin.x,
+    bottom: clientHeight - origin.y,
+  };
+}
+
 /**
  * The controls on a list, drawn over the page rather than in it: a layer of
  * its own, positioned from where the items are, so nothing about the page's
@@ -384,15 +461,16 @@ function ListControls({
   // moved them - the pointer reaching another item, a scroll, a resize, a
   // drag - and never while rendering.
   const [rects, setRects] = useState<readonly ItemRect[]>([]);
+  const [bounds, setBounds] = useState<Bounds>(NO_BOUNDS);
   const measureItems = useCallback((): ItemRect[] => {
-    const layer = layerRef.current?.getBoundingClientRect();
-    const origin = { x: layer?.left ?? 0, y: layer?.top ?? 0 };
+    const origin = originOf(layerRef.current);
     return itemsOf(listRef.current).map((item) =>
       relativeTo(rectOf(item), origin),
     );
   }, [listRef]);
   const measure = useCallback(() => {
     setRects(measureItems());
+    setBounds(windowBounds(originOf(layerRef.current)));
   }, [measureItems]);
   // What `hover` is, for the handlers: they compare against it on every move
   // of the pointer, and must not wait for a render to know it.
@@ -601,6 +679,7 @@ function ListControls({
     );
   } else if (hover !== null && rect !== undefined) {
     const count = rects.length;
+    const outline = outlineRect(rect, bounds);
     const startDrag = (event: ReactPointerEvent<HTMLElement>) => {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -610,18 +689,19 @@ function ListControls({
     controls = (
       <>
         <div
+          data-val-component-outline=""
           style={{
             position: "absolute",
-            ...rect,
-            outline: `2px solid ${color}`,
-            outlineOffset: -2,
+            ...outline,
+            boxSizing: "border-box",
+            border: `${OUTLINE_WIDTH}px solid ${color}`,
             pointerEvents: "none",
           }}
         />
-        {/* The outline is a handle too: a strip along each edge, inside the
-            item, that starts the same drag as the toolbar's grip. Before the
+        {/* The outline is a handle too: a strip along each edge that
+            starts the same drag as the toolbar's grip. Before the
             add buttons and the toolbar, so those stay on top of it. */}
-        {borderStrips(rect).map((strip) => (
+        {borderStrips(rect, outline).map((strip) => (
           <div
             key={strip.edge}
             {...{ [VAL_COMPONENT_BORDER_ATTRIBUTE]: strip.edge }}
@@ -639,8 +719,14 @@ function ListControls({
           color={color}
           style={
             horizontal
-              ? { top: rect.top + rect.height / 2 - 12, left: rect.left - 12 }
-              : { top: rect.top - 12, left: rect.left + rect.width / 2 - 12 }
+              ? {
+                  top: outline.top + outline.height / 2 - 12,
+                  left: outline.left - 12,
+                }
+              : {
+                  top: outline.top - 12,
+                  left: outline.left + outline.width / 2 - 12,
+                }
           }
           onClick={() => sendEdit({ op: "insert", list: path, index: hover })}
         />
@@ -650,12 +736,12 @@ function ListControls({
           style={
             horizontal
               ? {
-                  top: rect.top + rect.height / 2 - 12,
-                  left: rect.left + rect.width - 12,
+                  top: outline.top + outline.height / 2 - 12,
+                  left: outline.left + outline.width - 12,
                 }
               : {
-                  top: rect.top + rect.height - 12,
-                  left: rect.left + rect.width / 2 - 12,
+                  top: outline.top + outline.height - 12,
+                  left: outline.left + outline.width / 2 - 12,
                 }
           }
           onClick={() =>
@@ -671,8 +757,8 @@ function ListControls({
             // it, so the pointer reaches them without crossing anything
             // else. Never off the top of the window: a section that starts
             // above it keeps its controls in reach, inside its corner.
-            top: Math.max(rect.top - TOOLBAR_HEIGHT, 8),
-            left: Math.max(rect.left + rect.width, TOOLBAR_HEIGHT * 6),
+            top: Math.max(outline.top - TOOLBAR_HEIGHT, 8),
+            left: Math.max(outline.left + outline.width, TOOLBAR_HEIGHT * 6),
             transform: "translateX(-100%)",
             display: "flex",
             alignItems: "center",
