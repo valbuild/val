@@ -24,12 +24,14 @@ import { useAIChatActions } from "../AIChatActionsContext";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
 import { useSiteLinks } from "../../hooks/conversationThread";
 import {
-  CARRY_ON_BUILDING,
   askForAssistantAgain,
   announcesReady,
+  carryOnMessage,
   closeSetupCard,
+  leaveSetup,
   noteFirstTurnSent,
   noteReadyOnCard,
+  noteSetupLeft,
   noteSetupReady,
   useSetupMode,
   useSetupModeFact,
@@ -104,6 +106,13 @@ export function SetupModeDriver() {
   useEffect(() => {
     if (tell !== null) noteSetupReady(tell);
   }, [tell]);
+  // Left on this open, or on one that could not tell content.
+  const over = useSetupModeFact((mode) =>
+    mode.kind === "on" && mode.tellOver ? mode.setupId : null,
+  );
+  useEffect(() => {
+    if (over !== null) noteSetupLeft(over);
+  }, [over]);
   return null;
 }
 
@@ -357,12 +366,13 @@ export function SetupPromptCard({
           close();
           startTour();
         };
+  const buildError = mode.kind === "on" ? mode.buildError : null;
   const tryAgain = useCallback(() => {
     if (setupId === null) return;
     noteFirstTurnSent();
     closeSetupCard(setupId);
-    askAssistant(CARRY_ON_BUILDING);
-  }, [setupId, askAssistant]);
+    askAssistant(carryOnMessage(buildError));
+  }, [setupId, askAssistant, buildError]);
   if (mode.kind === "off") return null;
   return (
     <>
@@ -562,7 +572,9 @@ function stopOf(
     case "signed-out":
       return { ...unavailable, signInHref: signInHref() };
     case undefined:
-      return { kind: "turn-failed", message: mode.failure, onTryAgain };
+      return mode.buildError !== null
+        ? { kind: "preview-failed", error: mode.buildError, onTryAgain }
+        : { kind: "turn-failed", message: mode.failure, onTryAgain };
   }
 }
 
@@ -700,7 +712,18 @@ export function SetupBuildPill() {
         </span>
       )}
       {mode.status === "failed" && !mode.carryingOn && (
-        <TryAgainButton mode={mode} />
+        <>
+          <TryAgainButton mode={mode} />
+          <button
+            type="button"
+            aria-label="Dismiss"
+            title="Dismiss. What was built is kept."
+            onClick={() => leaveSetup(mode.setupId)}
+            className="-mr-1.5 inline-grid h-6 w-6 shrink-0 place-items-center rounded-full text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </>
       )}
     </span>
   );
@@ -740,7 +763,7 @@ function TryAgainButton({
           return;
         }
         noteFirstTurnSent();
-        askAssistant(CARRY_ON_BUILDING);
+        askAssistant(carryOnMessage(mode.buildError));
       }}
       className={look}
     >
@@ -769,6 +792,7 @@ export function SetupBuildInChat({
   const announcing = announcesReady(mode);
   const over = mode.status === "ready" && !announcing;
   if (over && mode.steps.length === 0) return null;
+  const finished = mode.steps.filter((step) => step.state === "done").length;
   return (
     <div className="flex flex-col gap-3" data-testid="setup-build">
       {mode.status !== "ready" && (
@@ -791,8 +815,14 @@ export function SetupBuildInChat({
               size={12}
               className={cn("transition-transform", open && "rotate-90")}
             />
-            <Check size={12} className="text-[#38cd98]" />
-            Built the first version · {mode.steps.length} steps
+            {finished === mode.steps.length ? (
+              <>
+                <Check size={12} className="text-[#38cd98]" />
+                Built the first version · {finished} steps
+              </>
+            ) : (
+              `The first version · ${finished} of ${mode.steps.length} steps`
+            )}
           </button>
           {open && <BuildSteps steps={mode.steps} />}
         </div>

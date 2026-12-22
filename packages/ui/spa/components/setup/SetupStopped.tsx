@@ -17,9 +17,7 @@ export type SetupStop =
   | {
       kind: "preview-failed";
       error: string;
-      /** Hand the build's error to the assistant. */
-      onAskToFix: () => void;
-      /** Build the preview again as it is. */
+      /** The assistant is given the error, and fixes what causes it. */
       onTryAgain: () => void;
     }
   /** The assistant cannot be reached, and nobody asks for it any more. */
@@ -36,8 +34,7 @@ export type SetupStop =
 /**
  * The card where the first version stopped: what happened, in the person's
  * words, and under it how far it came. Always with two ways on: trying again,
- * and the assistant, where the conversation and what was built are and
- * nothing is held back (`firstVersionBuilding`).
+ * and the assistant, where the conversation and what was built are.
  */
 export function SetupStopped({
   stop,
@@ -68,11 +65,6 @@ export function SetupStopped({
       <SetupWindow lines={lines} />
       <div className="mt-0.5 flex flex-wrap items-center gap-2">
         <Again stop={stop} />
-        {stop.kind === "preview-failed" && (
-          <CardButton onClick={stop.onAskToFix}>
-            Ask the assistant to fix it
-          </CardButton>
-        )}
         <CardButton onClick={onClose}>Continue in the assistant</CardButton>
       </div>
     </div>
@@ -160,7 +152,8 @@ function Why({ stop }: { stop: SetupStop }) {
         <>
           <p className={said}>
             Your site was written, but its preview could not be made. What was
-            written is kept, and the assistant can fix it.
+            written is kept. Try again and the assistant looks for the error and
+            fixes it.
           </p>
           <details className="group text-[12.5px] text-fg-secondary">
             <summary className="flex cursor-pointer list-none items-center gap-1 hover:text-fg-primary [&::-webkit-details-marker]:hidden">

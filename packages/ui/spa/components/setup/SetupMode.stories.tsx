@@ -538,7 +538,6 @@ export const CardPreviewFailed: Story = {
         kind: "preview-failed",
         error:
           'src/routes/menu.tsx:14:9: "Price" is not exported by "src/components/Price.tsx".',
-        onAskToFix: nothing,
         onTryAgain: nothing,
       }}
     />

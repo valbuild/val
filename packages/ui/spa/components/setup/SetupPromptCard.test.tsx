@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   resetConversationThreads,
   setConversationThread,
@@ -213,4 +213,33 @@ test("stopped while open: the card stays, with Try again", () => {
   expect(setupTabState().closedHere).toBe(false);
   expect(screen.getByTestId("setup-card-failed")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Try again/ })).toBeTruthy();
+});
+
+test("stopped and closed: the pill keeps Try again, and its ✕ ends the setup without announcing it", () => {
+  setConversationThread({ setup: setup(), segments: [] });
+  noteFirstTurnSent();
+  render(
+    <>
+      <SetupPromptCard />
+      <SetupBuildPill />
+      <Chat />
+    </>,
+  );
+  act(() => {
+    noteTurnEnded(
+      { status: "failed", reason: "The model is overloaded" },
+      null,
+    );
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Continue in the assistant" }),
+  );
+  pass();
+  expect(setupChromeOf(setupModeNow())).toBe("stopped");
+  const pill = screen.getByTestId("setup-pill");
+  expect(within(pill).getByRole("button", { name: "Try again" })).toBeTruthy();
+  fireEvent.click(within(pill).getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByTestId("setup-pill")).toBeNull();
+  expect(screen.queryByTestId("setup-stopped-in-chat")).toBeNull();
+  expect(screen.queryByTestId("setup-ready")).toBeNull();
 });

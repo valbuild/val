@@ -61,6 +61,9 @@ The pill keeps Try again from then on, after a reload too.
 - **The turn failed or was stopped.** It is made good by Try again's turn, or by
   any turn that does the steps left: the person may ask in their own words. A
   turn that only answers a question does not make the site ready.
+- **What it made could not be built.** The card has the builder's words under
+  Details, and Try again sends them to the assistant (`carryOnMessage`):
+  building the same code again would only fail the same way.
 - **The assistant cannot start**: not reached, signed out ("Sign in and try
   again"), or no AI key. The chat reports it (`reportAssistantUnavailable`), and
   the build goes on by itself once it can.
@@ -121,8 +124,10 @@ Everything else is the Studio's:
   tells it again until content answers that it has it (`tellContent`).
 - **Stopped** is never content's: the turn failed or was stopped (also read
   from the transcript after a reload), or it ended well and what it made could
-  not be built (`codeFailed`). Either way Try again is offered, which asks the
-  assistant to carry on, and its turn is then the one that counts.
+  not be built (`codeFailure`; `buildError` has the builder's words). Either way
+  Try again is offered, which asks the assistant to carry on, and its turn is
+  then the one that counts. Closing the card there is the other way on:
+  below.
 
 ## The states, and when it is over
 
@@ -144,6 +149,15 @@ than an ordinary, unlocked Studio until the thread is read. It is taken out
 once it is ready. That a setup is over is also noted in the browser
 (`val:setup-done:<id>`), only so an old link that still names it does not draw
 the setup's frame while content is asked again.
+
+**Where it stopped, the person is never held there.** Closing the card goes on
+in the assistant, on the conversation and what was built, and the pill over the
+preview keeps Try again, after a reload too. Its ✕ ends the setup without the
+first version (`leaveSetup`): an ordinary proposal at once, with nothing
+announced. It is noted in the browser first (`val:setup-left:<id>`), because an
+assistant that cannot be reached is the same connection content is told over;
+content is told (`firstVersion: "ready"`, `card` closed) then, or on the next
+open. The steps row says how far it came ("1 of 3 steps").
 
 ## Arrival
 

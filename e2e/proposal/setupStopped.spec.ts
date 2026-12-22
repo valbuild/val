@@ -6,8 +6,8 @@ import { mock, openHttpStudio, sessionCookie } from "./codeModeStudio";
 /**
  * Setup mode where the first version stopped: the person can always try
  * again, and always go on without it -- the card goes into the assistant,
- * with the conversation and what was built, and nothing in the Studio is
- * held back any more (`firstVersionBuilding`). Also after a reload.
+ * with the conversation and what was built, and Try again stays in the pill
+ * over the preview, also after a reload, until it is ready or dismissed.
  */
 test.use({
   storageState: { cookies: [sessionCookie("ada")], origins: [] },
@@ -205,4 +205,69 @@ test("the assistant is lost halfway and cannot be reached: Try again goes on fro
     timeout: 30_000,
   });
   await expect(studio.getByText("Step 1 of 2", { exact: true })).toBeVisible();
+});
+
+test("the preview could not be built: the card says why, Try again tells the assistant, and ✕ ends it for good", async ({
+  page,
+}) => {
+  await mock.serverBuilds({ delayMs: 300, fail: "Price is not exported" });
+  const write = (content: string) => ({
+    type: "tool" as const,
+    name: "write_files",
+    arguments: {
+      files: { "src/components/Hero.tsx": content },
+      message: "Write the hero",
+    },
+  });
+  await mock.aiScript({
+    steps: [
+      { type: "tool", name: "report_build_steps", arguments: PLAN },
+      write('export const hero = "Bakery";\n'),
+      { type: "tool", name: "report_build_steps", arguments: { done: "hero" } },
+      { type: "tool", name: "report_build_steps", arguments: { done: "menu" } },
+    ],
+    response: "The bakery is written.",
+  });
+  await openHttpStudio(page, "/val?setup=setup-1");
+  const studio = studioOf(page);
+  await expect(stoppedCard(page)).toHaveAttribute(
+    "data-stop",
+    "preview-failed",
+    { timeout: 120_000 },
+  );
+  await stoppedCard(page).getByText("Details").click();
+  await expect(stoppedCard(page)).toContainText("Price is not exported");
+  await shot(page, "stopped-preview-failed");
+
+  // It still cannot be built, so the setup stopped again.
+  await mock.aiScript({
+    steps: [write('export const hero = "Bergen";\n')],
+    response: "I changed the hero.",
+  });
+  await stoppedCard(page).getByRole("button", { name: "Try again" }).click();
+  await expect(
+    studio.getByText("The preview could not be built. This is the error:"),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(studio.getByText("I changed the hero.")).toBeVisible({
+    timeout: 60_000,
+  });
+  const pill = studio.getByTestId("setup-pill");
+  await expect(pill).toHaveAttribute("data-state", "failed", {
+    timeout: 60_000,
+  });
+  await expect(pill.getByRole("button", { name: "Try again" })).toBeVisible();
+  await shot(page, "stopped-pill");
+
+  await pill.getByRole("button", { name: "Dismiss" }).click();
+  await expect(pill).toHaveCount(0);
+  await expect(studio.getByTestId("setup-ready")).toHaveCount(0);
+  await expect
+    .poll(async () => (await mock.setups())[0].firstVersion?.status)
+    .toBe("ready");
+  await page.reload();
+  await expect(studio.getByText("I changed the hero.")).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(pill).toHaveCount(0);
+  await expect(studio.getByTestId("setup-prompt-card")).toHaveCount(0);
 });

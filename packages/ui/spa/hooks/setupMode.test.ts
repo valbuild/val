@@ -9,12 +9,13 @@ import {
 import { reportCodeMode } from "../proposals/codeMode";
 import { setupChromeOf } from "../components/setup/SetupMode";
 import {
-  firstVersionBuilding,
   firstVersionUnfinished,
   BUILD_FAILED,
   BUILD_STOPPED,
   CARRY_ON_BUILDING,
   announcesReady,
+  firstVersionBuilding,
+  leaveSetup,
   noteFirstTurnSent,
   noteSetupReady,
   noteTurnEnded,
@@ -506,15 +507,23 @@ describe("the turn that builds it, from the transcript after a reload", () => {
 });
 
 describe("what the assistant made could not be built", () => {
-  const failed = { built: true, updating: true, buildFailed: true };
+  const failed = {
+    built: true,
+    updating: true,
+    buildError: "Unexpected token",
+  };
 
-  test("is stopped once its turn is over, with a reason", () => {
+  test("is stopped once its turn is over, with the builder's error", () => {
     noteFirstTurnSent();
-    expect(setupModeOf(input(failed))).toMatchObject({ status: "building" });
+    expect(setupModeOf(input(failed))).toMatchObject({
+      status: "building",
+      buildError: null,
+    });
     noteTurnEnded({ status: "ok" }, S1);
     expect(setupModeOf(input(failed))).toMatchObject({
       status: "failed",
       failure: BUILD_FAILED,
+      buildError: "Unexpected token",
     });
   });
 
@@ -523,5 +532,71 @@ describe("what the assistant made could not be built", () => {
     noteTurnEnded({ status: "ok" }, S1);
     reportSetupTurnRunning(true);
     expect(setupModeOf(input(failed))).toMatchObject({ status: "building" });
+  });
+
+  test("a turn that failed is that, whatever the build says", () => {
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+    expect(setupModeOf(input(failed))).toMatchObject({
+      status: "failed",
+      failure: "Overloaded",
+      buildError: null,
+    });
+  });
+});
+
+describe("going on without the setup, where it stopped", () => {
+  const stop = () => {
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+  };
+
+  test("is an ordinary Studio at once, that announces nothing", () => {
+    reportBuildSteps(PLAN);
+    reportBuildSteps({ done: "plan" });
+    stop();
+    expect(setupChromeOf(setupModeOf(input()))).not.toBe("off");
+    leaveSetup("setup-1");
+    const left = setupModeOf(input({ built: true }));
+    expect(setupChromeOf(left)).toBe("off");
+    expect(announcesReady(left)).toBe(false);
+    expect(firstVersionBuilding(left)).toBe(false);
+    expect(left).toMatchObject({ tellReady: false, tellOver: true });
+    // And does not claim what was not built.
+    expect(left.kind === "on" && left.steps.map((step) => step.state)).toEqual([
+      "done",
+      "todo",
+      "todo",
+    ]);
+  });
+
+  test("a turn that ends well later does not bring it back", () => {
+    stop();
+    leaveSetup("setup-1");
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(
+      setupChromeOf(setupModeOf(input({ built: true, firstSession: S1 }))),
+    ).toBe("off");
+  });
+
+  test("holds on the next open while content still says building, which is told then", () => {
+    const next = setupModeOf(input({ leftBefore: true }));
+    expect(setupChromeOf(next)).toBe("off");
+    expect(next).toMatchObject({ tellOver: true });
+    const told = setupModeOf(
+      input({
+        leftBefore: true,
+        setup: setup({ firstVersion: { status: "ready", proposal: "p1" } }),
+      }),
+    );
+    expect(told).toMatchObject({ tellOver: false });
+  });
+
+  test("another setup is not over by it", () => {
+    leaveSetup("setup-0");
+    expect(setupModeOf(input())).toMatchObject({
+      status: "building",
+      cardOpen: true,
+    });
   });
 });

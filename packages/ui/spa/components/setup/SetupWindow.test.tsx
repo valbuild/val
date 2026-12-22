@@ -276,7 +276,6 @@ test("Try again says so when there is still no AI key", async () => {
 
 test("the preview could not be built: the error is under Details, and the assistant can fix it", () => {
   const close = jest.fn();
-  const fix = jest.fn();
   const again = jest.fn();
   render(
     <SetupStopped
@@ -285,7 +284,6 @@ test("the preview could not be built: the error is under Details, and the assist
       stop={{
         kind: "preview-failed",
         error: "Price is not exported",
-        onAskToFix: fix,
         onTryAgain: again,
       }}
     />,
@@ -294,7 +292,6 @@ test("the preview could not be built: the error is under Details, and the assist
     screen.getByText("Price is not exported").closest("details")?.open,
   ).toBe(false);
   for (const [name, does] of [
-    ["Ask the assistant to fix it", fix],
     ["Try again", again],
     ["Continue in the assistant", close],
   ] as const) {
