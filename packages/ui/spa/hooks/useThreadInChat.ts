@@ -199,6 +199,27 @@ export function useThreadInChat({
    * from being asked for twice while the chat gets there.
    */
   const movingRef = useRef<string | null>(null);
+  /*
+   * Whether the chat got there: what Try again waits for, so its message goes
+   * to the part it belongs in and not the one being left. A part that could
+   * not be loaded leaves an empty chat, where a message starts a new part of
+   * the same phase. Before the move below, so `movingRef` is still what the
+   * last one asked for.
+   */
+  useEffect(() => {
+    const position =
+      thread === null || phase === null ? null : threadPosition(thread, phase);
+    const inPlace =
+      !busy &&
+      (position === null ||
+        (position.kind === "segment"
+          ? currentSessionId === position.sessionId ||
+            (currentSessionId === null &&
+              movingRef.current === position.sessionId)
+          : currentSessionId === null));
+    reportChatPhase(inPlace ? phase : null);
+  }, [thread, phase, currentSessionId, busy]);
+  useEffect(() => () => reportChatPhase(null), []);
   useEffect(() => {
     if (thread === null || busy || phase === null) return;
     const open = currentSessionId;
@@ -222,22 +243,6 @@ export function useThreadInChat({
       newSession();
     }
   }, [thread, phase, currentSessionId, busy, loadSession, newSession]);
-
-  /*
-   * Whether the chat got there: what Try again waits for when it turns code
-   * mode on, so its message goes to the new part and not the one left.
-   */
-  const position =
-    thread === null || phase === null ? null : threadPosition(thread, phase);
-  const inPlace =
-    !busy &&
-    (position === null ||
-      currentSessionId ===
-        (position.kind === "segment" ? position.sessionId : null));
-  useEffect(() => {
-    reportChatPhase(inPlace ? phase : null);
-    return () => reportChatPhase(null);
-  }, [inPlace, phase]);
 
   /*
    * The address always names where the conversation is, so a reload opens it
@@ -297,19 +302,15 @@ export function useThreadInChat({
   /*
    * The first version's steps and how its turn went, after a reload: from
    * every part of the conversation, since Try again runs in the one the chat
-   * is in. `useAI` takes them from any part it reads; this is for the ones it
-   * read before the thread was known, or has not read. Asked again when it
+   * is in -- also once it is ready, for the steps that were done. `useAI` takes
+   * them from any part it reads; this is for the ones it read before the
+   * thread was known, or has not read. Asked again when it
    * cannot be read: the site is not ready before all of it is.
    */
   const setupSessions =
     thread === null || thread.setup.firstVersion === null
       ? ""
-      : (thread.setup.firstVersion.status === "building"
-          ? thread.segments
-          : thread.segments.slice(0, 1)
-        )
-          .map((segment) => segment.sessionId)
-          .join(" ");
+      : thread.segments.map((segment) => segment.sessionId).join(" ");
   const partsReadRef = useRef(new Set<string>());
   useEffect(() => {
     if (setupSessions === "" || setupTabState().awaitingFirstTurn) return;
