@@ -12,6 +12,8 @@ import type {
   Schemas,
   Sources,
   ValServerConfig,
+  ValServerProposalsApi,
+  AuthorId,
 } from "@valbuild/server";
 import type {
   ValToolContext,
@@ -81,8 +83,28 @@ export type ValToolState = {
   >;
 };
 
+/**
+ * What a code tool is handed (`codeTools.ts`): no content -- a code tool
+ * reads files, and loading every module first would cost it most of a
+ * second for nothing -- and the proposals API, as the caller.
+ */
+export type ValCodeToolDeps = Omit<ValToolDeps, "state"> & {
+  /**
+   * The proposals API as a verified person (`createValProposalsApi`), the
+   * same functions the Studio's `/proposals-api` route calls. `null` where
+   * there are no proposals: local filesystem mode.
+   */
+  proposals: ((profileId: AuthorId) => ValServerProposalsApi) | null;
+};
+
 export type ValToolImpl = ValToolDefinition & {
   handler: (args: unknown, deps: ValToolDeps) => Promise<ValToolResult>;
+};
+
+/** A tool that reads no content: see {@link ValCodeToolDeps}. */
+export type ValCodeToolImpl = ValToolDefinition & {
+  content: false;
+  handler: (args: unknown, deps: ValCodeToolDeps) => Promise<ValToolResult>;
 };
 
 /**
@@ -98,6 +120,18 @@ export function defineTool<S extends z.ZodType>(
 ): ValToolImpl {
   return {
     ...definition,
+    handler: (args, deps) => handler(args as z.infer<S>, deps),
+  };
+}
+
+/** {@link defineTool}, for a tool that reads no content: see {@link ValCodeToolDeps}. */
+export function defineCodeTool<S extends z.ZodType>(
+  definition: Omit<ValToolDefinition, "inputSchema"> & { inputSchema: S },
+  handler: (args: z.infer<S>, deps: ValCodeToolDeps) => Promise<ValToolResult>,
+): ValCodeToolImpl {
+  return {
+    ...definition,
+    content: false,
     handler: (args, deps) => handler(args as z.infer<S>, deps),
   };
 }

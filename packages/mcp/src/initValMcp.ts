@@ -1,8 +1,10 @@
 import { Internal, ValConfig, ValModules } from "@valbuild/core";
 import { initHandlerOptions } from "@valbuild/server";
+import type { ValApiOptions } from "@valbuild/server/internal";
 import { createValTools } from "./tools";
 import { type ValToolContext, type ValToolImpl, type ValTools } from "./tools";
 import { VERSION } from "./version";
+import { platformProposal } from "./platformProposal";
 import {
   readBearerToken,
   verifyValAccessToken,
@@ -123,6 +125,17 @@ export function initValMcp(
      * is the package serving the request.
      */
     versions?: { core?: string; next?: string };
+    /**
+     * The options this app's Val API was given, for a host that has them:
+     * `@valbuild/tanstack`'s `initValMcp` passes what its `initValServer`
+     * got (`hostedHttp.ts` there). On Val's hosting that is the build's own
+     * source (`projectSource`), the proposal this address serves and the
+     * content version, which the config alone does not say. Without the
+     * source, saving a proposal's pending content before a code write had
+     * nothing to save into. The same options also make the API and the MCP
+     * share one runtime.
+     */
+    server?: Partial<Omit<ValApiOptions, "versions">>;
   },
 ): ValMcp {
   const route = opts?.route ?? "/api/val";
@@ -141,9 +154,18 @@ export function initValMcp(
   // takes the dev server down, and the error is reported per request below
   // anyway.
   const setupPromise = (async () => {
+    const server = opts?.server;
+    // At a proposal's address, the proposal: what the API was given, or
+    // else what the platform handed this isolate (`platformProposal`).
+    const proposal = server?.proposal ?? platformProposal();
     const options = await initHandlerOptions(
       route,
-      { ...config, versions: { core: coreVersion, next: hostVersion } },
+      {
+        ...config,
+        ...server,
+        versions: { core: coreVersion, next: hostVersion },
+        ...(proposal !== undefined ? { proposal } : {}),
+      },
       config,
     );
     return {
