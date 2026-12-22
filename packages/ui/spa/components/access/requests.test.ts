@@ -103,6 +103,7 @@ describe("sendStudioRequest", () => {
       kind: "sent",
       sent: ["Ada"],
       failed: [],
+      alreadyAsked: [],
     });
     expect(calls[0]?.url).toBe(
       "/api/val/admin/proxy/orgs/acme/projects/site/requests",

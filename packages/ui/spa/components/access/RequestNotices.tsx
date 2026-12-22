@@ -170,7 +170,18 @@ function AskedNotice({
             {request.link.label}
           </a>
         ) : (
-          <a href={request.link.path} className={PRIMARY}>
+          // A request about a proposal opens at the proposal's address,
+          // where the work is: Val Build's `url`. Any other opens on this
+          // Studio's own site, at its path -- `url` there may be the
+          // project's page in admin, for a site with no address set.
+          <a
+            href={
+              request.proposal !== null && request.link.url !== null
+                ? request.link.url
+                : request.link.path
+            }
+            className={PRIMARY}
+          >
             {request.link.label}
           </a>
         )}
