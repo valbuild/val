@@ -699,7 +699,9 @@ export function SetupBuildPill() {
             ? "The assistant is working on it"
             : mode.unavailable !== null
               ? "The assistant is not available"
-              : "The first version stopped"}
+              : mode.buildError !== null
+                ? "The preview could not be built"
+                : "The first version stopped"}
       </span>
       {mode.status === "building" && (
         <span className="min-w-[4.5rem] truncate text-fg-secondary">
@@ -847,7 +849,9 @@ export function SetupBuildInChat({
                 aria-hidden="true"
                 className="shrink-0 text-fg-warning-primary-alt"
               />
-              The first version stopped before it was finished
+              {mode.buildError !== null
+                ? "The preview could not be built"
+                : "The first version stopped before it was finished"}
             </span>
             <span className="text-fg-secondary">
               What was built is kept. Ask me to fix it or to change anything, or
