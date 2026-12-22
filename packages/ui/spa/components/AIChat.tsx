@@ -437,13 +437,15 @@ export type AIChatHandle = {
     request: GuideRequest,
   ) => void;
   /**
-   * Show a tool call as an offer with two answers, or move it on. See
-   * `OfferCard`.
+   * Show a tool call as an offer with two answers, or move it on. `null`
+   * closes it unanswered -- its turn ended first -- which leaves the call's
+   * plain row, as the chat shows it when opened again. Before the message is
+   * settled, or it is lost: see `retireCurrentMessage`. See `OfferCard`.
    */
   setOffer: (
     messageId: string,
     toolCallId: string,
-    offer: OfferRequest,
+    offer: OfferRequest | null,
   ) => void;
   /**
    * Turn a tool call's row, already shown, into a question for the person:
@@ -1785,8 +1787,14 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         guideRequest: request,
       }));
     },
-    setOffer(messageId: string, toolCallId: string, offer: OfferRequest) {
-      updateToolActivity(messageId, toolCallId, (t) => ({ ...t, offer }));
+    setOffer(
+      messageId: string,
+      toolCallId: string,
+      offer: OfferRequest | null,
+    ) {
+      updateToolActivity(messageId, toolCallId, ({ offer: _shown, ...t }) =>
+        offer === null ? { ...t, status: "error" } : { ...t, offer },
+      );
     },
     askToolQuestions(
       messageId: string,

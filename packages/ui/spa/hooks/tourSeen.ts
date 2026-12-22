@@ -31,6 +31,14 @@ export type TourRequester = (
 const COMPLETED_KEY = "val:tour:completed";
 const DISMISSED_KEY = "val:tour:dismissed";
 /**
+ * What the person chose that their account has not confirmed: the socket was
+ * down, or content does not keep the tour yet. Sent again on every
+ * connection until it does. Its own key, not the two above: the Studio's
+ * other tour writes `val:tour:completed` too (`tourSteps.ts`), and having
+ * taken that one is not something to put on the account.
+ */
+const UNSENT_KEY = "val:tour:unsent";
+/**
  * Content that does not know the tour's messages says so at once (an
  * id-less `error`); this is for one that says nothing. Short, because the
  * ready-time offer waits on it.
@@ -39,7 +47,9 @@ const TIMEOUT_MS = 4_000;
 
 let seen: TourSeen = "unknown";
 let requester: TourRequester | null = null;
-let asked = false;
+/** Whether the account has answered: until then every connection asks. */
+let answered = false;
+let unsent: "completed" | "dismissed" | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: TourSeen): void {
@@ -74,35 +84,77 @@ function fromStored(tour: StoredTour): TourSeen {
 }
 
 /** Forward only: none, then dismissed, then completed. */
-function further(a: TourSeen, b: TourSeen): TourSeen {
-  const rank = { unknown: 0, none: 1, dismissed: 2, completed: 3 } as const;
-  return rank[b] > rank[a] ? b : a;
+const RANK: Record<TourSeen, number> = {
+  unknown: 0,
+  none: 1,
+  dismissed: 2,
+  completed: 3,
+};
+function further<T extends TourSeen>(a: T, b: T): T {
+  return RANK[b] > RANK[a] ? b : a;
+}
+
+function readUnsent(): "completed" | "dismissed" | null {
+  if (unsent !== null) return unsent;
+  try {
+    const stored = localStorage.getItem(UNSENT_KEY);
+    return stored === "completed" || stored === "dismissed" ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeUnsent(state: "completed" | "dismissed" | null): void {
+  unsent = state;
+  try {
+    if (state === null) localStorage.removeItem(UNSENT_KEY);
+    else localStorage.setItem(UNSENT_KEY, state);
+  } catch {
+    // Storage off: held for as long as this page is open.
+  }
+}
+
+/** The account has the tour at `tour`: anything it covers is delivered. */
+function accountHas(tour: StoredTour): void {
+  answered = true;
+  const waiting = readUnsent();
+  if (waiting !== null && RANK[fromStored(tour)] >= RANK[waiting]) {
+    writeUnsent(null);
+  }
+  set(further(seen, fromStored(tour)));
 }
 
 /**
- * The socket is up (or down): asks content once what it keeps, and falls
- * back to this browser's storage when it does not answer.
+ * The socket is up (or down). Up, a choice the account has not confirmed is
+ * sent again (the answer says what the account has, as asking does);
+ * otherwise the account is asked, until it has answered once. No answer
+ * falls back to this browser's storage.
  */
 export function registerTourRequester(impl: TourRequester | null): void {
   requester = impl;
-  if (impl === null || asked) return;
-  asked = true;
-  void impl(null, TIMEOUT_MS).then((answer) => {
-    set(
-      further(seen, answer === null ? fromStorage() : fromStored(answer.tour)),
-    );
+  if (impl === null) return;
+  const waiting = readUnsent();
+  // Known here at once: the person chose it, whatever the account says.
+  if (waiting !== null) set(further(seen, waiting));
+  if (waiting === null && answered) return;
+  void impl(waiting, TIMEOUT_MS).then((answer) => {
+    if (answer === null) set(further(seen, fromStorage()));
+    else accountHas(answer.tour);
   });
 }
 
 /**
  * The tour was finished, or turned down: here at once, in this browser, and
- * on the person's account.
+ * on the person's account -- now if it can be reached, and otherwise on the
+ * next connection that can (`UNSENT_KEY`).
  */
 export function markTour(state: "completed" | "dismissed"): void {
   set(further(seen, state));
   toStorage(state);
+  const waiting = readUnsent();
+  writeUnsent(waiting === null ? state : further(waiting, state));
   void requester?.(state, TIMEOUT_MS).then((answer) => {
-    if (answer !== null) set(further(seen, fromStored(answer.tour)));
+    if (answer !== null) accountHas(answer.tour);
   });
 }
 
@@ -129,7 +181,8 @@ export function useTourSeen(): TourSeen {
 
 /** For tests and stories. */
 export function resetTourSeen(state: TourSeen = "unknown"): void {
-  asked = false;
+  answered = false;
+  unsent = null;
   requester = null;
   set(state);
 }

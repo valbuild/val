@@ -11,6 +11,7 @@ import {
   editingTourRun,
   reportPreviewPaths,
   type EditingTourStep,
+  type TourPlace,
 } from "../editingTour";
 
 /**
@@ -53,10 +54,12 @@ function StartTour({
   step,
   heading,
   sketchpadOpen,
+  place = "proposal",
 }: {
   step: EditingTourStep;
   heading: string | null;
   sketchpadOpen: boolean;
+  place?: TourPlace;
 }) {
   const tour = useShellTour();
   useEffect(() => {
@@ -64,6 +67,7 @@ function StartTour({
     reportPreviewPaths(heading === null ? [] : [HEADING_PATH]);
     tour.start(
       editingTourRun({
+        place,
         readSource: () =>
           heading === null ? undefined : { hero: { title: heading } },
         sketchpadOpen,
@@ -71,7 +75,7 @@ function StartTour({
       }),
     );
     return () => reportPreviewPaths([]);
-  }, [tour, step, heading, sketchpadOpen]);
+  }, [tour, step, heading, sketchpadOpen, place]);
   return (
     <div className="p-4 text-sm text-fg-secondary">
       The assistant&apos;s chat would be here.
@@ -83,6 +87,7 @@ function TouredStudio(props: {
   step: EditingTourStep;
   heading: string | null;
   sketchpadOpen: boolean;
+  place?: TourPlace;
 }) {
   return (
     <Shell
@@ -118,6 +123,16 @@ export const Fields: StoryObj<typeof TouredStudio> = {
 
 export const Proposal: StoryObj<typeof TouredStudio> = {
   args: { step: "proposal", heading: null, sketchpadOpen: false },
+};
+
+/** The same step on the site itself: no frame, so it points at Review. */
+export const DraftsOnTheSite: StoryObj<typeof TouredStudio> = {
+  args: {
+    step: "proposal",
+    heading: null,
+    sketchpadOpen: false,
+    place: "site",
+  },
 };
 
 export const Assistant: StoryObj<typeof TouredStudio> = {

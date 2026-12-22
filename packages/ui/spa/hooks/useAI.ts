@@ -2,9 +2,15 @@ import type { CommentStore } from "../components/comments/commentStore";
 import { OFFER_COPY } from "../components/OfferCard";
 import {
   editingTourRun,
+  tourPlaceOf,
   type EditingTourStep,
 } from "../components/shell/editingTour";
 import { OfferSketchpadArgs, StartTourArgs } from "./onboardingOffers";
+import {
+  createOpenOffers,
+  offerResult,
+  saidJustBuild,
+} from "./assistantOffers";
 import { markTour, mayOfferTour, tourSeenNow } from "./tourSeen";
 import { isTourOffered, readStudioSettings } from "./studioSettings";
 import type { AssistantComment } from "../components/comments/assistantComments";
@@ -19,7 +25,7 @@ import React, {
 import type { Json, PatchId, ValidationErrors } from "@valbuild/core";
 import { applyPatch, JSONOps, type JSONValue } from "@valbuild/core/patch";
 import { result } from "@valbuild/core/fp";
-import type { ParentRef } from "@valbuild/shared/internal";
+import type { AITranscriptEntry, ParentRef } from "@valbuild/shared/internal";
 
 /**
  * The JSON patch applier, shared by every speculative validation below.
@@ -371,6 +377,18 @@ export function useAI(
     aiSessionImagesToPatchFile,
   } = useAIContext();
   /**
+   * The chats where the person said Just build it: no more sketch offers.
+   * Recorded as they press it, and from the transcript whenever a chat is
+   * read, so a reload or another tab's answer counts too.
+   */
+  const justBuildRef = useRef<Set<string>>(new Set());
+  const noteJustBuild = useCallback(
+    (sessionId: string, entries: readonly AITranscriptEntry[]) => {
+      if (saidJustBuild(entries)) justBuildRef.current.add(sessionId);
+    },
+    [],
+  );
+  /**
    * A chat as the content service has it: its messages, which the shared
    * chat's bookkeeping reads (`takeServerMessages`), and what to show of it
    * (`chatMessagesOf`): its transcript, in the order it happened, when there
@@ -397,6 +415,7 @@ export function useAI(
       ) {
         replayBuildSteps(transcript.entries);
       }
+      if (transcript !== null) noteJustBuild(sessionId, transcript.entries);
       return {
         messages: res.messages,
         shown: chatMessagesOf(
@@ -408,7 +427,7 @@ export function useAI(
         ),
       };
     },
-    [aiGetSessionMessages, aiGetSessionTranscript],
+    [aiGetSessionMessages, aiGetSessionTranscript, noteJustBuild],
   );
   const readChatMessages = useCallback(
     async (sessionId: string): Promise<ChatMessage[]> =>
@@ -456,6 +475,9 @@ export function useAI(
   const currentProposal = studioProposal;
   const currentProposalRef = useRef(currentProposal);
   currentProposalRef.current = currentProposal;
+  const valMode = useValMode();
+  const valModeRef = useRef(valMode);
+  valModeRef.current = valMode;
   const proposalBuild = useProposalBuild().build;
   const proposalBuildRef = useRef(proposalBuild);
   /**
@@ -728,12 +750,13 @@ export function useAI(
     };
   }, [valSystem, asSeenAll, access, projectLocales]);
   /**
-   * The editing tour as the screen is now: the heading the preview shows,
-   * and whether the Sketchpad is open (`editingTour.ts`).
+   * The editing tour as the screen is now: which Studio this is, the heading
+   * the preview shows, and whether the Sketchpad is open (`editingTour.ts`).
    */
   const editingTourNow = useCallback(
     (step: EditingTourStep | undefined) =>
       editingTourRun({
+        place: tourPlaceOf(valModeRef.current, currentProposalRef.current),
         readSource: (moduleFilePath) => {
           const snapshot = valReads.getSourceSnapshot(moduleFilePath);
           return snapshot.status === "success" ? snapshot.data : undefined;
@@ -861,7 +884,6 @@ export function useAI(
    * The code tools, and asking for code mode, only where code is changed in
    * proposals: a hosted Studio. Local development changes code in an editor.
    */
-  const valMode = useValMode();
   const hostedRef = useRef(valMode === "http");
   hostedRef.current = valMode === "http";
   /**
@@ -1262,15 +1284,23 @@ export function useAI(
    * The offer cards open (`start_tour` with an offer, `offer_sketchpad`), by
    * tool call: their buttons come through `guideActions`.
    */
-  const offersRef = useRef<
-    Map<
-      string,
-      | { kind: "tour"; messageId: string; step: EditingTourStep | undefined }
-      | { kind: "sketchpad"; messageId: string; sessionId: string | null }
-    >
-  >(new Map());
-  /** The chats where the person said Just build it: no more sketch offers. */
-  const justBuildRef = useRef<Set<string>>(new Set());
+  const offersRef = useRef(createOpenOffers());
+  /**
+   * The turn is over with these still waiting on the person: close them, so
+   * nothing left on screen starts a tour or answers a call nobody is waiting
+   * on. Called BEFORE the turn is settled: `AIChat` moves a settled message
+   * among the finished ones from inside a state update, so a change to one of
+   * its calls made right after finds it in neither place, and is lost.
+   */
+  const retireOffers = useCallback(
+    (messageId: string) => {
+      for (const toolCallId of offersRef.current.retire(messageId)) {
+        pendingQuestionsRef.current.delete(toolCallId);
+        chatRef.current?.setOffer(messageId, toolCallId, null);
+      }
+    },
+    [chatRef],
+  );
   // Prompts whose turn has searched the web: see `webSearchGate.ts`.
   const webSearchedPromptsRef = useRef<Set<string>>(new Set());
   // Tool calls held for the person, by tool call, and which gate holds each:
@@ -2042,7 +2072,7 @@ export function useAI(
             chat.completeToolCall(message.id, message.toolCallId);
             return;
           }
-          offersRef.current.set(message.toolCallId, {
+          offersRef.current.open(message.toolCallId, {
             kind: "tour",
             messageId: message.id,
             step,
@@ -2081,7 +2111,7 @@ export function useAI(
             );
             return;
           }
-          offersRef.current.set(message.toolCallId, {
+          offersRef.current.open(message.toolCallId, {
             kind: "sketchpad",
             messageId: message.id,
             sessionId,
@@ -3780,6 +3810,7 @@ export function useAI(
         if (activeIdRef.current !== message.id) {
           chatRef.current.startAssistantMessage(message.id);
         }
+        retireOffers(message.id);
         chatRef.current.errorAssistantMessage(
           message.id,
           message.message,
@@ -3803,6 +3834,7 @@ export function useAI(
         // keying only off `partialResponse` turned a streamed answer into a red
         // error, which is the opposite of settling it.
         const wasStreaming = activeIdRef.current === message.id;
+        retireOffers(message.id);
         if (!wasStreaming) {
           chatRef.current.startAssistantMessage(message.id);
           if (message.partialResponse) {
@@ -4288,6 +4320,7 @@ export function useAI(
     if (id === null) {
       const streamingId = activeIdRef.current;
       if (streamingId !== null) {
+        retireOffers(streamingId);
         chatRef.current?.completeAssistantMessage(streamingId, {
           stopped: true,
         });
@@ -4298,6 +4331,7 @@ export function useAI(
     }
     const sent = sendWsMessage({ type: "ai_cancel", id });
     if (!sent) {
+      retireOffers(id);
       // Its guides too, as the `ai_cancelled` branch retires them.
       for (const [toolCallId, turnId] of Array.from(
         pendingQuestionsRef.current.entries(),
@@ -4321,7 +4355,7 @@ export function useAI(
       setIsStreaming(false);
     }
     return true;
-  }, [sendWsMessage, chatRef, refuseHeldPageRequests]);
+  }, [sendWsMessage, chatRef, refuseHeldPageRequests, retireOffers]);
 
   /**
    * The person answered the Studio's question about a call it held -- after
@@ -4606,54 +4640,27 @@ export function useAI(
    */
   const answerOffer = useCallback(
     (toolCallId: string, accepted: boolean): boolean => {
-      const offer = offersRef.current.get(toolCallId);
+      const offer = offersRef.current.take(toolCallId);
       if (offer === undefined) return false;
-      offersRef.current.delete(toolCallId);
       pendingQuestionsRef.current.delete(toolCallId);
-      const text =
-        offer.kind === "tour"
-          ? OFFER_COPY.tour.asked
-          : OFFER_COPY.sketchpad.asked;
+      const state = accepted ? "accepted" : "declined";
       chatRef.current?.setOffer(offer.messageId, toolCallId, {
         kind: offer.kind,
-        text,
-        state: accepted ? "accepted" : "declined",
+        text: OFFER_COPY[offer.kind].asked,
+        state,
       });
-      let result: Record<string, unknown>;
       if (offer.kind === "tour") {
-        if (accepted) {
-          shellTourRef.current?.start(editingTourNow(offer.step));
-          result = {
-            success: true,
-            choice: "show me",
-            note: "The tour is open. The person can still write to you while it is.",
-          };
-        } else {
-          markTour("dismissed");
-          result = {
-            success: true,
-            choice: "not now",
-            note: "Do not offer the tour again.",
-          };
-        }
-      } else if (accepted) {
-        result = {
-          success: true,
-          choice: "sketch it together",
-          next: "create_sketchpad with your first draft, then highlight_sketchpad_blocks on the blocks you most want their input on, and tell them to change what they like and press Build.",
-        };
-      } else {
-        if (offer.sessionId !== null) justBuildRef.current.add(offer.sessionId);
-        result = {
-          success: true,
-          choice: "just build it",
-          next: "Build it now, without a sketch. Do not offer a sketch again in this conversation.",
-        };
+        if (accepted) shellTourRef.current?.start(editingTourNow(offer.step));
+        else markTour("dismissed");
+      } else if (!accepted) {
+        // The chat may have got its id since the card was shown.
+        const sessionId = offer.sessionId ?? sessionIdRef.current;
+        if (sessionId !== null) justBuildRef.current.add(sessionId);
       }
       const sent = sendWsMessage({
         type: "ai_tool_result",
         toolCallId,
-        result,
+        result: offerResult(offer.kind, state),
       });
       if (!sent) {
         failUndeliveredQuestion(offer.messageId);
@@ -4911,6 +4918,7 @@ export function useAI(
             return null;
           },
         );
+        if (transcript !== null) noteJustBuild(sid, transcript.entries);
         if (stopped || sessionIdRef.current !== sid) return;
         chatRef.current?.loadMessages(
           chatMessagesOf(
@@ -4935,6 +4943,7 @@ export function useAI(
     aiGetSessionTranscript,
     chatRef,
     takeServerMessages,
+    noteJustBuild,
   ]);
 
   /** Everyone in the open chat, and in each listed chat: `together`. */

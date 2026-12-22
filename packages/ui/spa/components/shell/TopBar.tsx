@@ -527,16 +527,19 @@ export function TopBar({
           )}
         </>
       )}
+      {/* The editing tour's target, as the switcher above a phone is. */}
       {layout === "phone" && proposals !== undefined && (
-        <ProposalLocationChip
-          location={proposals.location}
-          problem={(proposals.previewProblem ?? null) !== null}
-          open={openPanel === "proposals"}
-          onClick={() => onTogglePanel("proposals")}
-          busy={
-            proposals.loading === true || (proposals.leaving ?? null) !== null
-          }
-        />
+        <span data-val-tour="proposal" className="inline-flex shrink-0">
+          <ProposalLocationChip
+            location={proposals.location}
+            problem={(proposals.previewProblem ?? null) !== null}
+            open={openPanel === "proposals"}
+            onClick={() => onTogglePanel("proposals")}
+            busy={
+              proposals.loading === true || (proposals.leaving ?? null) !== null
+            }
+          />
+        </span>
       )}
       {/* On a phone Search sits on the right, beside the account. */}
       {layout === "phone" && <div className="flex-1" />}

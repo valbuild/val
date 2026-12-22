@@ -65,6 +65,11 @@ assistant something mid-tour and carry on.
 | `publish`   | Publish                       | "When you are happy with how it looks, this puts your changes on the site."      |
 | `sketch`    | (a card)                      | "When you want to write a page together, ask me and we'll sketch it first."      |
 
+Step three and Publish depend on which Studio it is (`tourPlaceOf`). Only a
+proposal has the frame. On the site's own Studio step three points at Review
+("What you change is a draft: it waits in Review, and is not live until you
+publish it"), and locally, where the button is Save, both steps say so.
+
 The frame is not called purple: a project can colour its proposals
 (`--theme-proposal-*`), and the showcase does.
 
@@ -80,8 +85,9 @@ The paths come from the page (`ValShell`'s canvas elements, reported to
 `reportPreviewPaths`), and the tour may be what opens the preview: asked from
 a Studio with no page open, step one opens it. So the run's steps are LIVE
 (`TourRun.liveSteps`): the shell re-reads them when the page reports, and step
-one names the heading once it can. The heading, once found, is kept: a page
-reloading reports nothing for a moment.
+one names the heading once it can. A page reloading reports nothing for a
+moment, and the heading is kept through that. A page that reports paths and has
+no heading is another page: the old one's heading goes.
 
 Step two rings the same heading as a field. Content is unfolded for it, and
 folded back for the step after (on a narrower screen Content and the assistant
@@ -117,6 +123,11 @@ ways, and each is read as "not kept here":
 - Nothing, within 4 seconds. `hooks/tourSeen.ts` is the client side;
   `e2e/mock-content-host` keeps it as content does (`mock.tour(...)`).
 
+A choice is held in this browser (`val:tour:unsent`) until the account
+confirms it, and sent again on every connection until it does: one made with
+the socket down, or before content kept the tour, still reaches the account.
+The Studio's other tour writes `val:tour:completed` too, and is never sent.
+
 What counts:
 
 - **Finished** (Done on the last card): `completed`.
@@ -140,14 +151,25 @@ calls `offer_sketchpad({ about })` first:
   (`highlight_sketchpad_blocks`: opening hours, prices, names it made up). The
   person edits and presses **Build**, which sends the assistant a message.
 - **Just build it**: it builds straight away, and the tool refuses to offer
-  again in that conversation.
+  again in that conversation. The answer is the call's result, so it is read
+  back from the transcript whenever the chat is: after a reload, or when
+  someone else said it.
 
 Not for small edits ("change the heading"). The rules are
 `SKETCHPAD_OFFER_RULES`; the tools after the offer are the Sketchpad's own.
 
+## Offers in the chat
+
+Both offers' answers are written and read in `hooks/assistantOffers.ts`. The
+result of the call says which button was pressed, so a chat opened again draws
+the card as it was left. A turn that ends with an offer unanswered (stopped,
+failed, or stopped with no connection) closes the card to a plain row: nothing
+is waiting for the answer.
+
 ## Tests
 
-- `editingTour.test.ts`, `tourSeen.test.ts`, `onboardingOffers.test.ts`.
+- `editingTour.test.ts`, `tourSeen.test.ts`, `onboardingOffers.test.ts`,
+  `assistantOffers.test.ts`.
 - `e2e/proposal/tour.spec.ts` (`chromium-proposal`): the offer and every step,
   "how do I publish?" opening at Publish, a question mid-tour, Not now kept,
   Sketch it together with highlights and Build, Just build it not offered

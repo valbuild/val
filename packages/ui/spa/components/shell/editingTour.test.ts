@@ -6,6 +6,7 @@ import {
   liveEditingTourSteps,
   pickHeading,
   reportPreviewPaths,
+  tourPlaceOf,
 } from "./editingTour";
 
 const at = (path: string) => path as SourcePath;
@@ -17,7 +18,11 @@ function valuesOf(values: Record<string, unknown>) {
 
 describe("the editing tour", () => {
   test("is five steps and a closing card, in a fixed order", () => {
-    const steps = editingTourSteps({ heading: null, sketchpadOpen: false });
+    const steps = editingTourSteps({
+      place: "proposal",
+      heading: null,
+      sketchpadOpen: false,
+    });
     expect(steps.map((step) => step.id)).toEqual([
       "preview",
       "fields",
@@ -43,6 +48,7 @@ describe("the editing tour", () => {
       text: "Fresh bread daily",
     };
     const [preview, fields] = editingTourSteps({
+      place: "proposal",
       heading,
       sketchpadOpen: false,
     });
@@ -53,6 +59,7 @@ describe("the editing tour", () => {
 
   test("says it plainly when there is no heading", () => {
     const [preview, fields] = editingTourSteps({
+      place: "proposal",
       heading: null,
       sketchpadOpen: false,
     });
@@ -63,9 +70,42 @@ describe("the editing tour", () => {
     expect(fields.field).toBeUndefined();
   });
 
+  test("speaks of a proposal only in one, and of Save where Publish is Save", () => {
+    const proposal = { name: "spring", branch: "val/p/spring" };
+    const at = (place: ReturnType<typeof tourPlaceOf>) =>
+      editingTourSteps({ place, heading: null, sketchpadOpen: false });
+
+    const inProposal = at(tourPlaceOf("http", proposal));
+    expect(inProposal[2].body).toContain("proposal");
+    expect(inProposal[2].target).toBe("proposal");
+
+    const onSite = at(tourPlaceOf("http", null));
+    expect(onSite[2].body).not.toMatch(/proposal|frame/i);
+    expect(onSite[2].target).toBe("review");
+    expect(onSite[4].title).toContain("Publish");
+
+    const local = at(tourPlaceOf("fs", null));
+    expect(local[2].body).not.toMatch(/proposal|frame|publish/i);
+    expect(local[2].target).toBe("review");
+    expect(local[4].title).toContain("Save");
+    expect(local[4].body).not.toMatch(/publish|on the site/i);
+    // Same steps everywhere, so a step the assistant names is there.
+    expect(local.map((step) => step.id)).toEqual(
+      inProposal.map((step) => step.id),
+    );
+  });
+
   test("mentions the Sketchpad at the assistant's step when it is open", () => {
-    const closed = editingTourSteps({ heading: null, sketchpadOpen: false })[3];
-    const open = editingTourSteps({ heading: null, sketchpadOpen: true })[3];
+    const closed = editingTourSteps({
+      place: "proposal",
+      heading: null,
+      sketchpadOpen: false,
+    })[3];
+    const open = editingTourSteps({
+      place: "proposal",
+      heading: null,
+      sketchpadOpen: true,
+    })[3];
     expect(closed.body).not.toContain("Sketchpad");
     expect(open.body).toContain("Sketchpad");
   });
@@ -136,6 +176,7 @@ describe("the editing tour's steps follow the preview", () => {
   it("names the heading once the page reports it, and keeps it", () => {
     const source = { hero: { title: "Fresh bread daily" } };
     const steps = liveEditingTourSteps({
+      place: "proposal",
       readSource: (moduleFilePath) =>
         moduleFilePath === PAGE ? source : undefined,
       sketchpadOpen: false,
@@ -162,5 +203,33 @@ describe("the editing tour's steps follow the preview", () => {
     reportPreviewPaths([]);
     expect(steps.get()).toBe(after);
     stop();
+  });
+
+  it("drops the heading on a page that has none, and names the next page's", () => {
+    const OTHER = "/app/about/page.val.ts";
+    const steps = liveEditingTourSteps({
+      place: "proposal",
+      readSource: (moduleFilePath) =>
+        moduleFilePath === PAGE
+          ? { hero: { title: "Fresh bread daily" } }
+          : { text: "Baking since 1984.", title: "About the bakery" },
+      sketchpadOpen: false,
+    });
+    reportPreviewPaths([at(`${PAGE}?p="hero"."title"`)]);
+    expect(steps.get()[0].body).toContain("“Fresh bread daily”");
+
+    // Another page, with nothing that reads as a heading.
+    reportPreviewPaths([at(`${OTHER}?p="text"`)]);
+    const without = steps.get();
+    expect(without[0].body).toBe(
+      "Click any text or image on the page to edit it.",
+    );
+    expect(without[0].page).toBeUndefined();
+    // Or step two would open the other page's field, and leave this one.
+    expect(without[1].field).toBeUndefined();
+    expect(steps.get()).toBe(without);
+
+    reportPreviewPaths([at(`${OTHER}?p="text"`), at(`${OTHER}?p="title"`)]);
+    expect(steps.get()[0].body).toContain("“About the bakery”");
   });
 });

@@ -330,7 +330,70 @@ test("Just build it: not offered again in that chat", async ({ page }) => {
     timeout: 60_000,
   });
   await expect(studioOf(page).getByTestId("offer-sketchpad")).toHaveCount(0);
+
+  // Nor after a reload, where the chat says what was chosen.
+  await page.reload();
+  await composer(page);
+  await expect(
+    studioOf(page).getByTestId("offer-sketchpad-declined"),
+  ).toBeVisible({ timeout: 60_000 });
+  await mock.aiScript({
+    steps: [
+      {
+        type: "tool",
+        name: "offer_sketchpad",
+        arguments: { about: "the contact page" },
+      },
+    ],
+    response: "On it.",
+  });
+  await send(page, "And the contact page");
+  await expect(studioOf(page).getByText("On it.")).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(studioOf(page).getByTestId("offer-sketchpad")).toHaveCount(0);
 });
+
+for (const offline of [false, true]) {
+  test(`a turn stopped ${offline ? "with no connection" : "by the service"} closes the offer it left waiting`, async ({
+    page,
+  }) => {
+    await mock.aiScript({
+      steps: [{ type: "tool", name: "start_tour", arguments: { offer: true } }],
+      response: "Never said.",
+    });
+    // The assistant's socket, to cut: closed, and every new one closed too.
+    const open: { close: () => Promise<void> }[] = [];
+    let cut = false;
+    await page.routeWebSocket(/\/ai\//, (ws) => {
+      if (cut) {
+        void ws.close();
+        return;
+      }
+      ws.connectToServer();
+      open.push(ws);
+    });
+    await openChat(page);
+    await send(page, "Thanks");
+    const studio = studioOf(page);
+    await expect(studio.getByTestId("offer-tour")).toBeVisible({
+      timeout: 60_000,
+    });
+    expect(open.length).toBeGreaterThan(0);
+    if (offline) {
+      cut = true;
+      await Promise.all(open.map((ws) => ws.close()));
+    }
+    await studio.getByRole("button", { name: "Stop generating" }).click();
+    await expect(studio.getByText(/Stopped after/)).toBeVisible();
+    // At once, so counted rather than waited for: a proposal's chat is read
+    // again a few seconds later, which would take the buttons away by itself.
+    expect(await studio.getByTestId("offer-tour").count()).toBe(0);
+    // Not turned down either: that is the person's to say.
+    expect(await studio.getByTestId("offer-tour-declined").count()).toBe(0);
+    expect(await mock.tourState()).toBeNull();
+  });
+}
 
 test.describe("on a phone", () => {
   test.use({
@@ -354,6 +417,12 @@ test.describe("on a phone", () => {
           "Click your heading “Content as code”",
           { timeout: 30_000 },
         );
+      }
+      if (index === 2) {
+        // Where you are, which on a phone is the chip.
+        await expect(
+          studioOf(page).locator('[data-val-tour="proposal"]'),
+        ).toBeVisible();
       }
       await shot(page, `tour-phone-step-${index + 1}`);
       await tourCard(page)

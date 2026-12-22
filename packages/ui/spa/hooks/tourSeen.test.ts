@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
-import { createThreadRequests } from "./conversationThread";
+import { writeTourCompleted } from "../components/shell/tourSteps";
+import { createThreadRequests, type StoredTour } from "./conversationThread";
 import {
   markTour,
   mayOfferTour,
@@ -61,6 +62,87 @@ describe("the tour, as content keeps it", () => {
     await flush();
     expect(tourSeenNow()).toBe("completed");
     expect(sent).toEqual([null, "completed", "dismissed"]);
+  });
+});
+
+describe("a choice the account has not confirmed", () => {
+  /** An account that keeps the tour forward only, as content does. */
+  function account(tour: StoredTour = null) {
+    const sent: (string | null)[] = [];
+    let kept = tour;
+    const requester: TourRequester = async (state) => {
+      sent.push(state);
+      if (state !== null && kept?.state !== "completed") {
+        kept = { state, at: "" };
+      }
+      return { tour: kept };
+    };
+    return { sent, requester, kept: () => kept };
+  }
+
+  test("made with no connection: sent on the next one, once", async () => {
+    const { sent, requester, kept } = account();
+    registerTourRequester(requester);
+    await flush();
+    registerTourRequester(null);
+    markTour("dismissed");
+    await flush();
+    expect(kept()).toBe(null);
+
+    registerTourRequester(requester);
+    await flush();
+    expect(sent).toEqual([null, "dismissed"]);
+    expect(kept()?.state).toBe("dismissed");
+
+    // Confirmed: nothing more to say on the connection after that.
+    registerTourRequester(null);
+    registerTourRequester(requester);
+    await flush();
+    expect(sent).toEqual([null, "dismissed"]);
+  });
+
+  test("still there after a reload, and never offered again meanwhile", async () => {
+    markTour("completed");
+    // A reload: this page's memory is gone, the browser's storage is not.
+    resetTourSeen();
+    const { sent, requester, kept } = account();
+    registerTourRequester(requester);
+    expect(mayOfferTour(tourSeenNow())).toBe(false);
+    await flush();
+    expect(sent).toEqual(["completed"]);
+    expect(kept()?.state).toBe("completed");
+    expect(tourSeenNow()).toBe("completed");
+  });
+
+  test("a request that got no answer is made again", async () => {
+    registerTourRequester(async () => null);
+    markTour("dismissed");
+    await flush();
+    registerTourRequester(null);
+    const { sent, requester } = account();
+    registerTourRequester(requester);
+    await flush();
+    expect(sent).toEqual(["dismissed"]);
+  });
+
+  test("never undoes what the account has", async () => {
+    markTour("dismissed");
+    const { sent, requester, kept } = account({ state: "completed", at: "" });
+    registerTourRequester(requester);
+    await flush();
+    expect(kept()?.state).toBe("completed");
+    expect(tourSeenNow()).toBe("completed");
+    registerTourRequester(requester);
+    await flush();
+    expect(sent).toEqual(["dismissed"]);
+  });
+
+  test("the Studio's other tour, taken in this browser, is not put on the account", async () => {
+    writeTourCompleted(true);
+    const { sent, requester } = account();
+    registerTourRequester(requester);
+    await flush();
+    expect(sent).toEqual([null]);
   });
 });
 

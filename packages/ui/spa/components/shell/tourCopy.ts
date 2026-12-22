@@ -135,6 +135,16 @@ export const EDITING_TOUR_COPY = {
     title: "Your changes are safe here",
     body: "The frame around the Studio means you are in a proposal: your changes are kept here and are not live yet.",
   },
+  /** The same step on the site itself, where there is no frame. */
+  draftsOnSite: {
+    title: "Your changes are safe here",
+    body: "What you change is a draft: it waits in Review, and is not live until you publish it.",
+  },
+  /** And on a developer's machine, where there is nothing to publish to. */
+  draftsLocally: {
+    title: "Your changes are safe here",
+    body: "What you change is a draft: it waits in Review until you save it to your project.",
+  },
   assistant: {
     title: "Ask for changes in plain words",
     body: "Tell the assistant what you want, like “make the opening hours easier to find”, and it makes the change.",
@@ -146,6 +156,11 @@ export const EDITING_TOUR_COPY = {
   publish: {
     title: "Publish makes it live",
     body: "When you are happy with how it looks, this puts your changes on the site.",
+  },
+  /** Locally the button says Save, and writes files (`TOUR_COPY.save`). */
+  save: {
+    title: "Save writes it to your project",
+    body: "When you are happy with how it looks, this writes your changes to the project's files.",
   },
   sketch: {
     title: "Write a page together",

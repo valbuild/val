@@ -17,8 +17,8 @@ import { markTour } from "../../hooks/tourSeen";
  *
  * 1. The preview, naming the person's own heading where the page has one.
  * 2. The fields: the same content, as a form.
- * 3. The proposal: the frame (purple unless the project themes it) means
- *    safe, and not live yet.
+ * 3. Where changes wait: in a proposal, its frame (purple unless the project
+ *    themes it) means safe, and not live yet; elsewhere, Review (`TourPlace`).
  * 4. The assistant: ask in plain words (and the Sketchpad, when it is open).
  * 5. Publish.
  *
@@ -48,13 +48,40 @@ export function isEditingTourStep(value: unknown): value is EditingTourStep {
 export type TourHeading = { path: SourcePath; text: string };
 
 /**
- * The editing tour, for what is on screen: the heading the preview shows,
- * if one was found, and whether the Sketchpad is open.
+ * Which Studio this is: a proposal's, the site's own, or one on a
+ * developer's machine. Only a proposal has the frame, and only the first two
+ * have a Publish -- locally it is Save.
+ */
+export type TourPlace = "proposal" | "site" | "local";
+
+export function tourPlaceOf(
+  mode: "http" | "fs" | "unknown",
+  proposal: object | null,
+): TourPlace {
+  if (proposal !== null) return "proposal";
+  return mode === "fs" ? "local" : "site";
+}
+
+/** The step about changes being safe, true to where it is shown. */
+const SAFE_STEP: Record<
+  TourPlace,
+  Pick<TourStep, "title" | "body" | "target">
+> = {
+  proposal: { ...EDITING_TOUR_COPY.proposal, target: "proposal" },
+  site: { ...EDITING_TOUR_COPY.draftsOnSite, target: "review" },
+  local: { ...EDITING_TOUR_COPY.draftsLocally, target: "review" },
+};
+
+/**
+ * The editing tour, for what is on screen: which Studio it is, the heading
+ * the preview shows, if one was found, and whether the Sketchpad is open.
  */
 export function editingTourSteps({
+  place,
   heading,
   sketchpadOpen,
 }: {
+  place: TourPlace;
   heading: TourHeading | null;
   sketchpadOpen: boolean;
 }): TourStep[] {
@@ -76,7 +103,7 @@ export function editingTourSteps({
       target: "content",
       ...(heading !== null ? { field: heading.path } : {}),
     },
-    { id: "proposal", ...EDITING_TOUR_COPY.proposal, target: "proposal" },
+    { id: "proposal", ...SAFE_STEP[place] },
     {
       id: "assistant",
       ...(sketchpadOpen
@@ -85,7 +112,13 @@ export function editingTourSteps({
       target: "ai",
       panel: "ai",
     },
-    { id: "publish", ...EDITING_TOUR_COPY.publish, target: "publish" },
+    {
+      id: "publish",
+      ...(place === "local"
+        ? EDITING_TOUR_COPY.save
+        : EDITING_TOUR_COPY.publish),
+      target: "publish",
+    },
     { id: "sketch", ...EDITING_TOUR_COPY.sketch },
   ];
 }
@@ -110,17 +143,23 @@ export type ReadModuleSource = (moduleFilePath: ModuleFilePath) => unknown;
  * named once the page has reported where its content is.
  */
 export function editingTourRun({
+  place,
   readSource,
   sketchpadOpen,
   step,
 }: {
+  place: TourPlace;
   readSource: ReadModuleSource;
   sketchpadOpen: boolean;
   step?: EditingTourStep;
 }): TourRun {
   const startAt = editingTourIndex(step);
   let finished = false;
-  const liveSteps = liveEditingTourSteps({ readSource, sketchpadOpen });
+  const liveSteps = liveEditingTourSteps({
+    place,
+    readSource,
+    sketchpadOpen,
+  });
   return {
     steps: liveSteps.get(),
     liveSteps,
@@ -138,19 +177,23 @@ export function editingTourRun({
 }
 
 /**
- * The editing tour's steps, following the preview's paths. A heading once
- * found is kept: a page reloading reports no paths for a moment, and the
- * card should not flicker back to the generic words.
+ * The editing tour's steps, following the preview's paths. A page reloading
+ * reports no paths for a moment, and the heading is kept through that, so
+ * the card does not flicker. A page that reports paths and has no heading is
+ * another page: the old one's heading goes, or step one would name something
+ * that is not on screen and step two would open it, away from this page.
  */
 export function liveEditingTourSteps({
+  place,
   readSource,
   sketchpadOpen,
 }: {
+  place: TourPlace;
   readSource: ReadModuleSource;
   sketchpadOpen: boolean;
 }): TourStepsSource {
   let heading = headingOnPreview(readSource);
-  let steps = editingTourSteps({ heading, sketchpadOpen });
+  let steps = editingTourSteps({ place, heading, sketchpadOpen });
   let lookedAt = previewPathsNow();
   return {
     subscribe,
@@ -160,15 +203,11 @@ export function liveEditingTourSteps({
       // before its module's source had loaded.
       if (paths === lookedAt && heading !== null) return steps;
       lookedAt = paths;
+      if (paths.length === 0) return steps;
       const found = headingOnPreview(readSource);
-      if (
-        found !== null &&
-        (heading === null ||
-          found.path !== heading.path ||
-          found.text !== heading.text)
-      ) {
+      if (found?.path !== heading?.path || found?.text !== heading?.text) {
         heading = found;
-        steps = editingTourSteps({ heading, sketchpadOpen });
+        steps = editingTourSteps({ place, heading, sketchpadOpen });
       }
       return steps;
     },

@@ -35,7 +35,7 @@ export const START_TOUR_TOOL: AITool = {
         type: "string",
         enum: [...EDITING_TOUR_STEPS],
         description:
-          "Where to start: preview (editing on the page), fields (the same content as a form), proposal (changes are safe and not live yet), assistant (asking for changes), publish (making it live), sketch (writing a page together). Leave out for the whole tour.",
+          "Where to start: preview (editing on the page), fields (the same content as a form), proposal (where changes wait: safe, and not live yet), assistant (asking for changes), publish (making it live), sketch (writing a page together). Leave out for the whole tour.",
       },
       offer: {
         type: "boolean",
@@ -75,7 +75,7 @@ export const OFFER_SKETCHPAD_TOOL: AITool = {
 export const TOUR_PROMPT_SECTION = `
 
 ## The editing tour
-The Studio has a fixed one-minute tour of how editing works: the preview (click text or images on the page to edit them), the fields, the proposal (changes are kept safe there, not live yet), the assistant, and Publish. You never write its steps or explain them all in words: start it with start_tour.
+The Studio has a fixed one-minute tour of how editing works: the preview (click text or images on the page to edit them), the fields, where changes wait (in the proposal, or as drafts: safe, and not live yet), the assistant, and Publish. You never write its steps or explain them all in words: start it with start_tour.
 - When someone asks how the Studio works, how to edit, or how to publish, call start_tour without offer: the whole tour, or with \`step\` the one step that answers them ("how do I publish?" is step publish).
 - To offer it when nobody asked, call start_tour with offer: true. Offer it at most once in a conversation, and never: to someone who has finished or turned it down (the tool says so), in the middle of a task, while the preview is being updated, or to someone who clearly knows the Studio already.
 - While the tour is open the person can still write to you: answer them, and they carry on with it.`;
