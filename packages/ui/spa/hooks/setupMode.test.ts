@@ -24,6 +24,9 @@ import {
   noteBuildCall,
   noteTurnEnded,
   reportAssistantUnavailable,
+  noteTurnEndMissed,
+  settleMissedEnd,
+  setupTurnOpen,
   noteWatchedTurn,
   replaySetupSession,
   reportWatched,
@@ -776,6 +779,37 @@ describe("the turn that builds it is the latest one, wherever it runs", () => {
     expect(status()).toBe("failed");
   });
 
+  describe("its end went by while the connection was down", () => {
+    beforeEach(() => {
+      noteFirstTurnSent();
+      noteTurnEndMissed(S1);
+    });
+
+    test("is taken from the transcript", () => {
+      expect(setupTurnOpen(S1)).toBe(true);
+      replay(built);
+      expect(setupTurnOpen(S1)).toBe(false);
+      settleMissedEnd(S1);
+      expect(status()).toBe("ready");
+    });
+
+    test("one that failed: stopped, with the log's words", () => {
+      replay(failed);
+      expect(status()).toBe("failed");
+    });
+
+    test("not in the transcript: open until it is given up on, then stopped", () => {
+      replay([]);
+      expect(setupTurnOpen(S1)).toBe(true);
+      expect(status()).toBe("building");
+      settleMissedEnd(S1);
+      expect(status()).toBe("failed");
+      // It was on its way after all.
+      replay(built);
+      expect(status()).toBe("ready");
+    });
+  });
+
   describe("asked for in the person's own words, after it stopped", () => {
     const mine = says("t2", "Do the opening hours too");
     const done = (id: string): AITranscriptEntry => ({
@@ -872,10 +906,62 @@ describe("the turn that builds it is the latest one, wherever it runs", () => {
       expect(status()).toBe("failed");
     });
 
-    test("code changed after a build that was done is not a part of it", () => {
-      resetSetupTab();
-      replay([...built, mine, edit, ended("t2", "cancelled")]);
-      expect(status()).toBe("ready");
+    describe("after a turn that went well, whose code could not be built", () => {
+      const wentWell = () => {
+        resetSetupTab();
+        doAllSteps();
+        noteFirstTurnSent();
+        noteTurnEnded({ status: "ok" }, S1);
+      };
+      const editNow = () =>
+        noteBuildCall("edit_file", { path: "/src/a.tsx" }, S1);
+
+      test("a fix is a turn that builds it: how it ends decides", () => {
+        wentWell();
+        editNow();
+        expect(status()).toBe("building");
+        noteTurnEnded({ status: "failed", reason: BUILD_STOPPED }, S1);
+        expect(status()).toBe("failed");
+        editNow();
+        noteTurnEnded({ status: "ok" }, S1);
+        expect(status()).toBe("ready");
+      });
+
+      test("the same from the transcript", () => {
+        const read = (reason: string) => {
+          resetSetupTab();
+          replay([...built, mine, edit, ended("t2", reason)]);
+          return status();
+        };
+        expect(read("cancelled")).toBe("failed");
+        expect(read("done")).toBe("ready");
+      });
+
+      test("once it is ready, code changed is not a part of it", () => {
+        const done = [{ state: "done" }, { state: "done" }, { state: "done" }];
+        wentWell();
+        noteSetupReady("setup-1");
+        editNow();
+        noteTurnEnded({ status: "failed", reason: BUILD_STOPPED }, S1);
+        expect(setupModeOf(input({ built: true }))).toMatchObject({
+          status: "ready",
+          steps: done,
+        });
+        // And on the next open, with nothing but what content has.
+        const ready = setup({
+          firstVersion: { status: "ready", proposal: "p1" },
+        });
+        setConversationThread({
+          setup: ready,
+          segments: [{ phase: "code", sessionId: S1 }],
+        });
+        resetSetupTab();
+        reportBuildSteps(PLAN);
+        replay([...built, mine, edit, ended("t2", "cancelled")]);
+        expect(setupModeOf(input({ setup: ready, built: true }))).toMatchObject(
+          { status: "ready", steps: done },
+        );
+      });
     });
 
     test("a fix to a build that was done needs no steps it left out", () => {

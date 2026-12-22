@@ -181,6 +181,7 @@ import {
 } from "./assistantSettings";
 import { useAISearch } from "./useAISearch";
 import { randomUUID } from "../utils/randomUUID";
+import { retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   conversationThread,
   noteThreadSessionBorn,
@@ -190,6 +191,9 @@ import {
 import {
   noteBuildCall,
   noteTurnEnded,
+  noteTurnEndMissed,
+  settleMissedEnd,
+  setupTurnOpen,
   BUILD_STOPPED,
   noteWatchedTurn,
   reportWatched,
@@ -1173,6 +1177,12 @@ export function useAI(
   // settles it.
   const inFlightPromptIdRef = useRef<string | null>(null);
   /**
+   * The prompt that was running when the connection was last lost: only of
+   * that one does "nothing runs" mean its end went by unseen. A prompt sent
+   * since may not have reached the server's books yet.
+   */
+  const strandedPromptRef = useRef<string | null>(null);
+  /**
    * Whether that prompt is running, as state: from the send, not from its
    * first event, as `isStreaming` is. What says a chat must not be moved
    * under its turn (`useThreadInChat`). Set with the ref, always.
@@ -1601,7 +1611,15 @@ export function useAI(
             message.runningAuthorId !== null ||
             message.runningPromptId !== undefined,
         });
-        if (setupBuildingNow() && !setupTabState().awaitingFirstTurn) {
+        const stranded = strandedPromptRef.current;
+        if (
+          stranded !== null &&
+          stranded === inFlightPromptIdRef.current &&
+          message.runningAuthorId === null &&
+          message.runningPromptId === undefined
+        ) {
+          recoverMissedEnd(message.sessionId, stranded);
+        } else if (setupBuildingNow() && !setupTabState().awaitingFirstTurn) {
           readChat(message.sessionId).catch((err: unknown) => {
             Internal.log.debug("Could not read the setup's chat:", err);
           });
@@ -1625,6 +1643,16 @@ export function useAI(
         // The first version, built from another tab: this one tells of it too.
         noteSetupMessage(message.event, sessionId);
         noteWatchedTurn(message.event, sessionId);
+        // Still this tab's lost connection's, for the server, so its end
+        // comes as another's.
+        const stranded = strandedPromptRef.current;
+        if (
+          message.event.type === "ai_turn_ended" &&
+          message.event.id === stranded &&
+          stranded === inFlightPromptIdRef.current
+        ) {
+          recoverMissedEnd(sessionId, stranded);
+        }
         applyWatchedEvent(message.event, {
           chat: chatRef.current,
           activeId: watchedActiveIdRef,
@@ -3952,6 +3980,56 @@ export function useAI(
       }
     };
 
+    /**
+     * This tab's own turn ended while its connection was down, so nothing
+     * more comes for it: the chat's log has what it did and how it ended.
+     */
+    function recoverMissedEnd(sessionId: string, promptId: string): void {
+      strandedPromptRef.current = null;
+      noteTurnEndMissed(sessionId);
+      const open = () => inFlightPromptIdRef.current === promptId;
+      const log: { read: Awaited<ReturnType<typeof readChat>> | null } = {
+        read: null,
+      };
+      retryWithBackoff(
+        async () => {
+          if (!open()) return;
+          log.read = await readChat(sessionId);
+          // The end may still be on its way to the log.
+          if (setupTurnOpen(sessionId)) throw new Error("No end of it yet");
+        },
+        { isTransient: () => true },
+      )
+        .catch((err: unknown) => {
+          Internal.log.debug("Could not read how the turn ended:", err);
+        })
+        .finally(() => {
+          // Left for another chat meanwhile.
+          if (!open()) return;
+          settleMissedEnd(sessionId);
+          retireOffers(promptId);
+          turnTimer.end(promptId);
+          if (log.read !== null && activeIdRef.current === promptId) {
+            chatRef.current?.loadMessages(log.read.shown);
+            takeServerMessages(sessionId, log.read.messages);
+          } else {
+            // Nothing ever came of it, so the message may not have arrived:
+            // it stays in the chat, to be sent again.
+            if (activeIdRef.current !== promptId) {
+              chatRef.current?.startAssistantMessage(promptId);
+            }
+            chatRef.current?.errorAssistantMessage(
+              promptId,
+              "The connection to the assistant was lost before its answer came.",
+            );
+          }
+          activeIdRef.current = null;
+          ownedPromptIdsRef.current.delete(promptId);
+          setInFlightPrompt(null);
+          setIsStreaming(false);
+        });
+    }
+
     /** The resumed turn's held events, in the order they came. */
     function playHeld(resuming: { held: AIServerMessage[] | null }) {
       const held = resuming.held ?? [];
@@ -4324,6 +4402,7 @@ export function useAI(
   useEffect(() => {
     const reconnected = isWsConnected && !wasConnectedRef.current;
     wasConnectedRef.current = isWsConnected;
+    if (!isWsConnected) strandedPromptRef.current = inFlightPromptIdRef.current;
     if (!reconnected) return;
     for (const message of steerLedgerRef.current.toResend()) {
       sendWsMessage(message);

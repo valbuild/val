@@ -355,18 +355,24 @@ function noteBuildWork(sessionId: string | null): void {
 }
 
 /**
- * One of the assistant's calls, live, in the chat it is made in. After a turn
- * that did not finish, one that changes the code is work on what stopped,
- * asked for in the person's own words: with every step reported before it
- * failed, there is nothing left to report, and "fix it" is only code.
+ * One of the assistant's calls, live, in the chat it is made in. While the
+ * first version is not ready, one that changes the code is work on it, asked
+ * for in the person's own words: with every step reported before the turn
+ * failed, or before what it made could not be built, there is nothing left to
+ * report, and "fix it" is only code.
  */
 export function noteBuildCall(
   name: string,
   args: unknown,
   sessionId: string,
 ): void {
-  if (partOf(sessionId) === -1 || tab.firstTurn?.status !== "failed") return;
+  if (partOf(sessionId) === -1 || firstVersionOver()) return;
   if (editsCode(name, args)) noteBuildWork(sessionId);
+}
+
+/** Found ready, here or before: code changed after that is not a part of it. */
+function firstVersionOver(): boolean {
+  return tab.readyHere || threadOfTab()?.setup.firstVersion?.status === "ready";
 }
 
 /** Whether a call changes the site's code: what it was given may be unknown. */
@@ -642,9 +648,11 @@ type BuildingTurnRead = {
 /**
  * The last of the turns that build the first version: the brief's, which is
  * the conversation's first, every Try again's, any other that reports the
- * build's steps, and one that changes the code after one that did not finish.
+ * build's steps, and one that changes the code while it is not ready: after
+ * one that did not finish, or whose code could not be built.
  */
 function latestBuildingTurn(): BuildingTurnRead | null {
+  const over = firstVersionOver();
   let latest: BuildingTurnRead | null = null;
   const segments = threadOfTab()?.segments ?? [];
   segments.forEach(({ sessionId }, index) => {
@@ -670,9 +678,9 @@ function latestBuildingTurn(): BuildingTurnRead | null {
       } else if (
         entry.kind === "tool_call" &&
         (entry.name === REPORT_BUILD_STEPS_TOOL.name ||
-          // As `noteBuildCall` has it: only after one that did not finish.
+          // As `noteBuildCall` has it.
           (latest !== null &&
-            latest.outcome?.status !== "ok" &&
+            (latest.outcome?.status !== "ok" || !over) &&
             editsCode(entry.name, entry.arguments)))
       ) {
         if (latest !== turn) {
@@ -824,6 +832,41 @@ export function reportAssistantUnavailable(
 /** Try again, where the assistant could not start. */
 export async function askForAssistantAgain(): Promise<void> {
   await retryAssistant();
+}
+
+/**
+ * The connection was lost while a turn of this tab's ran in `sessionId`, and
+ * content says none runs there now: its end went by unseen. It is in the
+ * chat's transcript, which counts for the turn from here
+ * ({@link replaySetupSession}); one that has no end there either is settled
+ * by {@link settleMissedEnd}.
+ */
+export function noteTurnEndMissed(sessionId: string): void {
+  if (!tab.awaitingFirstTurn) return;
+  seenTurns += 1;
+  set({
+    ...tab,
+    awaitingFirstTurn: false,
+    buildingTurn: { ...(tab.buildingTurn ?? newestTurn(null)), sessionId },
+  });
+}
+
+/** Whether how the turn that builds it ended, in `sessionId`, is not known. */
+export function setupTurnOpen(sessionId: string): boolean {
+  return (
+    tab.buildingTurn?.sessionId === sessionId &&
+    tab.firstTurn === null &&
+    partOf(sessionId) !== -1
+  );
+}
+
+/** After {@link noteTurnEndMissed}, with no end in the transcript: lost. */
+export function settleMissedEnd(sessionId: string): void {
+  if (!setupTurnOpen(sessionId)) return;
+  noteTurnEnded(
+    { status: "failed", reason: stoppedWords("disconnected") },
+    sessionId,
+  );
 }
 
 /**
