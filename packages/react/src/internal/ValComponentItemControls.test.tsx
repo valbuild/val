@@ -2,11 +2,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ItemControls } from "./ValComponentItemControls";
 
-function show() {
-  const onRemove = jest.fn();
-  render(
+function controls(top: number, onRemove: () => void) {
+  return (
     <ItemControls
-      rect={{ top: 100, left: 0, width: 400, height: 100 }}
+      rect={{ top, left: 0, width: 400, height: 100 }}
       bounds={{ top: 0, left: 0, right: 1000, bottom: 800 }}
       index={1}
       count={3}
@@ -18,8 +17,13 @@ function show() {
       onOpen={() => {}}
       onOpenComponent={() => {}}
       onRemove={onRemove}
-    />,
+    />
   );
+}
+
+function show() {
+  const onRemove = jest.fn();
+  render(controls(100, onRemove));
   return onRemove;
 }
 
@@ -91,5 +95,29 @@ describe("removing a section", () => {
     expect(studio).toHaveBeenCalledTimes(1);
     window.removeEventListener("keydown", studio);
     expect(onRemove).not.toHaveBeenCalled();
+  });
+
+  test("the question follows the toolbar when the page scrolls under it", () => {
+    // jsdom lays nothing out: the toolbar is where its style puts it
+    jest
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return new DOMRect(0, parseFloat(this.style.top), 200, 32);
+      });
+    jest
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(80);
+    const below = window.innerHeight - 40;
+    const { rerender } = render(controls(100, () => {}));
+    fireEvent.click(remove());
+    const question = screen.getByRole("dialog");
+    expect(question.style.top).toBe("100%");
+    rerender(controls(below, () => {}));
+    expect(question.style.bottom).toBe("100%");
+    rerender(controls(100, () => {}));
+    expect(question.style.top).toBe("100%");
+    // The same box all along, with the focus where it was
+    expect(document.activeElement).toBe(cancel());
+    jest.restoreAllMocks();
   });
 });

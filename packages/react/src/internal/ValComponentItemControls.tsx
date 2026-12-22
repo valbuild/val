@@ -394,12 +394,22 @@ function ConfirmRemove({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  // Under the toolbar, unless that is below the window: then over it
+  // Under the toolbar, unless that is below the window and there is room over
+  // it. Asked again on every render, which is what a scroll or a resize that
+  // moves the toolbar is here; and of the toolbar rather than of the box, or
+  // the answer would depend on the one before it.
   const [above, setAbove] = useState(false);
+  useLayoutEffect(() => {
+    const height = ref.current?.offsetHeight;
+    const toolbar = ref.current?.parentElement?.getBoundingClientRect();
+    if (height === undefined || toolbar === undefined) return;
+    setAbove(
+      toolbar.bottom + height > window.innerHeight && toolbar.top >= height,
+    );
+  });
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    setAbove(element.getBoundingClientRect().bottom > window.innerHeight);
     // The answer that loses nothing, for an Enter pressed once too often
     cancelRef.current?.focus({ preventScroll: true });
     // Not every environment has it (jsdom); the box is simply there then
