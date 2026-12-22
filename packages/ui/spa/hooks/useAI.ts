@@ -207,7 +207,8 @@ import {
   noteSetupEvent,
   noteSetupMessage,
   replaySetup,
-  replaySetupSnapshot,
+  setupTakeover,
+  type SetupTakeover,
   reportAssistantConnected,
 } from "./setupLog";
 import { toast } from "../components/designSystem/sonner";
@@ -416,6 +417,7 @@ export function useAI(
       sessionId: string,
       /** The chat's running turn, which this Studio re-attached to. */
       snapshot?: TurnSnapshot,
+      takeover?: SetupTakeover,
     ): Promise<{ messages: ServerMessage[]; shown: ChatMessage[] }> => {
       const turnsSeen = setupTurnsSeen();
       const [res, transcript] = await Promise.all([
@@ -425,13 +427,13 @@ export function useAI(
             // The first version's steps, what was done of them, and how the
             // turn that builds it ended, when this is a part of its
             // conversation.
-            replaySetup(sessionId, res, turnsSeen, snapshot);
+            if (takeover === undefined) replaySetup(sessionId, res, turnsSeen);
+            else takeover.read(res, turnsSeen);
             return res;
           })
           .catch((err: unknown) => {
             Internal.log.debug("Could not read the chat's transcript:", err);
-            if (snapshot !== undefined)
-              replaySetupSnapshot(sessionId, snapshot);
+            takeover?.read(null, turnsSeen);
             return null;
           }),
       ]);
@@ -1288,6 +1290,8 @@ export function useAI(
     promptId: string;
     sessionId: string;
     held: AIServerMessage[] | null;
+    /** The setup's log of it, once its snapshot came. */
+    log: SetupTakeover | null;
   } | null>(null);
   // Pending ask_user_question tool calls, as toolCallId -> the id of the
   // assistant message that opened the card. Needed to reject them on session
@@ -1537,7 +1541,8 @@ export function useAI(
         const sessionId = message.sessionId;
         // The log as it is now: what it has of the turn up to `afterSeq` was
         // written after the chat was first read, perhaps.
-        readChat(sessionId, snapshot)
+        resuming.log = setupTakeover(sessionId, snapshot);
+        readChat(sessionId, snapshot, resuming.log)
           .then((res) => {
             if (sessionIdRef.current !== sessionId) return;
             chatRef.current?.loadMessages(res.shown, message.id);
@@ -1589,10 +1594,11 @@ export function useAI(
           setInFlightPrompt(resumed);
           activeIdRef.current = resumed;
           setIsStreaming(true);
-          const taken = {
+          const taken: NonNullable<typeof resumeRef.current> = {
             promptId: resumed,
             sessionId: message.sessionId,
             held: [],
+            log: null,
           };
           resumeRef.current = taken;
           // A content service that sends no snapshot (before #450): the
@@ -1600,6 +1606,7 @@ export function useAI(
           setTimeout(() => {
             if (taken.held === null) return;
             if (activeIdRef.current === resumed) activeIdRef.current = null;
+            taken.log?.goOn();
             playHeld(taken);
           }, SNAPSHOT_WAIT_MS);
         }

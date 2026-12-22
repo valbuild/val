@@ -52,10 +52,16 @@ export type SetupStop =
  */
 export function SetupStopped({
   stop,
+  previewError = null,
   lines,
   onClose,
 }: {
   stop: SetupStop;
+  /**
+   * What was made could not be built either, where something else is in the
+   * way first: the assistant, which would fix it, cannot be reached.
+   */
+  previewError?: string | null;
   lines: SetupLogLine[];
   /** The card goes into the assistant. */
   onClose: () => void;
@@ -76,6 +82,15 @@ export function SetupStopped({
         <b className="font-semibold">{titleOf(stop)}</b>
       </div>
       <Why stop={stop} />
+      {previewError !== null && stop.kind !== "preview-failed" && (
+        <>
+          <p className="m-0 text-[12.5px] leading-normal text-fg-secondary">
+            The preview could not be built either. The assistant can fix it once
+            it is back.
+          </p>
+          <BuildError error={previewError} />
+        </>
+      )}
       <SetupWindow lines={lines} />
       <div className="mt-0.5 flex flex-wrap items-center gap-2">
         <Again stop={stop} />
@@ -159,6 +174,25 @@ function Again({ stop }: { stop: SetupStop }) {
   );
 }
 
+/** The builder's own words, for whoever wants them. */
+function BuildError({ error }: { error: string }) {
+  return (
+    <details className="group text-[12.5px] text-fg-secondary">
+      <summary className="flex cursor-pointer list-none items-center gap-1 hover:text-fg-primary [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          size={12}
+          aria-hidden="true"
+          className="transition-transform group-open:rotate-90"
+        />
+        Details
+      </summary>
+      <pre className="m-0 mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg bg-bg-float-raised p-2.5 font-mono text-[11px] leading-normal [overflow-wrap:anywhere]">
+        {error}
+      </pre>
+    </details>
+  );
+}
+
 function Why({ stop }: { stop: SetupStop }) {
   const said = "m-0 text-[12.5px] leading-normal text-fg-secondary";
   const quiet = "m-0 text-[12.5px] leading-normal text-fg-secondary-alt";
@@ -184,19 +218,7 @@ function Why({ stop }: { stop: SetupStop }) {
             written is kept. Try again and the assistant looks for the error and
             fixes it.
           </p>
-          <details className="group text-[12.5px] text-fg-secondary">
-            <summary className="flex cursor-pointer list-none items-center gap-1 hover:text-fg-primary [&::-webkit-details-marker]:hidden">
-              <ChevronRight
-                size={12}
-                aria-hidden="true"
-                className="transition-transform group-open:rotate-90"
-              />
-              Details
-            </summary>
-            <pre className="m-0 mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg bg-bg-float-raised p-2.5 font-mono text-[11px] leading-normal [overflow-wrap:anywhere]">
-              {stop.error}
-            </pre>
-          </details>
+          <BuildError error={stop.error} />
         </>
       );
     case "assistant-unreachable":

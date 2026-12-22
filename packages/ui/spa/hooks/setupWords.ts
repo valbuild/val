@@ -256,7 +256,15 @@ function pageWords(file: string): string | null {
 function routeWords(segments: readonly string[]): string {
   const named = segments.filter((segment) => !segment.startsWith("["));
   const last = named.at(-1);
-  if (last === undefined) return "the front page";
+  if (last === undefined) {
+    // Only parameters: `/[slug]` is every page's. A language, or a part the
+    // address may leave out (`{-$locale}`), is the front page's still.
+    return segments.every((segment) =>
+      /^\[\[(?!\.)|^\[(locale|lang|language)\]$/i.test(segment),
+    )
+      ? "the front page"
+      : "the pages";
+  }
   // `/posts/[slug]` is every post's page.
   const many = segments.at(-1)?.startsWith("[") === true;
   return `the ${humanize(last)} ${many ? "pages" : "page"}`;

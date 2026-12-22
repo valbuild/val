@@ -12,6 +12,7 @@ import {
   noteFirstTurnSent,
   noteSetupReady,
   noteTurnEnded,
+  reportAssistantUnavailable,
   reportChatPhase,
   resetSetupTab,
   setupModeNow,
@@ -513,6 +514,20 @@ describe("Try again with code mode off", () => {
     expect(conversationThread()?.setup.id).toBe("setup-1");
     await act(async () => reportChatPhase("code"));
     expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  test("the assistant could not start, and another chat is open: Try again goes back to the setup's", async () => {
+    const retry = jest.fn();
+    stopped(<SetupBuildPill />);
+    act(() => {
+      reportAssistantUnavailable({ kind: "no-model" }, retry);
+      setConversationThread(null);
+      reportChatPhase("code");
+    });
+    await tryAgain();
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(conversationThread()?.setup.id).toBe("setup-1");
+    expect(setupTabState().chatPhase).toBe(null);
   });
 
   test("another chat opened, or the setup dismissed, while code mode turns on: nothing is sent", async () => {

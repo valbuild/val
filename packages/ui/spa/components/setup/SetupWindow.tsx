@@ -125,7 +125,12 @@ export function SetupWindow({ lines }: { lines: SetupLogLine[] }) {
           <Line
             key={line.id}
             line={line}
-            whole={open}
+            // Cut only where there is a "Show all" to read the rest with.
+            whole={
+              open ||
+              !more ||
+              (lines.length === LINES_SHOWN && "but-on-a-phone")
+            }
             // Two on a phone, where the card has less room.
             className={
               !open && index === 0 && shown.length === LINES_SHOWN
@@ -173,7 +178,7 @@ function Line({
 }: {
   line: SetupLogLine;
   /** Shown whole rather than cut at one line. */
-  whole: boolean;
+  whole: boolean | "but-on-a-phone";
   /** `flex`, or hidden where there is less room. */
   className: string;
 }) {
@@ -211,10 +216,12 @@ function Line({
       <span
         className={cn(
           "min-w-0",
-          whole ? "[overflow-wrap:anywhere]" : "truncate",
+          whole === true ? "[overflow-wrap:anywhere]" : "truncate",
+          whole === "but-on-a-phone" &&
+            "sm:overflow-visible sm:whitespace-normal sm:[overflow-wrap:anywhere]",
           line.state === "said" && "italic",
         )}
-        title={whole ? undefined : line.text}
+        title={whole === true ? undefined : line.text}
       >
         {lineWords(line)}
       </span>

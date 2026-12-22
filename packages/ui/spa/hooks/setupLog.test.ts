@@ -20,6 +20,7 @@ import {
   previewBuildNow,
   replaySetup,
   replaySetupSnapshot,
+  setupTakeover,
   resetSetupLog,
   setupBarNow,
   setupLogEntriesNow,
@@ -332,6 +333,67 @@ test("taken over, and the transcript cannot be read: what the snapshot has", () 
   resetSetupLog();
   replaySetupSnapshot("22222222-2222-4222-8222-222222222222", snapshot);
   expect(texts()).toEqual([]);
+});
+
+test("taken over, and the transcript comes after the turn went on: nothing written since is lost", () => {
+  const entries = transcriptOfATurn().slice(0, 6);
+  const snapshot: TurnSnapshot = {
+    turnId: "turn-1",
+    afterSeq: 6,
+    entries: [],
+    streaming: { text: "Now I add the me", thinking: "" },
+  };
+  for (const late of [whole(entries), null]) {
+    resetSetupLog();
+    const takeover = setupTakeover(SESSION, snapshot);
+    takeover.goOn();
+    say("nu page");
+    takeover.read(late, setupTurnsSeen());
+    say(" and its prices. Then");
+    expect(texts().at(-1)).toBe(
+      "said: Now I add the menu page and its prices.",
+    );
+  }
+  // In time, it goes on from the snapshot, and only once.
+  resetSetupLog();
+  const takeover = setupTakeover(SESSION, snapshot);
+  takeover.read(whole(entries), setupTurnsSeen());
+  takeover.goOn();
+  say("nu page. Then");
+  expect(texts().at(-1)).toBe("said: Now I add the menu page.");
+});
+
+test("two steps with the same words are two lines, live and read again", () => {
+  const plan = {
+    steps: [
+      { id: "home-hero", doing: "Writing the hero", done: "Hero" },
+      { id: "menu-hero", doing: "Writing its hero", done: "Hero" },
+    ],
+  };
+  const calls: [string, unknown][] = [
+    ["d1", plan],
+    ["d2", { done: "home-hero" }],
+    ["d3", { done: "menu-hero" }],
+    // Said again: no line.
+    ["d4", { done: "menu-hero" }],
+  ];
+  for (const [id, args] of calls) call(id, "report_build_steps", args);
+  const lines = texts();
+  expect(lines).toHaveLength(3);
+  expect(lines[1]).toBe(lines[2]);
+  const entries = calls.map(([toolCallId, args], index) => ({
+    kind: "tool_call" as const,
+    seq: index + 1,
+    turnId: "turn-1",
+    iteration: 1,
+    // Not the ids it had live.
+    toolCallId: `read-${toolCallId}`,
+    name: "report_build_steps",
+    arguments: args,
+  }));
+  replaySetup(SESSION, whole(entries.slice(1, 3)), setupTurnsSeen());
+  replaySetup(SESSION, whole(entries), setupTurnsSeen());
+  expect(texts().filter((text) => text === lines[1])).toHaveLength(2);
 });
 
 test("a report the tool refuses is no line, live and from the transcript", () => {

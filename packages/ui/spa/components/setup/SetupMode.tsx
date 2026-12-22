@@ -24,7 +24,6 @@ import type { ShellLogo } from "../shell/types";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
 import { useSiteLinks } from "../../hooks/conversationThread";
 import {
-  askForAssistantAgain,
   announcesReady,
   carryOnMessage,
   closeSetupCard,
@@ -49,7 +48,7 @@ import {
 import { ReadyCard, ReadyChoicesInChat } from "./ReadyChoices";
 import { CardButton, SetupStopped, type SetupStop } from "./SetupStopped";
 import { useSetupTour } from "./setupTour";
-import { useAskToBuild } from "./useAskToBuild";
+import { askForSetupAgain, useAskToBuild } from "./useAskToBuild";
 import { SetupWindow, useSetupWindowLines } from "./SetupWindow";
 
 /**
@@ -529,6 +528,7 @@ function CardStatus({
     return (
       <SetupStopped
         stop={stopOf(mode, onTryAgain)}
+        previewError={mode.buildError}
         lines={lines}
         onClose={onClose}
       />
@@ -576,11 +576,11 @@ function stopOf(
   const { unavailable } = mode;
   switch (unavailable?.kind) {
     case "assistant-unreachable":
-      return { ...unavailable, onTryAgain: askForAssistantAgain };
+      return { ...unavailable, onTryAgain: askForSetupAgain };
     case "no-model":
-      return { ...unavailable, onTryAgain: askForAssistantAgain };
+      return { ...unavailable, onTryAgain: askForSetupAgain };
     case "out-of-credits":
-      return { ...unavailable, onTryAgain: askForAssistantAgain };
+      return { ...unavailable, onTryAgain: askForSetupAgain };
     case "signed-out":
       return { ...unavailable, signInHref: signInHref() };
     case undefined:
@@ -614,6 +614,9 @@ function BuildProgress({ steps }: { steps: BuildStepView[] }) {
   const planned = steps.length > 0;
   const allDone = planned && steps.every((step) => step.state === "done");
   const percent = (share: number) => `${share * 100}%`;
+  // What was full before any step is drawn ahead of them (`bar.lead`), so
+  // theirs add up to less than 1: tracks that do leave the rest empty.
+  const all = steps.reduce((sum, step) => sum + step.share, 0) || 1;
   return (
     <div
       className="-mx-0.5 flex"
@@ -634,7 +637,7 @@ function BuildProgress({ steps }: { steps: BuildStepView[] }) {
         style={{
           width: percent(BAR_STEPS * (1 - bar.lead)),
           gridTemplateColumns: planned
-            ? steps.map((step) => `minmax(0, ${step.share}fr)`).join(" ")
+            ? steps.map((step) => `minmax(0, ${step.share / all}fr)`).join(" ")
             : "minmax(0, 1fr)",
         }}
       >
@@ -780,7 +783,7 @@ function TryAgainButton({
         if (mode.unavailable !== null) {
           // Still spent: the assistant says so, with the ways to get more.
           if (mode.unavailable.kind === "out-of-credits") openAIChat();
-          void askForAssistantAgain();
+          void askForSetupAgain();
           return;
         }
         void ask(carryOnMessage(mode.buildError), noteFirstTurnSent);

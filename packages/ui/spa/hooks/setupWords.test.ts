@@ -44,6 +44,9 @@ test.each([
   // TanStack's routes, by what they are to a visitor.
   ["/src/routes/index.tsx", "the front page"],
   ["/src/routes/_site.index.val.ts", "the front page"],
+  ["/src/routes/{-$locale}/index.tsx", "the front page"],
+  ["/src/routes/$slug.tsx", "the pages"],
+  ["/src/routes/$.tsx", "the pages"],
   ["src/routes/_site.menu.tsx", "the Menu page"],
   ["/src/routes/wedding-cakes.val.ts", "the Wedding cakes page"],
   ["/src/routes/posts.$postId.tsx", "the Posts pages"],
@@ -53,6 +56,9 @@ test.each([
   ["/src/routes/api/$.ts", "the site's code"],
   // Next's.
   ["/app/page.tsx", "the front page"],
+  ["/app/[locale]/page.tsx", "the front page"],
+  ["/app/[slug]/page.tsx", "the pages"],
+  ["/app/[[...slug]]/page.tsx", "the pages"],
   ["/src/app/(site)/menu/page.val.ts", "the Menu page"],
   ["/app/blogs/[blog]/page.val.ts", "the Blogs pages"],
   ["/app/layout.tsx", "the site's frame"],

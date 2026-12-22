@@ -3,6 +3,7 @@ import { useAIChatActions } from "../AIChatActionsContext";
 import { toast } from "../designSystem/sonner";
 import { codeModeState, turnOnCodeMode } from "../../proposals/codeMode";
 import {
+  askForAssistantAgain,
   noteAskingToBuild,
   reportChatPhase,
   setupChatNow,
@@ -15,6 +16,21 @@ import { returnToThreadOfTab } from "../../hooks/conversationThread";
 
 /** How long the chat gets to be in code mode's part once it is on. */
 const CHAT_WAIT_MS = 30_000;
+
+/**
+ * Back into the setup's own conversation, where another chat is open: what
+ * is asked for the first version, and the brief, go there.
+ */
+function backToSetupChat(): void {
+  // Where the chat was says nothing of the one it goes back to.
+  if (returnToThreadOfTab()) reportChatPhase(null);
+}
+
+/** Try again where the assistant cannot start: it is asked for once more. */
+export async function askForSetupAgain(): Promise<void> {
+  backToSetupChat();
+  await askForAssistantAgain();
+}
 
 /**
  * Try again: asks the assistant to go on with a first version that stopped.
@@ -57,8 +73,7 @@ export function useAskToBuild(): {
           },
         });
       };
-      // Where the chat was says nothing of the one it goes back to.
-      if (returnToThreadOfTab()) reportChatPhase(null);
+      backToSetupChat();
       // The chat is what the message is sent from.
       if (setupChatNow(setupId) !== "there") openAIChat();
       if (codeModeState().proposal?.on === false) {

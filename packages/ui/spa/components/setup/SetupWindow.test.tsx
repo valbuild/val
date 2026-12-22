@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
+  reportProposalUpdating,
   resetConversationThreads,
   setConversationThread,
   type SetupForStudio,
@@ -10,6 +11,7 @@ import {
   noteSetupMessage,
   reportAssistantConnected,
   resetSetupLog,
+  setupBarNow,
 } from "../../hooks/setupLog";
 import {
   firstVersionBuilding,
@@ -78,6 +80,7 @@ beforeEach(() => {
   resetSetupTab();
   resetSetupLog();
   resetProposalBuild();
+  reportProposalUpdating(null);
   resetConversationThreads();
   reportCodeMode({ name: "p1", displayName: "First version", on: true });
   setConversationThread({ setup: SETUP, segments: [] });
@@ -159,6 +162,29 @@ test("exactly three lines: a phone, which hides the first, can show them all", (
   expect(screen.getAllByTestId("setup-line")[0].className).not.toContain(
     "hidden",
   );
+});
+
+test("a line is cut only where Show all has the rest of it", () => {
+  render(<SetupPromptCard />);
+  const words = () => screen.getAllByTestId("setup-line").at(-1)?.lastChild;
+  const cut = () => {
+    const el = words();
+    if (!(el instanceof HTMLElement)) throw new Error("No words");
+    return {
+      phone: el.className.includes("truncate"),
+      wider:
+        el.className.includes("truncate") &&
+        !el.className.includes("sm:whitespace-normal"),
+    };
+  };
+  // Two lines, and no button.
+  expect(cut()).toEqual({ phone: false, wider: false });
+  // Three: only a phone has the button.
+  call("1", "read_file", { path: "/src/styles.css" });
+  expect(cut()).toEqual({ phone: true, wider: false });
+  answered("1");
+  call("2", "write_files", { files: [{ path: "/src/routes/index.tsx" }] });
+  expect(cut()).toEqual({ phone: true, wider: true });
 });
 
 test("what happens now is read aloud as it changes, without the seconds", () => {
@@ -410,6 +436,55 @@ test("out of free AI: why, and the chat's ways to get more", async () => {
   expect(link("Use your own key")).toBe("https://admin.val.build/key");
   act(() => reportAssistantUnavailable(null, () => {}));
   expect(screen.getByTestId("setup-card-building")).toBeTruthy();
+});
+
+test("the preview could not be built, and the assistant is gone: both are said", () => {
+  render(<SetupPromptCard />);
+  act(() => {
+    reportProposalUpdating("p1", "Price is not exported");
+    reportBuildSteps(PLAN);
+    reportBuildSteps({ done: "hero" });
+    reportBuildSteps({ done: "menu" });
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "ok" }, null);
+    reportAssistantUnavailable(
+      { kind: "out-of-credits", credits: CREDITS },
+      () => {},
+    );
+  });
+  expect(screen.getByText("You've used your free AI.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Upgrade to Pro" })).toBeTruthy();
+  expect(screen.getByText("Price is not exported")).toBeTruthy();
+});
+
+test("planned again with a step half done: the steps still fill their part of the bar", () => {
+  render(<SetupPromptCard />);
+  act(() => {
+    reportBuildSteps(PLAN);
+    for (const id of ["w1", "w2"]) {
+      noteSetupEvent(
+        {
+          type: "call",
+          id,
+          name: "write_files",
+          arguments: { files: [{ path: `/src/${id}.tsx` }] },
+        },
+        null,
+      );
+      noteSetupEvent({ type: "call-ended", id, ok: true }, null);
+    }
+    reportBuildSteps({
+      steps: [...PLAN.steps, { id: "about", doing: "About", done: "About" }],
+    });
+  });
+  expect(setupBarNow().lead).toBeGreaterThan(0);
+  const tracks = [
+    ...screen
+      .getByTestId("setup-progress")
+      .style.gridTemplateColumns.matchAll(/([\d.]+)fr/g),
+  ].map((match) => Number(match[1]));
+  expect(tracks).toHaveLength(3);
+  expect(tracks.reduce((sum, track) => sum + track, 0)).toBeCloseTo(1);
 });
 
 test("the preview could not be built: the error is under Details, and the assistant can fix it", () => {

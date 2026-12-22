@@ -77,7 +77,7 @@ export type SetupLogEntry =
   | { kind: "said"; id: string; text: string }
   | { kind: "planned"; id: string; steps: number }
   /** A step of the plan done, in the plan's words: "Hero". */
-  | { kind: "finished"; id: string; text: string };
+  | { kind: "finished"; id: string; step: string; text: string };
 
 export type SetupLog = {
   entries: SetupLogEntry[];
@@ -264,11 +264,11 @@ function reported(
   // A step reported twice is done once.
   if (
     text === undefined ||
-    log.entries.some((e) => e.kind === "finished" && e.text === text)
+    log.entries.some((e) => e.kind === "finished" && e.step === report.done)
   ) {
     return next;
   }
-  return withLine(next, now, { kind: "finished", id, text });
+  return withLine(next, now, { kind: "finished", id, step: report.done, text });
 }
 
 /** The events a transcript's entries are, in order. */
@@ -320,7 +320,6 @@ export function replayedLog(
     (log, event) => logged(log, event, null),
     EMPTY_LOG,
   );
-  if (current.entries.length === 0) return read;
   const here = new Map(current.entries.map((entry) => [entry.id, entry]));
   const entries = read.entries.map((entry) => {
     const mine = here.get(entry.id);
@@ -330,12 +329,12 @@ export function replayedLog(
   });
   const inRead = new Set(read.entries.map((entry) => entry.id));
   const finished = new Set(
-    read.entries.flatMap((e) => (e.kind === "finished" ? [e.text] : [])),
+    read.entries.flatMap((e) => (e.kind === "finished" ? [e.step] : [])),
   );
   const only = current.entries.filter(
     (entry) =>
       !inRead.has(entry.id) &&
-      !(entry.kind === "finished" && finished.has(entry.text)),
+      !(entry.kind === "finished" && finished.has(entry.step)),
   );
   return {
     entries: [...entries, ...only],
@@ -600,6 +599,47 @@ export function replaySetupSnapshot(
   const read = setupEntriesRead();
   replayBuildSteps(withSnapshot(read, snapshot));
   replayTakenOver(read, snapshot);
+}
+
+/** A running turn taken over: what the log has of it from before. */
+export type SetupTakeover = {
+  /** The chat's transcript came; `null` for one that could not be read. */
+  read: (transcript: SetupTranscript | null, turnsSeen: number) => void;
+  /** The turn's events go on now, whether it came or not. */
+  goOn: () => void;
+};
+
+/**
+ * The turn's events go on from where the snapshot was, once: with the
+ * transcript, or from the snapshot alone when that takes too long. One that
+ * comes after that only adds what came before, as any other read of the chat:
+ * put back to the snapshot, the log would lose what was written since.
+ */
+export function setupTakeover(
+  sessionId: string,
+  snapshot: TurnSnapshot,
+): SetupTakeover {
+  let waiting = true;
+  return {
+    read: (transcript, turnsSeen) => {
+      const inTime = waiting;
+      waiting = false;
+      if (transcript !== null) {
+        replaySetup(
+          sessionId,
+          transcript,
+          turnsSeen,
+          inTime ? snapshot : undefined,
+        );
+      } else if (inTime) {
+        replaySetupSnapshot(sessionId, snapshot);
+      }
+    },
+    goOn: () => {
+      if (waiting) replaySetupSnapshot(sessionId, snapshot);
+      waiting = false;
+    },
+  };
 }
 
 /**
