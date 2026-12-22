@@ -29,7 +29,9 @@ import {
   FIRST_VERSION_WRITES_HELD,
   announcesReady,
   closeSetupCard,
+  leaveSetup,
   noteFirstTurnSent,
+  noteSetupLeft,
   noteSetupReady,
   useSetupMode,
   useSetupModeFact,
@@ -86,6 +88,13 @@ export function SetupModeDriver() {
   useEffect(() => {
     if (tell !== null) noteSetupReady(tell);
   }, [tell]);
+  // Left on this open, or on one that could not tell content.
+  const over = useSetupModeFact((mode) =>
+    mode.kind === "on" && mode.tellOver ? mode.setupId : null,
+  );
+  useEffect(() => {
+    if (over !== null) noteSetupLeft(over);
+  }, [over]);
   return null;
 }
 
@@ -292,19 +301,23 @@ export function SetupPromptCard({
   const reducedMotion = usePrefersReducedMotion();
   const [closing, setClosing] = useState(false);
   const setupId = mode.kind === "on" ? mode.setupId : null;
+  // Closed where it stopped, the person goes on in the assistant without
+  // the setup; closed while it is built, they follow it there.
+  const stopped = mode.kind === "on" && mode.status === "failed";
+  const putAway = stopped ? leaveSetup : closeSetupCard;
   const close = useCallback(() => {
     if (setupId === null || closing) return;
     if (reducedMotion) {
-      closeSetupCard(setupId);
+      putAway(setupId);
       return;
     }
     setClosing(true);
-  }, [setupId, closing, reducedMotion]);
+  }, [setupId, closing, reducedMotion, putAway]);
   useEffect(() => {
     if (!closing || setupId === null) return;
-    const timer = setTimeout(() => closeSetupCard(setupId), CLOSE_MS);
+    const timer = setTimeout(() => putAway(setupId), CLOSE_MS);
     return () => clearTimeout(timer);
-  }, [closing, setupId]);
+  }, [closing, setupId, putAway]);
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {
@@ -737,6 +750,7 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
   const announcing = announcesReady(mode);
   const over = mode.status === "ready" && !announcing;
   if (over && mode.steps.length === 0) return null;
+  const finished = mode.steps.filter((step) => step.state === "done").length;
   return (
     <div className="flex flex-col gap-3" data-testid="setup-build">
       {!over && (
@@ -758,8 +772,14 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
               size={12}
               className={cn("transition-transform", open && "rotate-90")}
             />
-            <Check size={12} className="text-[#38cd98]" />
-            Built the first version · {mode.steps.length} steps
+            {finished === mode.steps.length ? (
+              <>
+                <Check size={12} className="text-[#38cd98]" />
+                Built the first version · {finished} steps
+              </>
+            ) : (
+              `The first version · ${finished} of ${mode.steps.length} steps`
+            )}
           </button>
           {open && <BuildSteps steps={mode.steps} />}
         </div>

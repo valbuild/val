@@ -59,8 +59,10 @@ Everything else is the Studio's:
   tells it again until content answers that it has it (`tellContent`).
 - **Stopped** is never content's: the turn failed or was stopped (also read
   from the transcript after a reload), or it ended well and what it made could
-  not be built (`codeFailed`). Either way Try again is offered, which asks the
-  assistant to carry on, and its turn is then the one that counts.
+  not be built (`codeFailure`; `buildError` has the builder's words). Either way
+  Try again is offered, which asks the assistant to carry on, and its turn is
+  then the one that counts. Closing the card there is the other way on
+  (`leaveSetup`): below.
 
 ## The states, and when it is over
 
@@ -82,6 +84,14 @@ than an ordinary, unlocked Studio until the thread is read. It is taken out
 once it is ready. That a setup is over is also noted in the browser
 (`val:setup-done:<id>`), only so an old link that still names it does not draw
 the setup's frame while content is asked again.
+
+**Where it stopped, the person is never held there.** Closing the card of a
+stopped first version ends the setup without it: an ordinary proposal at once,
+with the assistant open on the conversation and what was built, and nothing
+announced. It is noted in the browser first (`val:setup-left:<id>`), because an
+assistant that cannot be reached is the same connection content is told over;
+content is told (`firstVersion: "ready"`, `card` closed) then, or on the next
+open. The steps row says how far it came ("1 of 3 steps").
 
 ## Arrival
 

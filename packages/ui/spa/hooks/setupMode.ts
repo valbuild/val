@@ -23,7 +23,9 @@ import {
 import type { AITool } from "./useAIWebSocket";
 import {
   proposalFactsNow,
+  rememberSetupLeft,
   setupKnownDone,
+  setupWasLeft,
   setupProposalName,
   subscribeConversationThread,
   subscribeProposalFacts,
@@ -88,6 +90,8 @@ export type SetupTabState = {
   closedHere: boolean;
   /** The first version was found ready here. */
   readyHere: boolean;
+  /** The setup the person left here, unfinished (`leaveSetup`). */
+  left: string | null;
   /**
    * The brief went out from this tab (or Try again did), and its turn has
    * not ended: the next turn of this tab's to end is the first one.
@@ -127,6 +131,7 @@ const EMPTY: SetupTabState = {
   firstTurn: null,
   closedHere: false,
   readyHere: false,
+  left: null,
   awaitingFirstTurn: false,
   turnRunning: false,
   lastEnded: null,
@@ -166,6 +171,7 @@ export function useSetupTab(): SetupTabState {
 
 /** For tests and stories: forget everything this tab knew. */
 export function resetSetupTab(state: Partial<SetupTabState> = {}): void {
+  known = null;
   set({ ...EMPTY, ...state });
 }
 
@@ -390,6 +396,24 @@ export function closeSetupCard(setupId: string): void {
   tellContent(setupId, { closed: true });
 }
 
+/**
+ * On from a first version that stopped, in the assistant: the setup is over
+ * without it, for good. The Studio is an ordinary proposal's from here, with
+ * what was built and the conversation, and the next open is one too. Known
+ * in this browser at once, since the assistant that cannot be reached is
+ * also the way to content; content is told when it can be, now or on the
+ * next open (`tellOver`).
+ */
+export function leaveSetup(setupId: string): void {
+  rememberSetupLeft(setupId);
+  if (tab.left !== setupId) set({ ...tab, left: setupId });
+}
+
+/** Content is told that a setup the person left is over: `SetupModeDriver`. */
+export function noteSetupLeft(setupId: string): void {
+  tellContent(setupId, { closed: true, firstVersion: "ready" });
+}
+
 /** The first version is ready: here at once, and for content, once. */
 export function noteSetupReady(setupId: string): void {
   if (tab.readyHere) return;
@@ -455,12 +479,19 @@ export type SetupMode =
       /** Why the first turn failed, in the assistant's words. */
       failure: string | null;
       /**
+       * `failed` because what the assistant made could not be built: the
+       * builder's own words, for "Details" and for the assistant.
+       */
+      buildError: string | null;
+      /**
        * Ready by what this tab saw, and content not told yet: the Studio
        * tells it (`noteSetupReady`).
        */
       tellReady: boolean;
       /** Found ready by this tab, which told content. */
       readyHere: boolean;
+      /** Left by the person, and content not told yet (`noteSetupLeft`). */
+      tellOver: boolean;
     };
 
 export type SetupModeInput = {
@@ -476,8 +507,13 @@ export type SetupModeInput = {
    * show the first version's changes.
    */
   updating: boolean;
-  /** That code could not be built, and nothing is on its way (`codeFailed`). */
-  buildFailed?: boolean;
+  /** Why that code could not be built (`codeFailure`). */
+  buildError?: string | null;
+  /**
+   * The person left the setup on an earlier open (`setupWasLeft`), whatever
+   * content says: it may not have been told.
+   */
+  leftBefore?: boolean;
   /** The session that builds the first version: the thread's first. */
   firstSession: string | null;
   /** The setup in the address the tab opened with (`?setup=`), if any. */
@@ -523,6 +559,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     plan.length > 0 && plan.every((step) => finishedSteps.has(step.id));
   const landed = input.built && !input.updating;
   const readyOnServer = setup.firstVersion.status === "ready";
+  const left = state.left === setup.id || input.leftBefore === true;
   const readySeen =
     firstTurn?.status === "ok"
       ? landed
@@ -536,17 +573,21 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
    * not going to make it ready, so it stopped here, with Try again. Not
    * while a turn runs, which may be the assistant fixing it.
    */
+  const buildError =
+    firstTurn?.status !== "failed" &&
+    !state.turnRunning &&
+    !state.awaitingFirstTurn &&
+    (firstTurn?.status === "ok" || allDone)
+      ? (input.buildError ?? null)
+      : null;
   const failure =
     firstTurn?.status === "failed"
       ? firstTurn.reason
-      : input.buildFailed === true &&
-          !state.turnRunning &&
-          !state.awaitingFirstTurn &&
-          (firstTurn?.status === "ok" || allDone)
+      : buildError !== null
         ? BUILD_FAILED
         : null;
   const status: "building" | "ready" | "failed" =
-    readyOnServer || state.readyHere || readySeen
+    readyOnServer || state.readyHere || left || readySeen
       ? "ready"
       : failure !== null
         ? "failed"
@@ -555,6 +596,8 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     status === "ready"
       ? -1
       : plan.findIndex((step) => !finishedSteps.has(step.id));
+  // Over without being finished: its steps say how far it came.
+  const unfinished = left || firstTurn?.status === "failed";
   const shares = stepShares(state.build);
   const steps = plan.map(
     (step, index): BuildStepView => ({
@@ -562,7 +605,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
       share: shares[index] ?? 0,
       detail: finishedSteps.get(step.id) ?? step.detail,
       state:
-        status === "ready" || finishedSteps.has(step.id)
+        (status === "ready" && !unfinished) || finishedSteps.has(step.id)
           ? "done"
           : index === doingIndex
             ? "doing"
@@ -589,8 +632,11 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
           },
     progress: status === "ready" ? 1 : shownFraction(state.build),
     failure: status === "failed" ? failure : null,
-    tellReady: status === "ready" && !readyOnServer && !state.readyHere,
+    buildError: status === "failed" ? buildError : null,
+    tellReady:
+      status === "ready" && !readyOnServer && !state.readyHere && !left,
     readyHere: state.readyHere,
+    tellOver: left && !readyOnServer && !state.readyHere,
   };
 }
 
@@ -602,9 +648,20 @@ let last: {
   tab: SetupTabState;
   built: boolean;
   updating: boolean;
-  buildFailed: boolean;
+  buildError: string | null;
   mode: SetupMode;
 } | null = null;
+
+/**
+ * Whether the thread's setup was left on an earlier open: read once per
+ * setup, since leaving it on this one is the tab's own (`left`).
+ */
+let known: { id: string; left: boolean } | null = null;
+
+function leftBefore(id: string): boolean {
+  if (known?.id !== id) known = { id, left: setupWasLeft(id) };
+  return known.left;
+}
 
 /**
  * Setup mode now, from the stores it is made of: the thread, this tab, the
@@ -622,11 +679,10 @@ export function setupModeNow(): SetupMode {
     setup === null || setup.firstVersion === null
       ? null
       : (setup.firstVersion.proposal ?? setupProposalName(setup));
-  const known = proposal === null ? null : proposalFactsNow(proposal);
-  const built =
-    known?.facts != null && (known.facts.built || known.facts.published);
-  const updating = known?.updating === true;
-  const buildFailed = known?.buildFailed === true;
+  const now = proposal === null ? null : proposalFactsNow(proposal);
+  const built = now?.facts != null && (now.facts.built || now.facts.published);
+  const updating = now?.updating === true;
+  const buildError = now?.buildError ?? null;
   if (
     last !== null &&
     last.setup === setup &&
@@ -636,7 +692,7 @@ export function setupModeNow(): SetupMode {
     last.tab === tab &&
     last.built === built &&
     last.updating === updating &&
-    last.buildFailed === buildFailed
+    last.buildError === buildError
   ) {
     return last.mode;
   }
@@ -646,7 +702,8 @@ export function setupModeNow(): SetupMode {
     tab,
     built,
     updating,
-    buildFailed,
+    buildError,
+    leftBefore: setup !== null && leftBefore(setup.id),
     firstSession,
     arrivingSetupId: arriving,
   });
@@ -660,7 +717,7 @@ export function setupModeNow(): SetupMode {
     tab,
     built,
     updating,
-    buildFailed,
+    buildError,
     mode,
   };
   return mode;

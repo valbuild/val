@@ -66,19 +66,21 @@ export function codeOutstanding(code: ProposalCodeState | null): boolean {
 }
 
 /**
- * Whether the proposal's code could not be built, and nothing is on its way
- * to change that: not a build that is due or being made. The first version
- * is not going to be ready by waiting then (`hooks/setupMode.ts`).
+ * Why the proposal's code could not be built, in the builder's words, when
+ * nothing is on its way to change that; `null` otherwise, also for a build
+ * that is due or being made. The first version is not going to be ready by
+ * waiting then (`hooks/setupMode.ts`).
  */
-export function codeFailed(code: ProposalCodeState | null): boolean {
+export function codeFailure(code: ProposalCodeState | null): string | null {
   switch (code?.state) {
     case "failed":
+      return code.error;
     case "dependencies-failed":
-      return true;
+      return code.error ?? "Its dependencies could not be built.";
     case "lockfile":
-      return !code.computing && code.error !== null;
+      return code.computing ? null : code.error;
     default:
-      return false;
+      return null;
   }
 }
 

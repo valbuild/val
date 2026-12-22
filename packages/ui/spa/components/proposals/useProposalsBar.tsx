@@ -162,7 +162,7 @@ import {
   reportProposalUpdating,
 } from "../../hooks/conversationThread";
 import {
-  codeFailed,
+  codeFailure,
   codeOutstanding,
   contentIsWorkingOn,
   proposalCodeState,
@@ -537,10 +537,10 @@ export function useProposalsBar({
   }, [listed, currentJson, listedSiteUrl, domainsUrl]);
   // Any code not served yet holds setup mode's ready, not only a build.
   const updatingName = codeOutstanding(code) ? (here?.name ?? null) : null;
-  const buildFailed = codeFailed(code);
+  const buildError = codeFailure(code);
   useEffect(() => {
-    reportProposalUpdating(updatingName, buildFailed);
-  }, [updatingName, buildFailed]);
+    reportProposalUpdating(updatingName, buildError);
+  }, [updatingName, buildError]);
   const waitingOnContent = here !== null && contentIsWorkingOn(currentJson);
   useEffect(() => {
     if (!waitingOnContent) return;

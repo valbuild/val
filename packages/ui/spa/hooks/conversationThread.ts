@@ -822,9 +822,14 @@ let facts: {
   site: SiteLinks;
   /** The proposal whose code is being built now, as the top bar knows. */
   updating: string | null;
-  /** That code could not be built, and nothing is on its way (`codeFailed`). */
-  failed: boolean;
-} = { byName: new Map(), site: NO_SITE_LINKS, updating: null, failed: false };
+  /** Why that code could not be built (`codeFailure`). */
+  buildError: string | null;
+} = {
+  byName: new Map(),
+  site: NO_SITE_LINKS,
+  updating: null,
+  buildError: null,
+};
 const factListeners = new Set<() => void>();
 
 export function reportProposalFacts(
@@ -855,16 +860,16 @@ export function reportProposalFacts(
 
 /**
  * The proposal this Studio is in has code not served yet (`codeOutstanding`:
- * being built, due a build, installing, or failed), or `null`; and whether
- * it failed (`codeFailed`). What says whether a first version that was built
+ * being built, due a build, installing, or failed), or `null`; and why
+ * it failed (`codeFailure`). What says whether a first version that was built
  * is the one with the assistant's changes (`setupMode.ts`).
  */
 export function reportProposalUpdating(
   name: string | null,
-  failed = false,
+  buildError: string | null = null,
 ): void {
-  if (facts.updating === name && facts.failed === failed) return;
-  facts = { ...facts, updating: name, failed };
+  if (facts.updating === name && facts.buildError === buildError) return;
+  facts = { ...facts, updating: name, buildError };
   for (const listener of factListeners) listener();
 }
 
@@ -872,12 +877,12 @@ export function reportProposalUpdating(
 export function proposalFactsNow(name: string): {
   facts: ProposalFacts | null;
   updating: boolean;
-  buildFailed: boolean;
+  buildError: string | null;
 } {
   return {
     facts: facts.byName.get(name) ?? null,
     updating: facts.updating === name,
-    buildFailed: facts.updating === name && facts.failed,
+    buildError: facts.updating === name ? facts.buildError : null,
   };
 }
 
@@ -917,28 +922,53 @@ export function pictureFile(picture: { name: string; dataUrl: string }): File {
 }
 
 /*
- * The setups content has said are over, remembered in this browser. Content
- * is what decides it (`firstVersion.status`); this only spares a link that
- * still names one (`?setup=`) the wait for content to say so again, with the
- * setup's card on screen meanwhile (`setupMode.ts`, `arriving`). Without it
- * the Studio asks, as it does the first time.
+ * The setups that are over, remembered in this browser, each by what ended
+ * it:
+ *
+ * - `done`: content said so (`firstVersion.status`). Content decides it; this
+ *   only spares a link that still names the setup (`?setup=`) the wait for
+ *   content to say so again, with the setup's card on screen meanwhile.
+ * - `left`: the person went on without it (`leaveSetup`). Holds here also
+ *   while content has not been told, which it cannot be when the assistant
+ *   is not reached: it is the same connection.
  */
-export function noteSetupDone(setup: SetupForStudio): void {
-  if (setup.firstVersion?.status !== "ready") return;
+type SetupOver = "done" | "left";
+
+function rememberSetupOver(id: string, how: SetupOver): void {
   try {
-    localStorage.setItem(`val:setup-done:${setup.id}`, "1");
+    localStorage.setItem(`val:setup-${how}:${id}`, "1");
   } catch {
     // Storage off: content is asked.
   }
 }
 
-/** Whether content has said, in this browser, that setup `id` is over. */
-export function setupKnownDone(id: string): boolean {
+function setupOver(id: string, how: SetupOver): boolean {
   try {
-    return localStorage.getItem(`val:setup-done:${id}`) !== null;
+    return localStorage.getItem(`val:setup-${how}:${id}`) !== null;
   } catch {
     return false;
   }
+}
+
+function noteSetupDone(setup: SetupForStudio): void {
+  if (setup.firstVersion?.status === "ready") {
+    rememberSetupOver(setup.id, "done");
+  }
+}
+
+/** The person went on without setup `id`: for good, in this browser. */
+export function rememberSetupLeft(id: string): void {
+  rememberSetupOver(id, "left");
+}
+
+/** Whether the person went on without setup `id`, now or on an earlier open. */
+export function setupWasLeft(id: string): boolean {
+  return setupOver(id, "left");
+}
+
+/** Whether setup `id` is known, in this browser, to be over. */
+export function setupKnownDone(id: string): boolean {
+  return setupOver(id, "done") || setupOver(id, "left");
 }
 
 /**

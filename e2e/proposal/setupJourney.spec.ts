@@ -437,6 +437,51 @@ test("what the assistant made could not be built: stopped, with Try again, not b
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
 });
 
+test("stopped, and closed to go on in the assistant: an ordinary proposal with the conversation, for good", async ({
+  page,
+}) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await mock.aiScript({
+    steps: [report(PLAN), report({ done: "hero" })],
+    fail: "The model is overloaded",
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  const studio = studioOf(page);
+  await expect(studio.getByTestId("setup-card-failed")).toBeVisible({
+    timeout: 120_000,
+  });
+  // The first telling is lost: the way out does not depend on it.
+  await mock.loseSetupUpdates(1);
+  await studio
+    .getByTestId("setup-card-failed")
+    .getByRole("button", { name: "Close" })
+    .click();
+  // The assistant is open on the conversation, and nothing is held back.
+  await expectOrdinaryProposal(page);
+  await expect(studio.getByTestId("setup-steps-done")).toContainText(
+    "1 of 3 steps",
+  );
+  await shot(page, "6-stopped-closed");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("panel"))
+    .toBe("ai");
+
+  // Not back on a reload, also before content has heard of it.
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+  await expectOrdinaryProposal(page);
+  await expect.poll(firstVersion, { timeout: 60_000 }).toBe("ready");
+
+  // And the assistant carries on as in any chat, with nothing announced.
+  await mock.aiScript({ steps: [], response: "The menu is there now." });
+  await send(page, "Add the menu");
+  await expect(studio.getByText("The menu is there now.")).toBeVisible({
+    timeout: 60_000,
+  });
+  expect(await stagesOf(page)).toEqual(["studio"]);
+});
+
 test("from the site, code mode with a setup lands in the proposal, in setup mode", async ({
   page,
 }) => {
