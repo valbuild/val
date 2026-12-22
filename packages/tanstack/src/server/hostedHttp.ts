@@ -1,4 +1,4 @@
-import type { ValModules } from "@valbuild/core";
+import type { ValConfig, ValModules } from "@valbuild/core";
 import type { ValHttpMode } from "./initValServer";
 
 /**
@@ -14,20 +14,28 @@ import type { ValHttpMode } from "./initValServer";
  * source to save into. With the same options, the API and the MCP also share
  * one runtime (`valRuntime`), so an edit through either is read by both.
  *
+ * The config too, as the API got it: the wired file adds what the platform
+ * says to the app's own (`VAL_PROJECT`, for a repository whose `val.config`
+ * names no project), and an MCP with only the app's config refused to start
+ * for want of a project the API had.
+ *
  * Recorded when `initValServer` is called -- which is when the wired file is
  * imported, with the route tree, before any request -- and read by the MCP's
  * first request (`initValMcp` loads lazily). A WeakMap, so a hot reload's new
  * `valModules` starts clean.
  */
-const hosted = new WeakMap<ValModules, ValHttpMode>();
+export type HostedServer = { http: ValHttpMode; config: ValConfig };
+
+const hosted = new WeakMap<ValModules, HostedServer>();
 
 export function rememberHostedHttp(
   valModules: ValModules,
   http: ValHttpMode,
+  config: ValConfig,
 ): void {
-  hosted.set(valModules, http);
+  hosted.set(valModules, { http, config });
 }
 
-export function hostedHttpOf(valModules: ValModules): ValHttpMode | undefined {
+export function hostedHttpOf(valModules: ValModules): HostedServer | undefined {
   return hosted.get(valModules);
 }

@@ -8,12 +8,13 @@ import {
 import { keptOnce } from "@valbuild/shared/internal";
 import { VERSION } from "../version";
 import { hostedHttpOf } from "./hostedHttp";
+import type { HostedServer } from "./hostedHttp";
 import type { ValHttpMode } from "./initValServer";
 
-function withHosted(http: ValHttpMode | undefined): {
+function withHosted(hosted: HostedServer | undefined): {
   server?: ValHttpMode;
 } {
-  return http !== undefined ? { server: http } : {};
+  return hosted !== undefined ? { server: hosted.http } : {};
 }
 
 /**
@@ -68,15 +69,20 @@ export function initValMcp(
   // fails every other request awaiting it. One that fails is loaded again.
   const loadMcp = keptOnce(
     (): Promise<ValMcp> =>
-      import("@valbuild/mcp").then(({ initValMcp: initValMcpCore }) =>
-        initValMcpCore(valModules, config, {
-          ...opts,
-          versions: { next: tanstackVersion },
-          // What the API was given, read at the first MCP request: see
-          // `hostedHttp.ts`.
-          ...withHosted(hostedHttpOf(valModules)),
-        }),
-      ),
+      import("@valbuild/mcp").then(({ initValMcp: initValMcpCore }) => {
+        // What the API was given -- its config and its http options -- read
+        // at the first MCP request: see `hostedHttp.ts`.
+        const hosted = hostedHttpOf(valModules);
+        return initValMcpCore(
+          valModules,
+          hosted !== undefined ? { ...config, ...hosted.config } : config,
+          {
+            ...opts,
+            versions: { next: tanstackVersion },
+            ...withHosted(hosted),
+          },
+        );
+      }),
   );
   // `VAL_MCP=off` is answered here, without loading `@valbuild/mcp`: a site
   // that turned MCP off should not pay for Val's server to say so.

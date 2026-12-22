@@ -415,7 +415,8 @@ export function initValServer(
 } {
   const draftMode = opts?.draftMode ?? valDraftMode();
   // For the MCP endpoint: see `hostedHttp.ts`.
-  if (opts?.http !== undefined) rememberHostedHttp(valModules, opts.http);
+  if (opts?.http !== undefined)
+    rememberHostedHttp(valModules, opts.http, config);
   return {
     valApiHandler: initValApiHandler(
       valModules,

@@ -1066,7 +1066,10 @@ and the dependencies too, without which the save before a code write has no
 its `http` options by project (`hostedHttp.ts`), and its `initValMcp` passes
 them to `@valbuild/mcp` as `server` at the first MCP request. The wired file
 is imported with the route tree, before any request, so they are there. Same
-options, so the API and the MCP share one runtime too. `@valbuild/next` has
+options, so the API and the MCP share one runtime too. The config goes with
+them, as the API got it: the wired file adds the platform's `VAL_PROJECT` to
+the app's own, and an MCP given only the app's config would refuse to start
+for a repository whose `val.config` names no project. `@valbuild/next` has
 no such wiring: Val's hosting builds TanStack Start.
 
 **Not built, and why.**
