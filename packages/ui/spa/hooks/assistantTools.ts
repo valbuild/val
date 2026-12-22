@@ -21,6 +21,7 @@ import {
 import { MESSAGE_VERIFIER_TOOL, VERIFY_TOOL } from "../proposals/pageCheck";
 import { withWebSearchWaits } from "./webSearchGate";
 import { REPORT_BUILD_STEPS_TOOL } from "./setupMode";
+import { OFFER_SKETCHPAD_TOOL, START_TOUR_TOOL } from "./onboardingOffers";
 import { type WebSearchAsk, withWebSearchRequest } from "./webSearchSetting";
 
 /*
@@ -570,6 +571,8 @@ export type AssistantToolsInput = {
   webSearchSetting: WebSearchAsk;
   /** The first version of a new site is being built: `report_build_steps`. */
   setupBuild?: boolean;
+  /** The editing tour can be shown: `start_tour`. */
+  tour?: boolean;
 };
 
 /**
@@ -582,7 +585,8 @@ export function assistantTools(input: AssistantToolsInput): AITool[] {
       [
         ...ALL_TOOLS,
         ...(input.guides ? [SHOW_GUIDE_TOOL] : []),
-        ...(input.sketchpads ? SKETCHPAD_TOOLS : []),
+        ...(input.sketchpads ? [OFFER_SKETCHPAD_TOOL, ...SKETCHPAD_TOOLS] : []),
+        ...(input.tour === true ? [START_TOUR_TOOL] : []),
         ...(input.page
           ? [READ_PAGE_TOOL, READ_PAGE_LOG_TOOL, INTERACT_PAGE_TOOL]
           : []),

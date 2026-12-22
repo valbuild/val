@@ -1,5 +1,13 @@
 /** @jest-environment jsdom */
+import { Profiler } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { initVal, Internal } from "@valbuild/core";
+import { sourcePathOfChild } from "../../utils/sourcePath";
+import {
+  editingTourRun,
+  reportPreviewPaths,
+  resetPreviewReports,
+} from "./editingTour";
 import { Shell } from "./Shell";
 import { mockSelectionIds, mockShellData } from "./mockShellData";
 import { mockCanvasPage } from "./canvas/mockCanvasPage";
@@ -375,5 +383,84 @@ describe("tourTargetsOnScreen", () => {
       };
     };
     expect(tourTargetsOnScreen(root)).toEqual(["page:/"]);
+  });
+});
+
+describe("the editing tour's steps, which follow the preview", () => {
+  const { s, c } = initVal();
+  const pagePath = Internal.getValPath(
+    c.define("/app/page.val.ts", s.object({ title: s.string() }), {
+      title: "Fresh bread daily",
+    }),
+  );
+  if (pagePath === undefined) throw new Error("a module has a path");
+  const heading = sourcePathOfChild(pagePath, "title");
+  afterEach(() => resetPreviewReports());
+
+  test("are followed while it is open, and not once it is closed", () => {
+    const readSource = jest.fn(() => ({ title: "Fresh bread daily" }));
+    const rendered = jest.fn();
+    function Chat() {
+      const tour = useShellTour();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            tour?.start(
+              editingTourRun({
+                place: "proposal",
+                readSource,
+                sketchpadOpen: false,
+              }),
+            )
+          }
+        >
+          Show me
+        </button>
+      );
+    }
+    setWidth(1440);
+    render(
+      <Profiler id="shell" onRender={rendered}>
+        <ValThemeProvider
+          theme="dark"
+          setTheme={() => undefined}
+          config={undefined}
+        >
+          <ValPortalProvider>
+            <TooltipProvider>
+              <Shell
+                data={mockShellData}
+                theme="dark"
+                onThemeChange={() => undefined}
+                initialSelectionId={mockSelectionIds.home}
+                initialPanel="ai"
+                aiEnabled
+                aiSlot={<Chat />}
+                canvasPage={mockCanvasPage}
+                mode="http"
+              />
+            </TooltipProvider>
+          </ValPortalProvider>
+        </ValThemeProvider>
+      </Profiler>,
+    );
+    fireEvent.click(screen.getByText("Show me"));
+    act(() => reportPreviewPaths([heading]));
+    expect(screen.queryAllByText(/Click your heading/)).not.toHaveLength(0);
+
+    fireEvent.click(screen.getByText("End tour"));
+    act(() => jest.advanceTimersByTime(1000));
+    expect(screen.queryByText("End tour")).toBeNull();
+    rendered.mockClear();
+    readSource.mockClear();
+    act(() => reportPreviewPaths([]));
+    act(() => reportPreviewPaths([heading]));
+    expect(readSource).not.toHaveBeenCalled();
+    expect(rendered).not.toHaveBeenCalled();
+
+    // Opened again, it follows the preview again.
+    fireEvent.click(screen.getByText("Show me"));
+    expect(screen.queryAllByText(/Click your heading/)).not.toHaveLength(0);
   });
 });

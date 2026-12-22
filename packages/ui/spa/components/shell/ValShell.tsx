@@ -2,6 +2,7 @@ import {
   CommentsFollowChat,
   CommentsProvider,
 } from "../comments/CommentsContext";
+import { reportPreviewLocation, reportPreviewPaths } from "./editingTour";
 import {
   firstVersionBuilding as isFirstVersionBuilding,
   useSetupModeFact,
@@ -1130,6 +1131,10 @@ const ValShellBody = memo(function ValShellBody({
    * Studio a second time, for a list that said what it had said.
    */
   const [canvasPaths, setCanvasPaths] = useState<SourcePath[]>([]);
+  // What the editing tour finds the page's heading in (`editingTour.ts`).
+  useEffect(() => {
+    reportPreviewPaths(canvasPaths);
+  }, [canvasPaths]);
   const setCanvasElements = useCallback((elements: ValCanvasElement[]) => {
     const seen = new Set<string>();
     const ordered: SourcePath[] = [];
@@ -1557,6 +1562,7 @@ const ValShellBody = memo(function ValShellBody({
           (isPicking && inlineEditingPath === null ? focusedPath : null)
         }
         onElements={setCanvasElements}
+        onLocation={reportPreviewLocation}
         /*
          * Two things happen on a pick, and they belong to different owners.
          * The shell opens the field, because it owns navigation; the canvas is

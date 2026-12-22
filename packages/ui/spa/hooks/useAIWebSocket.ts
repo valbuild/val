@@ -15,6 +15,7 @@ import {
   type ThreadRequester,
 } from "./conversationThread";
 import { ValClient } from "@valbuild/shared/internal";
+import { registerTourRequester, type TourRequester } from "./tourSeen";
 import { studioAITurnTrace, withTraceRequest } from "./aiTurnTrace";
 import { randomUUID } from "../utils/randomUUID";
 import {
@@ -1053,6 +1054,20 @@ export function useAIWebSocket(
       ),
     [threadRequests],
   );
+  const tourOnSocket = useCallback<TourRequester>(
+    (state, timeoutMs) =>
+      threadRequests.tour(
+        (message) => {
+          const ws = wsRef.current;
+          if (ws?.readyState !== WebSocket.OPEN) return false;
+          ws.send(JSON.stringify(message));
+          return true;
+        },
+        state,
+        timeoutMs,
+      ),
+    [threadRequests],
+  );
   const writeSetupOnSocket = useCallback<SetupWriter>(
     (setupId, update, timeoutMs) =>
       threadRequests.update(
@@ -1134,6 +1149,7 @@ export function useAIWebSocket(
         askForCredits(ws);
         registerThreadRequester(requestThread);
         registerSetupWriter(writeSetupOnSocket);
+        registerTourRequester(tourOnSocket);
       };
 
       ws.onmessage = (event) => {
@@ -1175,6 +1191,7 @@ export function useAIWebSocket(
         setIsConnected(false);
         registerThreadRequester(null);
         registerSetupWriter(null);
+        registerTourRequester(null);
         threadRequests.settleAll();
         if (wsRef.current === ws) {
           wsRef.current = null;
@@ -1191,7 +1208,7 @@ export function useAIWebSocket(
     } catch (e) {
       failed(e instanceof Error ? e.message : "Could not reach the assistant");
     }
-  }, [failed, requestThread, writeSetupOnSocket, threadRequests]);
+  }, [failed, requestThread, writeSetupOnSocket, tourOnSocket, threadRequests]);
 
   const scheduleReconnect = useCallback(() => {
     if (reconnectTimerRef.current) return;
