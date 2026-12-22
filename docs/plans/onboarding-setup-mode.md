@@ -95,12 +95,18 @@ that turn has ended well and its build is served. It is the same record whether
 the turn was sent here, watched from another tab or read after a reload.
 
 A turn asked for in the person's own words builds it too when it reports the
-build's steps (`report_build_steps`), and after one that did not finish also
-when it changes the code: with every step reported, "fix it" is only code. After
-one that did not finish, every step has to be done when it ends. No turn counts that failed or was stopped,
-whatever it reported. One that the log has no end of, with nobody at work on
+build's steps (`report_build_steps`), and while the site is not ready also when
+it changes the code: with every step reported, "fix it" is only code, whether
+the turn before it stopped or what it made could not be built. After one that
+did not finish, every step has to be done when it ends. No turn counts that
+failed or was stopped, whatever it reported. One that the log has no end of, with nobody at work on
 it, is stopped as well: the content service went down under it, and there is
 Try again.
+
+A turn can also end while the connection is down. When it is back and content
+says nothing runs, the chat is read again for how the turn ended
+(`recoverMissedEnd` in `useAI`); with no end there after a few reads, it is
+stopped.
 
 Ready is told to content and is for good, so it waits until every part of the
 conversation after the turn known has been read: any of them can have a later

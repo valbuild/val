@@ -464,6 +464,75 @@ test("what the assistant made could not be built: stopped, with Try again, not b
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
 });
 
+test("could not be built, and the fix asked for in the person's own words is stopped: still stopped, also after a reload", async ({
+  page,
+}) => {
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.serverBuilds({ delayMs: 300, fail: "Unexpected token" });
+  await mock.aiScript({
+    steps: [
+      report(PLAN),
+      writeFile('export const hero = "Bakery";\n'),
+      ...PLAN.steps.map(({ id }) => report({ done: id })),
+    ],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "failed");
+
+  // Half a fix, which can be built.
+  await mock.serverBuilds({ delayMs: 300 });
+  await mock.aiScript({
+    steps: [writeFile('export const hero = "Half";\n'), hold("never")],
+    response: ANSWER,
+  });
+  await send(page, "Fix it");
+  await expectStage(page, "building");
+  await studioOf(page).getByRole("button", { name: "Stop generating" }).click();
+  await expectStage(page, "failed");
+  await page.waitForTimeout(3_000);
+  await expectStage(page, "failed");
+  await page.reload();
+  await expectStage(page, "failed");
+  await page.waitForTimeout(1_500);
+  expect(await stagesOf(page)).not.toContain("ready");
+  expect(await firstVersion()).toBe("building");
+});
+
+test("the connection is lost while it builds, and the turn ends before it is back: ready, with the answer in the chat", async ({
+  page,
+}) => {
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.relayTurns();
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await mock.aiScript({
+    steps: [report(PLAN), report({ done: "hero" }), hold("offline")],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "building");
+  const studio = studioOf(page);
+  await expect(studio.getByTestId("setup-pill")).toContainText("2/3", {
+    timeout: 60_000,
+  });
+  await mock.aiOffline(true, { drop: true });
+  await mock.aiRelease("offline");
+  await expect
+    .poll(async () => (await mock.aiState()).runningTurns.length)
+    .toBe(0);
+  await expectStage(page, "building");
+  await mock.aiOffline(false);
+  await expectStage(page, "ready");
+  await expect(studio.getByText(ANSWER).first()).toBeVisible();
+  await expect(
+    studio.getByRole("button", { name: "Stop generating" }),
+  ).toHaveCount(0);
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+});
+
 test("everything can be edited while it builds, and is kept", async ({
   page,
 }) => {
