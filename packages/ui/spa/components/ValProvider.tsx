@@ -55,6 +55,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
+import { setTourPerson } from "../hooks/tourSeen";
 import {
   hasRemoteFileSchema,
   ImageMetadata,
@@ -743,6 +744,8 @@ export function ValProvider({
    */
   const statProfileId =
     "data" in stat && stat.data ? stat.data.profileId : null;
+  // Whose account a tour finished or turned down belongs on (`tourSeen.ts`).
+  useEffect(() => setTourPerson(statProfileId), [statProfileId]);
   /**
    * Unpublished changes the server threw away because it could not read them.
    *

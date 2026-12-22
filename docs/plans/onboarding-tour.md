@@ -123,10 +123,12 @@ ways, and each is read as "not kept here":
 - Nothing, within 4 seconds. `hooks/tourSeen.ts` is the client side;
   `e2e/mock-content-host` keeps it as content does (`mock.tour(...)`).
 
-A choice is held in this browser (`val:tour:unsent`) until the account
+A choice is held in this browser (`val:tour:unsent:<person>`) until the account
 confirms it, and sent again on every connection until it does: one made with
 the socket down, or before content kept the tour, still reaches the account.
-The Studio's other tour writes `val:tour:completed` too, and is never sent.
+It is held under the id of the person who made it and sent only for them:
+someone else signing in at the same address does not get it. The Studio's
+other tour writes `val:tour:completed` too, and is never sent.
 
 What counts:
 

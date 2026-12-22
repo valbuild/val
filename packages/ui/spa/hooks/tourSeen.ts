@@ -33,11 +33,13 @@ const DISMISSED_KEY = "val:tour:dismissed";
 /**
  * What the person chose that their account has not confirmed: the socket was
  * down, or content does not keep the tour yet. Sent again on every
- * connection until it does. Its own key, not the two above: the Studio's
- * other tour writes `val:tour:completed` too (`tourSteps.ts`), and having
- * taken that one is not something to put on the account.
+ * connection until it does -- by the person who chose it, whose id the key
+ * ends in: someone else signing in at this address must not have it put on
+ * their account. Its own key, not the two above: the Studio's other tour
+ * writes `val:tour:completed` too (`tourSteps.ts`), and having taken that
+ * one is not something to put on the account.
  */
-const UNSENT_KEY = "val:tour:unsent";
+const UNSENT_KEY = "val:tour:unsent:";
 /**
  * Content that does not know the tour's messages says so at once (an
  * id-less `error`); this is for one that says nothing. Short, because the
@@ -50,6 +52,10 @@ let requester: TourRequester | null = null;
 /** Whether the account has answered: until then every connection asks. */
 let answered = false;
 let unsent: "completed" | "dismissed" | null = null;
+/** Who is signed in; `null` until known, and always locally. */
+let person: string | null = null;
+/** Moves when someone else signs in: an answer to the last one is not theirs. */
+let turn = 0;
 const listeners = new Set<() => void>();
 
 function set(next: TourSeen): void {
@@ -95,9 +101,9 @@ function further<T extends TourSeen>(a: T, b: T): T {
 }
 
 function readUnsent(): "completed" | "dismissed" | null {
-  if (unsent !== null) return unsent;
+  if (unsent !== null || person === null) return unsent;
   try {
-    const stored = localStorage.getItem(UNSENT_KEY);
+    const stored = localStorage.getItem(UNSENT_KEY + person);
     return stored === "completed" || stored === "dismissed" ? stored : null;
   } catch {
     return null;
@@ -106,9 +112,11 @@ function readUnsent(): "completed" | "dismissed" | null {
 
 function writeUnsent(state: "completed" | "dismissed" | null): void {
   unsent = state;
+  // Nobody's yet: held by this page, and kept once it is known whose it is.
+  if (person === null) return;
   try {
-    if (state === null) localStorage.removeItem(UNSENT_KEY);
-    else localStorage.setItem(UNSENT_KEY, state);
+    if (state === null) localStorage.removeItem(UNSENT_KEY + person);
+    else localStorage.setItem(UNSENT_KEY + person, state);
   } catch {
     // Storage off: held for as long as this page is open.
   }
@@ -125,10 +133,31 @@ function accountHas(tour: StoredTour): void {
 }
 
 /**
+ * Who is signed in, as the Studio learns it. `null` is not knowing, not
+ * signing out, and changes nothing.
+ */
+export function setTourPerson(id: string | null): void {
+  if (id === null || id === person) return;
+  const before = person;
+  person = id;
+  if (before !== null) {
+    // Someone else, in the same page: nothing known of the last one holds.
+    turn += 1;
+    unsent = null;
+    answered = false;
+    set("unknown");
+  } else if (unsent !== null) {
+    writeUnsent(unsent);
+  }
+  registerTourRequester(requester);
+}
+
+/**
  * The socket is up (or down). Up, a choice the account has not confirmed is
  * sent again (the answer says what the account has, as asking does);
  * otherwise the account is asked, until it has answered once. No answer
- * falls back to this browser's storage.
+ * falls back to this browser's storage, and so does not knowing who this is
+ * (local development), where a choice could not be kept to be sent.
  */
 export function registerTourRequester(impl: TourRequester | null): void {
   requester = impl;
@@ -137,9 +166,11 @@ export function registerTourRequester(impl: TourRequester | null): void {
   // Known here at once: the person chose it, whatever the account says.
   if (waiting !== null) set(further(seen, waiting));
   if (waiting === null && answered) return;
+  const asked = turn;
   void impl(waiting, TIMEOUT_MS).then((answer) => {
-    if (answer === null) set(further(seen, fromStorage()));
-    else accountHas(answer.tour);
+    if (asked !== turn) return;
+    if (answer !== null) accountHas(answer.tour);
+    if (answer === null || person === null) set(further(seen, fromStorage()));
   });
 }
 
@@ -153,8 +184,9 @@ export function markTour(state: "completed" | "dismissed"): void {
   toStorage(state);
   const waiting = readUnsent();
   writeUnsent(waiting === null ? state : further(waiting, state));
+  const asked = turn;
   void requester?.(state, TIMEOUT_MS).then((answer) => {
-    if (answer !== null) accountHas(answer.tour);
+    if (answer !== null && asked === turn) accountHas(answer.tour);
   });
 }
 
@@ -183,6 +215,8 @@ export function useTourSeen(): TourSeen {
 export function resetTourSeen(state: TourSeen = "unknown"): void {
   answered = false;
   unsent = null;
+  person = null;
+  turn += 1;
   requester = null;
   set(state);
 }

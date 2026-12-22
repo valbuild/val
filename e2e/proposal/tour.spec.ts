@@ -269,6 +269,43 @@ test("content that does not keep the tour: offered, and Not now kept in this bro
   expect(calls.at(-1)?.isError).toBe(true);
 });
 
+test("a choice the account never got is not put on the next person's", async ({
+  page,
+  context,
+}) => {
+  // Not kept by the service yet, so it waits in this browser.
+  await mock.tour(false);
+  const offered = {
+    steps: [
+      { type: "tool" as const, name: "start_tour", arguments: { offer: true } },
+    ],
+    response: "Any time.",
+  };
+  await mock.aiScript(offered);
+  await openChat(page);
+  await send(page, "Thanks");
+  const offer = studioOf(page).getByTestId("offer-tour");
+  await expect(offer).toBeVisible({ timeout: 60_000 });
+  await offer.getByRole("button", { name: "Not now" }).click();
+  await expect(studioOf(page).getByTestId("offer-tour-declined")).toBeVisible();
+
+  // Someone else signs in here, and the service keeps the tour now.
+  await mock.tour(null);
+  await context.addCookies([sessionCookie("linus")]);
+  await openChat(page);
+  await mock.aiScript(offered);
+  await send(page, "Hello");
+  await expect(offer).toBeVisible({ timeout: 60_000 });
+  expect(await mock.tourState()).toBeNull();
+
+  // The first one back: theirs is sent.
+  await context.addCookies([sessionCookie("ada")]);
+  await openChat(page);
+  await expect
+    .poll(async () => (await mock.tourState()) || null)
+    .toMatchObject({ state: "dismissed" });
+});
+
 test("Sketch it together: a first draft in the Sketchpad, with the blocks that need input highlighted, then Build", async ({
   page,
 }) => {

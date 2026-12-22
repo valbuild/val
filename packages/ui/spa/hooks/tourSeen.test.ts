@@ -6,6 +6,7 @@ import {
   mayOfferTour,
   registerTourRequester,
   resetTourSeen,
+  setTourPerson,
   tourSeenNow,
   type TourRequester,
 } from "./tourSeen";
@@ -80,6 +81,8 @@ describe("a choice the account has not confirmed", () => {
     return { sent, requester, kept: () => kept };
   }
 
+  beforeEach(() => setTourPerson("ada"));
+
   test("made with no connection: sent on the next one, once", async () => {
     const { sent, requester, kept } = account();
     registerTourRequester(requester);
@@ -105,6 +108,7 @@ describe("a choice the account has not confirmed", () => {
     markTour("completed");
     // A reload: this page's memory is gone, the browser's storage is not.
     resetTourSeen();
+    setTourPerson("ada");
     const { sent, requester, kept } = account();
     registerTourRequester(requester);
     expect(mayOfferTour(tourSeenNow())).toBe(false);
@@ -135,6 +139,67 @@ describe("a choice the account has not confirmed", () => {
     registerTourRequester(requester);
     await flush();
     expect(sent).toEqual(["dismissed"]);
+  });
+
+  test("is never put on the account of someone else who signs in here", async () => {
+    markTour("completed");
+    // A sign-in is a page load: Kari, at the address Ada used.
+    resetTourSeen();
+    setTourPerson("kari");
+    const kari = account();
+    registerTourRequester(kari.requester);
+    await flush();
+    expect(kari.sent).toEqual([null]);
+    expect(kari.kept()).toBe(null);
+    expect(mayOfferTour(tourSeenNow())).toBe(true);
+
+    // And Ada's is still hers, the next time she is here.
+    resetTourSeen();
+    setTourPerson("ada");
+    const ada = account();
+    registerTourRequester(ada.requester);
+    await flush();
+    expect(ada.sent).toEqual(["completed"]);
+  });
+
+  test("nor when the person changes under an open page", async () => {
+    markTour("dismissed");
+    let answerAda: (answer: { tour: StoredTour }) => void = () => {};
+    registerTourRequester(
+      () => new Promise((resolve) => (answerAda = resolve)),
+    );
+    const kari = account();
+    registerTourRequester(null);
+    setTourPerson("kari");
+    registerTourRequester(kari.requester);
+    // Ada's answer, late: not Kari's.
+    answerAda({ tour: { state: "completed", at: "" } });
+    await flush();
+    expect(kari.sent).toEqual([null]);
+    expect(tourSeenNow()).toBe("none");
+  });
+
+  test("made before it is known who this is: kept for them once it is", async () => {
+    resetTourSeen();
+    markTour("dismissed");
+    setTourPerson("ada");
+    resetTourSeen();
+    setTourPerson("ada");
+    const { sent, requester } = account();
+    registerTourRequester(requester);
+    await flush();
+    expect(sent).toEqual(["dismissed"]);
+  });
+
+  test("made by nobody known: stays in this browser, and is still remembered there", async () => {
+    resetTourSeen();
+    markTour("dismissed");
+    resetTourSeen();
+    const { sent, requester } = account();
+    registerTourRequester(requester);
+    await flush();
+    expect(sent).toEqual([null]);
+    expect(mayOfferTour(tourSeenNow())).toBe(false);
   });
 
   test("the Studio's other tour, taken in this browser, is not put on the account", async () => {
