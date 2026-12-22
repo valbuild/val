@@ -1,5 +1,39 @@
 # @valbuild/ui
 
+## 0.165.1
+
+### Patch Changes
+
+- [#1222](https://github.com/valbuild/val/pull/1222) [`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae) Thanks [@freekh](https://github.com/freekh)! - When one of your project's AI keys is turned down by its provider (revoked or out of credit, say), the assistant no longer picks that provider's model as its default. It starts on a model from a provider that answered.
+
+- [#1221](https://github.com/valbuild/val/pull/1221) [`7d82455`](https://github.com/valbuild/val/commit/7d8245520b4efa5a8d89c6ffdc74aa65df496006) Thanks [@freekh](https://github.com/freekh)! - **Requests in the Studio.**
+
+  - A request about a proposal now opens at the proposal's own address, where the work is, rather than on the site.
+  - Declining a request no longer lets an earlier refresh bring it back for a moment.
+  - When many notices are open at once, the stack now scrolls rather than reaching above the window.
+
+- [#1222](https://github.com/valbuild/val/pull/1222) [`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae) Thanks [@freekh](https://github.com/freekh)! - **Opening a new site from val.build no longer flashes the full Studio first.** Until the Studio knows whether your first version is still being built, it shows only the preview and your prompt card, so it never jumps from the full Studio to the card. If there is nothing to build, the Studio opens as usual, with the panel and preview your link asked for.
+
+  **When your first version is done while the card is still open, the card moves into the assistant by itself,** just as it does when you close it, and stays closed after a reload. If the build stopped, the card stays open so you can try again.
+
+  **The progress bar on a new site's first version only moves forward.** If the assistant adds more steps partway through, the part already filled stays filled and the new steps share the rest. Reloading the page shows the same progress or more.
+
+## 0.165.0
+
+### Patch Changes
+
+- [#1218](https://github.com/valbuild/val/pull/1218) [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816) Thanks [@freekh](https://github.com/freekh)! - MCP: agents can change an app's code, not only its content. On a project on Val Build, the app's MCP endpoint now has the code tools the Studio's assistant has:
+
+  - `create_proposal` opens a proposal for one piece of work, named by the agent ("New gallery page"), and `proposal_status` says where it is.
+  - `list_files`, `read_file` and `search_code` read the app's code.
+  - `write_files` and `edit_file` change it, and `build_proposal` builds it on Val Build.
+
+  Code only ever changes in a proposal, never on the site, and an agent never publishes it: a person reviews and publishes the proposal from the Studio or admin.val.build. The writes and the build run at the proposal's own address, which admin.val.build's `call_app_tool` reaches with `proposal: "<name>"`. Writes need the `val:write` scope.
+
+  Also fixed: at a proposal's address, the MCP endpoint now acts in that proposal. Before, a content edit made through it went to the site's pending changes.
+
+  For other hosts, `@valbuild/server` exports `createValProposalsApi`: the proposals API as a verified person, through the same code the Studio's `/proposals-api` route uses.
+
 ## 0.164.0
 
 ### Patch Changes

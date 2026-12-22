@@ -56,10 +56,17 @@ export type SetupChrome =
   | "building"
   /** Built while this tab watched: the green pill stays for the visit. */
   | "ready"
+  /**
+   * The address names a setup, and whether it puts the Studio in setup
+   * mode is not known yet: the setup's frame, with the card waiting. Never
+   * the Studio's own chrome, which would flash before the card.
+   */
+  | "arriving"
   | "off";
 
 export function setupChromeOf(mode: SetupMode): SetupChrome {
   if (mode.kind === "off") return "off";
+  if (mode.kind === "arriving") return "arriving";
   if (mode.cardOpen) return "card";
   if (mode.status !== "ready") return "building";
   return mode.tellReady || mode.readyHere ? "ready" : "off";
@@ -275,7 +282,12 @@ export function Pulse({ className }: { className?: string }) {
  * prompt as its first message; closed is the setup's, so a reload does not
  * open it again.
  */
-export function SetupPromptCard() {
+export function SetupPromptCard({
+  stayWhenReady = false,
+}: {
+  /** For stories: keep the card when the site is ready, to show it. */
+  stayWhenReady?: boolean;
+} = {}) {
   const mode = useSetupMode();
   const { askAssistant } = useAIChatActions();
   const reducedMotion = usePrefersReducedMotion();
@@ -305,6 +317,15 @@ export function SetupPromptCard() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  /*
+   * Built while the card is open: it goes into the assistant by itself, as
+   * Close takes it, and is closed for good. Not when it stopped: Try again
+   * is on the card.
+   */
+  const readyWhileOpen = mode.kind === "on" && mode.status === "ready";
+  useEffect(() => {
+    if (readyWhileOpen && !stayWhenReady) closeRef.current();
+  }, [readyWhileOpen, stayWhenReady]);
   const tryAgain = useCallback(() => {
     if (setupId === null) return;
     noteFirstTurnSent();
@@ -341,29 +362,66 @@ export function SetupPromptCard() {
               : {}),
           }}
         >
-          <PromptCard
-            size="lg"
-            brief={mode.brief}
-            picture={mode.picture}
-            meta="from val.build"
-            right={
-              <button
-                type="button"
-                aria-label="Close"
-                title="Close"
-                onClick={close}
-                className="grid h-7 w-7 place-items-center rounded-lg text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
-              >
-                <X size={15} />
-              </button>
-            }
-            footer={
-              <CardStatus mode={mode} onClose={close} onTryAgain={tryAgain} />
-            }
-          />
+          {mode.kind === "arriving" ? (
+            <ArrivingCard />
+          ) : (
+            <PromptCard
+              size="lg"
+              brief={mode.brief}
+              picture={mode.picture}
+              meta="from val.build"
+              right={
+                <button
+                  type="button"
+                  aria-label="Close"
+                  title="Close"
+                  onClick={close}
+                  className="grid h-7 w-7 place-items-center rounded-lg text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+                >
+                  <X size={15} />
+                </button>
+              }
+              footer={
+                <CardStatus mode={mode} onClose={close} onTryAgain={tryAgain} />
+              }
+            />
+          )}
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * The card while the setup is read: the same card, in the same place, with
+ * its words still on their way -- so what follows fills it in rather than
+ * replacing the screen.
+ */
+function ArrivingCard() {
+  const line = "h-3 rounded-full bg-bg-float-raised";
+  return (
+    <div
+      data-testid="setup-arriving-card"
+      aria-busy="true"
+      className="flex min-w-0 flex-col rounded-[18px] border border-border-float bg-bg-float px-[18px] pb-[18px] pt-[18px] text-left text-fg-primary shadow-2xl"
+    >
+      <div className="flex items-center gap-2 whitespace-nowrap text-xs font-medium text-fg-secondary">
+        <PromptGlyph />
+        Your prompt
+        <span className="font-normal text-fg-secondary-alt">
+          · from val.build
+        </span>
+      </div>
+      <div className="flex flex-col gap-2 pt-4" aria-hidden="true">
+        <span className={cn(line, "w-11/12")} />
+        <span className={cn(line, "w-7/12")} />
+      </div>
+      <div className="-mx-[18px] mb-1 mt-5 h-px bg-border-float" />
+      <div className="flex items-center gap-2.5 pt-2.5 text-sm">
+        <Pulse />
+        <b className="font-semibold">Opening your site</b>
+      </div>
+    </div>
   );
 }
 
@@ -503,18 +561,35 @@ function CardStatus({
   );
 }
 
-/** A segment per step: done, being done, still to do. */
+/**
+ * A segment per step: done, being done, still to do. Each as wide as its
+ * share, so a plan that grows gives its new steps what is left of the bar
+ * and nothing already full gets narrower (`buildProgress.ts`).
+ *
+ * The space between segments is inside each column (its padding), not a
+ * grid gap: a gap is taken off the width before the shares divide it, so
+ * more segments made every full one narrower.
+ */
 function BuildProgress({ steps }: { steps: BuildStepView[] }) {
-  const segments: BuildStepView["state"][] =
-    steps.length > 0 ? steps.map((step) => step.state) : ["doing"];
+  const segments =
+    steps.length > 0
+      ? steps.map((step) => ({ state: step.state, share: step.share }))
+      : [{ state: "doing" as const, share: 1 }];
   return (
     <div
-      className="grid gap-1"
-      style={{ gridTemplateColumns: `repeat(${segments.length}, 1fr)` }}
+      className="-mx-0.5 grid"
+      data-testid="setup-progress"
+      style={{
+        gridTemplateColumns: segments
+          .map((segment) => `minmax(0, ${segment.share}fr)`)
+          .join(" "),
+      }}
       aria-hidden="true"
     >
-      {segments.map((state, index) => (
-        <span key={index} className="val-build-seg" data-state={state} />
+      {segments.map((segment, index) => (
+        <span key={index} className="flex px-0.5" data-state={segment.state}>
+          <span className="val-build-seg w-full" data-state={segment.state} />
+        </span>
       ))}
     </div>
   );
@@ -526,7 +601,7 @@ function BuildProgress({ steps }: { steps: BuildStepView[] }) {
  */
 export function SetupBuildPill() {
   const mode = useSetupMode();
-  if (mode.kind === "off") return null;
+  if (mode.kind !== "on") return null;
   if (mode.status === "ready") {
     return (
       <span
@@ -593,9 +668,9 @@ function TryAgainButton() {
 /** The status bar's words while the first version is built. */
 export function SetupStatusNotice() {
   const mode = useSetupMode();
-  if (mode.kind === "off" || mode.status === "ready") return null;
-  const done = mode.steps.filter((step) => step.state === "done").length;
-  const share = mode.steps.length === 0 ? 0 : done / mode.steps.length;
+  if (mode.kind !== "on" || mode.status === "ready") return null;
+  // Forward only, as the card's bar (`buildProgress.ts`).
+  const share = mode.progress;
   return (
     <span
       data-testid="setup-status"
@@ -658,7 +733,7 @@ export function BeingBuiltNote() {
  */
 export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
   const [open, setOpen] = useState(false);
-  if (mode.kind === "off") return null;
+  if (mode.kind !== "on") return null;
   return (
     <div className="flex flex-col gap-3" data-testid="setup-build">
       <div className="min-w-0 rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm leading-relaxed text-fg-primary touch:text-base">

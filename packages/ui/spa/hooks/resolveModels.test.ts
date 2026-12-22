@@ -79,6 +79,31 @@ describe("resolveModels", () => {
     });
   });
 
+  test("a provider whose key was rejected, listed with no models, is not the default", () => {
+    // The OpenAI key works; the Anthropic key decrypts but is refused, so the
+    // server lists both providers and only OpenAI's models.
+    const res = resolveModels({
+      providers: ["openai", "anthropic"],
+      models: [{ provider: "openai", model: "gpt-6.1-sol", label: "x" }],
+    });
+    expect(res.defaultModel).toEqual({
+      provider: "openai",
+      model: "gpt-6.1-sol",
+    });
+    expect(res.selected).toEqual(res.defaultModel);
+    expect(res.offered.map((info) => info.ref.provider)).toEqual(["openai"]);
+
+    // In the catalog's order, too: anthropic first would have been picked.
+    const reversed = resolveModels({
+      providers: ["anthropic", "openai"],
+      models: [{ provider: "openai", model: "gpt-5.1", label: "GPT-5.1" }],
+    });
+    expect(reversed.defaultModel).toEqual({
+      provider: "openai",
+      model: "gpt-5.1",
+    });
+  });
+
   test("no reachable provider means no model", () => {
     expect(resolveModels({ providers: [], models: [] })).toEqual({
       defaultModel: null,

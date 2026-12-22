@@ -153,6 +153,7 @@ import { SetupNotOpenedNotice } from "./SetupNotOpenedNotice";
 import { arriveInCodeMode } from "../../proposals/codeModeArrival";
 import {
   firstVersionBuilding as isFirstVersionBuilding,
+  reportStudioLocated,
   useSetupModeFact,
 } from "../../hooks/setupMode";
 import {
@@ -699,6 +700,15 @@ export function useProposalsBar({
         : { name: here.name, displayName: currentJson.displayName, on: codeOn },
     );
   }, [here, currentJson, codeOn]);
+  /*
+   * Setup mode waits for this before it draws anything but the setup's
+   * frame (`setupMode.ts`, `arriving`): the site, or a proposal with its
+   * own read, which is when the Studio knows it is at the setup's proposal.
+   */
+  const studioLocated = located && (here === null || currentJson !== null);
+  useEffect(() => {
+    reportStudioLocated(studioLocated);
+  }, [studioLocated]);
 
   /*
    * Code mode builds the proposal by itself once a change has settled
