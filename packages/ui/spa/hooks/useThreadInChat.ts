@@ -31,6 +31,7 @@ import {
   type StudioPhase,
 } from "./conversationThread";
 import {
+  firstVersionBuilding,
   noteFirstTurnSent,
   noteSetupAnswered,
   setupTabState,
@@ -98,6 +99,7 @@ export function useThreadInChat({
   onLoadSession: (sessionId: string) => void;
 } {
   const thread = useConversationThread();
+  const build = useSetupMode();
   const threadRef = useRef(thread);
   threadRef.current = thread;
 
@@ -197,11 +199,19 @@ export function useThreadInChat({
    * thread's, and the setup (`?setup=`) while it is in a new one that has
    * not been sent anything -- before the first message, and after code mode
    * went on or off. Leaving the thread takes the setup out.
+   *
+   * And the setup for as long as its first version is being built, whatever
+   * the session: a reload then knows from its first frame that it may be in
+   * setup mode (`arriving`), rather than drawing the Studio as an ordinary
+   * one, nothing locked, until the session has been traced back to it.
    */
+  const building =
+    thread?.setup.firstVersion?.status === "building" &&
+    (build.kind === "arriving" || firstVersionBuilding(build));
   const locatorSetup =
     thread === null
       ? null
-      : currentSessionId === null
+      : currentSessionId === null || building
         ? thread.setup.id
         : threadHasSession(thread, currentSessionId)
           ? null
@@ -263,7 +273,6 @@ export function useThreadInChat({
     thread === null ? null : setupProposalName(thread.setup),
   );
   const site = useSiteLinks();
-  const build = useSetupMode();
 
   const view = useMemo<ChatThreadView | null>(
     () =>

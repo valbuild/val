@@ -175,6 +175,7 @@ import {
 } from "./conversationThread";
 import {
   noteTurnEnded,
+  BUILD_STOPPED,
   reportBuildSteps,
   reportSetupTurnRunning,
   setupBuildingNow,
@@ -387,8 +388,8 @@ export function useAI(
           return null;
         }),
       ]);
-      // The first version's steps, and what was done of them, from the
-      // session that built it.
+      // The first version's steps, what was done of them, and how the turn
+      // that builds it ended, from the session that built it.
       if (
         transcript !== null &&
         conversationThread()?.segments[0]?.sessionId === sessionId
@@ -397,7 +398,6 @@ export function useAI(
           snapshot === undefined
             ? transcript.entries
             : withSnapshot(transcript.entries, snapshot),
-          sessionId,
         );
       }
       return {
@@ -1613,7 +1613,7 @@ export function useAI(
                   reason:
                     message.type === "ai_error"
                       ? message.message
-                      : "The build was stopped.",
+                      : BUILD_STOPPED,
                 },
             sessionIdRef.current,
           );

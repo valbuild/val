@@ -14,6 +14,9 @@ import {
   type BuildStepsAnswer,
 } from "./buildProgress";
 import { z } from "zod";
+import { Internal } from "@valbuild/core";
+import type { AITranscriptEntry } from "@valbuild/shared/internal";
+import { retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   codeModeState,
   setupIdOf,
@@ -22,12 +25,14 @@ import {
 import type { AITool } from "./useAIWebSocket";
 import {
   proposalFactsNow,
+  setupKnownDone,
   setupProposalName,
   subscribeConversationThread,
   subscribeProposalFacts,
   threadOfTab,
   writeSetup,
   type SetupForStudio,
+  type SetupUpdate,
 } from "./conversationThread";
 
 /**
@@ -45,12 +50,15 @@ import {
  *   what is asked waits behind the build.
  * - **Ready** when the first turn ended without an error and the proposal's
  *   own build has landed. The Studio decides it and tells content once
- *   (`ai_setup_update`), so the next open is a normal one.
+ *   (`ai_setup_update`), so the next open is a normal one: content's word
+ *   alone is a setup that is over (`announcesReady`), and "Your site is
+ *   ready" is said only in the visit that found it so.
  *
  * The build's steps are the assistant's own work: it plans them with
  * `report_build_steps` and marks each done with it. Content stores nothing
  * of them: the Studio reads them from the tool calls, live, and from the
- * transcript after a reload. Nothing here is the server's, apart from
+ * transcript after a reload, and from there how the turn that builds it
+ * ended, if no tab saw that. Nothing here is the server's, apart from
  * `card.closed` and `firstVersion`, and older content that keeps neither is
  * told nothing: what this tab decided holds for it.
  */
@@ -83,7 +91,9 @@ export type SetupTabState = {
   build: BuildProgress;
   /**
    * How the first turn (the brief) went, as this tab saw it end; `null`
-   * when it did not see it -- after a reload, before it ended.
+   * when it did not see it -- after a reload, before it ended. A turn that
+   * ended with no tab to see it is read from the transcript
+   * (`replayFirstTurn`).
    */
   firstTurn: { status: "ok" } | { status: "failed"; reason: string } | null;
   /** The card was closed here, whether or not content heard of it. */
@@ -184,8 +194,10 @@ let arrivingSetupId: string | null | undefined;
 
 function arrivalSetupId(): string | null {
   if (arrivingSetupId === undefined) {
-    arrivingSetupId =
+    const id =
       typeof window === "undefined" ? null : setupIdOf(window.location.href);
+    // Known to be over: nothing to wait for before the Studio is drawn.
+    arrivingSetupId = id !== null && setupKnownDone(id) ? null : id;
   }
   return arrivingSetupId;
 }
@@ -284,6 +296,77 @@ export function noteBuildAction(): void {
   if (build !== tab.build) set({ ...tab, build });
 }
 
+/** What Try again sends: the brief is in the chat already. */
+export const CARRY_ON_BUILDING =
+  "Carry on building the first version from my prompt.";
+
+/**
+ * How the turn that builds the first version ended, from the transcript of
+ * the session that builds it: for a turn that ended with no tab to see it --
+ * closed, or between two reloads. Without this the Studio waited for an end
+ * that had already been, read-only for good, and a build that stopped had
+ * lost its Try again.
+ *
+ * What this tab saw stands. A turn with no end in the transcript is still
+ * running, and is seen to end here (`noteTurnEnded`).
+ */
+export function replayFirstTurn(entries: readonly AITranscriptEntry[]): void {
+  if (tab.firstTurn !== null || tab.awaitingFirstTurn) return;
+  const outcome = buildingTurnEnd(entries);
+  if (outcome !== null) set({ ...tab, firstTurn: outcome });
+}
+
+/** The brief's turn, the session's first; or the last Try again's. */
+function buildingTurnEnd(
+  entries: readonly AITranscriptEntry[],
+): SetupTabState["firstTurn"] {
+  let building: string | null = null;
+  let end: SetupTabState["firstTurn"] = null;
+  for (const entry of entries) {
+    if (entry.kind === "user" && entry.from === "person") {
+      if (building === null || saysCarryOn(entry.content)) {
+        building = entry.turnId;
+        end = null;
+      }
+    } else if (entry.kind === "turn_ended" && entry.turnId === building) {
+      end =
+        entry.reason === "done"
+          ? { status: "ok" }
+          : { status: "failed", reason: stoppedWords(entry.reason) };
+    }
+  }
+  return end;
+}
+
+function saysCarryOn(
+  content: Extract<AITranscriptEntry, { kind: "user" }>["content"],
+): boolean {
+  return typeof content === "string"
+    ? content.includes(CARRY_ON_BUILDING)
+    : content.some(
+        (part) => part.type === "text" && part.text.includes(CARRY_ON_BUILDING),
+      );
+}
+
+export const BUILD_STOPPED = "The build was stopped.";
+export const BUILD_FAILED = "What the assistant made could not be built.";
+
+/** Why a turn ended early, by the reason content's log keeps. */
+function stoppedWords(reason: string): string {
+  switch (reason) {
+    case "cancelled":
+      return BUILD_STOPPED;
+    case "disconnected":
+      return "The connection to the assistant was lost while it was building.";
+    case "max_iterations":
+      return "It took more steps than the assistant may take in one go.";
+    case "refused":
+      return "The assistant declined to go on.";
+    default:
+      return "The assistant ran into a problem while it was building.";
+  }
+}
+
 /** A call's arguments, as the reducer takes them. */
 function reportOf(report: z.infer<typeof ReportJson>): BuildReport {
   return "steps" in report
@@ -326,26 +409,6 @@ export function noteTurnEnded(
   });
 }
 
-/**
- * How the last turn of the session that builds the first version ended, as
- * its transcript has it: after a reload, for a turn that ended before it.
- * Only when this tab saw nothing of its own, which is newer.
- */
-export function noteTurnEndedBefore(
-  outcome: { status: "ok" } | { status: "failed"; reason: string },
-  sessionId: string,
-): void {
-  if (
-    tab.firstTurn !== null ||
-    tab.lastEnded !== null ||
-    tab.awaitingFirstTurn ||
-    tab.turnRunning
-  ) {
-    return;
-  }
-  set({ ...tab, lastEnded: { sessionId, outcome } });
-}
-
 /** Asks for the assistant again; `reportAssistantUnavailable`'s. */
 let retryAssistant: () => void | Promise<void> = () => {};
 
@@ -376,14 +439,35 @@ export function reportSetupTurnRunning(running: boolean): void {
 /** The prompt card was closed: here at once, and on every tab after. */
 export function closeSetupCard(setupId: string): void {
   if (!tab.closedHere) set({ ...tab, closedHere: true });
-  void writeSetup(setupId, { closed: true });
+  tellContent(setupId, { closed: true });
 }
 
 /** The first version is ready: here at once, and for content, once. */
 export function noteSetupReady(setupId: string): void {
   if (tab.readyHere) return;
   set({ ...tab, readyHere: true });
-  void writeSetup(setupId, { firstVersion: "ready" });
+  tellContent(setupId, { firstVersion: "ready" });
+}
+
+/**
+ * Tells content, until it has it: this is all that keeps the setup from
+ * being gone through again on the next open. Asked once, a socket that
+ * dropped at that moment left the site "building" for content, and the next
+ * open announced it ready again. Content keeps each once and only forward,
+ * so telling it twice is the same as once.
+ */
+function tellContent(setupId: string, update: SetupUpdate): void {
+  retryWithBackoff(
+    async () => {
+      if ((await writeSetup(setupId, update)) === null) {
+        throw new Error("Content did not answer for the setup");
+      }
+    },
+    { isTransient: () => true },
+  ).catch((error) => {
+    // The next open finds the same, and tells it again.
+    Internal.log.debug("Could not tell content about the setup", error);
+  });
 }
 
 /** What the Studio shows, in setup mode or not. */
@@ -450,6 +534,8 @@ export type SetupModeInput = {
    * show the first version's changes.
    */
   updating: boolean;
+  /** That code could not be built, and nothing is on its way (`codeFailed`). */
+  buildFailed?: boolean;
   /** The session that builds the first version: the thread's first. */
   firstSession: string | null;
   /** The setup in the address the tab opened with (`?setup=`), if any. */
@@ -490,27 +576,21 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     state.lastEnded.sessionId === input.firstSession
       ? state.lastEnded.outcome
       : null;
-  /*
-   * A failure does not stand for good: the person can ask for what is
-   * missing in their own words instead of pressing Try again, and when that
-   * turn ends well, the first version is what it made.
-   */
-  const firstTurn =
-    state.firstTurn?.status === "failed" && lastInSession?.status === "ok"
-      ? lastInSession
-      : (state.firstTurn ?? lastInSession);
+  const firstTurn = state.firstTurn ?? lastInSession;
   const allDone =
     plan.length > 0 && plan.every((step) => finishedSteps.has(step.id));
   const landed = input.built && !input.updating;
   const readyOnServer = setup.firstVersion.status === "ready";
+  /*
+   * With no good end seen, by its steps: after a reload, and after a failure,
+   * which does not stand for good. The person can ask for what is missing in
+   * their own words instead of pressing Try again. Any turn that ends well is
+   * not enough: it may have answered a question about what is there.
+   */
   const readySeen =
     firstTurn?.status === "ok"
       ? landed
-      : firstTurn === null &&
-        !state.awaitingFirstTurn &&
-        allDone &&
-        landed &&
-        !state.turnRunning;
+      : !state.awaitingFirstTurn && allDone && landed && !state.turnRunning;
   const ready = readyOnServer || state.readyHere || readySeen;
   /*
    * The assistant has more to do, and cannot. With its part done, only the
@@ -524,9 +604,24 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     !(state.turnRunning && state.unavailable?.kind === "no-model")
       ? state.unavailable
       : null;
+  /*
+   * The assistant is done and what it made could not be built: waiting is
+   * not going to make it ready, so it stopped here, with Try again. Not
+   * while a turn runs, which may be the assistant fixing it.
+   */
+  const buildFailed =
+    input.buildFailed === true &&
+    !state.turnRunning &&
+    !state.awaitingFirstTurn &&
+    (firstTurn?.status === "ok" || allDone);
+  const failure = buildFailed
+    ? BUILD_FAILED
+    : firstTurn?.status === "failed"
+      ? firstTurn.reason
+      : null;
   const status: "building" | "ready" | "failed" = ready
     ? "ready"
-    : firstTurn?.status === "failed" || unavailable !== null
+    : failure !== null || unavailable !== null
       ? "failed"
       : "building";
   const doingIndex =
@@ -566,10 +661,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
             doing: doing.doing,
           },
     progress: status === "ready" ? 1 : shownFraction(state.build),
-    failure:
-      status === "failed" && firstTurn?.status === "failed"
-        ? firstTurn.reason
-        : null,
+    failure: status === "failed" ? failure : null,
     unavailable,
     carryingOn:
       status === "failed" && unavailable === null && state.turnRunning,
@@ -586,6 +678,7 @@ let last: {
   tab: SetupTabState;
   built: boolean;
   updating: boolean;
+  buildFailed: boolean;
   mode: SetupMode;
 } | null = null;
 
@@ -609,6 +702,7 @@ export function setupModeNow(): SetupMode {
   const built =
     known?.facts != null && (known.facts.built || known.facts.published);
   const updating = known?.updating === true;
+  const buildFailed = known?.buildFailed === true;
   if (
     last !== null &&
     last.setup === setup &&
@@ -617,7 +711,8 @@ export function setupModeNow(): SetupMode {
     last.here === here &&
     last.tab === tab &&
     last.built === built &&
-    last.updating === updating
+    last.updating === updating &&
+    last.buildFailed === buildFailed
   ) {
     return last.mode;
   }
@@ -627,12 +722,23 @@ export function setupModeNow(): SetupMode {
     tab,
     built,
     updating,
+    buildFailed,
     firstSession,
     arrivingSetupId: arriving,
   });
   const mode =
     last !== null && sameSetupMode(last.mode, next) ? last.mode : next;
-  last = { setup, firstSession, arriving, here, tab, built, updating, mode };
+  last = {
+    setup,
+    firstSession,
+    arriving,
+    here,
+    tab,
+    built,
+    updating,
+    buildFailed,
+    mode,
+  };
   return mode;
 }
 
@@ -672,6 +778,20 @@ export function useSetupModeFact<T extends string | number | boolean | null>(
 ): T {
   const read = () => select(setupModeNow());
   return useSyncExternalStore(subscribeSetupMode, read, read);
+}
+
+/**
+ * Whether "Your site is ready" is still to be said: this tab found it ready.
+ * Ready by content's word alone is a setup that is over -- a reload, another
+ * tab, another day -- and the Studio is an ordinary proposal's, whatever
+ * content has of the card.
+ */
+export function announcesReady(mode: SetupMode): boolean {
+  return (
+    mode.kind === "on" &&
+    mode.status === "ready" &&
+    (mode.tellReady || mode.readyHere)
+  );
 }
 
 /**

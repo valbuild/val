@@ -66,6 +66,23 @@ export function codeOutstanding(code: ProposalCodeState | null): boolean {
 }
 
 /**
+ * Whether the proposal's code could not be built, and nothing is on its way
+ * to change that: not a build that is due or being made. The first version
+ * is not going to be ready by waiting then (`hooks/setupMode.ts`).
+ */
+export function codeFailed(code: ProposalCodeState | null): boolean {
+  switch (code?.state) {
+    case "failed":
+    case "dependencies-failed":
+      return true;
+    case "lockfile":
+      return !code.computing && code.error !== null;
+    default:
+      return false;
+  }
+}
+
+/**
  * Whether content is working on the proposal by itself -- Val Build's
  * build, or the dependencies -- with nothing to tell this tab when it is
  * done: it asks again while it is.

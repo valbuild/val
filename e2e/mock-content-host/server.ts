@@ -423,7 +423,13 @@ type AiScriptStep =
    */
   | { type: "usage"; outputTokens: number; estimated?: boolean }
   /** The model thinking between two steps: nothing is sent for `ms`. */
-  | { type: "pause"; ms: number };
+  | { type: "pause"; ms: number }
+  /**
+   * The model still working until the test says go on (`mock.aiRelease`): a
+   * test that reloads or looks around in the middle of a turn does not have
+   * to guess how long that takes.
+   */
+  | { type: "hold"; name: string };
 
 type AiScript = {
   steps: AiScriptStep[];
@@ -702,6 +708,14 @@ type State = {
   aiPrompts: RecordedPrompt[];
   /** Setups on val.build, by id: see {@link MockSetup}. */
   setups: Map<string, MockSetup>;
+  /**
+   * How many of the next `ai_setup_update`s never reach the service: not
+   * kept, and not answered. What a socket that dropped, or a content server
+   * restarting, looks like to the Studio.
+   */
+  setupUpdatesToLose: number;
+  /** The `hold`s a test has released, by name. */
+  aiReleased: Set<string>;
   /** Every tool call played, with the Studio's answer. */
   aiToolCalls: RecordedToolCall[];
   /**
@@ -822,6 +836,8 @@ function emptyState(): State {
     proposalAddresses: new Map(),
     aiPrompts: [],
     setups: new Map(),
+    setupUpdatesToLose: 0,
+    aiReleased: new Set(),
     aiToolCalls: [],
     aiOffline: false,
     aiSessionSha256: true,
@@ -2952,6 +2968,14 @@ function watchSession(
   }
 }
 
+/** Settles once a test released `name` (`ai-release`), or the mock was reset. */
+async function released(name: string): Promise<void> {
+  const of = state;
+  while (state === of && !of.aiReleased.has(name)) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 /** Play one scripted turn over the assistant socket. */
 async function playAiTurn(
   socket: WebSocket,
@@ -3175,6 +3199,10 @@ async function playClaimedTurn(
         new Promise((resolve) => setTimeout(resolve, step.ms)),
         stopped,
       ]);
+      continue;
+    }
+    if (step.type === "hold") {
+      await Promise.race([released(step.name), stopped]);
       continue;
     }
     if (step.type === "usage") {
@@ -5968,6 +5996,22 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { ok: true });
     return;
   }
+  if (action === "setup-updates-lost" && req.method === "POST") {
+    const body = await readJsonBody<{ count?: number }>(req);
+    state.setupUpdatesToLose = body?.count ?? 0;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "ai-release" && req.method === "POST") {
+    const body = await readJsonBody<{ name?: string }>(req);
+    if (typeof body?.name !== "string") {
+      json(res, 400, { message: "name is required" });
+      return;
+    }
+    state.aiReleased.add(body.name);
+    json(res, 200, { ok: true });
+    return;
+  }
   if (action === "setup" && req.method === "GET") {
     json(res, 200, { setups: [...state.setups.values()] });
     return;
@@ -6508,6 +6552,10 @@ aiWss.on("connection", (socket) => {
       return;
     }
     if (message.type === "ai_setup_update" && typeof message.id === "string") {
+      if (state.setupUpdatesToLose > 0) {
+        state.setupUpdatesToLose -= 1;
+        return;
+      }
       socket.send(
         JSON.stringify({
           type: "ai_setup",

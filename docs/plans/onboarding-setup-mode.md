@@ -98,11 +98,37 @@ Everything else is the Studio's:
   the pill, the status bar and the chat's list from those calls, live, and
   replays them from the transcript after a reload. Content stores nothing of
   them.
-- **Ready** is decided here: the first turn (the brief) ended without an error
-  AND the proposal's own build has landed (built, nothing pending). After a
-  reload, when the first turn was not seen to end: every step done, built, and
-  no turn running. The Studio then tells content once.
-- **Stopped** is never content's: a turn that failed is this tab's to retry.
+- **Ready** is decided here: the turn that builds the first version ended
+  without an error AND the proposal's own build has landed (built, nothing
+  pending). After a reload, how that turn ended is read from the transcript
+  (`replayFirstTurn`): it may have ended with no tab open, and a tab that
+  waited to see it end would wait for ever. The Studio then tells content, and
+  tells it again until content answers that it has it (`tellContent`).
+- **Stopped** is never content's: the turn failed or was stopped (also read
+  from the transcript after a reload), or it ended well and what it made could
+  not be built (`codeFailed`). Either way Try again is offered, which asks the
+  assistant to carry on, and its turn is then the one that counts.
+
+## The states, and when it is over
+
+`arriving → card → building → ready → an ordinary proposal`, only ever
+forward; `stopped` sits beside `building` and goes back to it on Try again.
+There is no setup mode at all on the site, at another proposal, for anyone but
+the person who ran the setup, or for content that knows no first version.
+
+**Ready is an event, and over is a state.** Content keeps the state, per setup.
+"Your site is ready" is the event, and only the visit that found it says it
+(`announcesReady`). A Studio that opens with content already saying `ready` is
+an ordinary one, whatever content has of the card: the chat still begins with
+the prompt, and the steps are one folded row. Drawing the event from the state
+is what announced the site again on every reload.
+
+While the first version is being built the address keeps `?setup=<id>`, next to
+the chat's `?session=`, so a reload is `arriving` from its first frame rather
+than an ordinary, unlocked Studio until the thread is read. It is taken out
+once it is ready. That a setup is over is also noted in the browser
+(`val:setup-done:<id>`), only so an old link that still names it does not draw
+the setup's frame while content is asked again.
 
 ## Arrival
 
@@ -130,6 +156,9 @@ built in code mode) and never shows the switch.
 - `e2e/proposal/setupWindow.spec.ts` — the window, live and after a reload.
 - `e2e/proposal/setupMode.spec.ts` — each state in a real browser, against the
   mock content host, which keeps `card` and `firstVersion`.
+- `e2e/proposal/setupJourney.spec.ts` — the way through them: every stage drawn
+  is recorded frame by frame, with a reload at each, after it is over, and the
+  cases where setup mode must not appear.
 
 The shell reads one string (`useSetupModeFact(setupChromeOf)`), so it renders
 only when setup mode changes state, never per step or per write

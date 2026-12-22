@@ -26,8 +26,10 @@ import { useAIChatActions } from "../AIChatActionsContext";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
 import { useSiteLinks } from "../../hooks/conversationThread";
 import {
+  CARRY_ON_BUILDING,
   FIRST_VERSION_WRITES_HELD,
   askForAssistantAgain,
+  announcesReady,
   closeSetupCard,
   noteFirstTurnSent,
   noteSetupReady,
@@ -84,10 +86,11 @@ export type SetupChrome =
 export function setupChromeOf(mode: SetupMode): SetupChrome {
   if (mode.kind === "off") return "off";
   if (mode.kind === "arriving") return "arriving";
+  // Over, whether or not content heard the card was closed.
+  if (mode.status === "ready" && !announcesReady(mode)) return "off";
   if (mode.cardOpen) return "card";
   if (mode.status === "failed") return "stopped";
-  if (mode.status !== "ready") return "building";
-  return mode.tellReady || mode.readyHere ? "ready" : "off";
+  return mode.status === "ready" ? "ready" : "building";
 }
 
 /**
@@ -110,10 +113,6 @@ export const BEING_BUILT_NOTE = FIRST_VERSION_WRITES_HELD;
 /** What the composer says while the first version is built. */
 export const ASK_WHILE_BUILDING =
   "Ask now if you like: I'll make the change once the first version is done.";
-
-/** What Try again sends: the brief is in the chat already. */
-export const CARRY_ON_BUILDING =
-  "Carry on building the first version from my prompt.";
 
 /**
  * The top bar while the card is over the preview: the mark, the site's
@@ -838,18 +837,24 @@ export function BeingBuiltNote() {
 /**
  * The build in the chat, under the prompt: what the assistant says it is
  * doing, its steps as it works through them, and once done, the steps
- * folded into one row and the site ready.
+ * folded into one row and the site ready. In an ordinary proposal later on,
+ * the folded row is all that is left of it: what was built, not that it is.
  */
 export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
   const [open, setOpen] = useState(false);
   if (mode.kind !== "on") return null;
+  const announcing = announcesReady(mode);
+  const over = mode.status === "ready" && !announcing;
+  if (over && mode.steps.length === 0) return null;
   return (
     <div className="flex flex-col gap-3" data-testid="setup-build">
-      <div className="min-w-0 rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm leading-relaxed text-fg-primary touch:text-base">
-        {mode.status === "failed"
-          ? "I started on the first version from your prompt."
-          : "Building the first version from your prompt. Look around while I work; you can edit as soon as it is done."}
-      </div>
+      {!over && (
+        <div className="min-w-0 rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm leading-relaxed text-fg-primary touch:text-base">
+          {mode.status === "failed"
+            ? "I started on the first version from your prompt."
+            : "Building the first version from your prompt. Look around while I work; you can edit as soon as it is done."}
+        </div>
+      )}
       {mode.status === "ready" && mode.steps.length > 0 ? (
         <div className="flex flex-col gap-1.5">
           <button
@@ -898,7 +903,7 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
             <TryAgainButton mode={mode} />
           </div>
         )}
-      {mode.status === "ready" && (
+      {announcing && (
         <div
           data-testid="setup-ready"
           className="flex items-center gap-2 rounded-lg border border-[#38cd98]/35 bg-[#38cd98]/[0.07] px-3.5 py-2.5 text-sm font-semibold"
