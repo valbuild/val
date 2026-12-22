@@ -10,7 +10,6 @@ import {
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -21,10 +20,7 @@ import { cn } from "../designSystem/cn";
 import { Avatar } from "../Avatar";
 import { StudioMark } from "../shell/ValLogo";
 import type { ShellLogo } from "../shell/types";
-import { useAIChatActions } from "../AIChatActionsContext";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
-import { toast } from "../designSystem/sonner";
-import { codeModeState, turnOnCodeMode } from "../../proposals/codeMode";
 import { useSiteLinks } from "../../hooks/conversationThread";
 import {
   askForAssistantAgain,
@@ -36,10 +32,8 @@ import {
   noteReadyOnCard,
   noteSetupLeft,
   noteSetupReady,
-  setupTabState,
   useSetupMode,
   useSetupModeFact,
-  whenChatInCodeMode,
   type BuildStepView,
   type SetupMode,
 } from "../../hooks/setupMode";
@@ -54,6 +48,7 @@ import {
 import { ReadyCard, ReadyChoicesInChat } from "./ReadyChoices";
 import { CardButton, SetupStopped, type SetupStop } from "./SetupStopped";
 import { useSetupTour } from "./setupTour";
+import { useAskToBuild } from "./useAskToBuild";
 import { SetupWindow, useSetupWindowLines } from "./SetupWindow";
 
 /**
@@ -321,8 +316,7 @@ export function SetupPromptCard({
   tour?: () => void;
 } = {}) {
   const mode = useSetupMode();
-  const { askAssistant } = useAIChatActions();
-  const codeMode = useInCodeMode();
+  const { ask } = useAskToBuild();
   const reducedMotion = usePrefersReducedMotion();
   const [closing, setClosing] = useState(false);
   /** What was chosen on the card, once the Studio is there in its place. */
@@ -372,8 +366,9 @@ export function SetupPromptCard({
    */
   const readyWhileOpen = mode.kind === "on" && mode.status === "ready";
   useEffect(() => {
-    if (readyWhileOpen) noteReadyOnCard();
-  }, [readyWhileOpen]);
+    // One on its way out offers nothing: the chat does.
+    if (readyWhileOpen && !closing) noteReadyOnCard();
+  }, [readyWhileOpen, closing]);
   const offeredTour = useSetupTour();
   const startTour = tour ?? offeredTour;
   // After the card: under it there is nothing for the tour to point at.
@@ -381,14 +376,12 @@ export function SetupPromptCard({
   const buildError = mode.kind === "on" ? mode.buildError : null;
   const tryAgain = useCallback(async (): Promise<void> => {
     if (setupId === null) return;
-    await codeMode.run(() => {
-      // Only once it is sent: until then it is stopped, with this button.
-      askAssistant(carryOnMessage(buildError), () => {
-        noteFirstTurnSent();
-        closeSetupCard(setupId);
-      });
+    // Only once it is sent: until then it is stopped, with this button.
+    await ask(carryOnMessage(buildError), () => {
+      noteFirstTurnSent();
+      closeSetupCard(setupId);
     });
-  }, [setupId, askAssistant, buildError, codeMode]);
+  }, [setupId, ask, buildError]);
   if (mode.kind === "off") return null;
   return (
     <>
@@ -652,7 +645,8 @@ function BuildProgress({ steps }: { steps: BuildStepView[] }) {
       </div>
       <Segment
         width={percent(BAR_PREVIEW)}
-        state={allDone ? "doing" : "todo"}
+        // Built before, and then more steps planned: what was full stays.
+        state={allDone || bar.preview > 0 ? "doing" : "todo"}
         fill={bar.preview}
       />
     </div>
@@ -756,73 +750,13 @@ function PillDoing({ mode }: { mode: Extract<SetupMode, { kind: "on" }> }) {
   );
 }
 
-/** How long the chat gets to be in code mode's part once it is on. */
-const CHAT_WAIT_MS = 30_000;
-
-/**
- * Runs what asks the assistant to build, in code mode: turned on first where
- * it is off, and only once the chat is in its code part, however many times
- * it is asked. The assistant has the tools for the site's code only there, so
- * asked without it, it built nothing and its answer still ended well.
- */
-export function useInCodeMode(): {
-  /** Settles once `ask` was called, or the person told why it was not. */
-  run: (ask: () => void) => Promise<void>;
-  turningOn: boolean;
-} {
-  const { openAIChat } = useAIChatActions();
-  const [turningOn, setTurningOn] = useState(false);
-  const askedRef = useRef(false);
-  const run = useCallback(
-    async (ask: () => void): Promise<void> => {
-      if (askedRef.current) return;
-      const on = codeModeState().proposal?.on;
-      if (on === undefined || (on && setupTabState().chatPhase === "code")) {
-        ask();
-        return;
-      }
-      askedRef.current = true;
-      setTurningOn(true);
-      // The chat is what the message is sent from, in its own part.
-      openAIChat();
-      const refused = on ? null : await turnOnCodeMode();
-      const there =
-        refused === null && (await whenChatInCodeMode(CHAT_WAIT_MS));
-      askedRef.current = false;
-      setTurningOn(false);
-      if (there) {
-        ask();
-        return;
-      }
-      toast.error(
-        refused !== null
-          ? "Code mode could not be turned on"
-          : "The assistant could not be asked",
-        {
-          description:
-            refused ?? "The chat was not ready in time. Nothing was sent.",
-          action: {
-            label: "Try again",
-            onClick: () => void runRef.current(ask),
-          },
-        },
-      );
-    },
-    [openAIChat],
-  );
-  const runRef = useRef(run);
-  runRef.current = run;
-  return useMemo(() => ({ run, turningOn }), [run, turningOn]);
-}
-
 /** Try again, where the first version stopped: the assistant carries on. */
 function TryAgainButton({
   mode,
 }: {
   mode: Extract<SetupMode, { kind: "on" }>;
 }) {
-  const { askAssistant } = useAIChatActions();
-  const codeMode = useInCodeMode();
+  const { ask, asking } = useAskToBuild();
   const look =
     "inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised disabled:opacity-60";
   if (mode.unavailable?.kind === "signed-out") {
@@ -835,15 +769,13 @@ function TryAgainButton({
   return (
     <button
       type="button"
-      disabled={codeMode.turningOn}
+      disabled={asking}
       onClick={() => {
         if (mode.unavailable !== null) {
           void askForAssistantAgain();
           return;
         }
-        void codeMode.run(() =>
-          askAssistant(carryOnMessage(mode.buildError), noteFirstTurnSent),
-        );
+        void ask(carryOnMessage(mode.buildError), noteFirstTurnSent);
       }}
       className={look}
     >

@@ -203,6 +203,7 @@ import {
   noteSetupEvent,
   noteSetupMessage,
   replaySetup,
+  replaySetupSnapshot,
   reportAssistantConnected,
 } from "./setupLog";
 import { toast } from "../components/designSystem/sonner";
@@ -425,6 +426,8 @@ export function useAI(
           })
           .catch((err: unknown) => {
             Internal.log.debug("Could not read the chat's transcript:", err);
+            if (snapshot !== undefined)
+              replaySetupSnapshot(sessionId, snapshot);
             return null;
           }),
       ]);

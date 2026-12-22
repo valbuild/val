@@ -1,6 +1,7 @@
 import { ChevronRight, RotateCcw, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { SetupLogLine } from "../../hooks/setupLog";
+import { useAskingToBuild } from "../../hooks/setupMode";
 import { cn } from "../designSystem/cn";
 import { SetupWindow } from "./SetupWindow";
 
@@ -85,6 +86,9 @@ const TITLES: Record<SetupStop["kind"], string> = {
  */
 function Again({ stop }: { stop: SetupStop }) {
   const [asked, setAsked] = useState<"no" | "asking" | "still">("no");
+  // Or from the pill or the chat: it is one attempt.
+  const askingToBuild = useAskingToBuild();
+  const trying = asked === "asking" || askingToBuild;
   const shown = useRef(true);
   useEffect(() => {
     shown.current = true;
@@ -106,13 +110,9 @@ function Again({ stop }: { stop: SetupStop }) {
   };
   return (
     <>
-      <CardButton
-        primary
-        disabled={asked === "asking"}
-        onClick={() => void tryAgain()}
-      >
+      <CardButton primary disabled={trying} onClick={() => void tryAgain()}>
         <RotateCcw size={13} aria-hidden="true" />{" "}
-        {asked === "asking" ? "Trying again…" : "Try again"}
+        {trying ? "Trying again…" : "Try again"}
       </CardButton>
       <span
         role="status"

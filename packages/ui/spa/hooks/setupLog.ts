@@ -5,12 +5,22 @@ import {
   subscribeProposalBuild,
 } from "../proposals/proposalBuildStore";
 import { proposalBuildProgress } from "../proposals/proposalBuildProgress";
-import { doingStep, filledFraction, leadShare } from "./buildProgress";
+import {
+  NO_PROGRESS,
+  applyReport,
+  doingStep,
+  filledFraction,
+  leadShare,
+  type BuildProgress,
+} from "./buildProgress";
 import { threadOfTab, type SetupProgress } from "./conversationThread";
 import {
   noteBuildAction,
+  readBuildReport,
+  replayBuildSteps,
   replaySetupSession,
   setupBuildingNow,
+  setupEntriesRead,
   setupTabState,
   subscribeSetupTab,
   type SetupTranscript,
@@ -78,15 +88,15 @@ export type SetupLog = {
    * `null` when that sentence is a line already, or nothing is written.
    */
   writing: string | null;
-  /** The plan's steps in their done words, by id. */
-  steps: Readonly<Record<string, string>>;
+  /** The build's steps as the reports so far have them. */
+  build: BuildProgress;
 };
 
 export const EMPTY_LOG: SetupLog = {
   entries: [],
   changedAt: null,
   writing: "",
-  steps: {},
+  build: NO_PROGRESS,
 };
 
 /** One event, applied. The same `entries` when no line changed. */
@@ -227,7 +237,10 @@ function ended(log: SetupLog, now: number | null): SetupLog {
   return { ...said(log, true, now), writing: "" };
 }
 
-/** A `report_build_steps` call: the plan, or a step done, as a line. */
+/**
+ * A `report_build_steps` call: the plan, or a step done, as a line. One the
+ * tool refuses changed nothing, and is no line.
+ */
 function reported(
   log: SetupLog,
   id: string,
@@ -236,34 +249,26 @@ function reported(
 ): SetupLog {
   // Read twice -- live, and in the transcript: one line.
   if (log.entries.some((entry) => entry.id === id)) return log;
-  if (typeof args !== "object" || args === null) return log;
-  const plan: unknown = Reflect.get(args, "steps");
-  if (Array.isArray(plan)) {
-    const steps: Record<string, string> = { ...log.steps };
-    for (const step of plan) {
-      if (typeof step !== "object" || step === null) continue;
-      const stepId: unknown = Reflect.get(step, "id");
-      const done: unknown = Reflect.get(step, "done");
-      if (typeof stepId === "string" && typeof done === "string") {
-        steps[stepId] = done;
-      }
-    }
-    return withLine({ ...log, steps }, now, {
+  const report = readBuildReport(args);
+  if (report === null) return log;
+  const { progress: build } = applyReport(log.build, report);
+  const next = { ...log, build };
+  if ("steps" in report) {
+    return withLine(next, now, {
       kind: "planned",
       id,
-      steps: plan.length,
+      steps: report.steps.length,
     });
   }
-  const done: unknown = Reflect.get(args, "done");
-  const text = typeof done === "string" ? log.steps[done] : undefined;
+  const text = build.plan?.find((step) => step.id === report.done)?.done;
   // A step reported twice is done once.
   if (
     text === undefined ||
     log.entries.some((e) => e.kind === "finished" && e.text === text)
   ) {
-    return log;
+    return next;
   }
-  return withLine(log, now, { kind: "finished", id, text });
+  return withLine(next, now, { kind: "finished", id, text });
 }
 
 /** The events a transcript's entries are, in order. */
@@ -336,7 +341,13 @@ export function replayedLog(
     entries: [...entries, ...only],
     changedAt: current.changedAt,
     writing: current.writing === "" ? read.writing : current.writing,
-    steps: { ...read.steps, ...current.steps },
+    // The newer of the two: more plans, or more of the same one done.
+    build:
+      read.build.plans > current.build.plans ||
+      (read.build.plans === current.build.plans &&
+        read.build.finished.size > current.build.finished.size)
+        ? read.build
+        : current.build,
   };
 }
 
@@ -567,12 +578,41 @@ export function replaySetup(
     turnsSeen,
   );
   if (all === null) return;
-  const events = eventsOfTranscript(all);
-  if (snapshot === undefined) {
-    set(replayedLog(log, events));
+  if (snapshot !== undefined) {
+    replayTakenOver(all, snapshot);
     return;
   }
-  // What it was writing then: the events held meanwhile go on from there.
+  // What it has is written whole: what comes live next is something else.
+  const events = eventsOfTranscript(all);
+  set(replayedLog(log, [...events, { type: "text-ended" }]));
+}
+
+/**
+ * A running turn was taken over, and its chat's transcript could not be read:
+ * what the snapshot has of it, after what this tab had read before.
+ */
+export function replaySetupSnapshot(
+  sessionId: string,
+  snapshot: TurnSnapshot,
+): void {
+  const parts = threadOfTab()?.segments ?? [];
+  if (!parts.some((part) => part.sessionId === sessionId)) return;
+  const read = setupEntriesRead();
+  replayBuildSteps(withSnapshot(read, snapshot));
+  replayTakenOver(read, snapshot);
+}
+
+/**
+ * The lines up to where a running turn was taken over, and what it was
+ * writing then: the events held meanwhile go on from there. A transcript read
+ * later than the snapshot was taken has some of those already, so what it has
+ * of the turn after the snapshot is left to them.
+ */
+function replayTakenOver(
+  read: readonly AITranscriptEntry[],
+  snapshot: TurnSnapshot,
+): void {
+  const events = eventsOfTranscript(withSnapshot(read, snapshot));
   events.push(
     { type: "text-ended" },
     { type: "text", chunk: snapshot.streaming.text },
@@ -850,6 +890,7 @@ export type SetupWindowInput = {
   allDone: boolean;
   /** The assistant works on it, or is about to: its turn has not ended. */
   working: boolean;
+  /** The assistant can be heard, or is not waited for any more. */
   connected: boolean;
   build: PreviewBuild;
   /** Packages being worked out or installed, when a change needs new ones. */

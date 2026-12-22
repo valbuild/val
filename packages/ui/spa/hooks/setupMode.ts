@@ -169,6 +169,8 @@ export type SetupTabState = {
    * or a new one. `null` while it is on its way there, or not open.
    */
   chatPhase: "content" | "code" | null;
+  /** Try again was pressed, and its message is not sent yet. */
+  askingToBuild: boolean;
   /*
    * Arriving with `?setup=<id>` (`SetupMode`'s `arriving`): nothing but the
    * setup's frame is drawn until both of these are known, so the Studio
@@ -201,6 +203,7 @@ const EMPTY: SetupTabState = {
   watched: null,
   partsRead: new Map(),
   chatPhase: null,
+  askingToBuild: false,
   setupAnswered: false,
   located: false,
   arrivalTimedOut: false,
@@ -297,6 +300,12 @@ const ReportJson = z.union([
   z.object({ done: z.string().min(1), detail: z.string().nullish() }),
 ]);
 
+/** A `report_build_steps` call's arguments; `null` for ones it refuses. */
+export function readBuildReport(args: unknown): BuildReport | null {
+  const parsed = ReportJson.safeParse(args);
+  return parsed.success ? reportOf(parsed.data) : null;
+}
+
 /**
  * A `report_build_steps` call: the plan, which replaces any plan before it,
  * or a step done. Called live by the tool, and again for each call in the
@@ -309,15 +318,15 @@ export function reportBuildSteps(
   sessionId: string | null = null,
 ): BuildStepsAnswer {
   noteBuildWork(sessionId);
-  const parsed = ReportJson.safeParse(args);
-  if (!parsed.success) {
+  const report = readBuildReport(args);
+  if (report === null) {
     return {
       success: false,
       error:
         'Call it with the plan, { "steps": [{ "id", "doing", "done", "detail"? }] } (one to twelve steps), or with one step done, { "done": "<id>", "detail"? }.',
     };
   }
-  const { progress, answer } = applyReport(tab.build, reportOf(parsed.data));
+  const { progress, answer } = applyReport(tab.build, report);
   if (progress !== tab.build) set({ ...tab, build: progress });
   return answer;
 }
@@ -393,8 +402,8 @@ export function replayBuildSteps(
     ) {
       continue;
     }
-    const parsed = ReportJson.safeParse(entry.arguments);
-    if (parsed.success) reports.push(reportOf(parsed.data));
+    const report = readBuildReport(entry.arguments);
+    if (report !== null) reports.push(report);
   }
   // Forward only: a transcript behind what this tab saw adds, never takes.
   const build = replayed(tab.build, reports);
@@ -446,6 +455,13 @@ function lastSeq(entries: readonly AITranscriptEntry[]): number {
   return entries.reduce((last, entry) => Math.max(last, entry.seq), 0);
 }
 
+/** What this tab has read of the setup's conversation, in order. */
+export function setupEntriesRead(): AITranscriptEntry[] {
+  return (threadOfTab()?.segments ?? []).flatMap(
+    (segment) => transcripts.get(segment.sessionId)?.entries ?? [],
+  );
+}
+
 /** Whether this tab has read `sessionId`, as a part of the setup. */
 export function setupSessionRead(sessionId: string): boolean {
   return tab.partsRead.has(sessionId);
@@ -469,7 +485,6 @@ export function replaySetupSession(
   transcript: SetupTranscript | null,
   turnsSeen: number,
 ): AITranscriptEntry[] | null {
-  const segments = threadOfTab()?.segments ?? [];
   if (partOf(sessionId) === -1) return null;
   const before = transcripts.get(sessionId);
   if (
@@ -479,9 +494,7 @@ export function replaySetupSession(
   ) {
     transcripts.set(sessionId, transcript);
   }
-  const all = segments.flatMap(
-    (segment) => transcripts.get(segment.sessionId)?.entries ?? [],
-  );
+  const all = setupEntriesRead();
   replayBuildSteps(all);
   replayBuildingTurn(turnsSeen);
   // Last, so the part is never read without what it says.
@@ -986,6 +999,12 @@ export type SetupMode =
       /** `failed`, and a turn runs again: the person asked for something. */
       carryingOn: boolean;
       /**
+       * The assistant has done its part, and only the preview's build is
+       * waited for, which does not need it: whether it can be reached says
+       * nothing of the first version.
+       */
+      previewAlone: boolean;
+      /**
        * `failed` because what the assistant made could not be built: the
        * builder's own words, for "Details" and for the assistant.
        */
@@ -1193,6 +1212,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
       status === "failed" &&
       unavailable === null &&
       (state.turnRunning || state.watched?.running === true),
+    previewAlone,
     buildError: status === "failed" ? buildError : null,
     tellReady:
       status === "ready" && !readyOnServer && !state.readyHere && !left,
@@ -1200,6 +1220,18 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     readyOnCard: state.readyOnCard,
     tellOver: left && !readyOnServer && !state.readyHere,
   };
+}
+
+/** Try again is on its way to the assistant, or it is not any more. */
+export function noteAskingToBuild(asking: boolean): void {
+  if (tab.askingToBuild !== asking) set({ ...tab, askingToBuild: asking });
+}
+
+const askingNow = () => tab.askingToBuild;
+
+/** Whether it is: for every button that is Try again. */
+export function useAskingToBuild(): boolean {
+  return useSyncExternalStore(subscribeSetupTab, askingNow, askingNow);
 }
 
 /** Where the open chat is: `useThreadInChat`, as it moves. */

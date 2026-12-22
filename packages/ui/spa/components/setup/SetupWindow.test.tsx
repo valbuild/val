@@ -22,6 +22,10 @@ import {
   setupModeNow,
 } from "../../hooks/setupMode";
 import { reportCodeMode } from "../../proposals/codeMode";
+import {
+  resetProposalBuild,
+  setProposalBuildState,
+} from "../../proposals/proposalBuildStore";
 import { SetupPromptCard, setupChromeOf } from "./SetupMode";
 import { SetupStopped } from "./SetupStopped";
 
@@ -72,6 +76,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   resetSetupTab();
   resetSetupLog();
+  resetProposalBuild();
   resetConversationThreads();
   reportCodeMode({ name: "p1", displayName: "First version", on: true });
   setConversationThread({ setup: SETUP, segments: [] });
@@ -206,6 +211,63 @@ test("a lost connection is told of, and gone once it is back", () => {
   expect(lines().at(-1)).toBe("Reconnecting to the assistant…");
   act(() => reportAssistantConnected(true));
   expect(lines().at(-1)).toBe("Reading your prompt…");
+});
+
+const buildingThePreview = (index: number) =>
+  setProposalBuildState({
+    building: true,
+    startedAt: 1,
+    step: {
+      kind: "on-server",
+      since: 1,
+      progress: {
+        queued: null,
+        step: { label: "Building the site", index, of: 4 },
+        built: false,
+      },
+    },
+  });
+
+test("a connection lost once the assistant is done: the preview's build is still told of", () => {
+  render(<SetupPromptCard />);
+  act(() => {
+    reportBuildSteps(PLAN);
+    reportBuildSteps({ done: "hero" });
+    reportBuildSteps({ done: "menu" });
+    noteTurnEnded({ status: "ok" }, null);
+    buildingThePreview(3);
+    reportAssistantConnected(false);
+  });
+  // The line, and what is read aloud.
+  expect(screen.getAllByText(/^Building the site \(3 of 4\)/)).toHaveLength(2);
+  expect(screen.queryAllByText(/^Reconnecting/)).toHaveLength(0);
+});
+
+test("more steps planned after the preview was built: what was full of it stays full", () => {
+  render(<SetupPromptCard />);
+  const filled = () => {
+    const bar = screen.getByRole("progressbar", { name: "The first version" });
+    const preview = bar.lastElementChild?.querySelector(".val-build-fill");
+    return preview instanceof HTMLElement ? parseFloat(preview.style.width) : 0;
+  };
+  act(() => {
+    reportBuildSteps(PLAN);
+    reportBuildSteps({ done: "hero" });
+    reportBuildSteps({ done: "menu" });
+    buildingThePreview(3);
+  });
+  const before = filled();
+  expect(before).toBeGreaterThan(10);
+  act(() => {
+    reportBuildSteps({
+      steps: [
+        ...PLAN.steps,
+        { id: "about", doing: "Writing About", done: "About" },
+      ],
+    });
+  });
+  expect(screen.getByText("Step 3 of 3")).toBeTruthy();
+  expect(filled()).toBe(before);
 });
 
 test("stopped: how far it came is kept, and nothing is said to go on", () => {

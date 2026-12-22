@@ -72,8 +72,11 @@ export interface AIChatActions {
    */
   askAssistant(
     prompt: string,
-    /** Called once it is sent: never, when it could not be. */
-    onSent?: () => void,
+    /**
+     * Called once, with whether it was sent: when it is asked, or, for one
+     * that waited for the surface, when that has it.
+     */
+    onSettled?: (sent: boolean) => void,
   ): void;
   /**
    * Register how a prompt is sent, answering `false` for one that could not
@@ -124,7 +127,9 @@ export function AIChatActionsProvider({
   const pendingFieldRefs = useRef<SourcePath[]>([]);
   const askImplRef = useRef<((prompt: string) => unknown) | null>(null);
   /** Prompts asked before the surface existed, oldest first. See `askAssistant`. */
-  const pendingPrompts = useRef<{ prompt: string; onSent?: () => void }[]>([]);
+  const pendingPrompts = useRef<
+    { prompt: string; onSettled?: (sent: boolean) => void }[]
+  >([]);
 
   const openAIChat = useCallback(() => {
     openImplRef.current?.();
@@ -159,14 +164,15 @@ export function AIChatActionsProvider({
   }, []);
 
   const askAssistant = useCallback(
-    (prompt: string, onSent?: () => void) => {
+    (prompt: string, onSettled?: (sent: boolean) => void) => {
       openAIChat();
       const ask = askImplRef.current;
       if (ask === null) {
-        pendingPrompts.current.push({ prompt, onSent });
+        pendingPrompts.current.push({ prompt, onSettled });
         return;
       }
-      if (ask(prompt) !== false) onSent?.();
+      const sent = ask(prompt) !== false;
+      onSettled?.(sent);
     },
     [openAIChat],
   );
@@ -183,8 +189,9 @@ export function AIChatActionsProvider({
       // registration a no-op.
       const queued = pendingPrompts.current;
       pendingPrompts.current = [];
-      for (const { prompt, onSent } of queued) {
-        if (fn(prompt) !== false) onSent?.();
+      for (const { prompt, onSettled } of queued) {
+        const sent = fn(prompt) !== false;
+        onSettled?.(sent);
       }
     },
     [],

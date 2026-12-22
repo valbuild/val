@@ -69,7 +69,7 @@ export function useSetupWindowLines(
     planned: tab.build.plan !== null,
     allDone: tab.build.plan !== null && doingStep(tab.build) === null,
     working: tab.turnRunning || tab.awaitingFirstTurn,
-    connected,
+    connected: connected || mode.previewAlone,
     build,
     packages:
       packages.state === "versions" || packages.state === "installing"

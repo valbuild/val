@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   resetConversationThreads,
@@ -25,6 +25,7 @@ import {
   tourSeenNow,
   type TourSeen,
 } from "../../hooks/tourSeen";
+import { toast } from "../designSystem/sonner";
 import { EDITING_TOUR_STEPS } from "../shell/editingTour";
 import { ShellTourProvider } from "../shell/shellTour";
 import type { TourRun } from "../shell/tourSteps";
@@ -205,6 +206,10 @@ test("a coding agent: its steps to copy, Esc back to the card, and Esc again clo
   fireEvent.click(
     screen.getByRole("button", { name: /Use your own coding agent/ }),
   );
+  // The focus goes with it, both ways: the button that had it is gone.
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Back" }),
+  );
   expect(
     screen
       .getByRole("link", { name: "Open Claude's connectors" })
@@ -229,6 +234,9 @@ test("a coding agent: its steps to copy, Esc back to the card, and Esc again clo
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByTestId("coding-agents")).toBeNull();
   expect(screen.getByText("Your site is ready")).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /Use your own coding agent/ }),
+  );
   pass();
   expect(setupTabState().closedHere).toBe(false);
   fireEvent.keyDown(window, { key: "Escape" });
@@ -291,6 +299,27 @@ test("closed before it was ready: the chat has the choices, and nothing is over 
   expect(screen.getByTestId("coding-agents")).toBeTruthy();
 });
 
+test("ready while the card is on its way out: the chat has the choices", () => {
+  setConversationThread({ setup: setup(), segments: [] });
+  function CardInShell() {
+    return setupChromeOf(useSetupMode()) === "card" ? (
+      <SetupPromptCard />
+    ) : null;
+  }
+  render(
+    <>
+      <CardInShell />
+      <Chat />
+    </>,
+  );
+  // The card's own Close, and not the ✕ beside the prompt.
+  fireEvent.click(screen.getByText("Close"));
+  siteIsReady();
+  pass();
+  expect(screen.queryByTestId("setup-card-ready")).toBeNull();
+  expect(screen.getByTestId("setup-ready-choices")).toBeTruthy();
+});
+
 test("said on the card: the chat does not offer the same again", () => {
   setConversationThread({ setup: setup(), segments: [] });
   render(
@@ -351,6 +380,10 @@ test("stopped and closed: the pill keeps Try again, and its ✕ ends the setup w
   expect(screen.queryByTestId("setup-ready")).toBeNull();
 });
 
+/** Every control that is Try again, whatever it says now. */
+const again = () =>
+  screen.getAllByRole("button", { name: /^(Try again|Trying again…)$/ });
+
 describe("Try again with code mode off", () => {
   const sent = jest.fn(() => true);
   /** The chat, which sends what is asked. */
@@ -363,7 +396,7 @@ describe("Try again with code mode off", () => {
     return null;
   }
   beforeEach(() => sent.mockClear());
-  const stopped = () => {
+  const stopped = (where: ReactNode = <SetupPromptCard />) => {
     reportCodeMode({ name: "p1", displayName: "First version", on: false });
     setConversationThread({ setup: setup(), segments: [] });
     noteFirstTurnSent();
@@ -371,7 +404,7 @@ describe("Try again with code mode off", () => {
     render(
       <AIChatActionsProvider isAIChatEnabled isAIChatOnline>
         <Surface />
-        <SetupPromptCard />
+        {where}
       </AIChatActionsProvider>,
     );
   };
@@ -416,6 +449,53 @@ describe("Try again with code mode off", () => {
     expect(setupTabState().awaitingFirstTurn).toBe(false);
     await act(async () => reportChatPhase("code"));
     expect(setupTabState().awaitingFirstTurn).toBe(true);
+  });
+
+  test("pressed on the pill and in the chat: one message, and both wait for it", async () => {
+    registerCodeModeTurnOn(() => Promise.resolve(null));
+    stopped(
+      <>
+        <SetupBuildPill />
+        <Chat />
+      </>,
+    );
+    expect(again()).toHaveLength(2);
+    await act(async () => {
+      for (const button of again()) fireEvent.click(button);
+    });
+    for (const button of again()) {
+      expect(button.hasAttribute("disabled")).toBe(true);
+    }
+    await act(async () => reportChatPhase("code"));
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(setupTabState()).toMatchObject({
+      awaitingFirstTurn: true,
+      askingToBuild: false,
+    });
+  });
+
+  test("could not be sent: the person is told, and can try again", async () => {
+    const told = jest.spyOn(toast, "error").mockReturnValue(1);
+    registerCodeModeTurnOn(() => Promise.resolve(null));
+    act(() => reportChatPhase("code"));
+    sent.mockReturnValueOnce(false);
+    stopped();
+    await tryAgain();
+    expect(told).toHaveBeenCalledWith(
+      "The assistant could not be asked",
+      expect.objectContaining({
+        description: expect.stringContaining("Nothing was sent."),
+      }),
+    );
+    expect(setupTabState()).toMatchObject({
+      awaitingFirstTurn: false,
+      closedHere: false,
+      askingToBuild: false,
+    });
+    await tryAgain();
+    expect(sent).toHaveBeenCalledTimes(2);
+    expect(setupTabState().awaitingFirstTurn).toBe(true);
+    told.mockRestore();
   });
 
   test("not turned on: nothing is asked, and it is still stopped", async () => {

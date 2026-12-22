@@ -19,6 +19,7 @@ import {
   noteSetupMessage,
   previewBuildNow,
   replaySetup,
+  replaySetupSnapshot,
   resetSetupLog,
   setupBarNow,
   setupLogEntriesNow,
@@ -258,6 +259,118 @@ test("taken over while it writes: the sentence is whole, not from where the relo
   replaySetup(SESSION, whole(entries), setupTurnsSeen(), snapshot);
   say("nu page. Then");
   expect(texts().at(-1)).toBe("said: Now I add the menu page.");
+});
+
+test("taken over, with a transcript read later than the snapshot: up to the snapshot, and what comes then once", () => {
+  const all = transcriptOfATurn();
+  const written = all.findIndex((entry) => entry.kind === "text");
+  const snapshot: TurnSnapshot = {
+    turnId: "turn-1",
+    afterSeq: written,
+    entries: [],
+    streaming: { text: "I'll start with the fr", thinking: "" },
+  };
+  // Read meanwhile, by itself, and further on: the text is whole there.
+  replaySetup(SESSION, whole(all), setupTurnsSeen());
+  resetSetupLog();
+  replaySetup(
+    SESSION,
+    whole(all.slice(0, written)),
+    setupTurnsSeen(),
+    snapshot,
+  );
+  expect(texts()).toEqual(["Read 3 files", "Planned 2 steps"]);
+  // And read again before what was held is played.
+  replaySetup(SESSION, whole(all), setupTurnsSeen());
+  say("ont page. It needs a new hero.");
+  writing("c6", "write_files", "/src/components/Hero.tsx");
+  call("c6", "write_files", { files: [{ path: "/src/components/Hero.tsx" }] });
+  answered("c6");
+  expect(texts()).toEqual(A_TURN.slice(0, -1));
+});
+
+test("read again while it works: what it wrote before is a line of its own", () => {
+  replaySetup(
+    SESSION,
+    whole([
+      {
+        kind: "text",
+        seq: 1,
+        turnId: "turn-1",
+        iteration: 1,
+        text: "Looking at the front page",
+        partial: false,
+      },
+    ]),
+    setupTurnsSeen(),
+  );
+  say("It needs a hero. Then");
+  expect(texts()).toEqual([
+    "said: Looking at the front page",
+    "said: It needs a hero.",
+  ]);
+});
+
+test("taken over, and the transcript cannot be read: what the snapshot has", () => {
+  const read = transcriptOfATurn().slice(0, 6);
+  const rest = transcriptOfATurn().slice(6);
+  const snapshot: TurnSnapshot = {
+    turnId: "turn-1",
+    afterSeq: 6,
+    entries: rest.map(({ seq: _seq, ...entry }) => entry),
+    streaming: { text: "Now I add the me", thinking: "" },
+  };
+  replaySetup(SESSION, whole(read), setupTurnsSeen());
+  replaySetupSnapshot(SESSION, snapshot);
+  say("nu page. Then");
+  expect(texts()).toEqual([
+    ...A_TURN.slice(0, -1),
+    "said: Now I add the menu page.",
+  ]);
+  expect(setupTabState().build.finished.has("hero")).toBe(true);
+  // Another chat's says nothing of the first version.
+  resetSetupLog();
+  replaySetupSnapshot("22222222-2222-4222-8222-222222222222", snapshot);
+  expect(texts()).toEqual([]);
+});
+
+test("a report the tool refuses is no line, live and from the transcript", () => {
+  const refused: [string, unknown][] = [
+    ["r1", { steps: [] }],
+    ["r2", { steps: [{ id: "hero" }] }],
+    ["r3", { done: "hero" }],
+  ];
+  for (const [id, args] of refused) call(id, "report_build_steps", args);
+  expect(texts()).toEqual([]);
+  call("r4", "report_build_steps", PLAN);
+  // Another plan, without the menu: a step of the first is no step any more.
+  call("r5", "report_build_steps", { steps: [PLAN.steps[0]] });
+  call("r6", "report_build_steps", { done: "menu" });
+  const lines = ["Planned 2 steps", "Planned 1 step"];
+  expect(texts()).toEqual(lines);
+  resetSetupLog();
+  let seq = 0;
+  replaySetup(
+    SESSION,
+    whole(
+      [
+        ...refused,
+        ["r4", PLAN] as const,
+        ["r5", { steps: [PLAN.steps[0]] }] as const,
+        ["r6", { done: "menu" }] as const,
+      ].map(([toolCallId, args]) => ({
+        kind: "tool_call",
+        seq: ++seq,
+        turnId: "turn-1",
+        iteration: 1,
+        toolCallId,
+        name: "report_build_steps",
+        arguments: args,
+      })),
+    ),
+    setupTurnsSeen(),
+  );
+  expect(texts()).toEqual(lines);
 });
 
 test("a plan or a step seen written first is still told of, and moves the bar once", () => {

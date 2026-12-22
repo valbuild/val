@@ -172,8 +172,8 @@ describe("askAssistant", () => {
     expect(sent).toEqual(["once"]);
   });
 
-  test("says when it is sent, and not when it could not be", () => {
-    const onSent = jest.fn();
+  test("says whether it was sent, also for one that waited", () => {
+    const settled = jest.fn();
     const answers = [false, true];
     function Surface() {
       const { setAskAssistantImpl, askAssistant } = useAIChatActions();
@@ -182,7 +182,7 @@ describe("askAssistant", () => {
         return () => setAskAssistantImpl(null);
       }, [setAskAssistantImpl]);
       return (
-        <button type="button" onClick={() => askAssistant("go on", onSent)}>
+        <button type="button" onClick={() => askAssistant("go on", settled)}>
           ask
         </button>
       );
@@ -193,9 +193,32 @@ describe("askAssistant", () => {
       </AIChatActionsProvider>,
     );
     screen.getByText("ask").click();
-    expect(onSent).not.toHaveBeenCalled();
+    expect(settled.mock.calls).toEqual([[false]]);
     screen.getByText("ask").click();
-    expect(onSent).toHaveBeenCalledTimes(1);
+    expect(settled.mock.calls).toEqual([[false], [true]]);
+    settled.mockClear();
+    // Asked before there is anything to send it with: told once there is.
+    function Later({ there }: { there: boolean }) {
+      const { askAssistant, setAskAssistantImpl } = useAIChatActions();
+      useEffect(() => {
+        if (there) setAskAssistantImpl(() => false);
+      }, [there, setAskAssistantImpl]);
+      return (
+        <button type="button" onClick={() => askAssistant("go on", settled)}>
+          later
+        </button>
+      );
+    }
+    const tree = (there: boolean) => (
+      <AIChatActionsProvider isAIChatEnabled isAIChatOnline>
+        <Later there={there} />
+      </AIChatActionsProvider>
+    );
+    const { rerender } = render(tree(false));
+    screen.getByText("later").click();
+    expect(settled).not.toHaveBeenCalled();
+    rerender(tree(true));
+    expect(settled.mock.calls).toEqual([[false]]);
   });
 
   test("unregistering does not deliver anything", () => {

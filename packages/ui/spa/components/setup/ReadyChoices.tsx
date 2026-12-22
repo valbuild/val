@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type Ref } from "react";
 import {
   Check,
   ChevronLeft,
@@ -41,12 +41,23 @@ export function ReadyCard({
   agentsOpen: boolean;
   onAgentsOpen: (open: boolean) => void;
 }) {
+  // The panel takes the place of the button that opened it, and back: the
+  // focus goes with it, or a keyboard is left at the top of the page.
+  const back = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(agentsOpen);
+  useEffect(() => {
+    if (wasOpen.current === agentsOpen) return;
+    wasOpen.current = agentsOpen;
+    (agentsOpen ? back : opener).current?.focus();
+  }, [agentsOpen]);
   if (agentsOpen) {
     return (
       <div className="flex flex-col gap-3" data-testid="setup-card-ready">
         <div className="-mx-[18px] h-px bg-border-float" />
         <div className="flex items-center gap-3">
           <button
+            ref={back}
             type="button"
             onClick={() => onAgentsOpen(false)}
             className="-ml-1.5 inline-flex h-8 items-center gap-1 rounded-lg pl-1 pr-2 text-[13px] text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
@@ -83,7 +94,7 @@ export function ReadyCard({
         {onTakeTour !== null && <TourButton onClick={onTakeTour} />}
       </div>
       <div className="-mx-[18px] mt-1.5 h-px bg-border-float" />
-      <AgentsRow onClick={() => onAgentsOpen(true)} />
+      <AgentsRow ref={opener} onClick={() => onAgentsOpen(true)} />
     </div>
   );
 }
@@ -99,15 +110,18 @@ function TourButton({ onClick }: { onClick: () => void }) {
 
 /** The quiet way to a coding agent: most people here do not have one. */
 function AgentsRow({
+  ref,
   onClick,
   open,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   onClick: () => void;
   /** Given where it folds its panel out below itself. */
   open?: boolean;
 }) {
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onClick}
       aria-expanded={open}
