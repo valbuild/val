@@ -1,5 +1,13 @@
 # @valbuild/core
 
+## 0.165.0
+
+### Patch Changes
+
+- [#1219](https://github.com/valbuild/val/pull/1219) [`6babce4`](https://github.com/valbuild/val/commit/6babce47d0e4e5fcdb8031ce9a78c48ce6694173) Thanks [@freekh](https://github.com/freekh)! - Fix: `.validate(...)` on an `s.array()` or an `s.boolean()` now runs in `val validate`, in the VS Code extension and on the server. Before, only the Studio ran it, so a list that broke your rule showed an error in the Studio but passed `val validate` and was not checked when content was saved. This was true at every depth, whether the array was a module's root, a field of an object, or inside a record or router page.
+
+  If you had such a validator, `val validate` may now report content it used to let through.
+
 ## 0.161.0
 
 ### Minor Changes
