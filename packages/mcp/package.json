@@ -42,7 +42,7 @@
     "@valbuild/core": "workspace:*",
     "@valbuild/server": "workspace:*",
     "@valbuild/shared": "workspace:*",
-    "minimatch": "^10.2.6",
+    "minimatch": "^11.0.21",
     "zod": "^4.6.6"
   },
   "devDependencies": {
