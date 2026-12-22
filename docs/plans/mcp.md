@@ -974,7 +974,125 @@ The registry is plain TypeScript over `ValOps` with zod schemas, so:
 
 ---
 
-## What was done, in order
+## Part G — code tools (built 2026-12-20)
+
+The app's MCP changes the app's CODE as well as its content: what the
+Studio's assistant has, for any MCP client, a chat with no shell included.
+Decided in valbuild/home `docs/plans/admin-mcp.md`, "Code edits", option A;
+built here, in `packages/mcp/src/tools/codeTools.ts`.
+
+| Tool              | Where it runs                     | What it does                                                                                         |
+| ----------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `create_proposal` | anywhere (the site, usually)      | Opens a new proposal, named by the agent ("New gallery page"), and answers its name and address      |
+| `proposal_status` | anywhere                          | Its address, code mode, what is staged and whether it needs a build, the last build and a failed one |
+| `list_files`      | the site, or a proposal's address | The site's code; at a proposal, with the proposal's changes and what it staged                       |
+| `read_file`       | the same                          | One file, or some of its lines                                                                       |
+| `search_code`     | the same                          | Every matching line                                                                                  |
+| `write_files`     | the proposal's own address        | Whole files, or deletions, staged in the proposal                                                    |
+| `edit_file`       | the proposal's own address        | One exact replacement in one file, staged                                                            |
+| `build_proposal`  | the proposal's own address        | Val Build builds what is staged; answers built, failed with why, or still building                   |
+
+**Code only ever changes in a proposal, and each piece of work gets its own.**
+Not the site's "Code changes to the site": a proposal is what people see in
+the Studio and on admin, so one per piece of work, named for it, shows what an
+agent is doing and lets each be reviewed and published on its own. An agent
+never publishes: nothing here merges, and the token admin relays carries
+`val:read` and `val:write`, never `val:publish`.
+
+**The writes run at the proposal's own address, not the site's.** Decided
+2026-12-20, for three reasons in the code that would each have to be undone:
+
+1. Val's server writes a proposal's files only at that proposal's address
+   (`ValOpsHttp.mayWriteFiles`): the site's files change only when a
+   proposal is merged, and a proposal's address writes no other proposal.
+2. Only the proposal's own server holds its pending content changes, and a
+   code write saves them first (`beforeProposalCodeWrite`), so content and
+   code are never in two places when code changes.
+3. A new proposal's address is served at once, by the site's build, until the
+   proposal builds code of its own (valbuild/home `proposalHead`), so there
+   is always an MCP there to call.
+
+So an agent calls `create_proposal` (usually at the site's address), then
+makes the code calls at the proposal: admin's `call_app_tool` with
+`proposal: "<name>"`, or a client connected to `<address>/api/mcp`. A call
+that writes at the site's address, or names another proposal than the one the
+address serves, answers where to go and does nothing.
+
+**One implementation with the Studio, not a second.**
+
+- The reads are `@valbuild/shared/codeTools` (`runCodeReadTool`,
+  `codeReadToolOutcome`), which content's server also runs for the Studio.
+- An edit is `editText`, moved there from `@valbuild/ui` for this.
+- A build is `buildProposalOnServer` from `@valbuild/shared/publish`.
+- Every call to content goes through `createValProposalsApi` in
+  `@valbuild/server`: the functions the Studio's `/proposals-api` route calls,
+  reached for a verified person instead of a session cookie. A write in code
+  mode is saved first, or refused, for either.
+
+**`edit_file` says what it was made from** (`basedOn`, `basedOnOf` in
+`@valbuild/shared/codeTools`, the Studio's own contract). Content checks it
+under its lock, after the save-first: a `.val.ts` the save rewrote, or a file
+somebody staged meanwhile, is refused as `file-moved` -- and the agent is told
+to read it again -- rather than overwritten with an edit of the old text.
+`write_files` sends none: it holds no read to vouch for.
+
+**Code mode.** A write turns the proposal's code mode on when nobody has ever
+set it -- the agent opened the proposal for this work -- and is refused, naming
+when, when a person turned it off: the assistant in the Studio is refused the
+same way.
+
+**Who.** In http mode the app reaches content with its own API key and sends
+the verified token's `sub` as `x-val-profile-id`, as the Studio sends its
+session's profile. Content accepts exactly that on every proposal route, and
+checks the profile is a member of the project; a credential that names nobody
+is refused ("Proposals are changed by people"). Nothing on content had to
+change.
+
+**Refusals that say what to do.** No proposals on the project (404): proposals
+are off, and an owner switches them on in the project's settings on admin.
+"Code mode on the site" off (`siteCodeMode: false`): code changes are switched
+off, and an owner or a developer switches them on under Publishing on the
+project's page. Local filesystem mode: there are no proposals, and the agent
+edits the files directly.
+
+**The MCP now knows which proposal its address serves.** It did not: the
+MCP route builds its options from the config alone, and the platform tells
+the API route about a proposal through the wired `val.server.ts`. So at a
+proposal's address the MCP ran as the SITE, and a content edit made through
+a proposal's MCP went to the site's pending changes. `platformProposal`
+reads the same `VAL_PROPOSAL`, `VAL_BRANCH`, `VAL_OVERLAY` and
+`VAL_BUILD_INPUTS` the wired file reads, from `__PLATFORM_SECRETS` first.
+
+And with the rest of what the API was given: the wired file hands
+`initValServer` the build's own source (`projectSource`), the content version
+and the dependencies too, without which the save before a code write has no
+`.val.ts` text to save into. `@valbuild/tanstack`'s `initValServer` records
+its `http` options by project (`hostedHttp.ts`), and its `initValMcp` passes
+them to `@valbuild/mcp` as `server` at the first MCP request. The wired file
+is imported with the route tree, before any request, so they are there. Same
+options, so the API and the MCP share one runtime too. The config goes with
+them, as the API got it: the wired file adds the platform's `VAL_PROJECT` to
+the app's own, and an MCP given only the app's config would refuse to start
+for a repository whose `val.config` names no project. `@valbuild/next` has
+no such wiring: Val's hosting builds TanStack Start.
+
+**Not built, and why.**
+
+- `quick_preview`: its answer is the browser half of a build, which the
+  Studio's preview page runs. There is no address that shows it, so an agent
+  could not see what it made. `build_proposal` makes what the address serves.
+- `format_files`, `lint`, `typecheck` and the code intelligence tools
+  (`find_references`, `definition`, `type_at`): they run in the Studio's tab,
+  over the project in the page, and nothing runs them on a server yet. Val
+  Build checks a build anyway.
+- A regular expression in `search_code`: the search runs synchronously on the
+  app's server, where a pattern with catastrophic backtracking would block it
+  for everyone, and no deadline can interrupt a blocked event loop. The query
+  is plain text over MCP; the Studio, where it blocks only its own tab, keeps
+  the option.
+
+`docs/plans/admin-mcp.md` in valbuild/home (option B) has the other way: the
+CLI with a sign-in code, for coding agents with a shell. Not built yet.
 
 The plan's ten steps, with what actually happened to each:
 

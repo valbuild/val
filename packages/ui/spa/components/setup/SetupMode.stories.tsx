@@ -8,6 +8,7 @@ import {
 import {
   reportBuildSteps,
   resetSetupTab,
+  setArrivalSetupId,
   useSetupMode,
   type SetupTabState,
 } from "../../hooks/setupMode";
@@ -106,9 +107,12 @@ function SetupState({
   planned = true,
   closed = false,
   ready = false,
+  arriving = false,
   tab = {},
   children,
 }: {
+  /** Arrived with `?setup=`, and content has not answered yet. */
+  arriving?: boolean;
   /** How many steps of the plan are done. */
   done?: number;
   planned?: boolean;
@@ -118,7 +122,10 @@ function SetupState({
   children: ReactNode;
 }) {
   useState(() => {
-    resetSetupTab(tab);
+    resetSetupTab(
+      arriving ? tab : { located: true, setupAnswered: true, ...tab },
+    );
+    setArrivalSetupId(arriving ? "setup-1" : null);
     reportCodeMode({ name: PROPOSAL, displayName: "First version", on: true });
     reportProposalFacts(
       new Map([[PROPOSAL, { built: ready, published: false }]]),
@@ -161,7 +168,11 @@ function FakePreview() {
   );
 }
 
-function OverThePreview() {
+function OverThePreview({
+  stayWhenReady = false,
+}: {
+  stayWhenReady?: boolean;
+}) {
   return (
     <div
       className="relative h-[100svh] w-full overflow-hidden bg-bg-canvas font-sans text-fg-primary"
@@ -172,12 +183,24 @@ function OverThePreview() {
         user={{ name: "Ada Lovelace" }}
       />
       <FakePreview />
-      <SetupPromptCard />
+      <SetupPromptCard stayWhenReady={stayWhenReady} />
     </div>
   );
 }
 
 type Story = StoryObj;
+
+/**
+ * Arrived with `?setup=`, before content has answered for the setup: the
+ * setup's frame and the card waiting, never the Studio's own chrome.
+ */
+export const Arriving: Story = {
+  render: () => (
+    <SetupState arriving planned={false}>
+      <OverThePreview />
+    </SetupState>
+  ),
+};
 
 /** Arrived: the assistant is reading the prompt, and has not planned yet. */
 export const CardReadingThePrompt: Story = {
@@ -197,11 +220,14 @@ export const CardBuilding: Story = {
   ),
 };
 
-/** Built while the card was still open: Start editing puts it away. */
+/**
+ * Built while the card was still open, as it looks for the moment before it
+ * goes into the assistant by itself (held here to be seen).
+ */
 export const CardReady: Story = {
   render: () => (
     <SetupState done={6} ready>
-      <OverThePreview />
+      <OverThePreview stayWhenReady />
     </SetupState>
   ),
 };

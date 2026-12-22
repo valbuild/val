@@ -232,4 +232,74 @@ describe("setup mode", () => {
     expect(after.kind).toBe("on");
     expect(after.kind === "on" && after.status).toBe("building");
   });
+
+  describe("arriving with ?setup=", () => {
+    test("is arriving until both the proposal and content's answer are known", () => {
+      const arriving = { arrivingSetupId: "setup-1" };
+      expect(setupModeOf(input({ ...arriving, setup: null })).kind).toBe(
+        "arriving",
+      );
+      resetSetupTab({ located: true });
+      expect(setupModeOf(input({ ...arriving, setup: null })).kind).toBe(
+        "arriving",
+      );
+      resetSetupTab({ setupAnswered: true });
+      expect(setupModeOf(input({ ...arriving })).kind).toBe("arriving");
+      resetSetupTab({ located: true, setupAnswered: true });
+      expect(setupModeOf(input({ ...arriving })).kind).toBe("on");
+    });
+
+    test("then the Studio as it opens without a setup, when content says there is none", () => {
+      resetSetupTab({ located: true, setupAnswered: true });
+      expect(
+        setupModeOf(input({ arrivingSetupId: "setup-1", setup: null })).kind,
+      ).toBe("off");
+      expect(
+        setupModeOf(
+          input({
+            arrivingSetupId: "setup-1",
+            setup: setup({ firstVersion: null }),
+          }),
+        ).kind,
+      ).toBe("off");
+    });
+
+    test("does not wait for ever", () => {
+      resetSetupTab({ arrivalTimedOut: true });
+      expect(
+        setupModeOf(input({ arrivingSetupId: "setup-1", setup: null })).kind,
+      ).toBe("off");
+    });
+
+    test("is never arriving without a setup in the address", () => {
+      expect(setupModeOf(input({ arrivingSetupId: null })).kind).toBe("on");
+    });
+  });
+
+  test("the bar never goes down, and ready always ends full", () => {
+    reportBuildSteps(PLAN);
+    reportBuildSteps({ done: "plan" });
+    const third = setupModeOf(input());
+    if (third.kind !== "on") throw new Error("off");
+    expect(third.progress).toBeCloseTo(1 / 3);
+    // Planned again with more steps: what was full stays full.
+    reportBuildSteps({
+      steps: [
+        ...PLAN.steps,
+        { id: "hours", doing: "Adding the opening hours", done: "Hours" },
+        { id: "cakes", doing: "Writing the cakes page", done: "Cakes" },
+      ],
+    });
+    const regrown = setupModeOf(input());
+    if (regrown.kind !== "on") throw new Error("off");
+    expect(regrown.progress).toBeCloseTo(1 / 3);
+    expect(regrown.current).toMatchObject({ index: 1, total: 5 });
+    // Ready with steps left undone: still the whole bar.
+    const ready = setupModeOf(
+      input({
+        setup: setup({ firstVersion: { status: "ready", proposal: "p1" } }),
+      }),
+    );
+    expect(ready.kind === "on" && ready.progress).toBe(1);
+  });
 });
