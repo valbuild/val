@@ -7,7 +7,6 @@ import {
 import {
   chooseSelectMode,
   closeNavPanel,
-  contentSelect,
   contentSelectOn,
   expandRow,
   openSiteMap,
@@ -67,19 +66,22 @@ export async function written(
  * something to pick.
  *
  * The mode is chosen as a person chooses it, from the menu beside Select --
- * which also turns it on. `"default"` chooses nothing and presses Select
- * itself: whatever mode a browser nobody has chosen in starts in.
+ * which also turns it on. `"default"` chooses nothing and leaves Select as
+ * the open preview starts it, on, in whatever mode a browser nobody has
+ * chosen in starts in.
  */
 export async function selectOnPreview(
   page: Page,
   mode: SelectMode | "default" = "select",
 ): Promise<FrameLocator> {
   // The page reporting its fields is when there is something to pick.
-  await expect(page.getByRole("tab", { name: /On this page \d/ })).toBeVisible({
+  await expect(
+    page.getByRole("heading", { name: /On this page \d/ }),
+  ).toBeVisible({
     timeout: 60_000,
   });
   if (mode === "default") {
-    await contentSelect(page).click();
+    // On already: with the preview open, Select starts on.
     await expect(contentSelectOn(page)).toHaveAttribute("aria-pressed", "true");
   } else {
     await chooseSelectMode(page, mode);

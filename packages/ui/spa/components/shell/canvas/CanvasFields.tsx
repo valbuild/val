@@ -407,26 +407,21 @@ export function CanvasFields({
     <div className="flex h-full min-h-0 flex-col rounded-xl border border-border-float bg-bg-float">
       <div className="shrink-0 border-b border-border-float px-3 py-2.5">
         {/*
-         * The toggle sits on the title's row rather than on a row of its own,
-         * so it costs no height: on a phone this column is already a header,
-         * a filter and a switch strip above the first field.
+         * No title: the column's own heading already says On this page, with
+         * the count (`OnThisPageHeading`). The toggle sits on the hint's row
+         * rather than on a row of its own, so it costs no height: on a phone
+         * this column is already a heading and a filter above the first field.
          */}
         <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium text-fg-primary">
-            On this page
-            <span className="ml-1.5 font-normal text-fg-secondary-alt">
-              {paths.length}
-            </span>
-          </h2>
+          <p className="min-w-0 flex-1 text-[0.6875rem] leading-relaxed text-fg-secondary-alt">
+            Edit here, or click an element on the page.
+          </p>
           <ChangedOnlyToggle
             pressed={changedOnly}
             count={changedPaths.size}
             onPressedChange={onChangedOnlyChange}
           />
         </div>
-        <p className="mt-1 text-[0.6875rem] leading-relaxed text-fg-secondary-alt">
-          Edit here, or click an element on the page.
-        </p>
       </div>
       <div className="shrink-0 border-b border-border-float px-2 py-2">
         <div className="flex h-7 items-center gap-1.5 rounded-md bg-bg-float-raised px-2 focus-within:ring-2 focus-within:ring-border-focus">
@@ -548,6 +543,16 @@ const CanvasFieldRow = memo(function CanvasFieldRow({
       <div className="mb-1.5 flex items-center gap-1.5">
         <button
           type="button"
+          /*
+           * No focus from a press when the name leads to Content. Focus is
+           * what selects the row (`onFocusCapture`), and selecting opens the
+           * field, which re-renders the column between the press and the
+           * release: the click then lands on nothing and the preview stays
+           * open. The click opens the field anyway. A keyboard still reaches it.
+           */
+          onMouseDown={
+            onOpenInContent ? (event) => event.preventDefault() : undefined
+          }
           onClick={() =>
             onOpenInContent ? onOpenInContent(path) : onSelect?.(path)
           }

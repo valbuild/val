@@ -37,9 +37,8 @@ async function openFieldsView(page: Page) {
   await studio.getByRole("button", { name: /Open the canvas/ }).click();
   // Preview mode is off in a fresh browser; the canvas turns it on by
   // itself (`CanvasPreviewNotice`), so nothing is pressed here.
-  const fieldsTab = studio.getByRole("tab", { name: /On this page/ });
-  await expect(fieldsTab).toBeVisible({ timeout: 60000 });
-  await fieldsTab.click();
+  const onThisPage = studio.getByRole("heading", { name: /On this page/ });
+  await expect(onThisPage).toBeVisible({ timeout: 60000 });
   await expect(studio.locator("[data-canvas-field]").first()).toBeVisible({
     timeout: 60000,
   });

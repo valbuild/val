@@ -97,7 +97,9 @@ test("one field write, profiled", async ({ page }) => {
 
   await openStudio(page, STUDIO);
   await page.getByRole("button", { name: "Open the canvas" }).click();
-  await expect(page.getByRole("tab", { name: /On this page \d/ })).toBeVisible({
+  await expect(
+    page.getByRole("heading", { name: /On this page \d/ }),
+  ).toBeVisible({
     timeout: 60_000,
   });
   // Plain Select: this measures typing in the column's field, which is

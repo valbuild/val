@@ -5,9 +5,9 @@ import { chooseSelectMode, contentSelectOn, openStudio, test } from "./studio";
  * The phone's workspace.
  *
  * A phone shows one pane at a time, and the bar along the bottom moves between
- * them: Content, Preview, Sketch, Assistant (`PhonePaneBar`). In Content, with
- * the page open, a strip under the top bar switches between the module's own
- * content and the fields the page reported having on it (On this page).
+ * them: Content, Preview, Sketch, Assistant (`PhonePaneBar`). With the page
+ * open, Content is On this page -- the fields the page reported having on it
+ * -- under a strip that names it. There is no switch: the preview decides.
  *
  * What is worth testing here is the part a screenshot review passes: that the
  * panes are the same states every time, that moving between them does not
@@ -27,13 +27,9 @@ const TEXT_FIELD = '/src/routes/_site.index.val.ts?p="/"."hero"."lead"';
 
 test.use({ viewport: { width: 390, height: 844 } });
 
-/** The two-option switch above Content, while the page is open. */
-function modeSwitch(page: Page): Locator {
-  return page.getByRole("tablist", { name: "Workspace view" });
-}
-
-function mode(page: Page, name: "Content" | "On this page"): Locator {
-  return modeSwitch(page).getByRole("tab", { name, exact: false });
+/** The strip's heading above Content, while the page is open. */
+function onThisPage(page: Page): Locator {
+  return page.getByRole("heading", { name: /On this page/ });
 }
 
 /** The bar along the bottom: one button per pane. */
@@ -66,8 +62,8 @@ async function openPreview(page: Page): Promise<void> {
   await expect(canvasFrame(page)).toBeVisible();
 }
 
-/** Where a phone can be with the page open: two views of Content, or Preview. */
-type Stop = "Content" | "On this page" | "Preview";
+/** Where a phone can be with the page open: On this page, or Preview. */
+type Stop = "On this page" | "Preview";
 
 async function goTo(page: Page, stop: Stop): Promise<void> {
   if (stop === "Preview") {
@@ -78,11 +74,12 @@ async function goTo(page: Page, stop: Stop): Promise<void> {
     );
     return;
   }
-  if (!(await modeSwitch(page).isVisible())) {
-    await paneButton(page, "Content").click();
-  }
-  await mode(page, stop).click();
-  await expect(mode(page, stop)).toHaveAttribute("aria-selected", "true");
+  await paneButton(page, "Content").click();
+  await expect(paneButton(page, "Content")).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(onThisPage(page)).toBeVisible();
 }
 
 test.describe("the panes on a phone", () => {
@@ -90,9 +87,9 @@ test.describe("the panes on a phone", () => {
     page,
   }) => {
     await openPreview(page);
-    await goTo(page, "Content");
+    await goTo(page, "On this page");
 
-    const stripBox = await modeSwitch(page).boundingBox();
+    const stripBox = await onThisPage(page).boundingBox();
     if (stripBox === null) {
       throw new Error("expected the strip to be laid out");
     }
@@ -106,43 +103,18 @@ test.describe("the panes on a phone", () => {
     };
 
     /**
-     * One gap under the strip, the same in both views of Content.
+     * One gap under the strip.
      *
-     * Every end of this has shipped. Too much and the switches sit in the
-     * middle of an empty band — 80px of duplicated clearance, which is what the
-     * pane used to add on top of the strip's own. Too little and they are stuck
-     * to the top of the content, which is what replacing that duplication with
-     * nothing produced: a 2px gap. And DIFFERENT per view is the one a
-     * screenshot of any single view passes.
-     *
-     * The measurements are the scrollers and the panes, not the first thing
-     * inside them: what is checked here is the space the LAYOUT adds, and how
-     * tall a module's own header happens to be is a separate question.
+     * Both ends of this have shipped. Too much and the heading sits in the
+     * middle of an empty band — 80px of duplicated clearance, which is what
+     * the pane used to add on top of the strip's own. Too little and it is
+     * stuck to the top of the content, which is what replacing that
+     * duplication with nothing produced: a 2px gap.
      */
-    const expected = (gap: number) => {
-      expect(gap).toBeGreaterThan(8);
-      expect(gap).toBeLessThan(24);
-    };
-
-    const column = page.locator("#val-content-area");
-    const normalGap = (await top(column)) - stripBottom;
-    expected(normalGap);
-
-    // And the padding inside it is not a second clearance: Content is a card
-    // like the other panes, and what is inside it is the card's own margin,
-    // no more than theirs.
-    const paddingTop = await column.evaluate((node) =>
-      parseFloat(
-        getComputedStyle(node.firstElementChild as HTMLElement).paddingTop,
-      ),
-    );
-    expect(paddingTop).toBeLessThanOrEqual(16);
-
-    await goTo(page, "On this page");
     const fieldsGap =
       (await top(page.locator('[data-val-pane="fields"]'))) - stripBottom;
-    expected(fieldsGap);
-    expect(Math.abs(fieldsGap - normalGap)).toBeLessThan(2);
+    expect(fieldsGap).toBeGreaterThan(8);
+    expect(fieldsGap).toBeLessThan(24);
 
     /**
      * The preview has no strip, so its address bar takes the strip's line:
@@ -194,15 +166,12 @@ test.describe("the panes on a phone", () => {
       node.setAttribute("data-e2e-probe", "same-frame");
     });
 
-    // Every hop there is, including the two that swap what Content holds
-    // while the page sits off screen.
+    // Every hop there is, both ways, twice.
     const hops: ReadonlyArray<Stop> = [
-      "Content",
       "On this page",
       "Preview",
-      "Content",
-      "Preview",
       "On this page",
+      "Preview",
     ];
     for (const stop of hops) {
       // Gone to without asking whether it is there. Skipping a missing view
@@ -241,7 +210,7 @@ test.describe("the panes on a phone", () => {
     // The page is still there, off screen, rather than gone: that is the
     // difference between coming back and closing.
     await expect(canvasFrame(page)).toHaveCount(1);
-    await expect(modeSwitch(page)).toBeVisible();
+    await expect(onThisPage(page)).toBeVisible();
 
     await paneButton(page, "Preview").click();
     await expect(paneButton(page, "Preview")).toHaveAttribute(
@@ -265,12 +234,12 @@ test.describe("the panes on a phone", () => {
     // client code and reports nothing to pick -- until the canvas turns
     // preview mode on by itself (`CanvasPreviewNotice`).
     await paneButton(page, "Content").click();
-    const fields = mode(page, "On this page");
-    await expect(fields).toBeVisible({ timeout: 60_000 });
+    await expect(
+      page.getByRole("heading", { name: /On this page \d/ }),
+    ).toBeVisible({ timeout: 60_000 });
 
-    // On this page arms picking; Preview then puts the page in front of you
-    // with it still armed, which is the state a pick happens in.
-    await goTo(page, "On this page");
+    // With the page open Select starts armed; Preview puts the page in
+    // front of you, with Select in its header, which is where a pick happens.
     await goTo(page, "Preview");
     await expect(contentSelectOn(page)).toBeVisible();
     // Plain Select, which opens every field in Content. What Select starts
@@ -294,10 +263,7 @@ test.describe("the panes on a phone", () => {
       "aria-current",
       "page",
     );
-    await expect(mode(page, "On this page")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await expect(onThisPage(page)).toBeVisible();
     // Scrolled to it, rather than listing it somewhere below the fold.
     const row = page.locator(`[data-canvas-field='${TEXT_FIELD}']`);
     await expect(row).toBeInViewport();
@@ -314,8 +280,9 @@ test.describe("the panes on a phone", () => {
   }) => {
     await openPreview(page);
     await paneButton(page, "Content").click();
-    await expect(mode(page, "On this page")).toBeVisible({ timeout: 60_000 });
-    await goTo(page, "On this page");
+    await expect(
+      page.getByRole("heading", { name: /On this page \d/ }),
+    ).toBeVisible({ timeout: 60_000 });
     await goTo(page, "Preview");
     await expect(
       page.getByRole("button", {
@@ -343,7 +310,7 @@ test.describe("the panes on a phone", () => {
     // Not merely hidden: a closed canvas that is still mounted is a second copy
     // of the site running in this tab.
     await expect(canvasFrame(page)).toHaveCount(0);
-    await expect(modeSwitch(page)).toHaveCount(0);
+    await expect(onThisPage(page)).toHaveCount(0);
     // And the editor is back, at the page it was on.
     await expect(page.locator("#val-content-area")).toBeVisible();
     await expect(paneButton(page, "Content")).toHaveAttribute(
@@ -387,11 +354,8 @@ test.describe("the panes on a phone", () => {
     await openPreview(page);
     await paneButton(page, "Content").click();
     // The canvas turns preview mode on by itself (`CanvasPreviewNotice`).
-    await expect(mode(page, "On this page")).toBeVisible({ timeout: 60_000 });
-    await mode(page, "On this page").click();
-
-    const fields = page.getByRole("heading", { name: "On this page" });
-    await expect(fields).toBeVisible();
+    const fields = page.getByRole("heading", { name: /On this page \d/ });
+    await expect(fields).toBeVisible({ timeout: 60_000 });
 
     const frame = page
       .frames()
@@ -484,8 +448,10 @@ test.describe("dragging a list row on a phone", () => {
   }
 
   test("keeps the dragged row under the finger", async ({ page }) => {
-    await openPreview(page);
-    await goTo(page, "Content");
+    // Content, the page's own structure, is where its lists are: the column
+    // is that with the preview closed.
+    await openStudio(page, HOME);
+    await expect(onThisPage(page)).toHaveCount(0);
 
     const grip = page
       .locator("#val-shadow-root")

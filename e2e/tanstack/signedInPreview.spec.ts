@@ -79,9 +79,15 @@ async function canvasFrame(page: Page, pathname: string): Promise<Frame> {
   return found!;
 }
 
-/** The Studio's own input holding the page's title. */
+/**
+ * The Studio's own input holding the page's title: its row in On this page,
+ * which is what the column holds while the preview is open.
+ */
 function titleField(page: Page): Locator {
-  return page.locator("#val-shadow-root input").first();
+  return page
+    .locator("#val-shadow-root")
+    .locator(`[data-canvas-field$='"/dashboard"."title"'] input`)
+    .first();
 }
 
 /**
