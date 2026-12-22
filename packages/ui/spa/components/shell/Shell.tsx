@@ -1468,6 +1468,10 @@ const ShellFrame = memo(function ShellFrame({
       unrevealContentForTourRef.current();
       setTourRevealRow(null);
       setIsTourOpen(false);
+      // And its steps with it: they follow the preview (`liveSteps`), and a
+      // run kept would render the shell for a card nobody sees. Before
+      // `onClose`, which may start another.
+      setTourRun(null);
       // A guide the assistant wrote is not the Studio's tour, and having
       // been shown where Publish is says nothing about having seen the rest.
       if (run?.from !== "assistant") {
