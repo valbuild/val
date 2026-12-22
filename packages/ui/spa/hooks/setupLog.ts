@@ -9,7 +9,6 @@ import { doingStep, filledFraction, leadShare } from "./buildProgress";
 import { threadOfTab, type SetupProgress } from "./conversationThread";
 import {
   noteBuildAction,
-  noteBuildCall,
   replaySetupSession,
   setupBuildingNow,
   setupTabState,
@@ -431,9 +430,6 @@ export function noteSetupEvent(
   sessionId: string | null,
 ): void {
   if (!noteSetupHeard(sessionId)) return;
-  if (event.type === "call") {
-    noteBuildCall(event.name, event.arguments, sessionId);
-  }
   if (event.type === "call-ended") {
     // Once a call, however often it is told of. Reporting a step is no
     // entry (`reported`): it moves the bar itself.
@@ -555,7 +551,8 @@ export function noteSetupHeard(sessionId: string | null): boolean {
  */
 export function replaySetup(
   sessionId: string,
-  entries: readonly AITranscriptEntry[],
+  /** `null` where content keeps no transcript. */
+  entries: readonly AITranscriptEntry[] | null,
   /** `setupTurnsSeen()`, read before the transcript was asked for. */
   turnsSeen: number,
   /** The running turn, as it was taken over: what follows it comes live. */
@@ -563,7 +560,9 @@ export function replaySetup(
 ): void {
   const all = replaySetupSession(
     sessionId,
-    snapshot === undefined ? entries : withSnapshot(entries, snapshot),
+    snapshot === undefined || entries === null
+      ? entries
+      : withSnapshot(entries, snapshot),
     turnsSeen,
   );
   if (all === null) return;

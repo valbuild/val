@@ -157,11 +157,19 @@ whichever tab it was pressed and whichever part of the conversation it runs in
 (`buildingTurn`). The turn's place in the conversation says which is the
 latest, so a transcript that comes late takes nothing back. A Try again that
 starts anywhere sets the earlier outcome aside, and the site is ready only when
-that turn has ended well and its build is served. After one that did not end
-well, a turn asked for in the person's own words takes its place too, once every
-step is done and it reports one or changes code: a question that is only
-answered does not. It is the same record whether
+that turn has ended well and its build is served. It is the same record whether
 the turn was sent here, watched from another tab or read after a reload.
+
+A turn asked for in the person's own words builds it too when it reports the
+build's steps (`report_build_steps`). After one that did not finish, every step
+has to be done when it ends. No turn counts that failed or was stopped,
+whatever it reported. One that the log has no end of, with nobody at work on
+it, is stopped as well: the content service went down under it, and there is
+Try again.
+
+Ready is told to content and is for good, so it waits until every part of the
+conversation after the turn known has been read: any of them can have a later
+turn. A part that cannot be read is asked for again.
 
 **Where it stopped, the person is never held there.** Closing the card goes on
 in the assistant, on the conversation and what was built, and the pill over the

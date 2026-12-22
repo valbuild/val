@@ -387,16 +387,19 @@ export function useAI(
       const turnsSeen = setupTurnsSeen();
       const [res, transcript] = await Promise.all([
         aiGetSessionMessages(sessionId),
-        aiGetSessionTranscript(sessionId).catch((err: unknown) => {
-          Internal.log.debug("Could not read the chat's transcript:", err);
-          return null;
-        }),
+        aiGetSessionTranscript(sessionId)
+          .then((res) => {
+            // The first version's steps, what was done of them, and how the
+            // turn that builds it ended, when this is a part of its
+            // conversation.
+            replaySetup(sessionId, res?.entries ?? null, turnsSeen, snapshot);
+            return res;
+          })
+          .catch((err: unknown) => {
+            Internal.log.debug("Could not read the chat's transcript:", err);
+            return null;
+          }),
       ]);
-      // The first version's steps, what was done of them, and how the turn
-      // that builds it ended, when this is a part of its conversation.
-      if (transcript !== null) {
-        replaySetup(sessionId, transcript.entries, turnsSeen, snapshot);
-      }
       return {
         messages: res.messages,
         shown: chatMessagesOf(

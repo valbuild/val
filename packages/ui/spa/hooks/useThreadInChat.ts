@@ -13,6 +13,7 @@ import {
   withoutSetupParam,
 } from "../proposals/codeMode";
 import { finishedHere } from "../proposals/finishedProposal";
+import { retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   CONTENT_WELCOME,
   briefSent,
@@ -280,7 +281,8 @@ export function useThreadInChat({
    * The first version's steps and how its turn went, after a reload: from
    * every part of the conversation, since Try again runs in the one the chat
    * is in. `useAI` takes them from any part it reads; this is for the ones it
-   * read before the thread was known, or has not read.
+   * read before the thread was known, or has not read. Asked again when it
+   * cannot be read: the site is not ready before all of it is.
    */
   const setupSessions =
     thread === null || thread.setup.firstVersion === null
@@ -299,7 +301,16 @@ export function useThreadInChat({
         continue;
       }
       partsReadRef.current.add(sessionId);
-      readChat(sessionId).catch((error) => {
+      retryWithBackoff(
+        async () => {
+          if (setupSessionRead(sessionId)) return;
+          await readChat(sessionId);
+          if (!setupSessionRead(sessionId)) {
+            throw new Error("The transcript could not be read");
+          }
+        },
+        { isTransient: () => true },
+      ).catch((error) => {
         Internal.log.debug("Could not read the first version's steps", error);
       });
     }
