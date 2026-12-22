@@ -2,7 +2,7 @@ import {
   CommentsFollowChat,
   CommentsProvider,
 } from "../comments/CommentsContext";
-import { reportPreviewPaths } from "./editingTour";
+import { reportPreviewLocation, reportPreviewPaths } from "./editingTour";
 import {
   firstVersionBuilding as isFirstVersionBuilding,
   useSetupModeFact,
@@ -1562,6 +1562,7 @@ const ValShellBody = memo(function ValShellBody({
           (isPicking && inlineEditingPath === null ? focusedPath : null)
         }
         onElements={setCanvasElements}
+        onLocation={reportPreviewLocation}
         /*
          * Two things happen on a pick, and they belong to different owners.
          * The shell opens the field, because it owns navigation; the canvas is

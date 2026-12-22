@@ -5,7 +5,9 @@ import {
   isEditingTourStep,
   liveEditingTourSteps,
   pickHeading,
+  reportPreviewLocation,
   reportPreviewPaths,
+  resetPreviewReports,
   tourPlaceOf,
 } from "./editingTour";
 
@@ -171,7 +173,7 @@ describe("the page's heading", () => {
 });
 
 describe("the editing tour's steps follow the preview", () => {
-  afterEach(() => reportPreviewPaths([]));
+  afterEach(() => resetPreviewReports());
 
   it("names the heading once the page reports it, and keeps it", () => {
     const source = { hero: { title: "Fresh bread daily" } };
@@ -231,5 +233,70 @@ describe("the editing tour's steps follow the preview", () => {
 
     reportPreviewPaths([at(`${OTHER}?p="text"`), at(`${OTHER}?p="title"`)]);
     expect(steps.get()[0].body).toContain("“About the bakery”");
+  });
+
+  describe("an empty report", () => {
+    const start = () =>
+      liveEditingTourSteps({
+        place: "proposal",
+        readSource: () => ({ hero: { title: "Fresh bread daily" } }),
+        sketchpadOpen: false,
+      });
+    const title = at(`${PAGE}?p="hero"."title"`);
+
+    it("of the same page reloading keeps the heading, scrolled or not", () => {
+      reportPreviewLocation({ path: "/" });
+      reportPreviewPaths([title]);
+      const steps = start();
+      const named = steps.get();
+      expect(named[0].page).toBe(title);
+
+      const heard = jest.fn();
+      const stop = steps.subscribe(heard);
+      // Scrolling is reported too, and is no news.
+      reportPreviewLocation({ path: "/" });
+      reportPreviewLocation({ path: "/#menu" });
+      expect(heard).not.toHaveBeenCalled();
+      reportPreviewPaths([]);
+      expect(steps.get()).toBe(named);
+      stop();
+    });
+
+    it.each([
+      ["the address first", ["location", "paths"]],
+      ["the paths first", ["paths", "location"]],
+    ])("of a page with no Val content drops it, %s", (_, order) => {
+      reportPreviewLocation({ path: "/" });
+      reportPreviewPaths([title]);
+      const steps = start();
+      expect(steps.get()[0].page).toBe(title);
+
+      const heard = jest.fn();
+      const stop = steps.subscribe(heard);
+      for (const what of order) {
+        if (what === "location") reportPreviewLocation({ path: "/login" });
+        else reportPreviewPaths([]);
+        steps.get();
+      }
+      // Whichever came last was told, so the card is drawn again.
+      expect(heard).toHaveBeenCalledTimes(2);
+      expect(steps.get()[0].page).toBeUndefined();
+      expect(steps.get()[1].field).toBeUndefined();
+
+      // Back again: named again.
+      reportPreviewLocation({ path: "/" });
+      reportPreviewPaths([title]);
+      expect(steps.get()[0].page).toBe(title);
+      stop();
+    });
+
+    it("keeps the heading of a page that said where it is only afterwards", () => {
+      reportPreviewPaths([title]);
+      const steps = start();
+      reportPreviewLocation({ path: "/late" });
+      steps.get();
+      reportPreviewPaths([]);
+      expect(steps.get()[0].page).toBeDefined();
+    });
   });
 });

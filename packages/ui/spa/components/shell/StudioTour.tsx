@@ -784,8 +784,11 @@ export function StudioTour({
     top: number;
     left: number;
   } | null>(null);
-  /** The step whose target was scrolled into view. See `revealTarget`. */
-  const revealed = useRef<number | null>(null);
+  /**
+   * The step whose target was scrolled into view, and the field it was about
+   * then: another field is another target. See `revealTarget`.
+   */
+  const revealed = useRef<{ index: number; field?: SourcePath } | null>(null);
   /** On a phone, the edge the card is a sheet along. See `sheetSide`. */
   const [sheet, setSheet] = useState<"top" | "bottom" | null>(null);
   const [arrow, setArrow] = useState<CardArrow | null>(null);
@@ -811,7 +814,10 @@ export function StudioTour({
     onOpenPanel(panel ?? null);
   }, [panel, onOpenPanel]);
   /*
-   * Then what the target is inside, once per step. Declared after the
+   * Then what the target is inside, once per step -- and again when the
+   * field it is about changes under it: the editing tour's steps follow the
+   * preview, which can name the page's heading after the step about its field
+   * has opened (`TourRun.liveSteps`). Declared after the
    * panel's effect, so a step that closes the last step's panels does that
    * first. Through refs, so a new callback or a new steps array is not a new
    * step.
@@ -821,10 +827,11 @@ export function StudioTour({
   const stepRef = useRef(step);
   stepRef.current = step;
   const stepId = step?.id;
+  const stepField = step?.field;
   useEffect(() => {
     const current = stepRef.current;
     if (current) onRevealRef.current?.(current);
-  }, [stepIndex, stepId]);
+  }, [stepIndex, stepId, stepField]);
 
   // The place on the page this step is about, outlined by the page itself;
   // cleared when the tour closes, so the outline does not outlive the card.
@@ -919,10 +926,11 @@ export function StudioTour({
       // Once per step, as soon as the target exists: the panel it is in
       // may not have mounted on the first measure.
       if (
-        revealed.current !== stepIndex &&
+        (revealed.current?.index !== stepIndex ||
+          revealed.current.field !== step?.field) &&
         revealTarget(root, step?.target, step?.field)
       ) {
-        revealed.current = stepIndex;
+        revealed.current = { index: stepIndex, field: step?.field };
       }
       let box = measureTarget(root, step?.target, step?.field);
       let avoid = measureAvoid(root);

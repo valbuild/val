@@ -142,6 +142,45 @@ test("asked how to publish: the tour opens at its Publish step", async ({
   await expect(tourCard(page)).toContainText("Ask for changes in plain words");
 });
 
+test("the heading follows the preview: opened late, and gone on a page with no content", async ({
+  page,
+}) => {
+  await mock.aiScript({
+    steps: [
+      { type: "tool", name: "start_tour", arguments: { step: "fields" } },
+    ],
+    response: "Here.",
+  });
+  await openChat(page);
+  await send(page, "Where are the fields?");
+  const studio = studioOf(page);
+  await expect(tourCard(page)).toContainText(TITLES[1], { timeout: 60_000 });
+  // No page open, so no heading to show the field of yet.
+  const field = studio.locator("[data-val-studio-path]", {
+    hasText: "The first thing on the page",
+  });
+  await expect(field).toHaveCount(0);
+  await studio.getByRole("button", { name: "Open the canvas" }).click();
+  await expect(field.first()).toBeVisible({ timeout: 60_000 });
+  await expect(tourCard(page)).toContainText("2 / 6");
+
+  await tourCard(page).getByRole("button", { name: "Back" }).click();
+  await expect(tourCard(page)).toContainText("“Content as code”");
+  // The person goes to a page Val has no content on.
+  await studio
+    .locator('[data-val-tour="canvas"] iframe')
+    .first()
+    .contentFrame()
+    .locator("body")
+    .evaluate(() => {
+      window.location.assign("/login");
+    });
+  await expect(tourCard(page)).toContainText(
+    "Click any text or image on the page to edit it.",
+    { timeout: 30_000 },
+  );
+});
+
 test("a question mid-tour is answered, and the tour carries on", async ({
   page,
 }) => {

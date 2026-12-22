@@ -177,11 +177,13 @@ export function editingTourRun({
 }
 
 /**
- * The editing tour's steps, following the preview's paths. A page reloading
- * reports no paths for a moment, and the heading is kept through that, so
- * the card does not flicker. A page that reports paths and has no heading is
- * another page: the old one's heading goes, or step one would name something
- * that is not on screen and step two would open it, away from this page.
+ * The editing tour's steps, following the preview. A page reloading reports
+ * no paths for a moment, and its heading is kept through that, so the card
+ * does not flicker. On another page the heading goes unless that page has one
+ * of its own -- whether it reports paths with no heading among them or, with
+ * no Val content at all, none ever: step one would name something that is not
+ * on screen, and step two would open it, away from this page. Which of the
+ * two an empty report is, the page's own address says.
  */
 export function liveEditingTourSteps({
   place,
@@ -193,21 +195,37 @@ export function liveEditingTourSteps({
   sketchpadOpen: boolean;
 }): TourStepsSource {
   let heading = headingOnPreview(readSource);
+  /** The page `heading` was found on; `null` where it has not said. */
+  let headingPage = previewPage;
   let steps = editingTourSteps({ place, heading, sketchpadOpen });
   let lookedAt = previewPathsNow();
+  const show = (next: TourHeading | null) => {
+    if (next?.path === heading?.path && next?.text === heading?.text) return;
+    heading = next;
+    steps = editingTourSteps({ place, heading, sketchpadOpen });
+  };
   return {
     subscribe,
     get: () => {
       const paths = previewPathsNow();
+      if (paths.length === 0) {
+        lookedAt = paths;
+        const elsewhere =
+          headingPage !== null &&
+          previewPage !== null &&
+          headingPage !== previewPage;
+        if (elsewhere) show(null);
+        return steps;
+      }
       // Looked again while none is found: the page may have reported
       // before its module's source had loaded.
-      if (paths === lookedAt && heading !== null) return steps;
-      lookedAt = paths;
-      if (paths.length === 0) return steps;
-      const found = headingOnPreview(readSource);
-      if (found?.path !== heading?.path || found?.text !== heading?.text) {
-        heading = found;
-        steps = editingTourSteps({ place, heading, sketchpadOpen });
+      if (paths !== lookedAt || heading === null) {
+        lookedAt = paths;
+        show(headingOnPreview(readSource));
+        headingPage = previewPage;
+      } else {
+        // Reported before the page said where it is.
+        headingPage ??= previewPage;
       }
       return steps;
     },
@@ -292,6 +310,26 @@ export function reportPreviewPaths(paths: readonly SourcePath[]): void {
   if (paths === previewPaths) return;
   previewPaths = paths;
   for (const listener of listeners) listener();
+}
+
+/** The path of the page in the preview, as the page says it. */
+let previewPage: string | null = null;
+
+/**
+ * The page says where it is: on loading, when it goes to another page, and
+ * as it is scrolled, which is nothing to anyone here.
+ */
+export function reportPreviewLocation({ path }: { path: string }): void {
+  const page = path.split(/[?#]/, 1)[0];
+  if (page === previewPage) return;
+  previewPage = page;
+  for (const listener of listeners) listener();
+}
+
+/** For tests: as before any page was shown. */
+export function resetPreviewReports(): void {
+  previewPaths = [];
+  previewPage = null;
 }
 
 /** The paths the preview shows now, for code outside React. */
