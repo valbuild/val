@@ -60,6 +60,8 @@ describe("removing a section", () => {
     fireEvent.click(bin);
     expect(cancel()).toBe(null);
     expect(remove()).toBe(bin);
+    // A click does not focus a button in Safari, nor in jsdom
+    expect(document.activeElement).toBe(bin);
     expect(onRemove).not.toHaveBeenCalled();
   });
 

@@ -353,7 +353,8 @@ export function ItemControls({
             // The second half of a double click would close what the
             // first half opened
             if (event.detail > 1) return;
-            setConfirming(!confirming);
+            if (confirming) cancel();
+            else setConfirming(true);
           }}
         >
           <Icon name="trash" />
