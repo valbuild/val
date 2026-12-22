@@ -318,8 +318,14 @@ export function CanvasFields({
       if (focusAdded && input.getAttribute("role") === "combobox") {
         openSelect(input);
       }
-      // In the same task as the focus, so they go in before any key
-      // pressed after it, which the field now hears itself.
+      /*
+       * In the same task as the focus, so they go in before any key pressed
+       * after it, which the field now hears itself. But in a microtask, not
+       * here: when the row is already in the column this runs inside React's
+       * effect, where each key's state update waits for the effect to end,
+       * React puts the input back to its last value after every key, and only
+       * the last key is kept. A microtask still comes before any other event.
+       */
       const keys = typed.current;
       if (keys !== null && keys.id === focusId) {
         typed.current = null;
@@ -327,7 +333,7 @@ export function CanvasFields({
           input instanceof HTMLInputElement ||
           input instanceof HTMLTextAreaElement
         ) {
-          replayKeysIntoField(input, keys.keys);
+          queueMicrotask(() => replayKeysIntoField(input, keys.keys));
         }
       }
       // A field deep in a component's row may be below the row's top, which
