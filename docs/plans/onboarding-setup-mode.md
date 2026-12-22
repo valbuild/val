@@ -12,13 +12,13 @@ Drawn after valbuild/home's prototype (`prototypes/onboarding-flow`, the
 
 ## What the person sees
 
-| State                    | The Studio                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Arriving**             | Before it is known whether the setup puts the Studio in setup mode (the proposal's own read, and content's answer for the setup): the same frame, minimal top bar and preview, with the card waiting ("Opening your site"). Never the Studio's own chrome, which used to flash, first as the site and then as the proposal, before the card. If content says there is no setup mode, the Studio opens as usual; if nothing answers in `ARRIVAL_TIMEOUT_MS`, too. |
-| **Card** (arrival)       | Only the preview, under a minimal top bar (the mark, the site's name and address, the person). The prompt card over it: the brief, its picture, "Building your site", the step being worked on and "n of N", the bar, and the window with what the assistant does (below). No rail, no panels, no assistant, no status bar, no canvas toolbar, no proposal colour, no code mode.                                                                                 |
-| **Closed**, building     | Close (the button, the ✕ or Esc) puts the card away into the assistant, which opens with the prompt as its first message. The rail and the top bar come back; Content stays behind its switch. Fields are read-only and say so; Publish is locked and says when it opens; the chat stays open, and says a message waits for it.                                                                                                                                  |
-| **Ready**                | The pill turns green, the steps fold into one row, the top bar becomes the proposal's with Publish on. No modal. Ready while the card is still open: the card goes into the assistant by itself, as Close takes it, and is closed for good; not while it shows a failure, whose Try again is on it.                                                                                                                                                              |
-| **Stopped** (turn error) | The card or the pill says the first version could not be finished, with **Try again**, which asks the assistant to carry on. What was built is kept.                                                                                                                                                                                                                                                                                                             |
+| State                | The Studio                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Arriving**         | Before it is known whether the setup puts the Studio in setup mode (the proposal's own read, and content's answer for the setup): the same frame, minimal top bar and preview, with the card waiting ("Opening your site"). Never the Studio's own chrome, which used to flash, first as the site and then as the proposal, before the card. If content says there is no setup mode, the Studio opens as usual; if nothing answers in `ARRIVAL_TIMEOUT_MS`, too. |
+| **Card** (arrival)   | Only the preview, under a minimal top bar (the mark, the site's name and address, the person). The prompt card over it: the brief, its picture, "Building your site", the step being worked on and "n of N", the bar, and the window with what the assistant does (below). No rail, no panels, no assistant, no status bar, no canvas toolbar, no proposal colour, no code mode.                                                                                 |
+| **Closed**, building | Close (the button, the ✕ or Esc) puts the card away into the assistant, which opens with the prompt as its first message. The Studio is the proposal's own from then on: nothing is read-only. The pill in the preview's header says that it builds, and the chat says a message waits for it.                                                                                                                                                                   |
+| **Ready**            | On the card, if it is open: "Your site is ready", and it waits for what the person goes on with (below). Otherwise in the chat, with the same choices. Nothing is said over the preview.                                                                                                                                                                                                                                                                         |
+| **Stopped**          | The card says what happened, with **Try again** and **Continue in the assistant** (below). What was built is kept.                                                                                                                                                                                                                                                                                                                                               |
 
 Section-by-section build-up in the preview is not part of this step.
 
@@ -54,20 +54,35 @@ After Close there is no window: the chat shows the same work as it goes.
 
 ### Where it stops
 
-A stopped first version (`failed`) never blocks. The card always has both ways
-on (`SetupStopped`): **Try again**, and **Continue in the assistant**, where the
-conversation and what was built are. From then nothing is held back: fields can
-be written, Publish follows the proposal's own checks, and the pill keeps Try
-again. `firstVersionBuilding` is what holds things back, and is only true while
-it is being built.
+The card always has both ways on (`SetupStopped`): **Try again**, and
+**Continue in the assistant**, where the conversation and what was built are.
+The pill keeps Try again from then on, after a reload too.
 
-- **The turn failed or was stopped.** A later turn in the same session that ends
-  well makes it good, whether it was Try again or the person's own words.
+- **The turn failed or was stopped.** It is made good by Try again's turn, or by
+  any turn that does the steps left: the person may ask in their own words. A
+  turn that only answers a question does not make the site ready.
 - **The assistant cannot start**: not reached, signed out ("Sign in and try
   again"), or no AI key. The chat reports it (`reportAssistantUnavailable`), and
   the build goes on by itself once it can.
 - **After a reload** the transcript's `turn_ended` says how the last turn ended,
   so a stopped version is stopped, not being built for ever.
+
+### Ready, and what next
+
+The card used to close by itself; it waits now, because it offers what to go on
+with (`ReadyCard`). Any of it closes the card for good.
+
+- **Continue in the assistant**: the main one. Esc and the ✕ are the same.
+- **Take a tour**: the editing tour. `useSetupTour` is where it is switched on.
+- **Use your own coding agent**: how to connect Claude Code, Codex, Cursor or
+  another agent to Val Build's MCP server, `https://admin.val.build/mcp`. The
+  way in the agent's own app comes first and the terminal's is folded under it.
+  The first message to it names the site by its address, which is enough for
+  `find_project`. `hooks/codingAgents.ts` has the steps, and what each was
+  checked against: they are the vendors', and change with them.
+
+Said once: a card that was closed before the site was ready leaves the choices
+to the chat, and a card that said it does not have the chat say it again.
 
 ## Who keeps what
 

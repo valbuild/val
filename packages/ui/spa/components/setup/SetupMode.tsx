@@ -2,7 +2,6 @@ import {
   Check,
   ChevronRight,
   Circle,
-  Lock,
   RotateCcw,
   TextQuote,
   TriangleAlert,
@@ -21,17 +20,16 @@ import { cn } from "../designSystem/cn";
 import { Avatar } from "../Avatar";
 import { StudioMark } from "../shell/ValLogo";
 import type { ShellLogo } from "../shell/types";
-import { PendingWriteHoldProvider } from "../PendingWriteHold";
 import { useAIChatActions } from "../AIChatActionsContext";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
 import { useSiteLinks } from "../../hooks/conversationThread";
 import {
   CARRY_ON_BUILDING,
-  FIRST_VERSION_WRITES_HELD,
   askForAssistantAgain,
   announcesReady,
   closeSetupCard,
   noteFirstTurnSent,
+  noteReadyOnCard,
   noteSetupReady,
   useSetupMode,
   useSetupModeFact,
@@ -46,7 +44,9 @@ import {
   useSetupBar,
   type SetupLogLine,
 } from "../../hooks/setupLog";
-import { SetupStopped, type SetupStop } from "./SetupStopped";
+import { ReadyCard, ReadyChoicesInChat } from "./ReadyChoices";
+import { CardButton, SetupStopped, type SetupStop } from "./SetupStopped";
+import { useSetupTour } from "./setupTour";
 import { SetupWindow, useSetupWindowLines } from "./SetupWindow";
 
 /**
@@ -106,9 +106,6 @@ export function SetupModeDriver() {
   }, [tell]);
   return null;
 }
-
-/** The words the person reads while nothing can be edited. */
-export const BEING_BUILT_NOTE = FIRST_VERSION_WRITES_HELD;
 
 /** What the composer says while the first version is built. */
 export const ASK_WHILE_BUILDING =
@@ -304,10 +301,10 @@ export function Pulse({ className }: { className?: string }) {
  * open it again.
  */
 export function SetupPromptCard({
-  stayWhenReady = false,
+  tour,
 }: {
-  /** For stories: keep the card when the site is ready, to show it. */
-  stayWhenReady?: boolean;
+  /** For stories: the tour, before it is offered (`useSetupTour`). */
+  tour?: () => void;
 } = {}) {
   const mode = useSetupMode();
   const { askAssistant } = useAIChatActions();
@@ -329,24 +326,37 @@ export function SetupPromptCard({
   }, [closing, setupId]);
   const closeRef = useRef(close);
   closeRef.current = close;
+  // The coding agents, in the ready card: Esc goes back from them first.
+  const [agentsOpen, setAgentsOpen] = useState(false);
+  const agentsOpenRef = useRef(agentsOpen);
+  agentsOpenRef.current = agentsOpen;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
-      closeRef.current();
+      if (agentsOpenRef.current) setAgentsOpen(false);
+      else closeRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   /*
-   * Built while the card is open: it goes into the assistant by itself, as
-   * Close takes it, and is closed for good. Not when it stopped: Try again
-   * is on the card.
+   * Built while the card is open: it stays, and says so, with what to go on
+   * with. Any of it closes the card for good, as Close does.
    */
   const readyWhileOpen = mode.kind === "on" && mode.status === "ready";
   useEffect(() => {
-    if (readyWhileOpen && !stayWhenReady) closeRef.current();
-  }, [readyWhileOpen, stayWhenReady]);
+    if (readyWhileOpen) noteReadyOnCard();
+  }, [readyWhileOpen]);
+  const offeredTour = useSetupTour();
+  const startTour = tour ?? offeredTour;
+  const takeTour =
+    startTour === null
+      ? null
+      : () => {
+          close();
+          startTour();
+        };
   const tryAgain = useCallback(() => {
     if (setupId === null) return;
     noteFirstTurnSent();
@@ -403,7 +413,20 @@ export function SetupPromptCard({
                 </button>
               }
               footer={
-                <CardStatus mode={mode} onClose={close} onTryAgain={tryAgain} />
+                mode.status === "ready" ? (
+                  <ReadyCard
+                    onContinue={close}
+                    onTakeTour={takeTour}
+                    agentsOpen={agentsOpen}
+                    onAgentsOpen={setAgentsOpen}
+                  />
+                ) : (
+                  <CardStatus
+                    mode={mode}
+                    onClose={close}
+                    onTryAgain={tryAgain}
+                  />
+                )
               }
             />
           )}
@@ -474,46 +497,14 @@ function CardStatus({
 }) {
   const lines = useSetupWindowLines(mode);
   const rule = <div className="-mx-[18px] mb-1 h-px bg-border-float" />;
-  const closeRow = (label: string, primary = false) => (
+  const closeRow = (
     <div className="mt-0.5 flex items-center gap-2">
-      <button
-        type="button"
-        onClick={onClose}
-        className={cn(
-          "inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-[13px] font-medium",
-          primary
-            ? "border-transparent bg-[#38cd98] font-semibold text-[#08130e] hover:bg-[#4fd8a7]"
-            : "border-border-float bg-bg-float-raised text-fg-primary hover:brightness-110",
-        )}
-      >
-        {label}
-      </button>
+      <CardButton onClick={onClose}>Close</CardButton>
       <kbd className="inline-grid h-[18px] min-w-5 place-items-center rounded-[5px] border border-border-float px-1 font-sans text-[10.5px] text-fg-secondary-alt">
         Esc
       </kbd>
     </div>
   );
-  if (mode.status === "ready") {
-    return (
-      <div className="flex flex-col gap-2.5" data-testid="setup-card-ready">
-        {rule}
-        <div className="flex items-center gap-2.5 text-sm">
-          <span className="grid h-5 w-5 place-items-center rounded-full bg-[#38cd98] text-[#08130e]">
-            <Check size={12} strokeWidth={3} />
-          </span>
-          <b className="font-semibold">Your site is ready</b>
-        </div>
-        <p className="m-0 text-[12.5px] leading-normal text-fg-secondary">
-          {mode.steps.length > 0
-            ? `Built the first version in ${mode.steps.length} steps. `
-            : ""}
-          Everything is editable now: click any text in the preview, or ask the
-          assistant for changes. Nothing is live until you press Publish.
-        </p>
-        {closeRow("Start editing", true)}
-      </div>
-    );
-  }
   if (mode.status === "failed") {
     return (
       <SetupStopped
@@ -547,10 +538,7 @@ function CardStatus({
       </div>
       <BuildProgress steps={mode.steps} />
       <SetupWindow lines={lines} />
-      <p className="m-0 text-[12.5px] leading-normal text-fg-secondary-alt">
-        You can edit as soon as the first version is done.
-      </p>
-      {closeRow("Close")}
+      {closeRow}
       <span className="sr-only" aria-live="polite">
         {current !== null
           ? `Step ${current.index + 1} of ${total}: ${current.doing}`
@@ -672,24 +660,12 @@ function Segment({
 }
 
 /**
- * In the preview's header while the first version is built, and once,
- * green, when it is done.
+ * In the preview's header, once the card is closed, for as long as there is
+ * no first version: that it is built, or that it stopped, with Try again.
  */
 export function SetupBuildPill() {
   const mode = useSetupMode();
-  if (mode.kind !== "on") return null;
-  if (mode.status === "ready") {
-    return (
-      <span
-        data-testid="setup-pill"
-        data-state="ready"
-        className="inline-flex h-8 items-center gap-2 rounded-full border border-[#38cd98]/40 bg-[#38cd98]/10 px-3.5 text-[0.8125rem] font-medium text-fg-primary"
-      >
-        <Check size={14} strokeWidth={2.6} className="text-[#38cd98]" />
-        Your site is ready
-      </span>
-    );
-  }
+  if (mode.kind !== "on" || mode.status === "ready") return null;
   return (
     <span
       data-testid="setup-pill"
@@ -773,75 +749,22 @@ function TryAgainButton({
   );
 }
 
-/** The status bar's words while the first version is built. */
-export function SetupStatusNotice() {
-  const mode = useSetupMode();
-  // The card's own bar, so the two never say different things.
-  const share = useSetupBar().all;
-  if (mode.kind !== "on" || mode.status !== "building") return null;
-  return (
-    <span
-      data-testid="setup-status"
-      className="flex items-center gap-3 whitespace-nowrap text-[0.8125rem] text-fg-secondary"
-    >
-      <span className="flex items-center gap-2">
-        <Pulse />
-        Building the first version
-        <span className="relative h-1 w-20 overflow-hidden rounded-full bg-bg-float-raised">
-          <span
-            className="absolute inset-y-0 left-0 rounded-full bg-[#38cd98] transition-[width] duration-700"
-            style={{ width: `${Math.max(6, share * 100)}%` }}
-          />
-        </span>
-      </span>
-      <span className="h-4 w-px bg-border-float" />
-      <span className="flex items-center gap-2">
-        <Lock size={12} aria-hidden="true" />
-        Read-only while it builds
-      </span>
-    </span>
-  );
-}
-
-/**
- * Nothing in here can be written while the first version is built: every
- * field in the Studio reads it (`AnyField`), wherever it is drawn -- the
- * editor, On this page, Settings, an override of the editor. Adds to a hold
- * from further up rather than lifting it (`PendingWriteHoldProvider`).
- */
-export function SetupHold({
-  held,
-  children,
-}: {
-  held: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <PendingWriteHoldProvider held={held}>{children}</PendingWriteHoldProvider>
-  );
-}
-
-/** Over the fields while they cannot be changed, saying why and until when. */
-export function BeingBuiltNote() {
-  return (
-    <div
-      data-testid="setup-being-built"
-      className="mb-4 flex items-start gap-2 rounded-md border border-border-float bg-bg-float-raised/60 px-2.5 py-2 text-xs leading-snug text-fg-secondary"
-    >
-      <Lock size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
-      {BEING_BUILT_NOTE}
-    </div>
-  );
-}
-
 /**
  * The build in the chat, under the prompt: what the assistant says it is
  * doing, its steps as it works through them, and once done, the steps
  * folded into one row and the site ready. In an ordinary proposal later on,
  * the folded row is all that is left of it: what was built, not that it is.
  */
-export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
+export function SetupBuildInChat({
+  mode,
+  tour,
+}: {
+  mode: SetupMode;
+  /** For stories: the tour, before it is offered (`useSetupTour`). */
+  tour?: () => void;
+}) {
   const [open, setOpen] = useState(false);
+  const offeredTour = useSetupTour();
   if (mode.kind !== "on") return null;
   const announcing = announcesReady(mode);
   const over = mode.status === "ready" && !announcing;
@@ -852,7 +775,7 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
         <div className="min-w-0 rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm leading-relaxed text-fg-primary touch:text-base">
           {mode.status === "failed"
             ? "I started on the first version from your prompt."
-            : "Building the first version from your prompt. Look around while I work; you can edit as soon as it is done."}
+            : "Building the first version from your prompt. Look around while I work."}
         </div>
       )}
       {mode.status === "ready" && mode.steps.length > 0 ? (
@@ -897,8 +820,8 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
               The first version stopped before it was finished
             </span>
             <span className="text-fg-secondary">
-              What was built is kept, and you can edit it now. Ask me to fix it
-              or to change anything, or let me carry on from here.
+              What was built is kept. Ask me to fix it or to change anything, or
+              let me carry on from here.
             </span>
             <TryAgainButton mode={mode} />
           </div>
@@ -913,6 +836,9 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
           </span>
           Your site is ready
         </div>
+      )}
+      {announcing && !mode.readyOnCard && (
+        <ReadyChoicesInChat onTakeTour={tour ?? offeredTour} />
       )}
     </div>
   );

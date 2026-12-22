@@ -145,9 +145,6 @@ test("the card over the preview, closed into the assistant, nothing editable whi
   await expect(studio.getByTestId("setup-pill")).toContainText(
     "Writing the hero",
   );
-  await expect(studio.getByTestId("setup-status")).toContainText(
-    "Read-only while it builds",
-  );
   await expect(studio.getByTestId("ai-composer-hint")).toHaveText(
     "Ask now if you like: I'll make the change once the first version is done.",
   );
@@ -156,33 +153,30 @@ test("the card over the preview, closed into the assistant, nothing editable whi
     .toEqual({ closed: true });
   await shot(page, "08-setup-closed");
 
-  // Publish is there, locked, saying when it opens; the top bar is neutral.
-  const publish = studio.getByRole("button", { name: "Publish" });
-  await expect(publish).toHaveAttribute("aria-disabled", "true");
-  await publish.hover();
+  // The Studio is an ordinary one meanwhile: the fields can be written, and
+  // Publish says nothing of the first version.
+  await studio.getByRole("button", { name: "Open Content" }).click();
+  await expect(studio.getByRole("textbox").first()).toBeEditable();
   await expect(
     studio.getByText("Publish opens when the first version is done."),
-  ).toBeVisible();
-
-  // Content, opened: what is on the page, read-only, saying why.
-  await studio.getByRole("button", { name: "Open Content" }).click();
-  await expect(studio.getByTestId("setup-being-built")).toBeVisible();
-  await shot(page, "12-setup-editing-locked");
+  ).toHaveCount(0);
+  await shot(page, "12-setup-editing-while-it-builds");
 
   // The turn ends, and the proposal's build lands: ready.
   await expect(studio.getByText(READY_ANSWER)).toBeVisible({
     timeout: 60_000,
   });
   await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
-  await expect(studio.getByTestId("setup-pill")).toHaveAttribute(
-    "data-state",
-    "ready",
-    { timeout: 30_000 },
-  );
+  // Said in the chat, with what the card would have offered, and nothing
+  // over the preview.
+  await expect(studio.getByTestId("setup-ready")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(studio.getByTestId("setup-ready-choices")).toBeVisible();
+  await expect(studio.getByTestId("setup-pill")).toHaveCount(0);
   await expect(studio.getByTestId("setup-steps-done")).toHaveText(
     /Built the first version · 3 steps/,
   );
-  await expect(studio.getByTestId("setup-being-built")).toHaveCount(0);
   await expect(studio.getByTestId("ai-composer-hint")).toHaveCount(0);
   await expect
     .poll(async () => (await mock.setups())[0].firstVersion?.status)
@@ -231,7 +225,7 @@ test("a reload keeps the card closed and the steps where they were", async ({
   ).toHaveLength(1);
 });
 
-test("built while the card is open: the card goes into the assistant by itself, and stays closed", async ({
+test("built while the card is open: it waits with what to go on with, and Continue closes it for good", async ({
   page,
 }) => {
   await mock.setup(setup());
@@ -254,16 +248,35 @@ test("built while the card is open: the card goes into the assistant by itself, 
   await expect(studio.getByTestId("setup-prompt-card")).toBeVisible();
   await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
 
-  // Ready: the card goes, as Close takes it, and the assistant has it.
-  await expect(studio.getByTestId("setup-prompt-card")).toHaveCount(0, {
-    timeout: 30_000,
-  });
+  // Ready: the card says so, and stays. A coding agent, and back.
+  const card = studio.getByTestId("setup-card-ready");
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await shot(page, "13a-ready-card");
+  await card.getByRole("button", { name: /Use your own coding agent/ }).click();
+  await expect(
+    card.getByText("https://admin.val.build/mcp", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    card.getByText(
+      `Use Val Build to work on my site: ${new URL(page.url()).origin}`,
+    ),
+  ).toBeVisible();
+  await shot(page, "13a-ready-card-coding-agent");
+  await card.getByRole("tab", { name: "Codex" }).click();
+  await card.getByText("Or in a terminal").click();
+  await expect(
+    card.getByText("codex mcp add val-build --url https://admin.val.build/mcp"),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(card.getByText("Your site is ready")).toBeVisible();
+
+  // Continue: the card goes, as Close takes it, and the assistant has it.
+  await card.getByRole("button", { name: "Continue in the assistant" }).click();
+  await expect(studio.getByTestId("setup-prompt-card")).toHaveCount(0);
   await expect(studio.getByTestId("setup-prompt-message")).toBeVisible();
   await expect(studio.getByTestId("setup-ready")).toBeVisible();
-  await expect(studio.getByTestId("setup-pill")).toHaveAttribute(
-    "data-state",
-    "ready",
-  );
+  await expect(studio.getByTestId("setup-ready-choices")).toHaveCount(0);
+  await expect(studio.getByTestId("setup-pill")).toHaveCount(0);
   await expect(
     studio.getByRole("button", { name: "Publish", exact: true }),
   ).not.toHaveAttribute("aria-disabled", "true");

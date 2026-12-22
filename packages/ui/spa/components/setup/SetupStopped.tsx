@@ -102,7 +102,7 @@ function Again({ stop }: { stop: SetupStop }) {
   }, []);
   if (stop.kind === "signed-out") {
     return (
-      <a href={stop.signInHref} className={buttonClass(true)}>
+      <a href={stop.signInHref} className={cardButtonClass(true)}>
         Sign in and try again
       </a>
     );
@@ -206,16 +206,16 @@ function Why({ stop }: { stop: SetupStop }) {
   }
 }
 
-function buttonClass(primary: boolean): string {
+export function cardButtonClass(primary: boolean): string {
   return cn(
-    "inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-[13px]",
+    "inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-[13px]",
     primary
       ? "border-transparent bg-[#38cd98] font-semibold text-[#08130e] hover:bg-[#4fd8a7]"
       : "border-border-float bg-bg-float-raised font-medium text-fg-primary hover:brightness-110",
   );
 }
 
-function CardButton({
+export function CardButton({
   primary = false,
   disabled = false,
   onClick,
@@ -231,7 +231,7 @@ function CardButton({
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className={cn(buttonClass(primary), "disabled:opacity-60")}
+      className={cn(cardButtonClass(primary), "disabled:opacity-60")}
     >
       {children}
     </button>

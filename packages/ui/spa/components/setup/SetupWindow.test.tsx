@@ -23,7 +23,7 @@ import {
   setupModeNow,
 } from "../../hooks/setupMode";
 import { reportCodeMode } from "../../proposals/codeMode";
-import { SetupPromptCard, SetupStatusNotice, setupChromeOf } from "./SetupMode";
+import { SetupPromptCard, setupChromeOf } from "./SetupMode";
 import { SetupStopped } from "./SetupStopped";
 
 /**
@@ -161,12 +161,7 @@ test("a long silence is said to be normal, until something arrives", () => {
 });
 
 test("the bar moves when something happened, not with time", () => {
-  render(
-    <>
-      <SetupPromptCard />
-      <SetupStatusNotice />
-    </>,
-  );
+  render(<SetupPromptCard />);
   call("1", "report_build_steps", PLAN);
   const planned = barNow();
   pass(120);

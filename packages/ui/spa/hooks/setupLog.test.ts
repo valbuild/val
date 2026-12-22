@@ -515,7 +515,7 @@ test("a build that stopped before a reload is stopped after it", () => {
     {
       kind: "turn_ended",
       seq: 99,
-      turnId: "t",
+      turnId: "turn-1",
       reason: "cancelled",
       outputTokens: null,
       elapsedMs: null,

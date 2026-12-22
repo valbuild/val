@@ -101,6 +101,11 @@ export type SetupTabState = {
   /** The first version was found ready here. */
   readyHere: boolean;
   /**
+   * The card said so, with what to go on with: the chat does not offer the
+   * same again.
+   */
+  readyOnCard: boolean;
+  /**
    * The brief went out from this tab (or Try again did), and its turn has
    * not ended: the next turn of this tab's to end is the first one.
    */
@@ -141,6 +146,7 @@ const EMPTY: SetupTabState = {
   firstTurn: null,
   closedHere: false,
   readyHere: false,
+  readyOnCard: false,
   awaitingFirstTurn: false,
   turnRunning: false,
   lastEnded: null,
@@ -470,6 +476,11 @@ function tellContent(setupId: string, update: SetupUpdate): void {
   });
 }
 
+/** The card is open where the site got ready, with what to go on with. */
+export function noteReadyOnCard(): void {
+  if (!tab.readyOnCard) set({ ...tab, readyOnCard: true });
+}
+
 /** What the Studio shows, in setup mode or not. */
 export type SetupMode =
   | { kind: "off" }
@@ -519,6 +530,8 @@ export type SetupMode =
       tellReady: boolean;
       /** Found ready by this tab, which told content. */
       readyHere: boolean;
+      /** Ready was said on the card, with what to go on with. */
+      readyOnCard: boolean;
     };
 
 export type SetupModeInput = {
@@ -667,6 +680,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
       status === "failed" && unavailable === null && state.turnRunning,
     tellReady: status === "ready" && !readyOnServer && !state.readyHere,
     readyHere: state.readyHere,
+    readyOnCard: state.readyOnCard,
   };
 }
 

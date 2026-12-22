@@ -31,12 +31,10 @@ import {
 import { useSetupWindowLines } from "./SetupWindow";
 import { SetupStopped, type SetupStop } from "./SetupStopped";
 import {
-  BeingBuiltNote,
   PromptCard,
   SetupBuildInChat,
   SetupBuildPill,
   SetupPromptCard,
-  SetupStatusNotice,
   SetupTopBar,
 } from "./SetupMode";
 
@@ -279,7 +277,9 @@ function SetupState({
     resetSetupLog();
     resetProposalBuild();
     resetSetupTab(
-      arriving ? tab : { located: true, setupAnswered: true, ...tab },
+      arriving
+        ? tab
+        : { located: true, setupAnswered: true, readyHere: ready, ...tab },
     );
     setArrivalSetupId(arriving ? "setup-1" : null);
     reportCodeMode({ name: PROPOSAL, displayName: "First version", on: true });
@@ -328,11 +328,7 @@ function FakePreview() {
   );
 }
 
-function OverThePreview({
-  stayWhenReady = false,
-}: {
-  stayWhenReady?: boolean;
-}) {
+function OverThePreview({ tour }: { tour?: () => void }) {
   return (
     <div
       className="relative h-[100svh] w-full overflow-hidden bg-bg-canvas font-sans text-fg-primary"
@@ -343,7 +339,7 @@ function OverThePreview({
         user={{ name: "Ada Lovelace" }}
       />
       <FakePreview />
-      <SetupPromptCard stayWhenReady={stayWhenReady} />
+      <SetupPromptCard tour={tour} />
     </div>
   );
 }
@@ -427,13 +423,22 @@ export const CardBuildingThePreview: Story = {
 };
 
 /**
- * Built while the card was still open, as it looks for the moment before it
- * goes into the assistant by itself (held here to be seen).
+ * Built while the card was still open: it waits for what the person goes on
+ * with. "Use your own coding agent" opens the four of them.
  */
 export const CardReady: Story = {
   render: () => (
     <SetupState done={6} ready>
-      <OverThePreview stayWhenReady />
+      <OverThePreview />
+    </SetupState>
+  ),
+};
+
+/** With the tour, once it is offered (`useSetupTour`). */
+export const CardReadyWithTour: Story = {
+  render: () => (
+    <SetupState done={6} ready>
+      <OverThePreview tour={() => {}} />
     </SetupState>
   ),
 };
@@ -568,11 +573,7 @@ export const CardNoModel: Story = {
   render: () => <Unavailable why={{ kind: "no-model" }} />,
 };
 
-/**
- * Closed: what the Studio says around the preview while it builds -- the
- * pill in the preview's header, the status bar, and the note over the
- * fields (frames 08–12).
- */
+/** Closed: the pill in the preview's header is what still says it builds. */
 export const WhileItBuilds: Story = {
   render: () => (
     <SetupState done={2} closed>
@@ -583,22 +584,13 @@ export const WhileItBuilds: Story = {
         <div className="flex justify-center">
           <SetupBuildPill />
         </div>
-        <div className="flex h-9 items-center rounded-lg border border-border-float bg-bg-float px-3">
-          <span className="ml-auto">
-            <SetupStatusNotice />
-          </span>
-        </div>
-        <div className="max-w-sm rounded-lg border border-border-float bg-bg-float p-4">
-          <BeingBuiltNote />
-          <div className="h-8 rounded bg-bg-float-raised opacity-60" />
-        </div>
       </div>
     </SetupState>
   ),
 };
 
 /** The build in the chat, as the assistant's first message follows it. */
-function Chat() {
+function Chat({ tour }: { tour?: () => void }) {
   const mode = useSetupMode();
   return (
     <div
@@ -613,7 +605,7 @@ function Chat() {
           className="w-[88%]"
         />
       </div>
-      <SetupBuildInChat mode={mode} />
+      <SetupBuildInChat mode={mode} tour={tour} />
     </div>
   );
 }
@@ -627,11 +619,23 @@ export const ChatWhileItBuilds: Story = {
   ),
 };
 
-/** In the chat, once ready: the steps fold into one row (frame 13). */
+/**
+ * In the chat, once ready: the steps fold into one row (frame 13), and what
+ * the card would have offered, had it not been closed before.
+ */
 export const ChatReady: Story = {
   render: () => (
     <SetupState done={6} closed ready>
       <Chat />
+    </SetupState>
+  ),
+};
+
+/** With the tour, once it is offered (`useSetupTour`). */
+export const ChatReadyWithTour: Story = {
+  render: () => (
+    <SetupState done={6} closed ready>
+      <Chat tour={() => {}} />
     </SetupState>
   ),
 };

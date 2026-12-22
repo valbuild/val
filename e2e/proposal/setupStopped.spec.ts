@@ -78,14 +78,12 @@ async function expectNothingHeldBack(page: Page): Promise<void> {
     "failed",
   );
   // Nothing says that it is still being built.
-  await expect(studio.getByTestId("setup-status")).toHaveCount(0);
   await expect(studio.getByTestId("ai-composer-hint")).toHaveCount(0);
   await expect(
     studio.getByRole("button", { name: "Publish", exact: true }),
   ).not.toHaveAttribute("aria-disabled", "true");
   await studio.getByRole("button", { name: "Open Content" }).click();
-  await expect(studio.getByRole("textbox").first()).toBeVisible();
-  await expect(studio.getByTestId("setup-being-built")).toHaveCount(0);
+  await expect(studio.getByRole("textbox").first()).toBeEditable();
 }
 
 test("stopped halfway: on in the assistant, where asking for a fix finishes it", async ({
@@ -125,11 +123,10 @@ test("stopped halfway: on in the assistant, where asking for a fix finishes it",
   await expect(studio.getByText("The menu is there now.")).toBeVisible({
     timeout: 60_000,
   });
-  await expect(studio.getByTestId("setup-pill")).toHaveAttribute(
-    "data-state",
-    "ready",
-    { timeout: 30_000 },
-  );
+  await expect(studio.getByTestId("setup-ready")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(studio.getByTestId("setup-pill")).toHaveCount(0);
 });
 
 test("stopped, and reloaded: still stopped, and still nothing held back", async ({
@@ -152,7 +149,6 @@ test("stopped, and reloaded: still stopped, and still nothing held back", async 
     "failed",
     { timeout: 120_000 },
   );
-  await expect(studioOf(page).getByTestId("setup-status")).toHaveCount(0);
 
   // Try again is there too, and carries on to the end.
   await mock.aiScript({
@@ -165,11 +161,9 @@ test("stopped, and reloaded: still stopped, and still nothing held back", async 
     .getByTestId("setup-pill")
     .getByRole("button", { name: "Try again" })
     .click();
-  await expect(studioOf(page).getByTestId("setup-pill")).toHaveAttribute(
-    "data-state",
-    "ready",
-    { timeout: 60_000 },
-  );
+  await expect(studioOf(page).getByTestId("setup-ready")).toBeVisible({
+    timeout: 60_000,
+  });
 });
 
 test("the assistant is lost halfway and cannot be reached: Try again goes on from there", async ({

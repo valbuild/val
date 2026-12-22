@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
   resetConversationThreads,
   setConversationThread,
@@ -7,18 +7,26 @@ import {
 } from "../../hooks/conversationThread";
 import {
   noteFirstTurnSent,
+  noteSetupReady,
   noteTurnEnded,
   resetSetupTab,
+  setupModeNow,
   setupTabState,
+  useSetupMode,
 } from "../../hooks/setupMode";
 import { reportCodeMode } from "../../proposals/codeMode";
-import { SetupPromptCard } from "./SetupMode";
+import {
+  SetupBuildInChat,
+  SetupBuildPill,
+  SetupPromptCard,
+  setupChromeOf,
+} from "./SetupMode";
 
 /**
  * The card over the preview, when the first version is done while it is
- * still open: it goes into the assistant by itself, as Close takes it, and
- * is closed for good. When the first turn stopped instead, it stays, since
- * Try again is on it.
+ * still open: it stays, with what the person can go on with, and any of it
+ * closes the card for good. When the first turn stopped instead, Try again
+ * is on it.
  */
 function setup(over: Partial<SetupForStudio> = {}): SetupForStudio {
   return {
@@ -61,22 +69,132 @@ afterEach(() => {
   reportCodeMode(null);
 });
 
-test("ready while open: the card closes by itself, for good", () => {
-  setConversationThread({ setup: setup(), segments: [] });
-  render(<SetupPromptCard />);
-  expect(screen.getByTestId("setup-prompt-card")).toBeTruthy();
-  expect(setupTabState().closedHere).toBe(false);
+/** The first version is ready, found by this tab, the way the driver does. */
+function siteIsReady() {
   act(() => {
+    noteSetupReady("setup-1");
     setConversationThread({
       setup: setup({ firstVersion: { status: "ready", proposal: "p1" } }),
       segments: [],
     });
   });
-  // The same way Close goes: the card moves into the assistant, then closes.
+}
+
+function Chat({ tour }: { tour?: () => void }) {
+  return <SetupBuildInChat mode={useSetupMode()} tour={tour} />;
+}
+
+const pass = () =>
   act(() => {
-    jest.advanceTimersByTime(1_000);
+    jest.advanceTimersByTime(60_000);
   });
+
+test("ready while open: the card waits for the person, and Continue closes it for good", () => {
+  setConversationThread({ setup: setup(), segments: [] });
+  render(<SetupPromptCard />);
+  siteIsReady();
+  pass();
+  expect(screen.getByTestId("setup-card-ready")).toBeTruthy();
+  expect(setupTabState().closedHere).toBe(false);
+  // Not offered yet (`useSetupTour`).
+  expect(screen.queryByRole("button", { name: /Take a tour/ })).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Continue in the assistant" }),
+  );
+  pass();
   expect(setupTabState().closedHere).toBe(true);
+  expect(setupChromeOf(setupModeNow())).toBe("ready");
+});
+
+test("the tour starts from the card, which closes", () => {
+  setConversationThread({ setup: setup(), segments: [] });
+  const tour = jest.fn();
+  render(<SetupPromptCard tour={tour} />);
+  siteIsReady();
+  fireEvent.click(screen.getByRole("button", { name: /Take a tour/ }));
+  pass();
+  expect(tour).toHaveBeenCalledTimes(1);
+  expect(setupTabState().closedHere).toBe(true);
+});
+
+test("a coding agent: its steps to copy, Esc back to the card, and Esc again closes it", () => {
+  const copied: string[] = [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: (text: string) => copied.push(text) },
+  });
+  setConversationThread({ setup: setup(), segments: [] });
+  render(<SetupPromptCard />);
+  siteIsReady();
+  fireEvent.click(
+    screen.getByRole("button", { name: /Use your own coding agent/ }),
+  );
+  expect(
+    screen
+      .getByRole("link", { name: "Open Claude's connectors" })
+      .getAttribute("href"),
+  ).toBe("https://claude.ai/customize/connectors");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Copy the address for Claude Code" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Copy the first message for Claude Code",
+    }),
+  );
+  expect(copied).toEqual([
+    "https://admin.val.build/mcp",
+    `Use Val Build to work on my site: ${window.location.origin}`,
+  ]);
+  // Radix picks a tab on mouse down.
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Codex" }));
+  expect(screen.getByText(/press Add server/)).toBeTruthy();
+
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByTestId("coding-agents")).toBeNull();
+  expect(screen.getByText("Your site is ready")).toBeTruthy();
+  pass();
+  expect(setupTabState().closedHere).toBe(false);
+  fireEvent.keyDown(window, { key: "Escape" });
+  pass();
+  expect(setupTabState().closedHere).toBe(true);
+});
+
+test("closed before it was ready: the chat has the choices, and nothing is over the preview", () => {
+  setConversationThread({
+    setup: setup({ card: { closed: true } }),
+    segments: [],
+  });
+  const tour = jest.fn();
+  render(
+    <>
+      <SetupBuildPill />
+      <Chat tour={tour} />
+    </>,
+  );
+  expect(screen.getByTestId("setup-pill")).toBeTruthy();
+  expect(screen.queryByTestId("setup-ready-choices")).toBeNull();
+  siteIsReady();
+  expect(screen.queryByTestId("setup-pill")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Take a tour/ }));
+  expect(tour).toHaveBeenCalledTimes(1);
+  fireEvent.click(
+    screen.getByRole("button", { name: /Use your own coding agent/ }),
+  );
+  expect(screen.getByTestId("coding-agents")).toBeTruthy();
+});
+
+test("said on the card: the chat does not offer the same again", () => {
+  setConversationThread({ setup: setup(), segments: [] });
+  render(
+    <>
+      <SetupPromptCard />
+      <Chat />
+    </>,
+  );
+  siteIsReady();
+  expect(screen.getByTestId("setup-ready")).toBeTruthy();
+  expect(screen.queryByTestId("setup-ready-choices")).toBeNull();
 });
 
 test("stopped while open: the card stays, with Try again", () => {
