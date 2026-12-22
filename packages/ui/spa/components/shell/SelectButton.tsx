@@ -17,8 +17,9 @@ export type SelectFor = "content" | "assistant";
 /**
  * A pane's own Select: it picks on the preview, for that pane.
  *
- * There are two, one on each side of the preview, at the edge of their
- * pane's header nearest it:
+ * There are two. Content's is in the preview's own header, beside Exit
+ * Preview, because the page is what it picks on; the Assistant's is in the
+ * Assistant's header, at the edge nearest the preview:
  *
  * - **Content's** picks a field and opens it. It stays on until it is
  *   turned off, and the fields it can take are outlined solid. While it is
@@ -34,9 +35,8 @@ export type SelectFor = "content" | "assistant";
  *   in the proposal's colour, with a small `</>` on the button.
  *
  * Both look the same at rest. Pressed, each says which one is picking, the
- * way its outlines on the page do -- which is why the preview's toolbar has
- * no Select of its own: the pressed button is the one saying what a click on
- * the page will do.
+ * way its outlines on the page do: the pressed button is the one saying what
+ * a click on the page will do.
  */
 export function SelectButton({
   selectFor,

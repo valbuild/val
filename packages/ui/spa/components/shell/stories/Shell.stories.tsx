@@ -1289,6 +1289,21 @@ export const PreviewOpenShowsOnThisPage: Story = {
 };
 
 /**
+ * Select & edit lives in the preview's own header, beside Exit Preview: the
+ * page is what it picks on. Content's header holds only "On this page".
+ */
+export const SelectInPreviewHeader: Story = {
+  args: PreviewOpenShowsOnThisPage.args,
+  play: async ({ canvasElement }) => {
+    const shell = within(canvasElement);
+    const select = await shell.findByRole("button", {
+      name: "Choose what selecting on the page does",
+    });
+    await expect(select.closest("[data-val-site-preview]")).not.toBeNull();
+  },
+};
+
+/**
  * Preview closed: the column is Content, the module's structure. The same
  * page as above, with the Preview button pressed once.
  */
@@ -1371,8 +1386,8 @@ export const NavToDataModuleClosesPreview: Story = {
 
 /**
  * The assistant beside the preview, with its Select in its header: on the
- * left, toward the preview. Content's Select is in Content's header, on the
- * right, toward the preview -- and the preview's toolbar has none. The
+ * left, toward the preview. Content's Select is in the preview's own header,
+ * beside Exit Preview -- the page is what it picks on. The
  * assistant is docked beside the preview rather than floating over it, so
  * what it is pointed at is never under it.
  */

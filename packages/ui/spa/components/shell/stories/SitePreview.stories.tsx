@@ -73,8 +73,8 @@ function Demo({
 
 /**
  * As on the canvas beside the content editor, with Content's Select on: the
- * fields it can open are outlined. The Select itself is in Content's header,
- * not here: the preview has none of its own.
+ * fields it can open are outlined. The Select itself is passed in by the
+ * workspace, into the header beside Exit Preview (`headerEnd`).
  */
 export const OnTheCanvas: Story = {
   args: { picking: true },

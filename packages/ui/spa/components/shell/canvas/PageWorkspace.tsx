@@ -581,26 +581,23 @@ export function PageWorkspace({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, isPicking, setContentSelect]);
-  /*
-   * Content's Select, in Content's header: on the right of the column, the
-   * side the preview is on. Only while there is a preview to pick on.
-   */
   /**
    * Content is a column the layout placed, at the width the layout decided,
    * and a drag of its edge goes back to the layout (`onContentWidthChange`).
    */
   const layoutPlacesContent =
     onContentWidthChange !== undefined && contentPlacement?.kind === "column";
-  /**
-   * Whether "Select" can be written beside the icon, in the header beside
-   * the preview: the view switch takes about 260px of it, the padding 48px
-   * and, on a desktop, the rail another 88px. Below that the word goes and
-   * the icon stays, rather than the switch's count being cut off.
-   */
+  /** How wide the column is, rail or gutter included. */
   const columnWidth = layoutPlacesContent
     ? contentPlacement.width + (breakpoint === "desktop" ? RAIL_WIDTH : GUTTER)
     : (columnPx ?? Math.min(520, Math.max(340, splitWidth * 0.34)));
-  const selectHasRoom = columnWidth >= (breakpoint === "desktop" ? 470 : 390);
+  /**
+   * Content's Select, in the preview's header: the page is what it picks on,
+   * so it sits where the pick is made and where it is stopped, beside Exit
+   * Preview. It used to be in Content's header, where it pointed across the
+   * column at a page beside it. With the word on a desktop, where the
+   * preview's header has the room; the icon alone on a phone.
+   */
   const contentSelectButton = (compact: boolean) => (
     <SelectButton
       selectFor="content"
@@ -913,9 +910,6 @@ export function PageWorkspace({
             </button>
           )}
           {heading}
-          <div className="flex-1" />
-          {/* Nothing to pick on while History is in the preview's place. */}
-          {replacePreview === undefined && contentSelectButton(!selectHasRoom)}
         </div>
       )}
       {view === "fields" && open ? (
@@ -970,20 +964,21 @@ export function PageWorkspace({
        */
       headerEnd={
         <>
-          {/*
-           * On a phone the preview is a pane of its own, away from Content's
-           * strip, and the page is what a Select picks on: so Content's Select
-           * is here too, where a pick is made and where it is stopped.
-           */}
           {previewStatus}
-          {isPhone && contentSelectButton(true)}
+          {/*
+           * Not while History or Logs are in the preview's place: this pane
+           * is not on screen then, and there is no page to pick on.
+           */}
+          <span className="ml-auto flex shrink-0">
+            {contentSelectButton(isPhone)}
+          </span>
           <button
             type="button"
             aria-label="Exit Preview"
             title="Close the preview, and stop the page"
             onClick={onCloseCanvas}
             className={cn(
-              "ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-md",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-md",
               // On a phone the height of the Select beside it.
               isPhone
                 ? "h-[2.125rem] w-[2.125rem] justify-center"
@@ -1162,8 +1157,6 @@ export function PageWorkspace({
             style={{ top: PHONE_STRIP_TOP }}
           >
             {heading}
-            <div className="ml-auto" />
-            {contentSelectButton(true)}
           </div>
         )}
       </div>

@@ -87,6 +87,8 @@ function shell({
             onCompare={onCompare}
             onSelectCanvasPath={onSelectCanvasPath}
             pendingChanges={3}
+            selectMode="edit"
+            onSelectModeChange={() => undefined}
             skipTransition
           />
         </TooltipProvider>
@@ -155,5 +157,15 @@ test("picking a route in the nav keeps the preview", () => {
   act(() => {
     fireEvent.click(screen.getByTitle("/about"));
   });
+  expect(onThisPageShown()).toBe(true);
+});
+
+test("Select & edit is in the preview's header, not in the column", () => {
+  render(shell());
+  const select = screen.getByRole("button", {
+    name: "Choose what selecting on the page does",
+  });
+  expect(select.closest("[data-val-site-preview]")).not.toBeNull();
+  expect(select.closest('[data-val-pane="fields"]')).toBeNull();
   expect(onThisPageShown()).toBe(true);
 });
