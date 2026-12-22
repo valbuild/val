@@ -2,11 +2,13 @@
 import { useEffect, type ReactNode } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
+  conversationThread,
   resetConversationThreads,
   setConversationThread,
   type SetupForStudio,
 } from "../../hooks/conversationThread";
 import {
+  leaveSetup,
   noteFirstTurnSent,
   noteSetupReady,
   noteTurnEnded,
@@ -495,6 +497,60 @@ describe("Try again with code mode off", () => {
     await tryAgain();
     expect(sent).toHaveBeenCalledTimes(2);
     expect(setupTabState().awaitingFirstTurn).toBe(true);
+    told.mockRestore();
+  });
+
+  test("from another chat: the setup's is opened again, and asked once it is there", async () => {
+    stopped(<SetupBuildPill />);
+    act(() => {
+      reportCodeMode({ name: "p1", displayName: "First version", on: true });
+      // New chat, which is in place for itself.
+      setConversationThread(null);
+      reportChatPhase("code");
+    });
+    await tryAgain();
+    expect(sent).not.toHaveBeenCalled();
+    expect(conversationThread()?.setup.id).toBe("setup-1");
+    await act(async () => reportChatPhase("code"));
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  test("another chat opened, or the setup dismissed, while code mode turns on: nothing is sent", async () => {
+    const told = jest.spyOn(toast, "error").mockReturnValue(1);
+    let on: () => void = () => {};
+    registerCodeModeTurnOn(
+      () => new Promise((resolve) => (on = () => resolve(null))),
+    );
+    stopped(<SetupBuildPill />);
+    await tryAgain();
+    await act(async () => {
+      setConversationThread(null);
+      reportChatPhase("code");
+      on();
+    });
+    expect(sent).not.toHaveBeenCalled();
+    expect(told).toHaveBeenCalledWith(
+      "The assistant could not be asked",
+      expect.objectContaining({
+        description: "Another chat was opened. Nothing was sent.",
+      }),
+    );
+    expect(setupTabState().askingToBuild).toBe(false);
+
+    told.mockClear();
+    await tryAgain();
+    act(() => leaveSetup("setup-1"));
+    await act(async () => {
+      reportChatPhase("code");
+      on();
+    });
+    expect(sent).not.toHaveBeenCalled();
+    // Their own doing: nothing to tell.
+    expect(told).not.toHaveBeenCalled();
+    expect(setupTabState()).toMatchObject({
+      askingToBuild: false,
+      awaitingFirstTurn: false,
+    });
     told.mockRestore();
   });
 

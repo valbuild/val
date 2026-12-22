@@ -25,6 +25,7 @@ import {
 } from "../proposals/codeMode";
 import type { AITool, AIWatchedMessage } from "./useAIWebSocket";
 import {
+  conversationThread,
   proposalFactsNow,
   rememberSetupLeft,
   setupKnownDone,
@@ -1240,22 +1241,51 @@ export function reportChatPhase(phase: SetupTabState["chatPhase"]): void {
 }
 
 /**
- * Whether the open chat is in place for code mode, waiting for it to get
- * there: a prompt sent before would go to the content part it is leaving.
- * `false` after `timeoutMs` without.
+ * Whether a message for setup `setupId`'s first version, which stopped, can
+ * go out in the open chat:
+ *
+ * - `there`: it is the setup's, in its code part.
+ * - `coming`: it is the setup's, and not in that part yet. A message sent now
+ *   would go to the content part it is leaving.
+ * - `left`: it is another chat. The person opened one.
+ * - `over`: there is nothing to ask. The person dismissed it, or it goes on.
  */
-export function whenChatInCodeMode(timeoutMs: number): Promise<boolean> {
-  if (tab.chatPhase === "code") return Promise.resolve(true);
+export type SetupChat = "there" | "coming" | "left" | "over";
+
+export function setupChatNow(setupId: string): SetupChat {
+  const mode = setupModeNow();
+  if (
+    mode.kind !== "on" ||
+    mode.setupId !== setupId ||
+    mode.status !== "failed"
+  ) {
+    return "over";
+  }
+  if (conversationThread()?.setup.id !== setupId) return "left";
+  return tab.chatPhase === "code" ? "there" : "coming";
+}
+
+/** It, once it is not `coming` any more; `coming` after `timeoutMs`. */
+export function whenSetupChat(
+  setupId: string,
+  timeoutMs: number,
+): Promise<SetupChat> {
+  const now = setupChatNow(setupId);
+  if (now !== "coming") return Promise.resolve(now);
   return new Promise((resolve) => {
-    const done = (there: boolean) => {
+    const done = (chat: SetupChat) => {
       clearTimeout(timer);
-      unsubscribe();
-      resolve(there);
+      stopTab();
+      stopThread();
+      resolve(chat);
     };
-    const unsubscribe = subscribeSetupTab(() => {
-      if (tab.chatPhase === "code") done(true);
-    });
-    const timer = setTimeout(() => done(false), timeoutMs);
+    const look = () => {
+      const chat = setupChatNow(setupId);
+      if (chat !== "coming") done(chat);
+    };
+    const stopTab = subscribeSetupTab(look);
+    const stopThread = subscribeConversationThread(look);
+    const timer = setTimeout(() => done("coming"), timeoutMs);
   });
 }
 

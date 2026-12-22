@@ -821,6 +821,8 @@ let current: ConversationThread | null = null;
  * it holds until the first version is ready whatever the chat shows.
  */
 let last: ConversationThread | null = null;
+/** The chat was asked back into `last`, and has not taken it up yet. */
+let returning = false;
 const listeners = new Set<() => void>();
 
 /** Listen for the thread changing: for stores derived from it. */
@@ -847,6 +849,7 @@ export function conversationThread(): ConversationThread | null {
 export function setConversationThread(thread: ConversationThread | null): void {
   if (thread === current) return;
   current = thread;
+  if (thread === null) returning = false;
   if (thread !== null) {
     last = thread;
     noteSetupDone(thread.setup);
@@ -860,6 +863,24 @@ export function setConversationThread(thread: ConversationThread | null): void {
  */
 export function threadOfTab(): ConversationThread | null {
   return current ?? last;
+}
+
+/**
+ * Back into the thread the tab arrived in, for a chat that left it: the open
+ * chat is left for it (`useThreadInChat`). Whether it had left.
+ */
+export function returnToThreadOfTab(): boolean {
+  if (current !== null || last === null) return false;
+  returning = true;
+  setConversationThread(last);
+  return true;
+}
+
+/** Whether it was asked back: told once, to the chat that moves. */
+export function takeReturning(): boolean {
+  const was = returning;
+  returning = false;
+  return was;
 }
 
 /** For tests and stories: forget the thread the tab arrived in, too. */

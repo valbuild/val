@@ -22,6 +22,7 @@ import {
   readThread,
   setConversationThread,
   setupProposalName,
+  takeReturning,
   threadHasSession,
   threadPosition,
   useConversationThread,
@@ -136,8 +137,22 @@ export function useThreadInChat({
   const here = useCodeModeState().proposal?.name ?? null;
   /** The proposals asked about by name: once each, at arrival. */
   const proposalsAskedRef = useRef(new Set<string>());
+  const movingRef = useRef<string | null>(null);
+  /*
+   * Asked back into the thread it left (Try again, from another chat): that
+   * chat is left for the setup's, as when the setup came back with another
+   * open. First of the effects, so the ones below know.
+   */
+  useEffect(() => {
+    if (thread === null || !takeReturning()) return;
+    leftRef.current += 1;
+    leaveOpenChatRef.current = true;
+    movingRef.current = null;
+  }, [thread]);
   useEffect(() => {
     const now = threadRef.current;
+    // The open chat is about to be left: whose it is does not matter.
+    if (now !== null && leaveOpenChatRef.current) return;
     if (currentSessionId !== null && now !== null) {
       if (threadHasSession(now, currentSessionId)) return;
     }
@@ -196,10 +211,8 @@ export function useThreadInChat({
 
   /*
    * Where the chat should be, for the phase it is in. A ref keeps one move
-   * from being asked for twice while the chat gets there.
-   */
-  const movingRef = useRef<string | null>(null);
-  /*
+   * (`movingRef`) from being asked for twice while the chat gets there.
+   *
    * Whether the chat got there: what Try again waits for, so its message goes
    * to the part it belongs in and not the one being left. A part that could
    * not be loaded leaves an empty chat, where a message starts a new part of

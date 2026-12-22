@@ -7,6 +7,7 @@ import {
   conversationThread,
   registerThreadRequester,
   reportProposalFacts,
+  returnToThreadOfTab,
   setConversationThread,
   type ConversationThread,
   type SetupForStudio,
@@ -585,6 +586,47 @@ test("New chat, or another chat from the list, leaves the thread", () => {
   act(() => result.current.onNewSession());
   expect(conversationThread()).toBe(null);
   expect(newSession).toHaveBeenCalled();
+});
+
+describe("asked back into the thread it left", () => {
+  test("another chat is left for the setup's, and only then is it in place", async () => {
+    setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+    content(() => null);
+    const { result, rerender, loadSession } = chat({
+      phase: "code",
+      currentSessionId: S1,
+      busy: false,
+    });
+    act(() => result.current.onLoadSession(OTHER));
+    const there = { phase: "code" as const, busy: false };
+    rerender({ ...there, currentSessionId: OTHER });
+    await act(async () => {});
+    expect(setupTabState().chatPhase).toBe("code");
+    act(() => void returnToThreadOfTab());
+    expect(loadSession).toHaveBeenLastCalledWith(S1);
+    expect(setupTabState().chatPhase).toBe(null);
+    rerender({ ...there, currentSessionId: S1 });
+    await act(async () => {});
+    expect(setupTabState().chatPhase).toBe("code");
+    expect(conversationThread()?.setup.id).toBe("setup-1");
+  });
+
+  test("with the last part of the other phase: a new part, not the other chat", () => {
+    setConversationThread(thread([{ phase: "content", sessionId: S1 }]));
+    content(() => null);
+    const { result, rerender, newSession } = chat({
+      phase: "content",
+      currentSessionId: S1,
+      busy: false,
+    });
+    act(() => result.current.onLoadSession(OTHER));
+    rerender({ phase: "code", currentSessionId: OTHER, busy: false });
+    act(() => void returnToThreadOfTab());
+    expect(newSession).toHaveBeenCalledTimes(1);
+    expect(setupTabState().chatPhase).toBe(null);
+    rerender({ phase: "code", currentSessionId: null, busy: false });
+    expect(setupTabState().chatPhase).toBe("code");
+  });
 });
 
 test("New chat before the first message takes the setup out, and a late answer does not bring the thread back", async () => {
