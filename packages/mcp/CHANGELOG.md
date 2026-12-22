@@ -1,5 +1,12 @@
 # @valbuild/mcp
 
+## 0.165.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.165.1
+
 ## 0.165.0
 
 ### Minor Changes
