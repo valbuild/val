@@ -714,6 +714,11 @@ type State = {
    * restarting, looks like to the Studio.
    */
   setupUpdatesToLose: number;
+  /**
+   * Tell every other Studio when a turn is over, as home does to those that
+   * watch the chat (`ai_watched` with `ai_turn_ended`): see `watchSession`.
+   */
+  relayTurnEnds: boolean;
   /** The `hold`s a test has released, by name. */
   aiReleased: Set<string>;
   /** Every tool call played, with the Studio's answer. */
@@ -837,6 +842,7 @@ function emptyState(): State {
     aiPrompts: [],
     setups: new Map(),
     setupUpdatesToLose: 0,
+    relayTurnEnds: false,
     aiReleased: new Set(),
     aiToolCalls: [],
     aiOffline: false,
@@ -2924,7 +2930,8 @@ function detachTurnsOf(socket: WebSocket): void {
  * calls it still waits on, sent again.
  *
  * Only a resumed watch is answered. The mock does not relay other people's
- * turns (`ai_watched`), so a plain watch gets nothing back, and the Studio
+ * turns (`ai_watched`; only their end, where a test asks for it with
+ * `relayTurnEnds`), so a plain watch gets nothing back, and the Studio
  * reads a shared chat again every few seconds, as it does from a content
  * service that does not relay.
  */
@@ -3067,6 +3074,18 @@ async function playAiTurn(
   } finally {
     if (turn.detachedTimer !== null) clearTimeout(turn.detachedTimer);
     if (runningTurns.get(sessionId) === turn) runningTurns.delete(sessionId);
+    if (state.relayTurnEnds) {
+      for (const other of aiWss.clients) {
+        if (other === turn.socket || other.readyState !== other.OPEN) continue;
+        other.send(
+          JSON.stringify({
+            type: "ai_watched",
+            sessionId,
+            event: { type: "ai_turn_ended", id: messageId, sessionId },
+          }),
+        );
+      }
+    }
   }
 }
 
@@ -5999,6 +6018,11 @@ const controlPlane: Handler = async (req, res, url) => {
   if (action === "setup-updates-lost" && req.method === "POST") {
     const body = await readJsonBody<{ count?: number }>(req);
     state.setupUpdatesToLose = body?.count ?? 0;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "relay-turn-ends" && req.method === "POST") {
+    state.relayTurnEnds = true;
     json(res, 200, { ok: true });
     return;
   }

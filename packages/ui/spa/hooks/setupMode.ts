@@ -280,16 +280,35 @@ export const CARRY_ON_BUILDING =
  * How the turn that builds the first version ended, from the transcript of
  * the session that builds it: for a turn that ended with no tab to see it --
  * closed, or between two reloads. Without this the Studio waited for an end
- * that had already been, read-only for good, and a build that stopped had
+ * that had already been, and a build that stopped had
  * lost its Try again.
  *
- * What this tab saw stands. A turn with no end in the transcript is still
- * running, and is seen to end here (`noteTurnEnded`).
+ * Read again after every turn of another tab's, too: Try again pressed there
+ * is a later turn than the one this tab knows, so its outcome replaces that
+ * one's. `turnsSeen` ({@link setupTurnsSeen}, from before the transcript was
+ * asked for) is what tells it from an old answer: a turn sent or ended here
+ * since is newer than anything it says. The same outcome is left as it is,
+ * since this tab's words for a failure are better than the log's.
+ *
+ * A turn with no end in the transcript is still running, and is seen to end
+ * here (`noteTurnEnded`) or read again.
  */
-export function replayFirstTurn(entries: readonly AITranscriptEntry[]): void {
-  if (tab.firstTurn !== null || tab.awaitingFirstTurn) return;
+export function replayFirstTurn(
+  entries: readonly AITranscriptEntry[],
+  turnsSeen: number,
+): void {
+  if (tab.awaitingFirstTurn || turnsSeen !== seenTurns) return;
   const outcome = buildingTurnEnd(entries);
-  if (outcome !== null) set({ ...tab, firstTurn: outcome });
+  if (outcome === null || outcome.status === tab.firstTurn?.status) return;
+  set({ ...tab, firstTurn: outcome });
+}
+
+/** Counts the turns sent and ended in this tab. */
+let seenTurns = 0;
+
+/** How many turns this tab saw sent or ended: for {@link replayFirstTurn}. */
+export function setupTurnsSeen(): number {
+  return seenTurns;
 }
 
 /** The brief's turn, the session's first; or the last Try again's. */
@@ -362,6 +381,7 @@ function reportOf(report: z.infer<typeof ReportJson>): BuildReport {
  * turn of this tab's to end is the first one, and how it ends decides.
  */
 export function noteFirstTurnSent(): void {
+  seenTurns += 1;
   set({ ...tab, firstTurn: null, awaitingFirstTurn: true, lastEnded: null });
 }
 
@@ -376,6 +396,7 @@ export function noteTurnEnded(
   outcome: { status: "ok" } | { status: "failed"; reason: string },
   sessionId: string | null,
 ): void {
+  seenTurns += 1;
   set({
     ...tab,
     lastEnded: { sessionId, outcome },
@@ -775,8 +796,19 @@ export function announcesReady(mode: SetupMode): boolean {
   );
 }
 
-/** Whether the first version is being built here: setup mode, not ready. */
+/**
+ * Whether the first version is being built here, and has not stopped. The
+ * Studio is an ordinary one meanwhile: nothing is locked for it.
+ */
 export function firstVersionBuilding(mode: SetupMode): boolean {
+  return mode.kind === "on" && mode.status === "building";
+}
+
+/**
+ * Whether there is no first version yet, being built or stopped: what the
+ * assistant does in its session is still about it.
+ */
+export function firstVersionUnfinished(mode: SetupMode): boolean {
   return mode.kind === "on" && mode.status !== "ready";
 }
 
@@ -845,30 +877,22 @@ export const REPORT_BUILD_STEPS_TOOL: AITool = {
 
 /**
  * What the assistant is told while the first version is built: the brief
- * is a prompt for a new site, the person can only watch until it is done,
- * and the steps go through {@link REPORT_BUILD_STEPS_TOOL}.
+ * is a prompt for a new site, the person watches it take shape, and the
+ * steps go through {@link REPORT_BUILD_STEPS_TOOL}.
  */
 export const SETUP_BUILD_PROMPT_SECTION = `
 
 ## Building the first version
-This conversation started on val.build. The person's first message is their prompt for a new site, and the site in this proposal is a pre-made starting point that was picked, named and coloured for it. Your first job is to make it the site they asked for: its first version. Until it is done the person can only watch -- nothing can be edited and Publish is off -- so build it in one go, without asking questions: where the prompt says nothing, choose what suits the site.
+This conversation started on val.build. The person's first message is their prompt for a new site, and the site in this proposal is a pre-made starting point that was picked, named and coloured for it. Your first job is to make it the site they asked for: its first version. The person is watching it take shape, so build it in one go, without asking questions: where the prompt says nothing, choose what suits the site.
 - Plan first. Before any change, call report_build_steps with the plan: three to six steps, in the order you will do them. Each step is a section of a page's body, or a whole page -- "Writing the hero", "Adding the menu", "Writing the wedding cakes page" -- never the header, the footer or the navigation, which the starting point has. \`doing\` is what the person reads while you work on it, \`done\` is what it became ("Hero"), and \`detail\` is a few quiet words about it.
 - As you finish each step, call report_build_steps with { "done": "<id>" } in the same reply as the step's last change, with a \`detail\` that says what you made if it helps.
 - When every step is done, end your turn with a short message: what the site has now, and that they can change anything by clicking it, or by asking you. The Studio updates the preview by itself when you are done, and nothing is live until they press Publish.
-- The person can write while you build. What they ask is for after the first version, unless it changes what you are building: then build it in.`;
+- The person can write while you build. What they ask is for after the first version, unless it changes what you are building: then build it in. They can also edit the site themselves meanwhile: keep what they changed.`;
 
 /**
- * What a write from the Studio is answered while the first version is
- * built: the same words the fields say.
- */
-export const FIRST_VERSION_WRITES_HELD =
-  "Being built. You can edit this in a moment.";
-
-/**
- * Whether the first version is being built here now: what the assistant is
- * offered and told, and whether a write from the Studio's own controls is
- * refused (`useAddPatch`). The assistant's writes are its own and go on.
+ * Whether there is no first version here yet: what the assistant is offered
+ * and told, also when it is asked to carry on where it stopped.
  */
 export function setupBuildingNow(): boolean {
-  return firstVersionBuilding(setupModeNow());
+  return firstVersionUnfinished(setupModeNow());
 }

@@ -180,6 +180,7 @@ import {
   reportBuildSteps,
   reportSetupTurnRunning,
   setupBuildingNow,
+  setupTurnsSeen,
 } from "./setupMode";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
@@ -376,6 +377,7 @@ export function useAI(
       /** The chat's running turn, which this Studio re-attached to. */
       snapshot?: TurnSnapshot,
     ): Promise<{ messages: ServerMessage[]; shown: ChatMessage[] }> => {
+      const turnsSeen = setupTurnsSeen();
       const [res, transcript] = await Promise.all([
         aiGetSessionMessages(sessionId),
         aiGetSessionTranscript(sessionId).catch((err: unknown) => {
@@ -390,7 +392,7 @@ export function useAI(
         conversationThread()?.segments[0]?.sessionId === sessionId
       ) {
         replayBuildSteps(transcript.entries);
-        replayFirstTurn(transcript.entries);
+        replayFirstTurn(transcript.entries, turnsSeen);
       }
       return {
         messages: res.messages,

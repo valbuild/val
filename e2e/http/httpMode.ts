@@ -790,6 +790,11 @@ function mockOf(target: HttpTarget) {
       });
     },
 
+    /** Other Studios on a chat are told when a turn in it is over. */
+    async relayTurnEnds(): Promise<void> {
+      await control(target, "relay-turn-ends", { method: "POST" });
+    },
+
     /** The setups, with the sessions linked to each so far. */
     async setups(): Promise<
       (MockSetupInput & {

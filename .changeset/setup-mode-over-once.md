@@ -4,8 +4,12 @@
 
 **A new site says "Your site is ready" once.** Reloading the Studio after your first version was done announced it again every time. Now you hear it in the visit where the site got ready, and after that the Studio opens as an ordinary proposal. If the connection drops at the moment it gets ready, the Studio keeps trying until that is saved.
 
-**Setup no longer gets stuck on "building".** If the assistant finished, or was stopped, while the Studio was closed, the next visit now shows that: the site is ready, or it stopped and you can press **Try again**. If what the assistant made could not be built, you also get **Try again** instead of a Studio that stays locked.
+**Setup no longer gets stuck on "building".** If the assistant finished, or was stopped, while the Studio was closed, the next visit now shows that: the site is ready, or it stopped and you can press **Try again**. If what the assistant made could not be built, you also get **Try again** instead of a Studio that waits for ever.
 
-**A first version that stopped no longer holds you back.** Close the card and carry on in the assistant: the Studio opens as usual, with your conversation and everything built so far, and setup does not come back when you reload.
+**You can edit while your first version is being built.** The Studio used to be read-only until it was done. Now only the card over the preview tells you it is being built: close it, and every field works, and Publish follows its usual checks.
 
-**Reloading while your first version is being built keeps the Studio in setup** from the first moment, instead of briefly showing the full, editable Studio.
+**A first version that stopped no longer holds you back.** Close the card and carry on in the assistant. **Try again** stays over the preview, also after a reload, until it works or you dismiss it. If you finish it from another tab, every tab knows.
+
+**The "Your site is ready" label over the preview is gone.** The assistant tells you instead.
+
+**Reloading while your first version is being built keeps the Studio in setup** from the first moment, instead of briefly showing the full Studio.

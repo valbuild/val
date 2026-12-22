@@ -14,12 +14,10 @@ import {
 } from "../../hooks/setupMode";
 import { reportCodeMode } from "../../proposals/codeMode";
 import {
-  BeingBuiltNote,
   PromptCard,
   SetupBuildInChat,
   SetupBuildPill,
   SetupPromptCard,
-  SetupStatusNotice,
   SetupTopBar,
 } from "./SetupMode";
 
@@ -249,31 +247,41 @@ export const CardStopped: Story = {
   ),
 };
 
-/**
- * Closed: what the Studio says around the preview while it builds -- the
- * pill in the preview's header, the status bar, and the note over the
- * fields (frames 08–12).
- */
+/** The pill in the preview's header. */
+function Pill() {
+  return (
+    <div
+      className="flex min-h-[100svh] justify-center bg-bg-canvas p-6 font-sans text-fg-primary"
+      data-mode="dark"
+    >
+      <SetupBuildPill />
+    </div>
+  );
+}
+
+/** Closed: what the Studio says over the preview while it builds. */
 export const WhileItBuilds: Story = {
   render: () => (
     <SetupState done={2} closed>
-      <div
-        className="flex min-h-[100svh] flex-col gap-6 bg-bg-canvas p-6 font-sans text-fg-primary"
-        data-mode="dark"
-      >
-        <div className="flex justify-center">
-          <SetupBuildPill />
-        </div>
-        <div className="flex h-9 items-center rounded-lg border border-border-float bg-bg-float px-3">
-          <span className="ml-auto">
-            <SetupStatusNotice />
-          </span>
-        </div>
-        <div className="max-w-sm rounded-lg border border-border-float bg-bg-float p-4">
-          <BeingBuiltNote />
-          <div className="h-8 rounded bg-bg-float-raised opacity-60" />
-        </div>
-      </div>
+      <Pill />
+    </SetupState>
+  ),
+};
+
+/** Closed where it stopped: nothing is held back, and Try again stays. */
+export const Stopped: Story = {
+  render: () => (
+    <SetupState
+      done={2}
+      closed
+      tab={{
+        firstTurn: {
+          status: "failed",
+          reason: "The model is overloaded right now.",
+        },
+      }}
+    >
+      <Pill />
     </SetupState>
   ),
 };
