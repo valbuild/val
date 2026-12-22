@@ -178,7 +178,12 @@ export function callPaths(args: unknown): string[] {
     if (typeof value === "string" && value !== "") return [value];
   }
   const files: unknown = Reflect.get(args, "files");
-  if (!Array.isArray(files)) return [];
+  if (!Array.isArray(files)) {
+    // `write_files`: path to the file's text, or to `null` to delete it.
+    return typeof files === "object" && files !== null
+      ? Object.keys(files)
+      : [];
+  }
   return files.flatMap((file): string[] => {
     const path: unknown =
       typeof file === "object" && file !== null

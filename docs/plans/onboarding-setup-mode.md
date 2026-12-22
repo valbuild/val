@@ -59,8 +59,9 @@ The card always has both ways on (`SetupStopped`): **Try again**, and
 The pill keeps Try again from then on, after a reload too.
 
 - **The turn failed or was stopped.** It is made good by Try again's turn, or by
-  any turn that does the steps left: the person may ask in their own words. A
-  turn that only answers a question does not make the site ready.
+  any turn that finishes the steps and ends well: the person may ask in their
+  own words. A turn that only answers a question does not make the site ready,
+  nor one that did every step and then failed.
 - **What it made could not be built.** The card has the builder's words under
   Details, and Try again sends them to the assistant (`carryOnMessage`):
   building the same code again would only fail the same way.
@@ -150,6 +151,17 @@ than an ordinary Studio until the thread is read. It is taken out
 once it is ready. That a setup is over is also noted in the browser
 (`val:setup-done:<id>`), only so an old link that still names it does not draw
 the setup's frame while content is asked again.
+
+**One turn builds it: the latest.** The brief's, or the last Try again's, in
+whichever tab it was pressed and whichever part of the conversation it runs in
+(`buildingTurn`). The turn's place in the conversation says which is the
+latest, so a transcript that comes late takes nothing back. A Try again that
+starts anywhere sets the earlier outcome aside, and the site is ready only when
+that turn has ended well and its build is served. After one that did not end
+well, a turn asked for in the person's own words takes its place too, once every
+step is done and it reports one or changes code: a question that is only
+answered does not. It is the same record whether
+the turn was sent here, watched from another tab or read after a reload.
 
 **Where it stopped, the person is never held there.** Closing the card goes on
 in the assistant, on the conversation and what was built, and the pill over the

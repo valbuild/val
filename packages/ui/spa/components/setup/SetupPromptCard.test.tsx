@@ -160,6 +160,37 @@ test("a coding agent: its steps to copy, Esc back to the card, and Esc again clo
   expect(setupTabState().closedHere).toBe(true);
 });
 
+test("a browser that does not copy: nothing says Copied, and the text is there to copy", async () => {
+  const writeText = jest.fn(
+    (): Promise<void> => Promise.reject(new Error("NotAllowed")),
+  );
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  setConversationThread({ setup: setup(), segments: [] });
+  render(<SetupPromptCard />);
+  siteIsReady();
+  fireEvent.click(
+    screen.getByRole("button", { name: /Use your own coding agent/ }),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Copy both steps" }));
+  });
+  expect(screen.queryByText("Copied")).toBeNull();
+  const field = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: /did not let Val copy this/,
+  });
+  expect(field.value).toContain("https://admin.val.build/mcp");
+  expect(field.selectionEnd).toBe(field.value.length);
+  writeText.mockImplementation(() => Promise.resolve());
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Copy both steps" }));
+  });
+  expect(screen.getByText("Copied")).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
 test("closed before it was ready: the chat has the choices, and nothing is over the preview", () => {
   setConversationThread({
     setup: setup({ card: { closed: true } }),

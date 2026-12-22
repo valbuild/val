@@ -369,9 +369,11 @@ export function SetupPromptCard({
   const buildError = mode.kind === "on" ? mode.buildError : null;
   const tryAgain = useCallback(() => {
     if (setupId === null) return;
-    noteFirstTurnSent();
-    closeSetupCard(setupId);
-    askAssistant(carryOnMessage(buildError));
+    // Only once it is sent: until then it is stopped, with this button.
+    askAssistant(carryOnMessage(buildError), () => {
+      noteFirstTurnSent();
+      closeSetupCard(setupId);
+    });
   }, [setupId, askAssistant, buildError]);
   if (mode.kind === "off") return null;
   return (
@@ -764,8 +766,7 @@ function TryAgainButton({
           void askForAssistantAgain();
           return;
         }
-        noteFirstTurnSent();
-        askAssistant(carryOnMessage(mode.buildError));
+        askAssistant(carryOnMessage(mode.buildError), noteFirstTurnSent);
       }}
       className={look}
     >

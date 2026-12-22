@@ -715,10 +715,11 @@ type State = {
    */
   setupUpdatesToLose: number;
   /**
-   * Tell every other Studio when a turn is over, as home does to those that
-   * watch the chat (`ai_watched` with `ai_turn_ended`): see `watchSession`.
+   * Relay a chat's turns to every other Studio, as home does to those that
+   * watch it (`ai_watched`), and answer a watch with whether one runs: see
+   * `watchSession`.
    */
-  relayTurnEnds: boolean;
+  relayTurns: boolean;
   /** The `hold`s a test has released, by name. */
   aiReleased: Set<string>;
   /** Every tool call played, with the Studio's answer. */
@@ -842,7 +843,7 @@ function emptyState(): State {
     aiPrompts: [],
     setups: new Map(),
     setupUpdatesToLose: 0,
-    relayTurnEnds: false,
+    relayTurns: false,
     aiReleased: new Set(),
     aiToolCalls: [],
     aiOffline: false,
@@ -2929,11 +2930,10 @@ function detachTurnsOf(socket: WebSocket): void {
  * answers it: `ai_watching` naming the prompt, the turn's snapshot, then the
  * calls it still waits on, sent again.
  *
- * Only a resumed watch is answered. The mock does not relay other people's
- * turns (`ai_watched`; only their end, where a test asks for it with
- * `relayTurnEnds`), so a plain watch gets nothing back, and the Studio
- * reads a shared chat again every few seconds, as it does from a content
- * service that does not relay.
+ * Unless a test asks for it (`relayTurns`), the mock does not relay other
+ * people's turns (`ai_watched`), so a plain watch gets nothing back, and the
+ * Studio reads a shared chat again every few seconds, as it does from a
+ * content service that does not relay.
  */
 function watchSession(
   socket: WebSocket,
@@ -2942,7 +2942,18 @@ function watchSession(
   if (typeof message.sessionId !== "string" || message.resume !== true) return;
   const sessionId = message.sessionId;
   const turn = runningTurns.get(sessionId);
-  if (turn === undefined || turn.socket !== null) return;
+  if (turn === undefined || turn.socket !== null) {
+    if (state.relayTurns) {
+      socket.send(
+        JSON.stringify({
+          type: "ai_watching",
+          sessionId,
+          runningAuthorId: turn === undefined ? null : MOCK_TURN_AUTHOR,
+        }),
+      );
+    }
+    return;
+  }
   turn.socket = socket;
   if (turn.detachedTimer !== null) clearTimeout(turn.detachedTimer);
   turn.detachedTimer = null;
@@ -2972,6 +2983,37 @@ function watchSession(
       ...(call.sent ? { redelivered: true } : {}),
     });
     call.sent = true;
+  }
+}
+
+/**
+ * Who asked a turn another Studio watches: the socket does not say who is on
+ * it, and the tests that relay turns have one person in two tabs.
+ */
+const MOCK_TURN_AUTHOR = "profile-ada";
+
+/** The asker's events home relays to who watches the chat. */
+const RELAYED_TYPES = new Set([
+  "ai_turn_started",
+  "ai_streaming",
+  "ai_response",
+  "ai_cancelled",
+  "ai_error",
+  "ai_turn_ended",
+]);
+
+/** `event` of a turn in `sessionId`, to every Studio but the asker's. */
+function relayToOthers(
+  sessionId: string,
+  asker: WebSocket | null,
+  event: unknown,
+): void {
+  if (!state.relayTurns) return;
+  const { type } = event as { type?: unknown };
+  if (typeof type !== "string" || !RELAYED_TYPES.has(type)) return;
+  for (const other of aiWss.clients) {
+    if (other === asker || other.readyState !== other.OPEN) continue;
+    other.send(JSON.stringify({ type: "ai_watched", sessionId, event }));
   }
 }
 
@@ -3067,25 +3109,26 @@ async function playAiTurn(
     if (to !== null && to.readyState === to.OPEN) {
       to.send(JSON.stringify(message));
     }
+    relayToOthers(sessionId, to, message);
   };
   runningTurns.set(sessionId, turn);
+  relayToOthers(sessionId, socket, {
+    type: "ai_turn_started",
+    id: messageId,
+    sessionId,
+    authorId: MOCK_TURN_AUTHOR,
+    message: prompt.message,
+  });
   try {
     await playClaimedTurn(prompt, turn, messageId, sessionId, imageKeys, send);
   } finally {
     if (turn.detachedTimer !== null) clearTimeout(turn.detachedTimer);
     if (runningTurns.get(sessionId) === turn) runningTurns.delete(sessionId);
-    if (state.relayTurnEnds) {
-      for (const other of aiWss.clients) {
-        if (other === turn.socket || other.readyState !== other.OPEN) continue;
-        other.send(
-          JSON.stringify({
-            type: "ai_watched",
-            sessionId,
-            event: { type: "ai_turn_ended", id: messageId, sessionId },
-          }),
-        );
-      }
-    }
+    relayToOthers(sessionId, turn.socket, {
+      type: "ai_turn_ended",
+      id: messageId,
+      sessionId,
+    });
   }
 }
 
@@ -6021,8 +6064,8 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { ok: true });
     return;
   }
-  if (action === "relay-turn-ends" && req.method === "POST") {
-    state.relayTurnEnds = true;
+  if (action === "relay-turns" && req.method === "POST") {
+    state.relayTurns = true;
     json(res, 200, { ok: true });
     return;
   }

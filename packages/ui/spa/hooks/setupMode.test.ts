@@ -18,9 +18,12 @@ import {
   leaveSetup,
   noteFirstTurnSent,
   noteSetupReady,
+  noteBuildCall,
   noteTurnEnded,
   reportAssistantUnavailable,
-  replayFirstTurn,
+  noteWatchedTurn,
+  replaySetupSession,
+  reportWatched,
   reportBuildSteps,
   reportSetupTurnRunning,
   resetSetupTab,
@@ -28,13 +31,30 @@ import {
   setupModeOf,
   setupTabState,
   setupTurnsSeen,
+  type AssistantUnavailable,
   type SetupModeInput,
   type SetupTabState,
 } from "./setupMode";
 
-/** The transcript, read with no turn of this tab's since it was asked for. */
-function replay(entries: Parameters<typeof replayFirstTurn>[0]): void {
-  replayFirstTurn(entries, setupTurnsSeen());
+const S1 = "11111111-1111-4111-8111-111111111111";
+const S2 = "22222222-2222-4222-8222-222222222222";
+const S3 = "33333333-3333-4333-8333-333333333333";
+
+/** `entries` as a chat's log has them: in order, each with its place. */
+function log(entries: AITranscriptEntry[]): AITranscriptEntry[] {
+  return entries.map((entry, i) => ({ ...entry, seq: i + 1 }));
+}
+
+/**
+ * A session of the setup read, with nothing sent or ended since it was asked
+ * for unless `turnsSeen` says so.
+ */
+function replay(
+  entries: AITranscriptEntry[],
+  sessionId = S1,
+  turnsSeen = setupTurnsSeen(),
+): void {
+  replaySetupSession(sessionId, log(entries), turnsSeen);
 }
 
 function setup(over: Partial<SetupForStudio> = {}): SetupForStudio {
@@ -75,9 +95,6 @@ function input(over: Partial<SetupModeInput> = {}): SetupModeInput {
     ...over,
   };
 }
-
-const S1 = "11111111-1111-4111-8111-111111111111";
-const S2 = "22222222-2222-4222-8222-222222222222";
 
 beforeEach(() => {
   resetSetupTab();
@@ -191,9 +208,50 @@ describe("setup mode", () => {
     expect(setupModeOf(input({ firstSession: S1, built: true }))).toMatchObject(
       { status: "failed", carryingOn: false },
     );
-    for (const step of PLAN.steps) reportBuildSteps({ done: step.id });
+    // The one that does the steps has to end well, too.
+    for (const step of PLAN.steps) reportBuildSteps({ done: step.id }, S1);
+    expect(setupModeOf(input({ firstSession: S1, built: true }))).toMatchObject(
+      { status: "building" },
+    );
+    noteTurnEnded({ status: "ok" }, S1);
     expect(setupModeOf(input({ firstSession: S1, built: true }))).toMatchObject(
       { status: "ready", tellReady: true },
+    );
+  });
+
+  test("every step done and then a failure is not ready, until a turn that works on it ends well", () => {
+    const status = () => {
+      const mode = setupModeOf(input({ firstSession: S1, built: true }));
+      return mode.kind === "on" ? mode.status : mode.kind;
+    };
+    reportBuildSteps(PLAN);
+    noteFirstTurnSent();
+    for (const step of PLAN.steps) reportBuildSteps({ done: step.id }, S1);
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+    expect(status()).toBe("failed");
+    // In their own words: a look at the site is not work on it.
+    noteBuildCall("read_file", { path: "/a.tsx" }, S1);
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(status()).toBe("failed");
+    // Work on it that is stopped again is not done either.
+    noteBuildCall("edit_file", { path: "/a.tsx" }, S1);
+    expect(status()).toBe("building");
+    noteTurnEnded({ status: "failed", reason: "Stopped" }, S1);
+    expect(status()).toBe("failed");
+    noteBuildCall("edit_file", { path: "/a.tsx" }, S1);
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(status()).toBe("ready");
+  });
+
+  test("a turn that leaves steps undone does not make a failure good", () => {
+    reportBuildSteps(PLAN);
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+    reportBuildSteps({ done: PLAN.steps[0].id }, S1);
+    noteBuildCall("edit_file", { path: "/a.tsx" }, S1);
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(setupModeOf(input({ firstSession: S1, built: true }))).toMatchObject(
+      { status: "failed", failure: "Overloaded" },
     );
   });
 
@@ -222,6 +280,31 @@ describe("setup mode", () => {
     for (const step of PLAN.steps) reportBuildSteps({ done: step.id });
     reportAssistantUnavailable({ kind: "signed-out" }, () => {});
     expect(status()).toBe("building");
+  });
+
+  test("every step done, but the assistant is not: one that is gone is told of", () => {
+    reportBuildSteps(PLAN);
+    noteFirstTurnSent();
+    for (const step of PLAN.steps) reportBuildSteps({ done: step.id });
+    const gone: AssistantUnavailable = {
+      kind: "assistant-unreachable",
+      message: "No answer",
+    };
+    reportAssistantUnavailable(gone, () => {});
+    expect(setupModeOf(input({ built: true }))).toMatchObject({
+      status: "failed",
+      unavailable: gone,
+    });
+    // Its turn over, the preview is built without it.
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(setupModeOf(input())).toMatchObject({
+      status: "building",
+      unavailable: null,
+    });
+    // What could not be built needs it again.
+    expect(
+      setupModeOf(input({ updating: true, buildError: "Unexpected token" })),
+    ).toMatchObject({ status: "failed", unavailable: gone });
   });
 
   test("after a reload, ready when every step is done, the build landed and nothing runs", () => {
@@ -460,7 +543,20 @@ const ended = (turnId: string, reason: string): AITranscriptEntry => ({
   elapsedMs: null,
 });
 
+/** The setup's conversation has these parts. */
+function inThread(...sessionIds: string[]): void {
+  setConversationThread({
+    setup: setup(),
+    segments: sessionIds.map((sessionId, i) => ({
+      phase: i % 2 === 0 ? "code" : "content",
+      sessionId,
+    })),
+  });
+}
+
 describe("the turn that builds it, from the transcript after a reload", () => {
+  beforeEach(() => inThread(S1));
+
   test("ended well with a step never reported: ready once built, not building for ever", () => {
     reportBuildSteps(PLAN);
     replay([says("t1", "A bakery"), ended("t1", "done")]);
@@ -509,6 +605,8 @@ describe("the turn that builds it, from the transcript after a reload", () => {
 });
 
 describe("the transcript read again, after another tab's turn", () => {
+  beforeEach(() => inThread(S1));
+
   const stopped = [says("t1", "A bakery"), ended("t1", "error")];
   const finishedElsewhere = [
     ...stopped,
@@ -549,8 +647,196 @@ describe("the transcript read again, after another tab's turn", () => {
     const asked = setupTurnsSeen();
     noteFirstTurnSent();
     noteTurnEnded({ status: "ok" }, S1);
-    replayFirstTurn(stopped, asked);
+    replay(stopped, S1, asked);
     expect(tabNow().firstTurn).toEqual({ status: "ok" });
+  });
+});
+
+describe("the turn that builds it is the latest one, wherever it runs", () => {
+  const built = [says("t1", "A bakery"), ended("t1", "done")];
+  const failed = [says("t1", "A bakery"), ended("t1", "error")];
+  const retried = says("t2", CARRY_ON_BUILDING);
+  const started: Parameters<typeof noteWatchedTurn>[0] = {
+    type: "ai_turn_started",
+    id: "p2",
+    sessionId: S1,
+    authorId: "a1",
+    message: [{ type: "text", text: `${CARRY_ON_BUILDING} It said: …` }],
+  };
+  const doAllSteps = () => {
+    reportBuildSteps(PLAN);
+    for (const step of PLAN.steps) reportBuildSteps({ done: step.id });
+  };
+  const status = () => {
+    const mode = setupModeOf(input({ built: true, firstSession: S1 }));
+    return mode.kind === "on" ? mode.status : mode.kind;
+  };
+  beforeEach(() => {
+    inThread(S1);
+    doAllSteps();
+  });
+
+  test("Try again in another tab: not ready on the turn before it, and stopped when it stops", () => {
+    replay(built);
+    noteWatchedTurn(started, S1);
+    expect(status()).toBe("building");
+    noteWatchedTurn(
+      {
+        type: "ai_error",
+        code: "internal_error",
+        id: "p2",
+        message: "Overloaded",
+      },
+      S1,
+    );
+    noteWatchedTurn({ type: "ai_turn_ended", id: "p2", sessionId: S1 }, S1);
+    expect(status()).toBe("failed");
+    // Read again, as after every turn of another tab's: the same turn.
+    replay([...built, retried, ended("t2", "error")]);
+    expect(setupModeOf(input({ built: true }))).toMatchObject({
+      status: "failed",
+      failure: "Overloaded",
+    });
+  });
+
+  test("Try again in another tab, seen only in the transcript: it has to end well", () => {
+    replay(built);
+    replay([...built, retried]);
+    // Content has not said whether it still runs, then that it does.
+    expect(status()).toBe("building");
+    reportWatched({ sessionId: S1, running: true });
+    expect(status()).toBe("building");
+    noteWatchedTurn({ type: "ai_turn_ended", id: "p2", sessionId: S1 }, S1);
+    replay([...built, retried, ended("t2", "cancelled")]);
+    expect(status()).toBe("failed");
+  });
+
+  test("a turn runs in another tab, and what it is has not been read: not ready before it ends", () => {
+    replay(built);
+    reportWatched({ sessionId: S1, running: true });
+    expect(status()).toBe("building");
+  });
+
+  test("a turn that ended without a word, when nobody is at work: its steps say", () => {
+    replay([says("t1", "A bakery")]);
+    expect(status()).toBe("building");
+    reportWatched({ sessionId: S1, running: false });
+    expect(status()).toBe("ready");
+  });
+
+  test("an older transcript that comes late does not take a newer one back", () => {
+    const asked = setupTurnsSeen();
+    replay([...failed, retried, ended("t2", "done")], S1, asked);
+    replay(failed, S1, asked);
+    expect(tabNow().firstTurn).toEqual({ status: "ok" });
+    // Nor one from while the retry ran.
+    replay([...failed, retried], S1, asked);
+    expect(tabNow().firstTurn).toEqual({ status: "ok" });
+  });
+
+  test("Try again here that content never took: the turn before it does not count for it", () => {
+    replay(built);
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Someone else is asking" }, S1);
+    replay(built);
+    expect(status()).toBe("failed");
+  });
+
+  describe("in a later part of the conversation", () => {
+    const later = [says("t5", "Hello again"), ended("t5", "done")];
+    beforeEach(() => inThread(S1, S2, S3));
+
+    test("Try again's end there is the one that counts, whichever is read first", () => {
+      replay([...later, retried, ended("t2", "done")], S3);
+      replay(failed, S1);
+      expect(status()).toBe("ready");
+      resetSetupTab();
+      replay(failed, S1);
+      expect(status()).toBe("failed");
+      replay([...later, retried, ended("t2", "done")], S3);
+      expect(status()).toBe("ready");
+    });
+
+    test("reloaded while it runs: how it ends live counts", () => {
+      replay(failed, S1);
+      replay([...later, retried], S3);
+      expect(status()).toBe("building");
+      noteTurnEnded({ status: "ok" }, S3);
+      expect(status()).toBe("ready");
+    });
+
+    test("also when it ended before its transcript came", () => {
+      replay(failed, S1);
+      const asked = setupTurnsSeen();
+      noteTurnEnded({ status: "ok" }, S3);
+      replay([...later, retried], S3, asked);
+      expect(status()).toBe("ready");
+    });
+
+    test("another message there is not it", () => {
+      replay(failed, S1);
+      replay(later, S3);
+      expect(status()).toBe("failed");
+    });
+
+    test("one asked for in the person's own words that finishes the steps is it, once it ends well", () => {
+      const asked = (reason: "done" | "error"): AITranscriptEntry[] => [
+        ...later,
+        says("t6", "Please finish the site"),
+        {
+          kind: "tool_call",
+          seq: 0,
+          turnId: "t6",
+          iteration: 1,
+          toolCallId: "c6",
+          name: "report_build_steps",
+          arguments: { done: PLAN.steps.at(-1)?.id },
+        },
+        ended("t6", reason),
+      ];
+      const planned: AITranscriptEntry[] = [
+        says("t1", "A bakery"),
+        ...[
+          PLAN,
+          ...PLAN.steps.slice(0, -1).map(({ id }) => ({ done: id })),
+        ].map(
+          (args, i): AITranscriptEntry => ({
+            kind: "tool_call",
+            seq: 0,
+            turnId: "t1",
+            iteration: 1,
+            toolCallId: `p${i}`,
+            name: "report_build_steps",
+            arguments: args,
+          }),
+        ),
+        ended("t1", "error"),
+      ];
+      replay(planned, S1);
+      replay(asked("error"), S3);
+      expect(status()).toBe("failed");
+      resetSetupTab();
+      replay(planned, S1);
+      expect(status()).toBe("failed");
+      replay(asked("done"), S3);
+      expect(status()).toBe("ready");
+    });
+
+    test("the steps it did are the build's too", () => {
+      resetSetupTab();
+      const call = (args: unknown): AITranscriptEntry => ({
+        kind: "tool_call",
+        seq: 0,
+        turnId: "t",
+        iteration: 1,
+        toolCallId: "c",
+        name: "report_build_steps",
+        arguments: args,
+      });
+      replay([call({ done: "plan" })], S3);
+      replay([call(PLAN)], S1);
+      expect(tabNow().build.finished.has("plan")).toBe(true);
+    });
   });
 });
 

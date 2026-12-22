@@ -94,12 +94,17 @@ export function SetupWindow({ lines }: { lines: SetupLogLine[] }) {
     if (el !== null && open && follows.current) el.scrollTop = el.scrollHeight;
   }, [newest, open]);
   if (last === undefined) return null;
-  const more = lines.length > LINES_SHOWN;
+  // On a phone the third line is hidden already.
+  const more = lines.length >= LINES_SHOWN;
   return (
     <div
       data-testid="setup-window"
       className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border-float bg-bg-float-raised/50 px-3 py-2.5"
     >
+      {/* What happens now, read aloud as it changes: without the seconds. */}
+      <p role="status" className="sr-only">
+        {lineWords(last)}
+      </p>
       <ol
         ref={list}
         aria-label="What is happening"
@@ -139,7 +144,10 @@ export function SetupWindow({ lines }: { lines: SetupLogLine[] }) {
             follows.current = true;
             setOpen((before) => !before);
           }}
-          className="inline-flex items-center gap-1 self-start rounded text-xs text-fg-secondary hover:text-fg-primary"
+          className={cn(
+            "inline-flex items-center gap-1 self-start rounded text-xs text-fg-secondary hover:text-fg-primary",
+            lines.length === LINES_SHOWN && "sm:hidden",
+          )}
         >
           {open ? "Show less" : `Show all ${lines.length}`}
           {open ? (
@@ -151,6 +159,11 @@ export function SetupWindow({ lines }: { lines: SetupLogLine[] }) {
       )}
     </div>
   );
+}
+
+function lineWords(line: SetupLogLine): string {
+  if (line.state === "said") return `“${line.text}”`;
+  return line.state === "running" ? `${line.text}…` : line.text;
 }
 
 function Line({
@@ -203,11 +216,7 @@ function Line({
         )}
         title={whole ? undefined : line.text}
       >
-        {line.state === "said"
-          ? `“${line.text}”`
-          : line.state === "running"
-            ? `${line.text}…`
-            : line.text}
+        {lineWords(line)}
       </span>
       {line.swatches.length > 0 && (
         <span

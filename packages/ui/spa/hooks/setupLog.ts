@@ -9,12 +9,13 @@ import { doingStep, filledFraction, leadShare } from "./buildProgress";
 import { threadOfTab, type SetupProgress } from "./conversationThread";
 import {
   noteBuildAction,
-  replayBuildSteps,
-  replayFirstTurn,
+  noteBuildCall,
+  replaySetupSession,
   setupBuildingNow,
   setupTabState,
   subscribeSetupTab,
 } from "./setupMode";
+import { withSnapshot, type TurnSnapshot } from "./transcriptMessages";
 import { randomUUID } from "../utils/randomUUID";
 import type { AIServerMessage, AIWatchedMessage } from "./useAIWebSocket";
 import { callPaths, callWords, firstSentence } from "./setupWords";
@@ -102,6 +103,8 @@ export function logged(
     case "text-ended":
       return ended(log, now);
     case "call-writing": {
+      // A step being reported is no line: the whole call says which.
+      if (event.name === "report_build_steps") return ended(log, now);
       const at = log.entries.findIndex((entry) => isCall(entry, event.id));
       const before = at === -1 ? undefined : log.entries[at];
       if (before === undefined) {
@@ -406,12 +409,17 @@ export function resetSetupLog(): void {
 }
 
 /**
- * Whether a session is the one the log is of: the thread's first, which
- * builds the first version, or one content has not linked to it yet.
+ * Whether a session is one the log is of: a part of the setup's conversation
+ * -- the first one, or where Try again runs -- or one content has not linked
+ * to it yet.
  */
 function buildsTheFirstVersion(sessionId: string | null): boolean {
-  const first = threadOfTab()?.segments[0]?.sessionId ?? null;
-  return first === null || sessionId === null || first === sessionId;
+  const parts = threadOfTab()?.segments ?? [];
+  return (
+    parts.length === 0 ||
+    sessionId === null ||
+    parts.some((part) => part.sessionId === sessionId)
+  );
 }
 
 /**
@@ -423,6 +431,9 @@ export function noteSetupEvent(
   sessionId: string | null,
 ): void {
   if (!noteSetupHeard(sessionId)) return;
+  if (event.type === "call") {
+    noteBuildCall(event.name, event.arguments, sessionId);
+  }
   if (event.type === "call-ended") {
     // Once a call, however often it is told of. Reporting a step is no
     // entry (`reported`): it moves the bar itself.
@@ -538,17 +549,35 @@ export function noteSetupHeard(sessionId: string | null): boolean {
 }
 
 /**
- * The session that builds the first version was read, after a reload or as
- * its turn was taken over: its steps and its lines again (`useAI`).
+ * A session was read, after a reload or as its turn was taken over (`useAI`).
+ * A part of the setup's conversation has its steps, how its turn went and its
+ * lines again; another chat says nothing of the first version.
  */
 export function replaySetup(
+  sessionId: string,
   entries: readonly AITranscriptEntry[],
   /** `setupTurnsSeen()`, read before the transcript was asked for. */
   turnsSeen: number,
+  /** The running turn, as it was taken over: what follows it comes live. */
+  snapshot?: TurnSnapshot,
 ): void {
-  replayBuildSteps(entries);
-  set(replayedLog(log, eventsOfTranscript(entries)));
-  replayFirstTurn(entries, turnsSeen);
+  const all = replaySetupSession(
+    sessionId,
+    snapshot === undefined ? entries : withSnapshot(entries, snapshot),
+    turnsSeen,
+  );
+  if (all === null) return;
+  const events = eventsOfTranscript(all);
+  if (snapshot === undefined) {
+    set(replayedLog(log, events));
+    return;
+  }
+  // What it was writing then: the events held meanwhile go on from there.
+  events.push(
+    { type: "text-ended" },
+    { type: "text", chunk: snapshot.streaming.text },
+  );
+  set(replayedLog({ ...log, writing: "" }, events));
 }
 
 /* ---- The bar ------------------------------------------------------- */

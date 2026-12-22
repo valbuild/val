@@ -70,16 +70,21 @@ export interface AIChatActions {
    * opening the assistant is what MOUNTS the surface that owns `sendMessage`,
    * so there is nothing to send with until the render after.
    */
-  askAssistant(prompt: string): void;
+  askAssistant(
+    prompt: string,
+    /** Called once it is sent: never, when it could not be. */
+    onSent?: () => void,
+  ): void;
   /**
-   * Register how a prompt is sent. Called by the surface that owns the
+   * Register how a prompt is sent, answering `false` for one that could not
+   * be. Called by the surface that owns the
    * conversation, and `null` on unmount.
    *
    * Registering also DELIVERS anything queued, which is what makes
    * {@link AIChatActions.askAssistant} work across the mount it triggers —
    * there is no separate flush to remember to call.
    */
-  setAskAssistantImpl(fn: ((prompt: string) => void) | null): void;
+  setAskAssistantImpl(fn: ((prompt: string) => unknown) | null): void;
 }
 
 const AIChatActionsContext = createContext<AIChatActions>({
@@ -117,9 +122,9 @@ export function AIChatActionsProvider({
 
   /** Mentions made before the editor existed, oldest first. See `insertFieldRef`. */
   const pendingFieldRefs = useRef<SourcePath[]>([]);
-  const askImplRef = useRef<((prompt: string) => void) | null>(null);
+  const askImplRef = useRef<((prompt: string) => unknown) | null>(null);
   /** Prompts asked before the surface existed, oldest first. See `askAssistant`. */
-  const pendingPrompts = useRef<string[]>([]);
+  const pendingPrompts = useRef<{ prompt: string; onSent?: () => void }[]>([]);
 
   const openAIChat = useCallback(() => {
     openImplRef.current?.();
@@ -154,20 +159,20 @@ export function AIChatActionsProvider({
   }, []);
 
   const askAssistant = useCallback(
-    (prompt: string) => {
+    (prompt: string, onSent?: () => void) => {
       openAIChat();
       const ask = askImplRef.current;
       if (ask === null) {
-        pendingPrompts.current.push(prompt);
+        pendingPrompts.current.push({ prompt, onSent });
         return;
       }
-      ask(prompt);
+      if (ask(prompt) !== false) onSent?.();
     },
     [openAIChat],
   );
 
   const setAskAssistantImpl = useCallback(
-    (fn: ((prompt: string) => void) | null) => {
+    (fn: ((prompt: string) => unknown) | null) => {
       askImplRef.current = fn;
       if (fn === null || pendingPrompts.current.length === 0) {
         return;
@@ -178,8 +183,8 @@ export function AIChatActionsProvider({
       // registration a no-op.
       const queued = pendingPrompts.current;
       pendingPrompts.current = [];
-      for (const prompt of queued) {
-        fn(prompt);
+      for (const { prompt, onSent } of queued) {
+        if (fn(prompt) !== false) onSent?.();
       }
     },
     [],

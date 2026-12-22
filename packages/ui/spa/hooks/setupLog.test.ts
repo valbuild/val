@@ -1,3 +1,4 @@
+import type { TurnSnapshot } from "./transcriptMessages";
 import type { AITranscriptEntry } from "@valbuild/shared/internal";
 import { reportCodeMode } from "../proposals/codeMode";
 import {
@@ -67,7 +68,7 @@ beforeEach(() => {
   resetProposalBuild();
   resetConversationThreads();
   reportCodeMode({ name: "p1", displayName: "First version", on: true });
-  setConversationThread(thread([]));
+  setConversationThread(thread([{ phase: "code", sessionId: SESSION }]));
 });
 afterEach(() => reportCodeMode(null));
 
@@ -210,7 +211,7 @@ test("the same after a reload, and the bar where it was", () => {
   // The page is loaded again: nothing is known, and the chat is read.
   resetSetupTab();
   resetSetupLog();
-  replaySetup(transcriptOfATurn(), setupTurnsSeen());
+  replaySetup(SESSION, transcriptOfATurn(), setupTurnsSeen());
   expect(texts()).toEqual(A_TURN.slice(0, -1));
   expect(setupBarNow().all).toBeCloseTo(bar);
   // And goes on from there with what arrives.
@@ -221,12 +222,46 @@ test("the same after a reload, and the bar where it was", () => {
 test("read again while it is shown, it adds nothing twice and loses nothing", () => {
   aTurn();
   const bar = setupBarNow().all;
-  replaySetup(transcriptOfATurn(), setupTurnsSeen());
+  replaySetup(SESSION, transcriptOfATurn(), setupTurnsSeen());
   expect(texts()).toEqual(A_TURN);
   expect(setupBarNow().all).toBeCloseTo(bar);
   // From a transcript that is behind, as well.
-  replaySetup(transcriptOfATurn().slice(0, 6), setupTurnsSeen());
+  replaySetup(SESSION, transcriptOfATurn().slice(0, 6), setupTurnsSeen());
   expect(texts()).toEqual(A_TURN);
+});
+
+test("taken over while it writes: the sentence is whole, not from where the reload was", () => {
+  const snapshot: TurnSnapshot = {
+    turnId: "turn-1",
+    afterSeq: 6,
+    entries: [],
+    streaming: { text: "Now I add the me", thinking: "" },
+  };
+  const entries = transcriptOfATurn().slice(0, 6);
+  replaySetup(SESSION, entries, setupTurnsSeen(), snapshot);
+  say("nu page. Then");
+  expect(texts().at(-1)).toBe("said: Now I add the menu page.");
+  // The connection came back with some of it here already.
+  resetSetupLog();
+  replaySetup(SESSION, entries, setupTurnsSeen());
+  say("Now I add");
+  replaySetup(SESSION, entries, setupTurnsSeen(), snapshot);
+  say("nu page. Then");
+  expect(texts().at(-1)).toBe("said: Now I add the menu page.");
+});
+
+test("a plan or a step seen written first is still told of, and moves the bar once", () => {
+  const report = (id: string, args: Record<string, unknown>) => {
+    writing(id, "report_build_steps");
+    call(id, "report_build_steps", args);
+  };
+  report("p", PLAN);
+  expect(texts().at(-1)).toBe("Planned 2 steps");
+  const bar = setupBarNow().all;
+  answered("p");
+  expect(setupBarNow().all).toBe(bar);
+  report("h", { done: "hero" });
+  expect(texts().at(-1)).toBe("Finished: Hero");
 });
 
 test("text that changes no line tells nobody", () => {
@@ -516,6 +551,7 @@ describe("the last line is always what happens now", () => {
 test("a build that stopped before a reload is stopped after it", () => {
   const stopped = transcriptOfATurn().slice(0, 6);
   replaySetup(
+    SESSION,
     [
       ...stopped,
       {
@@ -536,6 +572,6 @@ test("a build that stopped before a reload is stopped after it", () => {
 });
 
 test("a turn that still runs after a reload is not stopped", () => {
-  replaySetup(transcriptOfATurn().slice(0, 6), setupTurnsSeen());
+  replaySetup(SESSION, transcriptOfATurn().slice(0, 6), setupTurnsSeen());
   expect(setupTabState().firstTurn).toBeNull();
 });

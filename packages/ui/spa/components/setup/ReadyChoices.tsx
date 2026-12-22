@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   Check,
   ChevronLeft,
@@ -196,7 +196,7 @@ function CodingAgentSteps() {
           className="mt-3 flex min-w-0 flex-col gap-3 data-[state=inactive]:hidden"
         >
           {/* Not done on a phone: the steps go to where they are. */}
-          <div className="flex items-center justify-between gap-2 text-[12.5px] text-fg-secondary sm:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-fg-secondary sm:hidden">
             Do this on a computer.
             <CopyButton
               label="Copy both steps"
@@ -312,7 +312,7 @@ function Step({
 
 function CodeToCopy({ name, text }: { name: string; text: string }) {
   return (
-    <div className="flex min-w-0 items-end gap-2 rounded-lg border border-border-float bg-bg-float-raised py-1.5 pl-2.5 pr-1.5">
+    <div className="flex min-w-0 flex-wrap items-end gap-2 rounded-lg border border-border-float bg-bg-float-raised py-1.5 pl-2.5 pr-1.5">
       <pre className="m-0 min-w-0 flex-1 self-center whitespace-pre-wrap font-mono text-[11.5px] leading-normal [overflow-wrap:anywhere]">
         {text}
       </pre>
@@ -332,6 +332,8 @@ function CopyButton({
   text: string;
 }) {
   const [copied, setCopied] = useState(false);
+  /** The browser refused: the text itself, to copy by hand. */
+  const [refused, setRefused] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -339,24 +341,62 @@ function CopyButton({
     },
     [],
   );
+  const copy = async () => {
+    let ok = false;
+    try {
+      ok = await copyText(text);
+    } catch {
+      // Refused, like an answer of `false`.
+    }
+    setRefused(!ok);
+    setCopied(ok);
+    if (timer.current !== null) clearTimeout(timer.current);
+    if (ok) timer.current = setTimeout(() => setCopied(false), 2_000);
+  };
   return (
-    <button
-      type="button"
-      aria-label={copied ? "Copied" : name}
-      onClick={() => {
-        copyText(text);
-        setCopied(true);
-        if (timer.current !== null) clearTimeout(timer.current);
-        timer.current = setTimeout(() => setCopied(false), 2_000);
-      }}
-      className="inline-flex h-7 shrink-0 items-center gap-1.5 self-end rounded-full border border-border-float bg-bg-float px-2.5 text-xs font-medium text-fg-primary hover:brightness-110"
-    >
-      {copied ? (
-        <Check size={12} aria-hidden="true" className="text-[#38cd98]" />
-      ) : (
-        <Copy size={12} aria-hidden="true" />
-      )}
-      <span aria-live="polite">{copied ? "Copied" : label}</span>
-    </button>
+    <>
+      <button
+        type="button"
+        aria-label={copied ? "Copied" : name}
+        onClick={() => void copy()}
+        className="inline-flex h-7 shrink-0 items-center gap-1.5 self-end rounded-full border border-border-float bg-bg-float px-2.5 text-xs font-medium text-fg-primary hover:brightness-110"
+      >
+        {copied ? (
+          <Check size={12} aria-hidden="true" className="text-[#38cd98]" />
+        ) : (
+          <Copy size={12} aria-hidden="true" />
+        )}
+        <span aria-live="polite">{copied ? "Copied" : label}</span>
+      </button>
+      {refused && <CopyByHand text={text} />}
+    </>
+  );
+}
+
+/** The text, selected, where the browser would not copy it. */
+function CopyByHand({ text }: { text: string }) {
+  const id = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => field.current?.select(), []);
+  return (
+    // Under what it is in, on a row of its own.
+    <div className="flex min-w-0 basis-full flex-col gap-1">
+      <label
+        htmlFor={id}
+        role="alert"
+        className="text-xs text-fg-warning-primary-alt"
+      >
+        Your browser did not let Val copy this. Copy it from here:
+      </label>
+      <textarea
+        ref={field}
+        id={id}
+        readOnly
+        value={text}
+        rows={Math.min(6, text.split("\n").length + 1)}
+        onFocus={(event) => event.currentTarget.select()}
+        className="w-full resize-none rounded-md border border-border-float bg-bg-float px-2 py-1.5 font-mono text-[11.5px] leading-normal text-fg-primary"
+      />
+    </div>
   );
 }

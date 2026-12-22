@@ -126,3 +126,14 @@ describe("the first sentence", () => {
     expect(long?.endsWith("…")).toBe(true);
   });
 });
+
+describe("callPaths", () => {
+  test("write_files: the paths its files are under, a deleted one too", () => {
+    expect(
+      callPaths({
+        files: { "/src/routes/menu.tsx": "…", "/src/old.tsx": null },
+        message: "Adds the menu",
+      }),
+    ).toEqual(["/src/routes/menu.tsx", "/src/old.tsx"]);
+  });
+});

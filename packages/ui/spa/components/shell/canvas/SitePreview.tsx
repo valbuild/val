@@ -529,10 +529,11 @@ export function SitePreview({
       className={cn("flex h-full min-h-0 flex-col gap-2", className)}
     >
       {!bare && (routeBar || headerEnd || headerCenter) && (
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
           {routeBar}
           {headerCenter !== undefined && (
-            <div className="flex min-w-0 flex-auto justify-center">
+            // A row of its own on a phone, where the rest has no room for it.
+            <div className="order-last flex w-full min-w-0 flex-auto justify-center sm:order-none sm:w-auto">
               {headerCenter}
             </div>
           )}

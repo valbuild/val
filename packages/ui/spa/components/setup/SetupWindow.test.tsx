@@ -142,6 +142,30 @@ test("Show all shows every line, and Show less the newest again", () => {
   expect(lines()).toHaveLength(3);
 });
 
+test("exactly three lines: a phone, which hides the first, can show them all", () => {
+  render(<SetupPromptCard />);
+  call("1", "read_file", { path: "/src/styles.css" });
+  expect(lines()).toHaveLength(3);
+  const more = screen.getByRole("button", { name: "Show all 3" });
+  // Wider than a phone, all three are there already.
+  expect(more.className).toContain("sm:hidden");
+  fireEvent.click(more);
+  expect(screen.getAllByTestId("setup-line")[0].className).not.toContain(
+    "hidden",
+  );
+});
+
+test("what happens now is read aloud as it changes, without the seconds", () => {
+  render(<SetupPromptCard />);
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("Reading your prompt…");
+  call("1", "read_file", { path: "/src/styles.css" });
+  pass(20);
+  expect(status.textContent).toBe("Reading the styles…");
+  act(() => reportAssistantConnected(false));
+  expect(status.textContent).toBe("Reconnecting to the assistant…");
+});
+
 test("a long silence is said to be normal, until something arrives", () => {
   render(<SetupPromptCard />);
   call("1", "write_files", { files: [{ path: "/src/routes/index.tsx" }] });

@@ -280,3 +280,33 @@ test("the preview could not be built: the card says why, Try again tells the ass
   await expect(pill).toHaveCount(0);
   await expect(studio.getByTestId("setup-prompt-card")).toHaveCount(0);
 });
+
+test("on a phone, the stopped pill has a row of its own, with both its buttons on the screen", async ({
+  page,
+}) => {
+  await mock.aiScript(STOPS_HALFWAY);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expect(stoppedCard(page)).toBeVisible({ timeout: 120_000 });
+  await stoppedCard(page)
+    .getByRole("button", { name: "Continue in the assistant" })
+    .click();
+  await page.setViewportSize({ width: 360, height: 740 });
+  const studio = studioOf(page);
+  await studio
+    .getByRole("navigation", { name: "Workspace panes" })
+    .getByRole("button", { name: "Preview" })
+    .click();
+  const pill = studio.getByTestId("setup-pill");
+  await expect(pill).toBeVisible();
+  for (const name of ["Try again", "Dismiss"]) {
+    await expect(pill.getByRole("button", { name })).toBeInViewport({
+      ratio: 1,
+    });
+  }
+  const label = await pill.boundingBox();
+  const route = await studio
+    .getByRole("button", { name: "Back" })
+    .boundingBox();
+  expect(label?.y).toBeGreaterThan((route?.y ?? 0) + (route?.height ?? 0));
+  await shot(page, "stopped-on-a-phone");
+});

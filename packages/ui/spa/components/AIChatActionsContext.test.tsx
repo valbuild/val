@@ -172,6 +172,32 @@ describe("askAssistant", () => {
     expect(sent).toEqual(["once"]);
   });
 
+  test("says when it is sent, and not when it could not be", () => {
+    const onSent = jest.fn();
+    const answers = [false, true];
+    function Surface() {
+      const { setAskAssistantImpl, askAssistant } = useAIChatActions();
+      useEffect(() => {
+        setAskAssistantImpl(() => answers.shift());
+        return () => setAskAssistantImpl(null);
+      }, [setAskAssistantImpl]);
+      return (
+        <button type="button" onClick={() => askAssistant("go on", onSent)}>
+          ask
+        </button>
+      );
+    }
+    render(
+      <AIChatActionsProvider isAIChatEnabled isAIChatOnline>
+        <Surface />
+      </AIChatActionsProvider>,
+    );
+    screen.getByText("ask").click();
+    expect(onSent).not.toHaveBeenCalled();
+    screen.getByText("ask").click();
+    expect(onSent).toHaveBeenCalledTimes(1);
+  });
+
   test("unregistering does not deliver anything", () => {
     const sent: string[] = [];
     const { rerender } = render(
