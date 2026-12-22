@@ -173,6 +173,7 @@ import {
   promptThreadFields,
 } from "./conversationThread";
 import {
+  noteBuildCall,
   noteTurnEnded,
   BUILD_STOPPED,
   noteWatchedTurn,
@@ -1849,6 +1850,9 @@ export function useAI(
         reportWaitingOnPerson(message.toolCallId);
       } else if (message.type === "ai_tool_call") {
         callNamesRef.current.set(message.toolCallId, message.name);
+        if (sessionIdRef.current !== null) {
+          noteBuildCall(message.name, message.arguments, sessionIdRef.current);
+        }
         // Sent again after a reload, and answered before it by this tab: the
         // same answer again, never the write a second time.
         if (message.redelivered === true && WRITE_TOOLS.has(message.name)) {

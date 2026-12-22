@@ -161,8 +161,9 @@ that turn has ended well and its build is served. It is the same record whether
 the turn was sent here, watched from another tab or read after a reload.
 
 A turn asked for in the person's own words builds it too when it reports the
-build's steps (`report_build_steps`). After one that did not finish, every step
-has to be done when it ends. No turn counts that failed or was stopped,
+build's steps (`report_build_steps`), and after one that did not finish also
+when it changes the code: with every step reported, "fix it" is only code. After
+one that did not finish, every step has to be done when it ends. No turn counts that failed or was stopped,
 whatever it reported. One that the log has no end of, with nobody at work on
 it, is stopped as well: the content service went down under it, and there is
 Try again.

@@ -16,6 +16,7 @@ import {
 import { z } from "zod";
 import { Internal } from "@valbuild/core";
 import type { AITranscriptEntry } from "@valbuild/shared/internal";
+import { changesCode } from "../proposals/changesCode";
 import { retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   codeModeState,
@@ -299,7 +300,7 @@ export function reportBuildSteps(
   /** The session of the turn that calls it. */
   sessionId: string | null = null,
 ): BuildStepsAnswer {
-  noteStepsReported(sessionId);
+  noteBuildWork(sessionId);
   const parsed = ReportJson.safeParse(args);
   if (!parsed.success) {
     return {
@@ -314,11 +315,11 @@ export function reportBuildSteps(
 }
 
 /**
- * A turn in `sessionId` reports the build's steps, so it builds the first
- * version, whoever asked for it in whatever words. After one that ended, it
+ * A turn in `sessionId` works on the first version, so it is one that builds
+ * it, whoever asked for it in whatever words. After one that ended, it
  * is a new one, and how it ends is what counts from here.
  */
-function noteStepsReported(sessionId: string | null): void {
+function noteBuildWork(sessionId: string | null): void {
   if (tab.awaitingFirstTurn) return;
   if (tab.buildingTurn === null || tab.firstTurn === null) return;
   seenTurns += 1;
@@ -330,6 +331,26 @@ function noteStepsReported(sessionId: string | null): void {
     },
     firstTurn: null,
   });
+}
+
+/**
+ * One of the assistant's calls, live, in the chat it is made in. After a turn
+ * that did not finish, one that changes the code is work on what stopped,
+ * asked for in the person's own words: with every step reported before it
+ * failed, there is nothing left to report, and "fix it" is only code.
+ */
+export function noteBuildCall(
+  name: string,
+  args: unknown,
+  sessionId: string,
+): void {
+  if (partOf(sessionId) === -1 || tab.firstTurn?.status !== "failed") return;
+  if (editsCode(name, args)) noteBuildWork(sessionId);
+}
+
+/** Whether a call changes the site's code: what it was given may be unknown. */
+function editsCode(name: string, args: unknown): boolean {
+  return changesCode(name, { ...(typeof args === "object" ? args : null) });
 }
 
 /** Whether a turn that ended so leaves the next one steps to do. */
@@ -567,8 +588,8 @@ type BuildingTurnRead = {
 
 /**
  * The last of the turns that build the first version: the brief's, which is
- * the conversation's first, every Try again's, and any other that reports the
- * build's steps.
+ * the conversation's first, every Try again's, any other that reports the
+ * build's steps, and one that changes the code after one that did not finish.
  */
 function latestBuildingTurn(): BuildingTurnRead | null {
   let latest: BuildingTurnRead | null = null;
@@ -593,7 +614,11 @@ function latestBuildingTurn(): BuildingTurnRead | null {
         continue;
       } else if (
         entry.kind === "tool_call" &&
-        entry.name === REPORT_BUILD_STEPS_TOOL.name
+        (entry.name === REPORT_BUILD_STEPS_TOOL.name ||
+          // As `noteBuildCall` has it: only after one that did not finish.
+          (latest !== null &&
+            latest.outcome?.status !== "ok" &&
+            editsCode(entry.name, entry.arguments)))
       ) {
         if (latest !== turn) {
           turn.needsSteps = leavesSteps(
@@ -776,8 +801,9 @@ export function noteWatchedTurn(
         event.name === REPORT_BUILD_STEPS_TOOL.name &&
         partOf(sessionId) !== -1
       ) {
-        noteStepsReported(sessionId);
+        noteBuildWork(sessionId);
       }
+      noteBuildCall(event.name, event.arguments, sessionId);
       return;
     case "ai_response":
       if (!tab.awaitingFirstTurn) noteTurnEnded({ status: "ok" }, sessionId);
