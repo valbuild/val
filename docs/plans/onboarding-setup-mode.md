@@ -86,6 +86,14 @@ once it is ready. That a setup is over is also noted in the browser
 (`val:setup-done:<id>`), only so an old link that still names it does not draw
 the setup's frame while content is asked again.
 
+**One turn builds it: the latest.** The brief's, or the last Try again's, in
+whichever tab it was pressed and whichever part of the conversation it runs in
+(`buildingTurn`). The turn's place in the conversation says which is the
+latest, so a transcript that comes late takes nothing back. A Try again that
+starts anywhere sets the earlier outcome aside, and the site is ready only when
+that turn has ended well and its build is served. It is the same record whether
+the turn was sent here, watched from another tab or read after a reload.
+
 **Where it stopped, the person goes on either way.** Closing the card keeps
 Try again within reach: the pill stays, also after a reload, until a retry
 gets there. Its ✕ ends the setup without a first version (`leaveSetup`): an

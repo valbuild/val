@@ -37,6 +37,7 @@ import {
   firstVersionUnfinished,
   noteFirstTurnSent,
   noteSetupAnswered,
+  setupSessionRead,
   setupTabState,
   useSetupMode,
   type SetupMode,
@@ -276,24 +277,33 @@ export function useThreadInChat({
   }, [thread, busy, phase, canSendBrief, currentSessionId]);
 
   /*
-   * The first version's steps, after a reload: read from the session that
-   * built it, once. `useAI` reads them from any chat it reads of that
-   * session; this is for when it read the chat before the thread was known.
+   * The first version's steps and how its turn went, after a reload: from
+   * every part of the conversation, since Try again runs in the one the chat
+   * is in. `useAI` takes them from any part it reads; this is for the ones it
+   * read before the thread was known, or has not read.
    */
-  const firstSession =
-    thread !== null && thread.setup.firstVersion !== null
-      ? (thread.segments[0]?.sessionId ?? null)
-      : null;
-  const stepsReadRef = useRef<string | null>(null);
+  const setupSessions =
+    thread === null || thread.setup.firstVersion === null
+      ? ""
+      : (thread.setup.firstVersion.status === "building"
+          ? thread.segments
+          : thread.segments.slice(0, 1)
+        )
+          .map((segment) => segment.sessionId)
+          .join(" ");
+  const partsReadRef = useRef(new Set<string>());
   useEffect(() => {
-    if (firstSession === null || stepsReadRef.current === firstSession) return;
-    const tab = setupTabState();
-    if (tab.build.plan !== null || tab.awaitingFirstTurn) return;
-    stepsReadRef.current = firstSession;
-    readChat(firstSession).catch((error) => {
-      Internal.log.debug("Could not read the first version's steps", error);
-    });
-  }, [firstSession, readChat]);
+    if (setupSessions === "" || setupTabState().awaitingFirstTurn) return;
+    for (const sessionId of setupSessions.split(" ")) {
+      if (setupSessionRead(sessionId) || partsReadRef.current.has(sessionId)) {
+        continue;
+      }
+      partsReadRef.current.add(sessionId);
+      readChat(sessionId).catch((error) => {
+        Internal.log.debug("Could not read the first version's steps", error);
+      });
+    }
+  }, [setupSessions, readChat]);
 
   const parts = useEarlierParts(thread, currentSessionId, readChat);
   const proposalFacts = useProposalFacts(

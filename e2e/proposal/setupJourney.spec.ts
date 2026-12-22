@@ -571,7 +571,7 @@ test("stopped, and the pill dismissed: an ordinary proposal with the conversatio
 test("stopped in two tabs, and finished from one: not stopped in the other", async ({
   page,
 }) => {
-  await mock.relayTurnEnds();
+  await mock.relayTurns();
   await stopAndContinue(page);
   // As a tab that was not there when it stopped: from the transcript.
   await page.reload();
@@ -591,6 +591,101 @@ test("stopped in two tabs, and finished from one: not stopped in the other", asy
   await expectStage(other, "ready");
   await expectStage(page, "ready");
   await expect(studioOf(page).getByTestId("setup-pill")).toHaveCount(0);
+});
+
+test("could not be built, and tried again in another tab: not ready before that turn is done, however early its build lands", async ({
+  page,
+}) => {
+  await mock.relayTurns();
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.serverBuilds({ delayMs: 300, fail: "Unexpected token" });
+  await mock.aiScript({
+    steps: [
+      report(PLAN),
+      writeFile('export const hero = "Bakery";\n'),
+      ...PLAN.steps.map(({ id }) => report({ done: id })),
+    ],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "failed");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("session"))
+    .not.toBeNull();
+  const other = await page.context().newPage();
+  await recordStages(other);
+  await other.goto(page.url());
+  await expectStage(other, "failed");
+
+  // The retry's code is built and served while its turn still runs.
+  await mock.serverBuilds({ delayMs: 300 });
+  await mock.aiScript({
+    steps: [writeFile('export const hero = "Bergen Bakery";\n'), hold("retry")],
+    fail: "The model is overloaded",
+  });
+  await studioOf(other)
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  await expectStage(page, "building");
+  await page.waitForTimeout(6_000);
+  await expectStage(page, "building");
+  // Nor in a tab that was not there when it started.
+  await page.reload();
+  await expectStage(page, "building");
+  await page.waitForTimeout(3_000);
+  expect(await stagesOf(page)).not.toContain("ready");
+  expect(await firstVersion()).toBe("building");
+
+  // And it stops there, so it is stopped here too.
+  await mock.aiRelease("retry");
+  await expectStage(other, "failed");
+  await expectStage(page, "failed");
+  expect(await firstVersion()).toBe("building");
+});
+
+test("tried again after a turn with code mode off, and reloaded while it runs: ready when it is done", async ({
+  page,
+}) => {
+  await stopAndContinue(page);
+  const studio = studioOf(page);
+  await studio.getByRole("button", { name: "Code mode is on" }).click();
+  await studio.getByRole("menuitem", { name: /Turn off code mode/ }).click();
+  await expect(studio.getByRole("separator", { name: "Content" })).toBeVisible({
+    timeout: 60_000,
+  });
+  await mock.aiScript({ steps: [], response: "Open from 8 to 16." });
+  await send(page, "When are we open?");
+  await expect(studio.getByText("Open from 8 to 16.")).toBeVisible({
+    timeout: 60_000,
+  });
+  await studio.getByRole("button", { name: "Turn on code mode" }).click();
+  await expect(
+    studio.getByRole("button", { name: "Code mode is on" }),
+  ).toBeVisible({ timeout: 60_000 });
+
+  await mock.aiScript({
+    steps: [report({ done: "menu" }), hold("later"), report({ done: "hours" })],
+    response: ANSWER,
+  });
+  await studio
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  await expectStage(page, "building");
+  await expect
+    .poll(async () => (await mock.setups())[0].segments)
+    .toHaveLength(3);
+  await page.reload();
+  await expectStage(page, "building");
+  await expect(studio.getByTestId("setup-pill")).toContainText("3/3", {
+    timeout: 30_000,
+  });
+  await mock.aiRelease("later");
+  await expectStage(page, "ready");
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
 });
 
 test("from the site, code mode with a setup lands in the proposal, in setup mode", async ({

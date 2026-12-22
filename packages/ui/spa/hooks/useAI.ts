@@ -175,11 +175,13 @@ import {
 import {
   noteTurnEnded,
   BUILD_STOPPED,
-  replayBuildSteps,
-  replayFirstTurn,
+  noteWatchedTurn,
+  replaySetupSession,
+  reportWatched,
   reportBuildSteps,
   reportSetupTurnRunning,
   setupBuildingNow,
+  setupTabState,
   setupTurnsSeen,
 } from "./setupMode";
 import { toast } from "../components/designSystem/sonner";
@@ -386,13 +388,9 @@ export function useAI(
         }),
       ]);
       // The first version's steps, and how the turn that builds it ended,
-      // from the session that built it.
-      if (
-        transcript !== null &&
-        conversationThread()?.segments[0]?.sessionId === sessionId
-      ) {
-        replayBuildSteps(transcript.entries);
-        replayFirstTurn(transcript.entries, turnsSeen);
+      // when this is a part of its conversation.
+      if (transcript !== null) {
+        replaySetupSession(sessionId, transcript.entries, turnsSeen);
       }
       return {
         messages: res.messages,
@@ -1494,6 +1492,19 @@ export function useAI(
             playHeld(taken);
           }, SNAPSHOT_WAIT_MS);
         }
+        // The setup's turn may have moved on while this tab did not watch:
+        // from another tab, or between its reading the chat and now.
+        reportWatched({
+          sessionId: message.sessionId,
+          running:
+            message.runningAuthorId !== null ||
+            message.runningPromptId !== undefined,
+        });
+        if (setupBuildingNow() && !setupTabState().awaitingFirstTurn) {
+          readChat(message.sessionId).catch((err: unknown) => {
+            Internal.log.debug("Could not read the setup's chat:", err);
+          });
+        }
         // A plain watch of a chat that is not a proposal's: nothing relays.
         if (sharedProposalNameRef.current === null) return;
         watchedSessionIdRef.current = message.sessionId;
@@ -1510,6 +1521,7 @@ export function useAI(
       if (message.type === "ai_watched") {
         if (message.sessionId !== sessionIdRef.current) return;
         const sessionId = message.sessionId;
+        noteWatchedTurn(message.event, sessionId);
         applyWatchedEvent(message.event, {
           chat: chatRef.current,
           activeId: watchedActiveIdRef,
@@ -4623,6 +4635,7 @@ export function useAI(
     });
     return () => {
       sendWsMessage({ type: "ai_unwatch_session", sessionId });
+      reportWatched(null);
       if (watchedSessionIdRef.current === sessionId) {
         watchedSessionIdRef.current = null;
         setWatchedSessionId(null);
