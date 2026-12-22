@@ -483,6 +483,11 @@ export type AIChatHandle = {
    */
   loadMessages: (messages: ChatMessage[], running?: string) => void;
   /**
+   * The same, for a chat whose own turn ended unseen, while the connection
+   * was down: nothing is waited for any more.
+   */
+  loadEndedTurn: (messages: ChatMessage[]) => void;
+  /**
    * Sends `text` as the person's own message, the way a suggestion chip
    * does: shown in the chat, then sent. Ignored while a turn is running.
    * What the Sketchpad's "Send to AI" goes through, so the message it sends
@@ -1648,6 +1653,8 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       action?: { label: string; url: string },
       details?: string,
     ) {
+      // One that failed before its first word opens and ends at once.
+      setAwaitingSince(null);
       retireCurrentMessage(id, (message) => ({
         ...message,
         status: "error",
@@ -1909,6 +1916,12 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
       setCompletedMessages(
         live === undefined ? messages : messages.filter((m) => m !== live),
       );
+    },
+    loadEndedTurn(messages: ChatMessage[]) {
+      setAwaitingSince(null);
+      setCurrentMessage(null);
+      unlockDropped(completedMessagesRef.current);
+      setCompletedMessages(messages);
     },
     appendMessage(message: ChatMessage) {
       setCompletedMessages((prev) => [...prev, message]);

@@ -161,3 +161,31 @@ describe("whether the chat took it", () => {
     expect(sent).toEqual([BUILD, BUILD]);
   });
 });
+
+describe("a sent message that got no first word", () => {
+  test("failed: said once, and nothing is waited for", () => {
+    const { build, chatRef } = setup([SONNET]);
+    build();
+    expect(screen.queryByText(/Thinking/)).not.toBeNull();
+    act(() => {
+      chatRef.current?.startAssistantMessage("p1");
+      chatRef.current?.errorAssistantMessage("p1", "The connection was lost.");
+    });
+    expect(screen.getAllByText("The connection was lost.")).toHaveLength(1);
+    expect(screen.queryByText(/Thinking/)).toBeNull();
+  });
+
+  test("ended unseen: its answer from the log, and nothing is waited for", () => {
+    const { build, chatRef } = setup([SONNET]);
+    build();
+    act(() =>
+      chatRef.current?.loadEndedTurn([
+        { id: "q", role: "user", content: BUILD, status: "complete" },
+        { id: "a", role: "assistant", content: "Built.", status: "complete" },
+      ]),
+    );
+    expect(screen.getAllByText(BUILD)).toHaveLength(1);
+    expect(screen.queryByText("Built.")).not.toBeNull();
+    expect(screen.queryByText(/Thinking/)).toBeNull();
+  });
+});
