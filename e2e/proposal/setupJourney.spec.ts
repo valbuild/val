@@ -488,7 +488,9 @@ async function stopAndContinue(page: Page): Promise<void> {
   await openHttpStudio(page, "/val?setup=setup-1");
   const failed = studioOf(page).getByTestId("setup-card-failed");
   await expect(failed).toBeVisible({ timeout: 120_000 });
-  await failed.getByRole("button", { name: "Close" }).click();
+  await failed
+    .getByRole("button", { name: "Continue in the assistant" })
+    .click();
   await expectStage(page, "failed");
   await expect
     .poll(() => new URL(page.url()).searchParams.get("panel"))
