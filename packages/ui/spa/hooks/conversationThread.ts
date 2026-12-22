@@ -419,8 +419,48 @@ const AISetupAnswer = z.object({
   setup: z.unknown(),
 });
 
+/**
+ * The person's editing tour, as content keeps it for them across projects
+ * and devices (`tourSeen.ts`): `null` for never finished or turned down.
+ */
+export type StoredTour = {
+  state: "completed" | "dismissed";
+  at: string;
+} | null;
+
+/** Asking for it, and telling it: forward only, as content keeps it. */
+export type AITourMessage =
+  | { type: "ai_get_tour"; id: string }
+  | { type: "ai_tour_update"; id: string; state: "completed" | "dismissed" };
+
+const StoredTourJson = z
+  .object({
+    state: z.enum(["completed", "dismissed"]),
+    at: z.string().catch(""),
+  })
+  .nullable();
+
+/** Content's answer to either: the tour as it keeps it now. */
+const AITourAnswer = z.object({
+  type: z.literal("ai_tour"),
+  id: z.string(),
+  tour: z.unknown(),
+});
+
 /** An error content sent for a request, by its id. */
 const AIErrorAnswer = z.object({ type: z.literal("ai_error"), id: z.string() });
+
+/**
+ * What a content service answers a message it does not know at all: the
+ * socket's own `{ type: "error", message: "Invalid message" }`, with no id,
+ * because the message failed its schema before an id was read. Only the
+ * tour's messages are new enough to get it (`aiWebSocketServer.ts` in
+ * home), so it is read as the tour's answer: not kept there.
+ */
+const AIIdlessError = z.object({
+  type: z.literal("error"),
+  id: z.undefined().optional(),
+});
 
 /** What the socket sends for {@link createThreadRequests}. */
 export type ThreadSocketMessage = AIGetThreadMessage | AISetupUpdateMessage;
@@ -446,6 +486,15 @@ export function createThreadRequests(newId: () => string): {
     update: SetupUpdate,
     timeoutMs: number,
   ) => Promise<SetupForStudio | null>;
+  /**
+   * The person's tour: read it, or tell it. `{ tour }` for content's
+   * answer, `null` for content that does not know the messages.
+   */
+  tour: (
+    send: (message: AITourMessage) => boolean,
+    state: "completed" | "dismissed" | null,
+    timeoutMs: number,
+  ) => Promise<{ tour: StoredTour } | null>;
   /**
    * A message from content. `true` when it answered a question here, and
    * nothing else should see it.
@@ -490,7 +539,30 @@ export function createThreadRequests(newId: () => string): {
         (id) => send({ type: "ai_setup_update", id, setupId, ...update }),
         parseSetupForStudio,
       ),
+    tour: (send, state, timeoutMs) =>
+      ask(
+        "tour",
+        timeoutMs,
+        (id) =>
+          send(
+            state === null
+              ? { type: "ai_get_tour", id }
+              : { type: "ai_tour_update", id, state },
+          ),
+        (answer) => {
+          // The whole answer: its `tour` can be null and still be one.
+          const parsed = AITourAnswer.safeParse(answer);
+          if (!parsed.success) return null;
+          const tour = StoredTourJson.safeParse(parsed.data.tour ?? null);
+          return tour.success ? { tour: tour.data } : null;
+        },
+      ),
     receive: (message) => {
+      const tour = AITourAnswer.safeParse(message);
+      if (tour.success) {
+        pending.get(tour.data.id)?.(message);
+        return true;
+      }
       const thread = AIThreadAnswer.safeParse(message);
       if (thread.success) {
         pending.get(thread.data.id)?.(thread.data.thread ?? null);
@@ -503,9 +575,17 @@ export function createThreadRequests(newId: () => string): {
       }
       const error = AIErrorAnswer.safeParse(message);
       const settle = error.success ? pending.get(error.data.id) : undefined;
-      if (settle === undefined) return false;
-      settle(null);
-      return true;
+      if (settle !== undefined) {
+        settle(null);
+        return true;
+      }
+      // Settles every tour question waiting: should another message have
+      // been the unknown one, the tour is read from this browser instead,
+      // which is what it falls back to anyway.
+      if (!AIIdlessError.safeParse(message).success) return false;
+      const tours = [...pending].filter(([id]) => id.startsWith("tour-"));
+      for (const [, settleTour] of tours) settleTour(null);
+      return tours.length > 0;
     },
     settleAll: () => {
       for (const settle of [...pending.values()]) settle(null);

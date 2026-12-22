@@ -55,6 +55,7 @@ const PANE: Record<
     label: "Content",
     icon: FileText,
     name: { open: "Close Content", closed: "Open Content" },
+    tour: "content",
   },
   preview: {
     label: "Preview",

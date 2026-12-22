@@ -1,5 +1,15 @@
 # @valbuild/react
 
+## 0.165.2
+
+### Patch Changes
+
+- [#1228](https://github.com/valbuild/val/pull/1228) [`7a2a2bf`](https://github.com/valbuild/val/commit/7a2a2bf8603367e0dbb30e594131879292661cbb) Thanks [@freekh](https://github.com/freekh)! - Removing a section on the page, in a list rendered by `ValComponentEditor`, now asks in a small box under the bin, with **Cancel** and **Remove**. The toolbar stays as it is while it asks. Escape cancels, a double click on the bin no longer removes the section, and the toolbar's buttons show when they are hovered or focused.
+
+- [#1226](https://github.com/valbuild/val/pull/1226) [`aa0f94a`](https://github.com/valbuild/val/commit/aa0f94ab3fc9d54dfd03d2da26529c298d20f0b3) Thanks [@freekh](https://github.com/freekh)! - Fix: in the Studio's canvas, the outline around a component rendered by `ValComponentEditor` now goes around the boxes of the fields inside it. Before, a field that filled its component had a box that was bigger than the component's own.
+- Updated dependencies []:
+  - @valbuild/ui@0.165.1
+
 ## 0.165.1
 
 ### Patch Changes
