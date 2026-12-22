@@ -208,6 +208,12 @@ sets (`--val-canvas-selection`), for the same reason.
 - **The controls are not the page's content.** They may sit inside an element
   with a `data-val-path`, and the bridge's pick handler asks
   `isOnValCanvasControls` first.
+- **How it looks is a component of its own.** `ItemControls`
+  (`ValComponentItemControls.tsx`) draws the outline, the add buttons and the
+  toolbar, and is handed where the item is and what each button does. Its
+  stories are beside it, under "Page/Component editor controls" in the
+  Studio's Storybook. Removing asks first, in the toolbar's place; Escape
+  answers no and is kept from the page, where it would turn Select off.
 - **No `react-dom`.** The layer is the list's last child, `position: fixed`
   and measured rather than assumed to be at the window's corner
   (`relativeTo`), instead of a portal: the file is reached from
