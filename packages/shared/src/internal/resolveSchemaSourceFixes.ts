@@ -235,11 +235,20 @@ function checkRouteIsValid(
   }
 
   if (!foundInModule) {
-    let allRoutes = moduleEntries.flatMap(([, routes]) => routes);
+    // Two modules can list the same URL; suggest it once.
+    let allRoutes = [...new Set(moduleEntries.flatMap(([, routes]) => routes))];
+    const externalHint = externalRouteHint(
+      route,
+      includePattern,
+      excludePattern,
+      snapshot,
+    );
     if (allRoutes.length === 0) {
       return {
         error: true,
-        message: `Route '${route}' could not be validated: No router modules found in the project. Use s.record(...).router(...) to define router modules.`,
+        message: `Route '${route}' could not be validated: No router modules found in the project. Use s.record(...).router(...) to define router modules.${
+          externalHint === null ? "" : ` ${externalHint}`
+        }`,
       };
     }
     allRoutes = filterRoutesByPatterns(
@@ -247,6 +256,13 @@ function checkRouteIsValid(
       includePattern,
       excludePattern,
     );
+    // A URL with a scheme is an external link, and the closest PAGE route to
+    // `mailto:post@example.com` is a different thing altogether: suggesting it
+    // sends whoever reads this (an editor, or the assistant) to link the wrong
+    // page. Compare like with like.
+    if (isMeantAsExternalUrl(route)) {
+      allRoutes = allRoutes.filter(isMeantAsExternalUrl);
+    }
     const alternatives = findSimilar(route, allRoutes);
     return {
       error: true,
@@ -257,7 +273,7 @@ function checkRouteIsValid(
               .map((a) => `'${a.target}'`)
               .join(", ")}${alternatives.length > 4 ? ", ..." : ""}`
           : "No similar routes found."
-      }`,
+      }${externalHint === null ? "" : ` ${externalHint}`}`,
     };
   }
 
@@ -270,6 +286,101 @@ function checkRouteIsValid(
     return { error: true, message: patternValidation.message };
   }
   return { error: false };
+}
+
+const EXTERNAL_URL_ROUTER_ID = "external-url-router";
+
+/**
+ * Whether a route is written as a link to somewhere else rather than as a
+ * page of this site. Page routes start with `/`; anything else is either a URL
+ * with a scheme or someone's attempt at one (`www.example.com`).
+ */
+function isMeantAsExternalUrl(route: string): boolean {
+  return !route.startsWith("/");
+}
+
+/**
+ * What to do about a link to an external URL that no router lists, or null
+ * when the route is a page of this site.
+ *
+ * A link (`s.route()`, and richtext's `a: true`) can only point at a key of a
+ * router module, and for a URL elsewhere that is a module on
+ * `externalPageRouter`. So `mailto:post@example.com` IS a valid link — once it
+ * has been added there. The bare "does not exist" message left that step out,
+ * and the assistant read it as "mailto links are not supported" and gave up on
+ * the link. Say the step, and name the module it happens in.
+ */
+function externalRouteHint(
+  route: string,
+  includePattern: SerializedRegExpPattern | undefined,
+  excludePattern: SerializedRegExpPattern | undefined,
+  snapshot: SchemaSourceSnapshot,
+): string | null {
+  if (!isMeantAsExternalUrl(route)) {
+    return null;
+  }
+  const rejection = Internal.rejectScheme(route);
+  if (rejection !== null && rejection.reason === "unsafe") {
+    return Internal.describeSchemeRejection(rejection);
+  }
+  // Adding the URL to a router helps nothing when this link field would refuse
+  // it anyway.
+  const patternValidation = validateRoutePatterns(
+    route,
+    includePattern,
+    excludePattern,
+  );
+  if (!patternValidation.valid) {
+    return `This field does not accept it either: ${patternValidation.message}`;
+  }
+
+  const externalModules: { path: ModuleFilePath; schemes?: string[] }[] = [];
+  for (const moduleFilePathS in snapshot.schemas) {
+    const moduleFilePath = moduleFilePathS as ModuleFilePath;
+    const schema = snapshot.schemas[moduleFilePath];
+    if (schema?.type === "record" && schema.router === EXTERNAL_URL_ROUTER_ID) {
+      externalModules.push({
+        path: moduleFilePath,
+        ...(schema.routerSchemes ? { schemes: schema.routerSchemes } : {}),
+      });
+    }
+  }
+  externalModules.sort((a, b) => a.path.localeCompare(b.path));
+
+  if (rejection !== null && rejection.reason === "no-scheme") {
+    const where =
+      externalModules.length > 0
+        ? ` and be added as a key in ${externalModules[0].path}`
+        : "";
+    return `If this is meant as a link to another site, it must start with a scheme, like https:// or mailto:,${where}.`;
+  }
+
+  if (externalModules.length === 0) {
+    return `No module lists external URLs. To link to '${route}', create a module with s.router(externalPageRouter, item) and add '${route}' as a key in it.`;
+  }
+
+  const accepting = externalModules.filter(
+    (module) =>
+      Internal.rejectScheme(
+        route,
+        module.schemes ? { schemes: module.schemes } : {},
+      ) === null,
+  );
+  if (accepting.length === 0) {
+    const scheme = Internal.schemeOf(route);
+    return `None of the modules that list external URLs allow "${scheme}:" (${externalModules
+      .map(
+        (module) =>
+          `${module.path} allows ${(module.schemes ?? []).join(", ")}`,
+      )
+      .join("; ")}).`;
+  }
+  if (accepting.length === 1) {
+    return `External URLs are listed in ${accepting[0].path}: add '${route}' as a key there, then link to it.`;
+  }
+  return `External URLs are listed in ${accepting
+    .map((module) => module.path)
+    .join(", ")}: add '${route}' as a key in one of them, then link to it.`;
 }
 
 /**

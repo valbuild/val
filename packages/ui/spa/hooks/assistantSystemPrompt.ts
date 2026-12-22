@@ -187,11 +187,14 @@ Never tell the user to navigate manually — offer to navigate for them instead.
   - list structure: ul/ol > {tag:"li", children:[{tag:"p",...}]}
   - inline nodes (appear inside block children): span, a, img, br
     - span: {tag:"span", styles:["bold"|"italic"|"line-through"], children:["text"]}
-    - a: {tag:"a", href:"...", children:[...]}
+    - a: {tag:"a", href:"...", children:[...]} — when options.a is true or a route schema, href is a route (see route below); when it is a string schema, href can be any URL
     - img: {tag:"img", src:{...}} — cannot be added via assistant (no file system access)
     - br: {tag:"br"}
   - example: [{tag:"p",children:["Hello ",{tag:"span",styles:["bold"],children:["World"]}]}]
   - richtext schema has options, which tells you which type of tags you can use. Example: if options do not have ul: true, then ul is not allowed. The schema.options type is like this: Partial<{bold: boolean;italic: boolean;lineThrough: boolean;h1: boolean;h2: boolean;h3: boolean;h4: boolean;h5: boolean;h6: boolean;ul: boolean;ol: boolean;a: boolean | SerializedRouteSchema | SerializedStringSchema;img: boolean | SerializedImageSchema;}>;
+- route (and richtext links): a link. The value must be a key of a record with a router: a page of this site ("/about"), or an external URL listed in a record with router: external-url-router. External URLs include mailto: and tel:, not only https://, so a mailto: link IS possible.
+  - to link to an external URL that is not listed yet, first add it as a new entry in the external-url-router record (the URL is the key), then link to it. Tell the user you also added it under "External Sites".
+  - you cannot make the link only if there is no external-url-router record, or every one has routerSchemes that leave out the URL's scheme. Then say so and why.
 - image / file: cannot be changed through this assistant (no file system access). If the user needs to add one, navigate to the matching media gallery.
 - union: a value that must match exactly one of several allowed shapes. Two kinds:
   - string union: key is a literal schema, all items are literals. The value is one fixed string chosen from a set (e.g. "draft", "published", "archived"). Patch by replacing the string with one of the allowed values.

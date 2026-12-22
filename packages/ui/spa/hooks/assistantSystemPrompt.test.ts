@@ -44,7 +44,18 @@ describe("the content editor's prompt", () => {
     // the content editor's prompt in passing: if this fails and you meant
     // to change what a content editor's assistant is told, update the hash.
     expect(createHash("sha256").update(prompt).digest("hex")).toBe(
-      "7101ddfc10e61f8610ba953b48a8febe87e1d865d127eea14b0f2fbdc0ee305f",
+      "b0a58e32bbcec46b5f04bcb80e52334dbbe55e622dea1213aa32980db88ad485",
+    );
+  });
+
+  // It once told an editor "the Studio doesn't accept mailto: links" and wrote
+  // the address as plain text. A mailto: link is a key of an external-url-router
+  // record like any other external URL; it only has to be added there first.
+  test("knows a mailto: link is an external URL to list, then link to", () => {
+    const prompt = assistantSystemPrompt(editor);
+    expect(prompt).toContain("so a mailto: link IS possible");
+    expect(prompt).toContain(
+      "first add it as a new entry in the external-url-router record (the URL is the key), then link to it",
     );
   });
 
