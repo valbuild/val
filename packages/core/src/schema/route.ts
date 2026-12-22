@@ -1,4 +1,10 @@
-import { Schema, SchemaAssertResult, SerializedSchema } from ".";
+import {
+  Schema,
+  SchemaAssertResult,
+  SerializedSchema,
+  customValidatorsOfNullable,
+  CustomValidateFunction,
+} from ".";
 import { SourcePath } from "../val";
 import { ItemPreviewInput, PreviewItem } from "../preview";
 import {
@@ -47,9 +53,7 @@ export class RouteSchema<Src extends string | null> extends Schema<Src> {
   constructor(
     private readonly options?: RouteOptions,
     private readonly opt: boolean = false,
-    private readonly customValidateFunctions: ((
-      src: Src,
-    ) => false | string)[] = [],
+    private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
     private readonly isReadonly: AccessFlag = false,
     private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
@@ -146,6 +150,10 @@ export class RouteSchema<Src extends string | null> extends Schema<Src> {
    * Write the check as a ternary, not as `ok || "message"`: that returns `true`
    * when the value is fine, and `true` is not one of the two answers.
    *
+   * On a nullable field the order matters: declared before `.nullable()`, the
+   * function is skipped when the value is `null`; declared after it, it is
+   * called with `null`.
+   *
    * Validation runs in the Studio as you type, in `npx val validate` and
    * before a publish.
    *
@@ -235,7 +243,7 @@ export class RouteSchema<Src extends string | null> extends Schema<Src> {
     return new RouteSchema(
       this.options,
       true,
-      this.customValidateFunctions,
+      customValidatorsOfNullable(this.customValidateFunctions, this.opt),
       this.isReadonly,
       this.isHidden,
       this.description,

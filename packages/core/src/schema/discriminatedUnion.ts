@@ -3,6 +3,7 @@ import {
   CustomValidateFunction,
   Schema,
   SchemaAssertResult,
+  customValidatorsOfNullable,
 } from ".";
 import {
   ItemPreviewInput,
@@ -146,6 +147,10 @@ export class DiscriminatedUnionSchema<
    * value is fine, or a STRING with the message to show when it is not. Call it
    * more than once to add more rules — they all run, and every message is
    * reported.
+   *
+   * On a nullable field the order matters: declared before `.nullable()`, the
+   * function is skipped when the value is `null`; declared after it, it is
+   * called with `null`.
    *
    * Validation runs in the Studio as you type, in `npx val validate` and before a
    * publish.
@@ -434,7 +439,7 @@ export class DiscriminatedUnionSchema<
       this.key,
       this.items,
       true,
-      this.customValidateFunctions as CustomValidateFunction<Src | null>[],
+      customValidatorsOfNullable(this.customValidateFunctions, this.opt),
       this.isReadonly,
       this.isHidden,
       this.description,

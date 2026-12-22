@@ -280,9 +280,7 @@ describe("ColorSchema", () => {
     ).toEqual({
       path: [{ message: "always fails", value: "hsl(0 100% 50%)" }],
     });
-    // Including when the value IS null: the validator is handed it, not skipped.
-    expect(schema["executeValidate"]("path" as SourcePath, null)).toEqual({
-      path: [{ message: "always fails", value: null }],
-    });
+    // Declared before `.nullable()`, so it is not asked about null.
+    expect(schema["executeValidate"]("path" as SourcePath, null)).toBe(false);
   });
 });
