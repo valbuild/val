@@ -25,6 +25,7 @@ import { AskUserQuestionArgs, AskUserQuestionResult } from "./askUserQuestion";
 import { isChecksContent, withoutRideAlong } from "../proposals/checksMessage";
 import type { AIMessagesResponse } from "../components/ValProvider";
 import { toChatMessages } from "./sharedChat";
+import { offerOfResult, offersInTranscript } from "./assistantOffers";
 
 /**
  * A chat as the content service's transcript has it (`GET
@@ -379,6 +380,15 @@ function answeredActivity(
       const guide = guideOf(args, output);
       return guide ? { ...done, guideRequest: guide } : done;
     }
+    case "start_tour":
+    case "offer_sketchpad": {
+      // An offer answered: the card says which. A tour started on request
+      // was no offer, and stays a row.
+      const offer = result.isError
+        ? null
+        : offerOfResult(activity.name, output);
+      return offer ? { ...done, offer } : done;
+    }
     default:
       return done;
   }
@@ -512,5 +522,24 @@ export function chatMessagesOf(
       },
     );
   }
-  return toChatMessages(sessionId, messages, participantOf);
+  const shown = toChatMessages(sessionId, messages, participantOf);
+  if (transcript === null) return shown;
+  /*
+   * A chat begun before its transcript was kept is drawn from its messages,
+   * whose tool summaries do not say how an offer was answered. The part of
+   * the transcript there is does, for the calls it has.
+   */
+  const offers = offersInTranscript(transcript.entries);
+  if (offers.size === 0) return shown;
+  return shown.map((message) =>
+    message.toolActivities === undefined
+      ? message
+      : {
+          ...message,
+          toolActivities: message.toolActivities.map((activity) => {
+            const offer = offers.get(activity.toolCallId);
+            return offer === undefined ? activity : { ...activity, offer };
+          }),
+        },
+  );
 }

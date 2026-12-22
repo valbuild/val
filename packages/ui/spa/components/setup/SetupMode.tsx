@@ -316,7 +316,7 @@ export function Pulse({ className }: { className?: string }) {
 export function SetupPromptCard({
   tour,
 }: {
-  /** For stories: the tour, before it is offered (`useSetupTour`). */
+  /** For stories, which have no shell to draw the tour on. */
   tour?: () => void;
 } = {}) {
   const mode = useSetupMode();
@@ -324,18 +324,29 @@ export function SetupPromptCard({
   const codeMode = useInCodeMode();
   const reducedMotion = usePrefersReducedMotion();
   const [closing, setClosing] = useState(false);
+  /** What was chosen on the card, once the Studio is there in its place. */
+  const thenRef = useRef<(() => void) | null>(null);
   const setupId = mode.kind === "on" ? mode.setupId : null;
-  const close = useCallback(() => {
-    if (setupId === null || closing) return;
-    if (reducedMotion) {
-      closeSetupCard(setupId);
-      return;
-    }
-    setClosing(true);
-  }, [setupId, closing, reducedMotion]);
+  const closeThen = useCallback(
+    (then: (() => void) | null) => {
+      if (setupId === null || closing) return;
+      if (reducedMotion) {
+        closeSetupCard(setupId);
+        then?.();
+        return;
+      }
+      thenRef.current = then;
+      setClosing(true);
+    },
+    [setupId, closing, reducedMotion],
+  );
+  const close = useCallback(() => closeThen(null), [closeThen]);
   useEffect(() => {
     if (!closing || setupId === null) return;
-    const timer = setTimeout(() => closeSetupCard(setupId), CLOSE_MS);
+    const timer = setTimeout(() => {
+      closeSetupCard(setupId);
+      thenRef.current?.();
+    }, CLOSE_MS);
     return () => clearTimeout(timer);
   }, [closing, setupId]);
   const closeRef = useRef(close);
@@ -364,13 +375,8 @@ export function SetupPromptCard({
   }, [readyWhileOpen]);
   const offeredTour = useSetupTour();
   const startTour = tour ?? offeredTour;
-  const takeTour =
-    startTour === null
-      ? null
-      : () => {
-          close();
-          startTour();
-        };
+  // After the card: under it there is nothing for the tour to point at.
+  const takeTour = startTour === null ? null : () => closeThen(startTour);
   const buildError = mode.kind === "on" ? mode.buildError : null;
   const tryAgain = useCallback(async (): Promise<void> => {
     if (setupId === null) return;
@@ -854,7 +860,7 @@ export function SetupBuildInChat({
   tour,
 }: {
   mode: SetupMode;
-  /** For stories: the tour, before it is offered (`useSetupTour`). */
+  /** For stories, which have no shell to draw the tour on. */
   tour?: () => void;
 }) {
   const [open, setOpen] = useState(false);

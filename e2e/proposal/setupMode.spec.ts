@@ -301,6 +301,54 @@ test("built while the card is open: it waits with what to go on with, and Contin
   });
 });
 
+test("Take a tour on the ready card: the card goes, and the editing tour starts", async ({
+  page,
+}) => {
+  await mock.tour(null);
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await mock.aiScript({
+    steps: [
+      { type: "tool", name: "report_build_steps", arguments: PLAN },
+      { type: "tool", name: "report_build_steps", arguments: { done: "plan" } },
+      { type: "tool", name: "report_build_steps", arguments: { done: "hero" } },
+      { type: "tool", name: "report_build_steps", arguments: { done: "menu" } },
+    ],
+    response: READY_ANSWER,
+  });
+  await arrive(page);
+  const studio = studioOf(page);
+  const card = studio.getByTestId("setup-card-ready");
+  await expect(card).toBeVisible({ timeout: 60_000 });
+  await card.getByRole("button", { name: /Take a tour/ }).click();
+  await expect(studio.getByTestId("setup-prompt-card")).toHaveCount(0);
+  const tour = studio.getByRole("dialog").filter({ hasText: /\d \/ 6/ });
+  await expect(tour).toContainText("Edit right on the page", {
+    timeout: 15_000,
+  });
+  await expect(tour).toContainText("1 / 6");
+  // Their own page, once it has said where its content is.
+  await expect(tour).toContainText(
+    "Click your heading “Content as code” to edit it",
+    { timeout: 30_000 },
+  );
+  await shot(page, "13c-tour-from-ready-card");
+  // Said once: the chat, which has taken over, does not offer it as well.
+  await expect(studio.getByTestId("setup-ready")).toBeVisible();
+  await expect(studio.getByRole("button", { name: /Take a tour/ })).toHaveCount(
+    0,
+  );
+  await expect(studio.getByTestId("offer-tour")).toHaveCount(0);
+  // Through to a step with something in the Studio to point at, and out.
+  await tour.getByRole("button", { name: "Next" }).click();
+  await expect(tour).toContainText("2 / 6");
+  await tour.getByRole("button", { name: "End tour" }).click();
+  await expect(tour).toHaveCount(0);
+  await expect
+    .poll(async () => (await mock.tourState()) || null)
+    .toMatchObject({ state: "dismissed" });
+});
+
 /** The green drawn, in pixels: what a person sees grow or shrink. */
 async function barGreenPixels(page: Page): Promise<number> {
   return studioOf(page)

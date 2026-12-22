@@ -77,7 +77,10 @@ The card used to close by itself; it waits now, because it offers what to go on
 with (`ReadyCard`). Any of it closes the card for good.
 
 - **Continue in the assistant**: the main one. Esc and the ✕ are the same.
-- **Take a tour**: the editing tour. `useSetupTour` is where it is switched on.
+- **Take a tour**: the editing tour (`onboarding-tour.md`), started once the card
+  has gone, since under it there is nothing to point at. Not offered to someone
+  who has finished or turned it down, nor where the project turned it off
+  (`useSetupTour`).
 - **Use your own coding agent**: how to connect Claude Code, Codex, Cursor or
   another agent to Val Build's MCP server, `https://admin.val.build/mcp`. The
   way in the agent's own app comes first and the terminal's is folded under it.

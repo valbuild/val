@@ -434,7 +434,7 @@ export const CardReady: Story = {
   ),
 };
 
-/** With the tour, once it is offered (`useSetupTour`). */
+/** With the tour, where it is offered (`useSetupTour`). */
 export const CardReadyWithTour: Story = {
   render: () => (
     <SetupState done={6} ready>
@@ -653,7 +653,7 @@ export const ChatReady: Story = {
   ),
 };
 
-/** With the tour, once it is offered (`useSetupTour`). */
+/** With the tour, where it is offered (`useSetupTour`). */
 export const ChatReadyWithTour: Story = {
   render: () => (
     <SetupState done={6} closed ready>

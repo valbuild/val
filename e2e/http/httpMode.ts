@@ -795,6 +795,34 @@ function mockOf(target: HttpTarget) {
       await control(target, "relay-turns", { method: "POST" });
     },
 
+    /** The id the next sketchpad made gets, for a scripted assistant. */
+    async nextSketchpadId(id: string): Promise<void> {
+      await control(target, "sketchpad-next-id", {
+        method: "POST",
+        body: { id },
+      });
+    },
+
+    /**
+     * The person's editing tour, as content keeps it: `false` for content
+     * that does not know the messages.
+     */
+    async tour(
+      tour: { state: "completed" | "dismissed"; at: string } | null | false,
+    ): Promise<void> {
+      await control(target, "tour", { method: "POST", body: { tour } });
+    },
+
+    async tourState(): Promise<
+      { state: "completed" | "dismissed"; at: string } | null | false
+    > {
+      return (
+        await control<{
+          tour: { state: "completed" | "dismissed"; at: string } | null | false;
+        }>(target, "tour")
+      ).tour;
+    },
+
     /** The setups, with the sessions linked to each so far. */
     async setups(): Promise<
       (MockSetupInput & {

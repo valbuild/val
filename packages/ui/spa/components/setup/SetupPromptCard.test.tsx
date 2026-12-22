@@ -21,6 +21,14 @@ import {
   reportCodeMode,
 } from "../../proposals/codeMode";
 import {
+  resetTourSeen,
+  tourSeenNow,
+  type TourSeen,
+} from "../../hooks/tourSeen";
+import { EDITING_TOUR_STEPS } from "../shell/editingTour";
+import { ShellTourProvider } from "../shell/shellTour";
+import type { TourRun } from "../shell/tourSteps";
+import {
   AIChatActionsProvider,
   useAIChatActions,
 } from "../AIChatActionsContext";
@@ -107,7 +115,7 @@ test("ready while open: the card waits for the person, and Continue closes it fo
   pass();
   expect(screen.getByTestId("setup-card-ready")).toBeTruthy();
   expect(setupTabState().closedHere).toBe(false);
-  // Not offered yet (`useSetupTour`).
+  // No shell to draw it on (`useSetupTour`).
   expect(screen.queryByRole("button", { name: /Take a tour/ })).toBeNull();
   fireEvent.click(
     screen.getByRole("button", { name: "Continue in the assistant" }),
@@ -126,6 +134,63 @@ test("the tour starts from the card, which closes", () => {
   pass();
   expect(tour).toHaveBeenCalledTimes(1);
   expect(setupTabState().closedHere).toBe(true);
+});
+
+describe("Take a tour, in the shell", () => {
+  const start = jest.fn<void, [TourRun]>();
+  /** The shell draws the card for as long as it is over the preview. */
+  function CardInShell() {
+    return setupChromeOf(useSetupMode()) === "card" ? (
+      <SetupPromptCard />
+    ) : null;
+  }
+  const inShell = () => {
+    setConversationThread({ setup: setup(), segments: [] });
+    render(
+      <ShellTourProvider
+        start={start}
+        stop={() => {}}
+        targetsOnScreen={() => []}
+      >
+        <CardInShell />
+        <Chat />
+      </ShellTourProvider>,
+    );
+    siteIsReady();
+  };
+  const tourButton = () => screen.queryByRole("button", { name: /tour/i });
+  beforeEach(() => start.mockClear());
+  afterEach(() => act(() => resetTourSeen()));
+
+  test("it starts the editing tour, once the card has gone, and is offered in no other place", () => {
+    resetTourSeen("none");
+    // As the shell has it when the tour starts: what it points at is there.
+    start.mockImplementation(() =>
+      expect(setupChromeOf(setupModeNow())).toBe("ready"),
+    );
+    inShell();
+    fireEvent.click(screen.getByRole("button", { name: /Take a tour/ }));
+    expect(start).not.toHaveBeenCalled();
+    pass();
+    expect(start).toHaveBeenCalledTimes(1);
+    const run = start.mock.calls[0][0];
+    expect(run.steps.map((step) => step.id)).toEqual([...EDITING_TOUR_STEPS]);
+    expect(screen.getByTestId("setup-ready")).toBeTruthy();
+    expect(tourButton()).toBeNull();
+    // Ended part way, it is not offered again.
+    act(() => run.onClose?.({ backToChat: false }));
+    expect(tourSeenNow()).toBe("dismissed");
+  });
+
+  test.each<TourSeen>(["completed", "dismissed", "unknown"])(
+    "not offered when the tour is %s",
+    (seen) => {
+      resetTourSeen(seen);
+      inShell();
+      expect(screen.getByTestId("setup-card-ready")).toBeTruthy();
+      expect(tourButton()).toBeNull();
+    },
+  );
 });
 
 test("a coding agent: its steps to copy, Esc back to the card, and Esc again closes it", () => {

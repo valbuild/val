@@ -512,16 +512,19 @@ export function TopBar({
           )}
         </>
       )}
+      {/* The editing tour's target, as the switcher above a phone is. */}
       {layout === "phone" && proposals !== undefined && (
-        <ProposalLocationChip
-          location={proposals.location}
-          problem={(proposals.previewProblem ?? null) !== null}
-          open={openPanel === "proposals"}
-          onClick={() => onTogglePanel("proposals")}
-          busy={
-            proposals.loading === true || (proposals.leaving ?? null) !== null
-          }
-        />
+        <span data-val-tour="proposal" className="inline-flex shrink-0">
+          <ProposalLocationChip
+            location={proposals.location}
+            problem={(proposals.previewProblem ?? null) !== null}
+            open={openPanel === "proposals"}
+            onClick={() => onTogglePanel("proposals")}
+            busy={
+              proposals.loading === true || (proposals.leaving ?? null) !== null
+            }
+          />
+        </span>
       )}
       {/* On a phone Search sits on the right, beside the account. */}
       {layout === "phone" && <div className="flex-1" />}
@@ -530,7 +533,12 @@ export function TopBar({
       {layout === "centered" && (
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5">
           {planStatus}
-          {switcher}
+          {/* Where you are: the editing tour's "Your proposal" points here. */}
+          {switcher && (
+            <span data-val-tour="proposal" className="inline-flex min-w-0">
+              {switcher}
+            </span>
+          )}
           {proposals?.codeMode !== undefined && (
             <CodeModeButton
               location={proposals.location}
