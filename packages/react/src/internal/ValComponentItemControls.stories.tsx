@@ -55,13 +55,14 @@ function PageWithControls({
     return { top: MARGIN + i * 150, left: MARGIN, width: WIDTH, height: 150 };
   });
   const last = rects[rects.length - 1];
+  const height = last.top + last.height + MARGIN;
   const dark = page === "dark";
   return (
     <div
       style={{
         position: "relative",
         width: WIDTH + 2 * MARGIN,
-        height: last.top + last.height + MARGIN,
+        height,
         background: dark ? "#0b0b0f" : "#ffffff",
         color: dark ? "#f4f4f5" : "#18181b",
         fontFamily: "Georgia, serif",
@@ -97,6 +98,12 @@ function PageWithControls({
           <ItemControls
             key={hovered}
             rect={rects[hovered]}
+            bounds={{
+              top: 0,
+              left: 0,
+              right: WIDTH + 2 * MARGIN,
+              bottom: height,
+            }}
             index={hovered}
             count={ITEMS.length}
             horizontal={horizontal}

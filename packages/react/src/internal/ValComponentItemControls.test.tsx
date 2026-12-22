@@ -7,6 +7,7 @@ function show() {
   render(
     <ItemControls
       rect={{ top: 100, left: 0, width: 400, height: 100 }}
+      bounds={{ top: 0, left: 0, right: 1000, bottom: 800 }}
       index={1}
       count={3}
       horizontal={false}

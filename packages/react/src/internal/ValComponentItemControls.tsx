@@ -22,9 +22,56 @@ export type ItemRect = {
   height: number;
 };
 
+/** How wide the outline around an item is. */
+const OUTLINE_WIDTH = 2;
+
+/**
+ * The room between an item and its outline. The boxes around the fields in it
+ * are drawn OUTSIDE the fields - up to 3px, when one is hovered or is the one
+ * the Studio is on (`ValCanvasBridge`) - so a field that fills its component
+ * reaches this far past the component's edge, and the outline goes around
+ * that rather than through it.
+ */
+const OUTLINE_GAP = 3;
+
+/** The sides of the window, in the same coordinates as the items. */
+export type Bounds = {
+  top: number;
+  left: number;
+  right: number;
+  bottom: number;
+};
+
+/**
+ * The box of an item's outline, its outer edge: around the item and the boxes
+ * of the fields in it.
+ *
+ * A side that would be drawn outside the window is pulled back to the
+ * window's edge, or a section as wide as the page would have no sides. Never
+ * further in than the item's own edge: a section that is scrolled partly out
+ * of view does not end where the window does.
+ */
+export function outlineRect(rect: ItemRect, bounds: Bounds): ItemRect {
+  const grow = OUTLINE_GAP + OUTLINE_WIDTH;
+  const right = rect.left + rect.width;
+  const bottom = rect.top + rect.height;
+  const outer = {
+    top: Math.max(rect.top - grow, Math.min(rect.top, bounds.top)),
+    left: Math.max(rect.left - grow, Math.min(rect.left, bounds.left)),
+    right: Math.min(right + grow, Math.max(right, bounds.right)),
+    bottom: Math.min(bottom + grow, Math.max(bottom, bounds.bottom)),
+  };
+  return {
+    top: outer.top,
+    left: outer.left,
+    width: outer.right - outer.left,
+    height: outer.bottom - outer.top,
+  };
+}
+
 /**
  * How far in from an item's edge its outline can be grabbed to drag it. Wider
- * than the 2px outline that is drawn, so it can be hit, and narrow enough to
+ * than the outline that is drawn, so it can be hit, and narrow enough to
  * leave what the component has near its edge clickable.
  */
 const BORDER_GRAB = 8;
@@ -33,49 +80,62 @@ const BORDER_GRAB = 8;
 const VAL_COMPONENT_BORDER_ATTRIBUTE = "data-val-component-border";
 
 /**
- * The four strips along the inside of an item's outline. A side shorter than
- * twice the grab width is all strip, which is still only the item itself.
+ * The four strips along an item's outline: from the outline's outer edge
+ * (`outline`, see {@link outlineRect}) to {@link BORDER_GRAB} inside the item,
+ * with no gap between them for the pointer to fall through. A side shorter
+ * than twice the grab width is all strip.
  */
 export function borderStrips(
   rect: ItemRect,
+  outline: ItemRect,
 ): { edge: "top" | "right" | "bottom" | "left"; style: CSSProperties }[] {
   const grabX = Math.min(BORDER_GRAB, rect.width / 2);
   const grabY = Math.min(BORDER_GRAB, rect.height / 2);
+  const right = outline.left + outline.width;
+  const bottom = outline.top + outline.height;
+  // What is left in the middle, inside all four strips
+  const inner = {
+    top: rect.top + grabY,
+    left: rect.left + grabX,
+    right: rect.left + rect.width - grabX,
+    bottom: rect.top + rect.height - grabY,
+  };
+  const innerHeight = inner.bottom - inner.top;
   return [
     {
       edge: "top",
       style: {
-        top: rect.top,
-        left: rect.left,
-        width: rect.width,
-        height: grabY,
+        top: outline.top,
+        left: outline.left,
+        width: outline.width,
+        height: inner.top - outline.top,
       },
     },
     {
       edge: "bottom",
       style: {
-        top: rect.top + rect.height - grabY,
-        left: rect.left,
-        width: rect.width,
-        height: grabY,
+        top: inner.bottom,
+        left: outline.left,
+        width: outline.width,
+        height: bottom - inner.bottom,
       },
     },
     {
       edge: "left",
       style: {
-        top: rect.top + grabY,
-        left: rect.left,
-        width: grabX,
-        height: Math.max(rect.height - 2 * grabY, 0),
+        top: inner.top,
+        left: outline.left,
+        width: inner.left - outline.left,
+        height: innerHeight,
       },
     },
     {
       edge: "right",
       style: {
-        top: rect.top + grabY,
-        left: rect.left + rect.width - grabX,
-        width: grabX,
-        height: Math.max(rect.height - 2 * grabY, 0),
+        top: inner.top,
+        left: inner.right,
+        width: right - inner.right,
+        height: innerHeight,
       },
     },
   ];
@@ -128,6 +188,7 @@ const TOOLBAR_HEIGHT = 32;
  */
 export function ItemControls({
   rect,
+  bounds,
   index,
   count,
   horizontal,
@@ -140,6 +201,8 @@ export function ItemControls({
   onRemove,
 }: {
   rect: ItemRect;
+  /** The window, which the outline is kept inside. */
+  bounds: Bounds;
   /** The item's place in its list, and how many there are. */
   index: number;
   count: number;
@@ -154,6 +217,7 @@ export function ItemControls({
   onOpenComponent: () => void;
   onRemove: () => void;
 }) {
+  const outline = outlineRect(rect, bounds);
   const [confirming, setConfirming] = useState(false);
   const binRef = useRef<HTMLButtonElement>(null);
   const cancel = () => {
@@ -165,18 +229,19 @@ export function ItemControls({
   return (
     <>
       <div
+        data-val-component-outline=""
         style={{
           position: "absolute",
-          ...rect,
-          outline: `2px solid ${color}`,
-          outlineOffset: -2,
+          ...outline,
+          boxSizing: "border-box",
+          border: `${OUTLINE_WIDTH}px solid ${color}`,
           pointerEvents: "none",
         }}
       />
-      {/* The outline is a handle too: a strip along each edge, inside the
-              item, that starts the same drag as the toolbar's grip. Before the
+      {/* The outline is a handle too: a strip along each edge, that
+              starts the same drag as the toolbar's grip. Before the
               add buttons and the toolbar, so those stay on top of it. */}
-      {borderStrips(rect).map((strip) => (
+      {borderStrips(rect, outline).map((strip) => (
         <div
           key={strip.edge}
           {...{ [VAL_COMPONENT_BORDER_ATTRIBUTE]: strip.edge }}
@@ -194,8 +259,14 @@ export function ItemControls({
         color={color}
         style={
           horizontal
-            ? { top: rect.top + rect.height / 2 - 12, left: rect.left - 12 }
-            : { top: rect.top - 12, left: rect.left + rect.width / 2 - 12 }
+            ? {
+                top: outline.top + outline.height / 2 - 12,
+                left: outline.left - 12,
+              }
+            : {
+                top: outline.top - 12,
+                left: outline.left + outline.width / 2 - 12,
+              }
         }
         onClick={() => onInsert(index)}
       />
@@ -205,12 +276,12 @@ export function ItemControls({
         style={
           horizontal
             ? {
-                top: rect.top + rect.height / 2 - 12,
-                left: rect.left + rect.width - 12,
+                top: outline.top + outline.height / 2 - 12,
+                left: outline.left + outline.width - 12,
               }
             : {
-                top: rect.top + rect.height - 12,
-                left: rect.left + rect.width / 2 - 12,
+                top: outline.top + outline.height - 12,
+                left: outline.left + outline.width / 2 - 12,
               }
         }
         onClick={() => onInsert(index + 1)}
@@ -228,8 +299,8 @@ export function ItemControls({
           // it, so the pointer reaches them without crossing anything
           // else. Never off the top of the window: a section that starts
           // above it keeps its controls in reach, inside its corner.
-          top: Math.max(rect.top - TOOLBAR_HEIGHT, 8),
-          left: Math.max(rect.left + rect.width, TOOLBAR_ROOM),
+          top: Math.max(outline.top - TOOLBAR_HEIGHT, 8),
+          left: Math.max(outline.left + outline.width, TOOLBAR_ROOM),
           transform: "translateX(-100%)",
           display: "flex",
           alignItems: "center",

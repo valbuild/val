@@ -30,6 +30,7 @@ import {
   CONTROL_FONT,
   Icon,
   ItemControls,
+  type Bounds,
   type ItemRect,
 } from "./ValComponentItemControls";
 
@@ -39,6 +40,8 @@ import {
  * an edit to a list is made of.
  */
 export { VAL_COMPONENT_ATTRIBUTE };
+
+export { borderStrips, outlineRect } from "./ValComponentItemControls";
 
 /** On the element around a list, with the list's path once there is one. */
 export const VAL_COMPONENT_LIST_ATTRIBUTE = "data-val-component-list";
@@ -285,6 +288,28 @@ function rectOf(element: HTMLElement): ItemRect {
   return { top, left, width, height };
 }
 
+/** Where the controls' layer is in the window: see {@link relativeTo}. */
+function originOf(layer: HTMLElement | null): { x: number; y: number } {
+  const rect = layer?.getBoundingClientRect();
+  return { x: rect?.left ?? 0, y: rect?.top ?? 0 };
+}
+
+/** Before anything is measured. Nothing is drawn then either. */
+const NO_BOUNDS: Bounds = { top: 0, left: 0, right: 0, bottom: 0 };
+
+/**
+ * The window, less its scrollbars, as offsets from `origin`.
+ */
+function windowBounds(origin: { x: number; y: number }): Bounds {
+  const { clientWidth, clientHeight } = document.documentElement;
+  return {
+    top: -origin.y,
+    left: -origin.x,
+    right: clientWidth - origin.x,
+    bottom: clientHeight - origin.y,
+  };
+}
+
 /**
  * The controls on a list, drawn over the page rather than in it: a layer of
  * its own, positioned from where the items are, so nothing about the page's
@@ -315,15 +340,16 @@ function ListControls({
   // moved them - the pointer reaching another item, a scroll, a resize, a
   // drag - and never while rendering.
   const [rects, setRects] = useState<readonly ItemRect[]>([]);
+  const [bounds, setBounds] = useState<Bounds>(NO_BOUNDS);
   const measureItems = useCallback((): ItemRect[] => {
-    const layer = layerRef.current?.getBoundingClientRect();
-    const origin = { x: layer?.left ?? 0, y: layer?.top ?? 0 };
+    const origin = originOf(layerRef.current);
     return itemsOf(listRef.current).map((item) =>
       relativeTo(rectOf(item), origin),
     );
   }, [listRef]);
   const measure = useCallback(() => {
     setRects(measureItems());
+    setBounds(windowBounds(originOf(layerRef.current)));
   }, [measureItems]);
   // What `hover` is, for the handlers: they compare against it on every move
   // of the pointer, and must not wait for a render to know it.
@@ -542,6 +568,7 @@ function ListControls({
         // confirmed is for the item it was asked on, and no other
         key={hover}
         rect={rect}
+        bounds={bounds}
         index={hover}
         count={count}
         horizontal={horizontal}
