@@ -393,7 +393,7 @@ export function useAI(
             // The first version's steps, what was done of them, and how the
             // turn that builds it ended, when this is a part of its
             // conversation.
-            replaySetup(sessionId, res?.entries ?? null, turnsSeen, snapshot);
+            replaySetup(sessionId, res, turnsSeen, snapshot);
             return res;
           })
           .catch((err: unknown) => {

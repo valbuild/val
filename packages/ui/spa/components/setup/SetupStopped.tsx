@@ -11,14 +11,14 @@ export type SetupStop =
       kind: "turn-failed";
       message: string | null;
       /** The assistant carries on with the first version. */
-      onTryAgain: () => void;
+      onTryAgain: () => void | Promise<void>;
     }
   /** The assistant is done, and what it made could not be built. */
   | {
       kind: "preview-failed";
       error: string;
       /** The assistant is given the error, and fixes what causes it. */
-      onTryAgain: () => void;
+      onTryAgain: () => void | Promise<void>;
     }
   /** The assistant cannot be reached, and nobody asks for it any more. */
   | {

@@ -170,7 +170,15 @@ Try again.
 
 Ready is told to content and is for good, so it waits until every part of the
 conversation after the turn known has been read: any of them can have a later
-turn. A part that cannot be read is asked for again.
+turn. A part that cannot be read is asked for again. One that still comes back
+with a question missing (`complete: false`) says nothing of its turns, since the
+first question in it may not be the brief: the steps decide, and with steps left
+and nobody at work it is stopped.
+
+Try again builds in code mode, so it turns code mode on first where somebody
+turned it off, and is sent once the chat is in the code part of the
+conversation. Where it cannot be turned on, nothing is sent and the person is
+told why.
 
 **Where it stopped, the person is never held there.** Closing the card goes on
 in the assistant, on the conversation and what was built, and the pill over the

@@ -31,6 +31,7 @@ import {
   resetSetupTab,
   setupTabState,
   setupTurnsSeen,
+  type SetupTranscript,
 } from "./setupMode";
 import type { AIServerMessage } from "./useAIWebSocket";
 
@@ -141,6 +142,11 @@ const A_TURN = [
 ];
 
 /** The same turn, as content's transcript has it. */
+const whole = (entries: AITranscriptEntry[]): SetupTranscript => ({
+  complete: true,
+  entries,
+});
+
 function transcriptOfATurn(): AITranscriptEntry[] {
   let seq = 0;
   const at = () => ({ seq: ++seq, turnId: "turn-1" });
@@ -211,7 +217,7 @@ test("the same after a reload, and the bar where it was", () => {
   // The page is loaded again: nothing is known, and the chat is read.
   resetSetupTab();
   resetSetupLog();
-  replaySetup(SESSION, transcriptOfATurn(), setupTurnsSeen());
+  replaySetup(SESSION, whole(transcriptOfATurn()), setupTurnsSeen());
   expect(texts()).toEqual(A_TURN.slice(0, -1));
   expect(setupBarNow().all).toBeCloseTo(bar);
   // And goes on from there with what arrives.
@@ -222,11 +228,15 @@ test("the same after a reload, and the bar where it was", () => {
 test("read again while it is shown, it adds nothing twice and loses nothing", () => {
   aTurn();
   const bar = setupBarNow().all;
-  replaySetup(SESSION, transcriptOfATurn(), setupTurnsSeen());
+  replaySetup(SESSION, whole(transcriptOfATurn()), setupTurnsSeen());
   expect(texts()).toEqual(A_TURN);
   expect(setupBarNow().all).toBeCloseTo(bar);
   // From a transcript that is behind, as well.
-  replaySetup(SESSION, transcriptOfATurn().slice(0, 6), setupTurnsSeen());
+  replaySetup(
+    SESSION,
+    whole(transcriptOfATurn().slice(0, 6)),
+    setupTurnsSeen(),
+  );
   expect(texts()).toEqual(A_TURN);
 });
 
@@ -238,14 +248,14 @@ test("taken over while it writes: the sentence is whole, not from where the relo
     streaming: { text: "Now I add the me", thinking: "" },
   };
   const entries = transcriptOfATurn().slice(0, 6);
-  replaySetup(SESSION, entries, setupTurnsSeen(), snapshot);
+  replaySetup(SESSION, whole(entries), setupTurnsSeen(), snapshot);
   say("nu page. Then");
   expect(texts().at(-1)).toBe("said: Now I add the menu page.");
   // The connection came back with some of it here already.
   resetSetupLog();
-  replaySetup(SESSION, entries, setupTurnsSeen());
+  replaySetup(SESSION, whole(entries), setupTurnsSeen());
   say("Now I add");
-  replaySetup(SESSION, entries, setupTurnsSeen(), snapshot);
+  replaySetup(SESSION, whole(entries), setupTurnsSeen(), snapshot);
   say("nu page. Then");
   expect(texts().at(-1)).toBe("said: Now I add the menu page.");
 });
@@ -552,7 +562,7 @@ test("a build that stopped before a reload is stopped after it", () => {
   const stopped = transcriptOfATurn().slice(0, 6);
   replaySetup(
     SESSION,
-    [
+    whole([
       ...stopped,
       {
         kind: "turn_ended",
@@ -562,7 +572,7 @@ test("a build that stopped before a reload is stopped after it", () => {
         outputTokens: null,
         elapsedMs: null,
       },
-    ],
+    ]),
     setupTurnsSeen(),
   );
   expect(setupTabState().firstTurn).toEqual({
@@ -572,6 +582,10 @@ test("a build that stopped before a reload is stopped after it", () => {
 });
 
 test("a turn that still runs after a reload is not stopped", () => {
-  replaySetup(SESSION, transcriptOfATurn().slice(0, 6), setupTurnsSeen());
+  replaySetup(
+    SESSION,
+    whole(transcriptOfATurn().slice(0, 6)),
+    setupTurnsSeen(),
+  );
   expect(setupTabState().firstTurn).toBeNull();
 });

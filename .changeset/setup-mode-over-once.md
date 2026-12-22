@@ -8,7 +8,7 @@
 
 **You can edit while your first version is being built.** The Studio used to be read-only until it was done. Now only the card over the preview tells you it is being built: close it, and every field works, and Publish follows its usual checks.
 
-**A first version that stopped no longer holds you back.** Close the card and carry on in the assistant. **Try again** stays over the preview, also after a reload, until it works or you dismiss it. If you finish it from another tab, every tab knows.
+**A first version that stopped no longer holds you back.** Close the card and carry on in the assistant. **Try again** stays over the preview, also after a reload, until it works or you dismiss it. If you finish it from another tab, every tab knows. If code mode was turned off in the meantime, **Try again** turns it on first.
 
 **The "Your site is ready" label over the preview is gone.** The assistant tells you instead.
 

@@ -525,14 +525,19 @@ async function stopAndContinue(page: Page): Promise<void> {
     .toBe("ai");
 }
 
-/** A question with code mode off, and on again: the next turn is a new part. */
-async function askWithCodeModeOff(page: Page): Promise<void> {
+async function turnCodeModeOff(page: Page): Promise<void> {
   const studio = studioOf(page);
   await studio.getByRole("button", { name: "Code mode is on" }).click();
   await studio.getByRole("menuitem", { name: /Turn off code mode/ }).click();
   await expect(studio.getByRole("separator", { name: "Content" })).toBeVisible({
     timeout: 60_000,
   });
+}
+
+/** A question with code mode off, and on again: the next turn is a new part. */
+async function askWithCodeModeOff(page: Page): Promise<void> {
+  const studio = studioOf(page);
+  await turnCodeModeOff(page);
   await mock.aiScript({ steps: [], response: "Open from 8 to 16." });
   await send(page, "When are we open?");
   await expect(studio.getByText("Open from 8 to 16.")).toBeVisible({
@@ -723,6 +728,44 @@ test("tried again after a turn with code mode off, and reloaded while it runs: r
   });
   await mock.aiRelease("later");
   await expectStage(page, "ready");
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+});
+
+test("stopped, with code mode turned off after: Try again turns it on first, and the assistant builds with it", async ({
+  page,
+}) => {
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await mock.aiScript({
+    steps: [report(PLAN), report({ done: "hero" })],
+    fail: "The model is overloaded",
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expectStage(page, "failed");
+  await turnCodeModeOff(page);
+
+  await mock.aiScript({
+    steps: [report({ done: "menu" }), report({ done: "hours" })],
+    response: ANSWER,
+  });
+  const studio = studioOf(page);
+  await studio
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  await expect(
+    studio.getByRole("button", { name: "Code mode is on" }),
+  ).toBeVisible({ timeout: 60_000 });
+  await expectStage(page, "ready");
+  const asked = (await mock.aiState()).prompts.at(-1);
+  expect(asked?.phase).toBe("code");
+  expect(asked?.tools).toContain("report_build_steps");
+  // In the code part of the conversation, not the content one it was in.
+  const { segments } = (await mock.setups())[0];
+  expect(asked?.sessionId).toBe(segments.at(-1)?.sessionId);
+  expect(segments.at(-1)?.phase).toBe("code");
   await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
 });

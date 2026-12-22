@@ -1,4 +1,5 @@
 import type { AITranscriptEntry } from "@valbuild/shared/internal";
+import { RETRY_ATTEMPTS } from "../utils/retryWithBackoff";
 import {
   registerSetupWriter,
   reportProposalFacts,
@@ -32,6 +33,7 @@ import {
   setupModeNow,
   setupModeOf,
   setupTabState,
+  setupSessionRead,
   setupTurnsSeen,
   type AssistantUnavailable,
   type SetupModeInput,
@@ -56,7 +58,11 @@ function replay(
   sessionId = S1,
   turnsSeen = setupTurnsSeen(),
 ): void {
-  replaySetupSession(sessionId, log(entries), turnsSeen);
+  replaySetupSession(
+    sessionId,
+    { complete: true, entries: log(entries) },
+    turnsSeen,
+  );
 }
 
 function setup(over: Partial<SetupForStudio> = {}): SetupForStudio {
@@ -975,6 +981,82 @@ describe("the turn that builds it is the latest one, wherever it runs", () => {
       expect(now()).toBe("building");
       none(S3);
       expect(now()).toBe("ready");
+    });
+
+    describe("a transcript that is not all of it", () => {
+      const incomplete = (
+        entries: AITranscriptEntry[],
+        sessionId = S1,
+        times = RETRY_ATTEMPTS,
+      ) => {
+        for (let i = 0; i < times; i++) {
+          replaySetupSession(
+            sessionId,
+            { complete: false, entries: log(entries) },
+            setupTurnsSeen(),
+          );
+        }
+      };
+      const report = (args: unknown): AITranscriptEntry => ({
+        kind: "tool_call",
+        seq: 0,
+        turnId: "t1",
+        iteration: 1,
+        toolCallId: "c1",
+        name: "report_build_steps",
+        arguments: args,
+      });
+
+      test("a later question is not taken for the brief", () => {
+        inThread(S1);
+        resetSetupTab();
+        incomplete([report(PLAN), ...talk]);
+        expect(now()).toBe("building");
+        reportWatched({ sessionId: S1, running: true });
+        expect(now()).toBe("building");
+        // Nobody is at work on the steps left: Try again, not for ever.
+        reportWatched({ sessionId: S1, running: false });
+        expect(setupModeNow()).toMatchObject({
+          status: "failed",
+          failure: BUILD_INCOMPLETE,
+        });
+        // One that is answered here says nothing of the build either.
+        noteTurnEnded({ status: "ok" }, S1);
+        expect(now()).toBe("failed");
+      });
+
+      test("ready by its steps", () => {
+        inThread(S1);
+        resetSetupTab();
+        incomplete([
+          report(PLAN),
+          ...PLAN.steps.map((step) => report({ done: step.id })),
+          ...talk,
+        ]);
+        expect(now()).toBe("ready");
+      });
+
+      test("in a later part, it is asked for again, and then the steps say", () => {
+        inThread(S1, S2);
+        resetSetupTab();
+        replay(built, S1);
+        incomplete(talk, S2, RETRY_ATTEMPTS - 1);
+        expect(setupSessionRead(S2)).toBe(false);
+        expect(now()).toBe("building");
+        // What was missing came: a retry that was stopped.
+        replay([retried, ended("t2", "cancelled")], S2);
+        expect(now()).toBe("failed");
+
+        resetSetupTab();
+        replay(built, S1);
+        incomplete(talk, S2);
+        expect(now()).toBe("failed");
+        resetSetupTab();
+        doAllSteps();
+        replay(built, S1);
+        incomplete(talk, S2);
+        expect(now()).toBe("ready");
+      });
     });
 
     test("a turn this tab saw to its end needs no other part", () => {

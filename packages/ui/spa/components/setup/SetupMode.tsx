@@ -10,6 +10,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -22,6 +23,8 @@ import { StudioMark } from "../shell/ValLogo";
 import type { ShellLogo } from "../shell/types";
 import { useAIChatActions } from "../AIChatActionsContext";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
+import { toast } from "../designSystem/sonner";
+import { codeModeState, turnOnCodeMode } from "../../proposals/codeMode";
 import { useSiteLinks } from "../../hooks/conversationThread";
 import {
   askForAssistantAgain,
@@ -35,6 +38,7 @@ import {
   noteSetupReady,
   useSetupMode,
   useSetupModeFact,
+  whenChatInCodeMode,
   type BuildStepView,
   type SetupMode,
 } from "../../hooks/setupMode";
@@ -317,6 +321,7 @@ export function SetupPromptCard({
 } = {}) {
   const mode = useSetupMode();
   const { askAssistant } = useAIChatActions();
+  const codeMode = useInCodeMode();
   const reducedMotion = usePrefersReducedMotion();
   const [closing, setClosing] = useState(false);
   const setupId = mode.kind === "on" ? mode.setupId : null;
@@ -367,14 +372,16 @@ export function SetupPromptCard({
           startTour();
         };
   const buildError = mode.kind === "on" ? mode.buildError : null;
-  const tryAgain = useCallback(() => {
+  const tryAgain = useCallback(async (): Promise<void> => {
     if (setupId === null) return;
-    // Only once it is sent: until then it is stopped, with this button.
-    askAssistant(carryOnMessage(buildError), () => {
-      noteFirstTurnSent();
-      closeSetupCard(setupId);
+    await codeMode.run(() => {
+      // Only once it is sent: until then it is stopped, with this button.
+      askAssistant(carryOnMessage(buildError), () => {
+        noteFirstTurnSent();
+        closeSetupCard(setupId);
+      });
     });
-  }, [setupId, askAssistant, buildError]);
+  }, [setupId, askAssistant, buildError, codeMode]);
   if (mode.kind === "off") return null;
   return (
     <>
@@ -505,7 +512,7 @@ function CardStatus({
 }: {
   mode: Extract<SetupMode, { kind: "on" }>;
   onClose: () => void;
-  onTryAgain: () => void;
+  onTryAgain: () => Promise<void>;
 }) {
   const lines = useSetupWindowLines(mode);
   const rule = <div className="-mx-[18px] mb-1 h-px bg-border-float" />;
@@ -563,7 +570,7 @@ function CardStatus({
 /** Why it stopped, with what helps: what the card draws. */
 function stopOf(
   mode: Extract<SetupMode, { kind: "on" }>,
-  onTryAgain: () => void,
+  onTryAgain: () => Promise<void>,
 ): SetupStop {
   const { unavailable } = mode;
   switch (unavailable?.kind) {
@@ -742,6 +749,63 @@ function PillDoing({ mode }: { mode: Extract<SetupMode, { kind: "on" }> }) {
   );
 }
 
+/** How long the chat gets to be in code mode's part once it is on. */
+const CHAT_WAIT_MS = 30_000;
+
+/**
+ * Runs what asks the assistant to build, in code mode: turned on first where
+ * it is off. The assistant has the tools for the site's code only there, so
+ * asked without it, it built nothing and its answer still ended well.
+ */
+export function useInCodeMode(): {
+  /** Settles once `ask` was called, or the person told why it was not. */
+  run: (ask: () => void) => Promise<void>;
+  turningOn: boolean;
+} {
+  const { openAIChat } = useAIChatActions();
+  const [turningOn, setTurningOn] = useState(false);
+  const askedRef = useRef(false);
+  const run = useCallback(
+    async (ask: () => void): Promise<void> => {
+      if (askedRef.current) return;
+      if (codeModeState().proposal?.on !== false) {
+        ask();
+        return;
+      }
+      askedRef.current = true;
+      setTurningOn(true);
+      // The chat is what the message is sent from, in its own part.
+      openAIChat();
+      const refused = await turnOnCodeMode();
+      const there =
+        refused === null && (await whenChatInCodeMode(CHAT_WAIT_MS));
+      askedRef.current = false;
+      setTurningOn(false);
+      if (there) {
+        ask();
+        return;
+      }
+      toast.error(
+        refused !== null
+          ? "Code mode could not be turned on"
+          : "The assistant could not be asked",
+        {
+          description:
+            refused ?? "The chat was not ready in time. Nothing was sent.",
+          action: {
+            label: "Try again",
+            onClick: () => void runRef.current(ask),
+          },
+        },
+      );
+    },
+    [openAIChat],
+  );
+  const runRef = useRef(run);
+  runRef.current = run;
+  return useMemo(() => ({ run, turningOn }), [run, turningOn]);
+}
+
 /** Try again, where the first version stopped: the assistant carries on. */
 function TryAgainButton({
   mode,
@@ -749,8 +813,9 @@ function TryAgainButton({
   mode: Extract<SetupMode, { kind: "on" }>;
 }) {
   const { askAssistant } = useAIChatActions();
+  const codeMode = useInCodeMode();
   const look =
-    "inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised";
+    "inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised disabled:opacity-60";
   if (mode.unavailable?.kind === "signed-out") {
     return (
       <a href={signInHref()} className={look}>
@@ -761,12 +826,15 @@ function TryAgainButton({
   return (
     <button
       type="button"
+      disabled={codeMode.turningOn}
       onClick={() => {
         if (mode.unavailable !== null) {
           void askForAssistantAgain();
           return;
         }
-        askAssistant(carryOnMessage(mode.buildError), noteFirstTurnSent);
+        void codeMode.run(() =>
+          askAssistant(carryOnMessage(mode.buildError), noteFirstTurnSent),
+        );
       }}
       className={look}
     >

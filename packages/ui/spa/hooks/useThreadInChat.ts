@@ -38,6 +38,7 @@ import {
   firstVersionUnfinished,
   noteFirstTurnSent,
   noteSetupAnswered,
+  reportChatPhase,
   setupSessionRead,
   setupTabState,
   useSetupMode,
@@ -221,6 +222,22 @@ export function useThreadInChat({
       newSession();
     }
   }, [thread, phase, currentSessionId, busy, loadSession, newSession]);
+
+  /*
+   * Whether the chat got there: what Try again waits for when it turns code
+   * mode on, so its message goes to the new part and not the one left.
+   */
+  const position =
+    thread === null || phase === null ? null : threadPosition(thread, phase);
+  const inPlace =
+    !busy &&
+    (position === null ||
+      currentSessionId ===
+        (position.kind === "segment" ? position.sessionId : null));
+  useEffect(() => {
+    reportChatPhase(inPlace ? phase : null);
+    return () => reportChatPhase(null);
+  }, [inPlace, phase]);
 
   /*
    * The address always names where the conversation is, so a reload opens it

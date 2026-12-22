@@ -13,6 +13,7 @@ import {
   setupBuildingNow,
   setupTabState,
   subscribeSetupTab,
+  type SetupTranscript,
 } from "./setupMode";
 import { withSnapshot, type TurnSnapshot } from "./transcriptMessages";
 import { randomUUID } from "../utils/randomUUID";
@@ -551,8 +552,8 @@ export function noteSetupHeard(sessionId: string | null): boolean {
  */
 export function replaySetup(
   sessionId: string,
-  /** `null` where content keeps no transcript. */
-  entries: readonly AITranscriptEntry[] | null,
+  /** `null` where content keeps none. */
+  transcript: SetupTranscript | null,
   /** `setupTurnsSeen()`, read before the transcript was asked for. */
   turnsSeen: number,
   /** The running turn, as it was taken over: what follows it comes live. */
@@ -560,9 +561,9 @@ export function replaySetup(
 ): void {
   const all = replaySetupSession(
     sessionId,
-    snapshot === undefined || entries === null
-      ? entries
-      : withSnapshot(entries, snapshot),
+    snapshot === undefined || transcript === null
+      ? transcript
+      : { ...transcript, entries: withSnapshot(transcript.entries, snapshot) },
     turnsSeen,
   );
   if (all === null) return;

@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { useEffect } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   resetConversationThreads,
@@ -9,12 +10,20 @@ import {
   noteFirstTurnSent,
   noteSetupReady,
   noteTurnEnded,
+  reportChatPhase,
   resetSetupTab,
   setupModeNow,
   setupTabState,
   useSetupMode,
 } from "../../hooks/setupMode";
-import { reportCodeMode } from "../../proposals/codeMode";
+import {
+  registerCodeModeTurnOn,
+  reportCodeMode,
+} from "../../proposals/codeMode";
+import {
+  AIChatActionsProvider,
+  useAIChatActions,
+} from "../AIChatActionsContext";
 import {
   SetupBuildInChat,
   SetupBuildPill,
@@ -59,6 +68,8 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.useFakeTimers();
+  // A setup left in one test is remembered there.
+  localStorage.clear();
   resetSetupTab();
   resetConversationThreads();
   reportCodeMode({ name: "p1", displayName: "First version", on: true });
@@ -273,4 +284,64 @@ test("stopped and closed: the pill keeps Try again, and its ✕ ends the setup w
   expect(screen.queryByTestId("setup-pill")).toBeNull();
   expect(screen.queryByTestId("setup-stopped-in-chat")).toBeNull();
   expect(screen.queryByTestId("setup-ready")).toBeNull();
+});
+
+describe("Try again with code mode off", () => {
+  const sent = jest.fn(() => true);
+  /** The chat, which sends what is asked. */
+  function Surface() {
+    const { setAskAssistantImpl } = useAIChatActions();
+    useEffect(() => {
+      setAskAssistantImpl(sent);
+      return () => setAskAssistantImpl(null);
+    }, [setAskAssistantImpl]);
+    return null;
+  }
+  beforeEach(() => sent.mockClear());
+  const stopped = () => {
+    reportCodeMode({ name: "p1", displayName: "First version", on: false });
+    setConversationThread({ setup: setup(), segments: [] });
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, null);
+    render(
+      <AIChatActionsProvider isAIChatEnabled isAIChatOnline>
+        <Surface />
+        <SetupPromptCard />
+      </AIChatActionsProvider>,
+    );
+  };
+  const tryAgain = () =>
+    act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /Try again|Trying again/ }),
+      );
+    });
+  afterEach(() => registerCodeModeTurnOn(null));
+
+  test("on first, and asked once the chat is in its part", async () => {
+    const turnOn = jest.fn(() => Promise.resolve(null));
+    registerCodeModeTurnOn(turnOn);
+    stopped();
+    act(() => reportChatPhase("content"));
+    await tryAgain();
+    await tryAgain();
+    expect(turnOn).toHaveBeenCalledTimes(1);
+    expect(sent).not.toHaveBeenCalled();
+    expect(setupTabState().awaitingFirstTurn).toBe(false);
+    await act(async () => reportChatPhase("code"));
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(setupTabState()).toMatchObject({
+      awaitingFirstTurn: true,
+      closedHere: true,
+    });
+  });
+
+  test("not turned on: nothing is asked, and it is still stopped", async () => {
+    registerCodeModeTurnOn(() => Promise.resolve("You may not turn it on."));
+    stopped();
+    await tryAgain();
+    expect(sent).not.toHaveBeenCalled();
+    expect(setupTabState().awaitingFirstTurn).toBe(false);
+    expect(screen.getByTestId("setup-card-failed")).toBeTruthy();
+  });
 });
