@@ -493,11 +493,15 @@ export type AIChatHandle = {
    * person did not type -- the Sketchpad's Build -- would otherwise start it
    * on whichever model was picked last, without ever showing the choice. It
    * waits above the composer with the model picker until they send it.
+   *
+   * Answers whether the chat took it: sent, or waiting its turn. With
+   * `attachments`, one that could not be sent is not left in the chat as a
+   * failure, since the Studio sends it again.
    */
   sendUserMessage: (
     text: string,
     attachments?: ChatMessageAttachment[],
-  ) => void;
+  ) => boolean;
   /**
    * Add a finished message to the end of the transcript: someone else's
    * question in a shared chat, as it is asked (see `AIChatTogether`).
@@ -1552,7 +1556,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
 
   // `handleSend` is declared below the handle, which reaches it through this.
   const handleSendRef = useRef<
-    | ((suggestion?: string, attachments?: ChatMessageAttachment[]) => void)
+    | ((suggestion?: string, attachments?: ChatMessageAttachment[]) => boolean)
     | null
   >(null);
   /** A first message waiting for the model to be chosen: see `sendUserMessage`. */
@@ -1566,9 +1570,9 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
     sendUserMessage(text: string, attachments?: ChatMessageAttachment[]) {
       if (chooseModelFirstRef.current && attachments === undefined) {
         setStaged(text);
-        return;
+        return true;
       }
-      handleSendRef.current?.(text, attachments);
+      return handleSendRef.current?.(text, attachments) ?? false;
     },
     startAssistantMessage(id: string) {
       const now = Date.now();
@@ -2111,7 +2115,11 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
    * the queue once someone else's turn has ended.
    */
   const deliver = useCallback(
-    (message: QueuedMessage): boolean => {
+    (
+      message: QueuedMessage,
+      /** Whoever sends it sends it again when it could not be. */
+      sentAgain = false,
+    ): boolean => {
       const { attachments } = message;
       const comments = commentsToSend(message);
       if (
@@ -2142,9 +2150,10 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
             ? onSendMessage(message.outgoing, attachments, message.context)
             : onSendMessage(message.outgoing, attachments)
         : true;
-      if (!sent && message.fromChecks) {
+      if (!sent && (message.fromChecks || sentAgain)) {
         // The Studio's own message is not left behind as a failure: its
-        // findings were not handed over, and go with the next message.
+        // findings were not handed over, and go with the next message, and
+        // the brief is sent again.
         setCompletedMessages((prev) => prev.filter((m) => m.id !== msgId));
       } else if (!sent) {
         setCompletedMessages((prev) =>
@@ -2225,21 +2234,22 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
        * brief's picture), instead of what is attached in the composer.
        */
       given?: ChatMessageAttachment[],
-    ) => {
+    ): boolean => {
       // Enter, a suggestion or the queue: none of them sends on spent credits.
-      if (creditsOutRef.current) return;
+      if (creditsOutRef.current) return false;
       let outgoing: string | ChatDocument;
       let displayText: string;
       let outgoingDoc: ChatDocument | undefined;
       if (suggestion !== undefined) {
         const trimmed = suggestion.trim();
-        if (!trimmed) return;
+        if (!trimmed) return false;
         outgoing = trimmed;
         displayText = trimmed;
       } else {
         const editor = editorRef.current;
-        if (!editor) return;
-        if (editor.isEmpty() && commentDraftsRef.current.length === 0) return;
+        if (!editor) return false;
+        if (editor.isEmpty() && commentDraftsRef.current.length === 0)
+          return false;
         const doc = editor.isEmpty() ? [] : editor.getDocument();
         if (
           collectImageKeysFromDoc(doc).some((k) => k.startsWith("pending:"))
@@ -2247,7 +2257,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
           // Image still uploading — Send button should already be disabled,
           // but bail out defensively so a stale pending key never reaches the
           // server (it would 404 when the AI tries to use it).
-          return;
+          return false;
         }
         outgoing = doc;
         outgoingDoc = doc;
@@ -2274,7 +2284,7 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
         (outgoingDoc === undefined ||
           collectImageKeysFromDoc(outgoingDoc).length === 0)
       ) {
-        return;
+        return false;
       }
 
       if (given === undefined) {
@@ -2352,17 +2362,18 @@ export const AIChat = forwardRef<AIChatHandle, AIChatProps>(function AIChat(
               ),
             );
             requestAnimationFrame(() => editorRef.current?.focus());
-            return;
+            return true;
           }
           // Could not be sent into the turn: it waits, as it always did.
         }
         setQueue((prev) => [...prev, queued]);
         requestAnimationFrame(() => editorRef.current?.focus());
-        return;
+        return true;
       }
-      deliver(message);
+      const sent = deliver(message, given !== undefined);
 
       requestAnimationFrame(() => editorRef.current?.focus());
+      return sent;
     },
     [
       busy,

@@ -103,6 +103,11 @@ failed or was stopped, whatever it reported. One that the log has no end of, wit
 it, is stopped as well: the content service went down under it, and there is
 Try again.
 
+The brief counts as sent once the chat has taken it. Its picture is uploaded
+first, and that gives the chat a session the thread does not have yet: until the
+brief is sent, that chat is the setup's. If the connection goes meanwhile, the
+brief is sent when it is back; with free AI used up, it waits for more.
+
 A turn can also end while the connection is down. When it is back and content
 says nothing runs, the chat is read again for how the turn ended
 (`recoverMissedEnd` in `useAI`); with no end there after a few reads, it is

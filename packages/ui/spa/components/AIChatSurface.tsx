@@ -3,6 +3,7 @@ import {
   firstVersionBuilding as isFirstVersionBuilding,
   useSetupModeFact,
 } from "../hooks/setupMode";
+import { aiCreditsState } from "./aiCreditsModel";
 import { ASK_WHILE_BUILDING } from "./setup/SetupMode";
 import { useComments } from "./comments/CommentsContext";
 import { NEW_CHAT } from "./comments/commentStore";
@@ -173,28 +174,29 @@ function ConnectedChat({ className }: { className?: string }) {
    * brief back.
    */
   const sendBrief = useCallback(
-    (setup: SetupForStudio) => {
-      void (async () => {
-        const attachments: ChatMessageAttachment[] = [];
-        if (setup.picture !== null) {
-          try {
-            const file = pictureFile(setup.picture);
-            const { key } = await uploadAiImage(file);
-            attachments.push({
-              key,
-              name: setup.picture.name,
-              mimeType: file.type,
-              previewUrl: setup.picture.dataUrl,
-            });
-          } catch (error) {
-            Internal.log.warn(
-              "The picture from val.build could not be attached to the first message",
-              error,
-            );
-          }
+    async (setup: SetupForStudio, wanted: () => boolean): Promise<boolean> => {
+      const attachments: ChatMessageAttachment[] = [];
+      if (setup.picture !== null) {
+        try {
+          const file = pictureFile(setup.picture);
+          const { key } = await uploadAiImage(file);
+          attachments.push({
+            key,
+            name: setup.picture.name,
+            mimeType: file.type,
+            previewUrl: setup.picture.dataUrl,
+          });
+        } catch (error) {
+          Internal.log.warn(
+            "The picture from val.build could not be attached to the first message",
+            error,
+          );
         }
-        chatRef.current?.sendUserMessage(setup.brief, attachments);
-      })();
+      }
+      if (!wanted()) return false;
+      return (
+        chatRef.current?.sendUserMessage(setup.brief, attachments) ?? false
+      );
     },
     [uploadAiImage],
   );
@@ -207,7 +209,11 @@ function ConnectedChat({ className }: { className?: string }) {
     loadSession,
     newSession,
     readChat: readChatMessages,
-    canSendBrief: isConnected && !authError && availableModel !== null,
+    canSendBrief:
+      isConnected &&
+      !authError &&
+      availableModel !== null &&
+      aiCreditsState(credits) !== "out",
     sendBrief,
   });
 

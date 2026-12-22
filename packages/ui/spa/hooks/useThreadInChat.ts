@@ -13,7 +13,7 @@ import {
   withoutSetupParam,
 } from "../proposals/codeMode";
 import { finishedHere } from "../proposals/finishedProposal";
-import { retryWithBackoff } from "../utils/retryWithBackoff";
+import { backoffDelayMs, retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   CONTENT_WELCOME,
   briefSent,
@@ -97,8 +97,12 @@ export function useThreadInChat({
   /**
    * Send the brief, with the setup's picture, as the person's first message:
    * content cannot start the conversation, so the Studio does, once.
+   *
+   * Resolves to whether it was sent: when it was not, it is asked to again.
+   * The picture is uploaded first, so `wanted` says, right before it is sent,
+   * whether it still goes in this chat.
    */
-  sendBrief: (setup: SetupForStudio) => void;
+  sendBrief: (setup: SetupForStudio, wanted: () => boolean) => Promise<boolean>;
 }): {
   view: ChatThreadView | null;
   /** New chat: leaves the thread. */
@@ -136,10 +140,17 @@ export function useThreadInChat({
   const here = useCodeModeState().proposal?.name ?? null;
   /** The proposals asked about by name: once each, at arrival. */
   const proposalsAskedRef = useRef(new Set<string>());
+  /**
+   * The setup whose brief is on its way, until it is sent: the open chat is
+   * the setup's, also when the brief's picture gave it a session that the
+   * thread does not have yet.
+   */
+  const briefFor = useRef<string | null>(null);
   useEffect(() => {
     const now = threadRef.current;
     if (currentSessionId !== null && now !== null) {
       if (threadHasSession(now, currentSessionId)) return;
+      if (briefFor.current === now.setup.id) return;
     }
     /*
      * The setup first: the session the chat opened with may be any chat,
@@ -281,23 +292,51 @@ export function useThreadInChat({
    * setup in code mode with nothing said yet. A reload does not send it
    * again -- by then content has linked the session (the thread has a
    * segment), and until it has, this tab remembers it sent it.
+   *
+   * Sent, not asked to be: its picture is uploaded first, and the connection
+   * can go, or the free AI run out, meanwhile. It is then sent again once the
+   * assistant can take it, or it would be lost and the first version with it.
    */
-  const briefAskedRef = useRef<string | null>(null);
+  const briefSentRef = useRef<string | null>(null);
+  const briefSendingRef = useRef(false);
+  const [briefTries, setBriefTries] = useState(0);
   const sendBriefRef = useRef(sendBrief);
   sendBriefRef.current = sendBrief;
   useEffect(() => {
     if (thread === null || busy || phase !== "code" || !canSendBrief) return;
-    if (currentSessionId !== null || thread.segments.length > 0) return;
-    const id = thread.setup.id;
-    if (briefAskedRef.current === id || briefSent(id)) return;
-    if (thread.setup.brief.trim() === "") return;
-    briefAskedRef.current = id;
-    markBriefSent(id);
-    // Its turn builds the first version, and how it ends decides when that
-    // is done (`setupMode.ts`).
-    if (thread.setup.firstVersion !== null) noteFirstTurnSent();
-    sendBriefRef.current(thread.setup);
-  }, [thread, busy, phase, canSendBrief, currentSessionId]);
+    const { setup } = thread;
+    const { id } = setup;
+    if (thread.segments.length > 0) return;
+    if (currentSessionId !== null && briefFor.current !== id) return;
+    if (briefSendingRef.current) return;
+    if (briefSentRef.current === id || briefSent(id)) return;
+    if (setup.brief.trim() === "") return;
+    briefFor.current = id;
+    briefSendingRef.current = true;
+    const wanted = () => briefFor.current === id;
+    void sendBriefRef
+      .current(setup, wanted)
+      .catch((error: unknown) => {
+        Internal.log.warn("The setup's prompt could not be sent", error);
+        return false;
+      })
+      .then((sent) => {
+        briefSendingRef.current = false;
+        if (sent) {
+          briefFor.current = null;
+          briefSentRef.current = id;
+          markBriefSent(id);
+          // Its turn builds the first version, and how it ends decides when
+          // that is done (`setupMode.ts`).
+          if (setup.firstVersion !== null) noteFirstTurnSent();
+        } else if (wanted()) {
+          setTimeout(
+            () => setBriefTries((tries) => tries + 1),
+            backoffDelayMs(Math.min(briefTries, 4) + 2),
+          );
+        }
+      });
+  }, [thread, busy, phase, canSendBrief, currentSessionId, briefTries]);
 
   /*
    * The first version's steps and how its turn went, after a reload: from
@@ -359,6 +398,7 @@ export function useThreadInChat({
     leftRef.current += 1;
     setupAnsweredRef.current = true;
     leaveOpenChatRef.current = false;
+    briefFor.current = null;
     setConversationThread(null);
     replaceAddress(withoutSetupParam(window.location.href));
   }, []);

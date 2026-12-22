@@ -38,7 +38,7 @@ const OPUS: AIModelInfo = {
 };
 const BUILD = "Build this sketchpad.";
 
-function setup(models: AIModelInfo[]) {
+function setup(models: AIModelInfo[], sends = () => true) {
   const chatRef = createRef<AIChatHandle>();
   const sent: unknown[] = [];
   function Chat() {
@@ -54,7 +54,7 @@ function setup(models: AIModelInfo[]) {
         onSelectModel={setSelected}
         onSendMessage={(text) => {
           sent.push(text);
-          return true;
+          return sends();
         }}
       />
     );
@@ -133,5 +133,31 @@ describe("a first message sent from outside the composer", () => {
     );
     build();
     expect(sent).toEqual([BUILD]);
+  });
+});
+
+describe("whether the chat took it", () => {
+  const picture = [{ key: "k1", name: "shop.png" }];
+
+  test("sent, or waiting for a model: yes", () => {
+    const one = setup([SONNET]);
+    act(() => expect(one.chatRef.current?.sendUserMessage(BUILD)).toBe(true));
+    const two = setup([SONNET, OPUS]);
+    act(() => expect(two.chatRef.current?.sendUserMessage(BUILD)).toBe(true));
+  });
+
+  test("could not be sent: no, and one the Studio sends again is not left as a failure", () => {
+    let connected = false;
+    const { chatRef, sent } = setup([SONNET], () => connected);
+    act(() =>
+      expect(chatRef.current?.sendUserMessage(BUILD, picture)).toBe(false),
+    );
+    expect(screen.queryByText(BUILD)).toBeNull();
+    connected = true;
+    act(() =>
+      expect(chatRef.current?.sendUserMessage(BUILD, picture)).toBe(true),
+    );
+    expect(screen.getAllByText(BUILD)).toHaveLength(1);
+    expect(sent).toEqual([BUILD, BUILD]);
   });
 });

@@ -121,7 +121,9 @@ function chat(initial: Props) {
   const loadSession = jest.fn<void, [string]>();
   const newSession = jest.fn<void, []>();
   const readChat = jest.fn(async (_sessionId: string) => CODE_SESSION);
-  const sendBrief = jest.fn<void, [SetupForStudio]>();
+  const sendBrief = jest.fn<Promise<boolean>, [SetupForStudio, () => boolean]>(
+    async () => true,
+  );
   const hook = renderHook(
     ({ canSendBrief = true, ...props }: Props) =>
       useThreadInChat({
@@ -222,6 +224,55 @@ test("the brief waits for code mode and for the assistant", async () => {
     canSendBrief: true,
   });
   expect(sendBrief).toHaveBeenCalledTimes(1);
+});
+
+test("the connection is lost while the brief's picture uploads: not sent, so it is sent again when it is back", async () => {
+  at("/val?setup=setup-1");
+  const asked = content((query) => ("setupId" in query ? thread() : null));
+  const { result, sendBrief, rerender } = chat({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+    canSendBrief: false,
+  });
+  await waitFor(() => expect(result.current.view).not.toBe(null));
+  let settle: (sent: boolean) => void = () => {};
+  sendBrief.mockImplementationOnce(
+    () => new Promise((resolve) => (settle = resolve)),
+  );
+  const props = { phase: "code" as const, busy: false };
+  rerender({ ...props, currentSessionId: null, canSendBrief: true });
+  expect(sendBrief).toHaveBeenCalledTimes(1);
+  // The upload gives the chat its session, which is the setup's.
+  rerender({ ...props, currentSessionId: S1, canSendBrief: true });
+  rerender({ ...props, currentSessionId: S1, canSendBrief: false });
+  await act(async () => settle(false));
+  expect(asked).toEqual([{ setupId: "setup-1" }]);
+  expect(result.current.view).not.toBe(null);
+  expect(setupTabState().awaitingFirstTurn).toBe(false);
+  expect(storage.size).toBe(0);
+
+  rerender({ ...props, currentSessionId: S1, canSendBrief: true });
+  expect(sendBrief).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(storage.size).toBe(1));
+  rerender({ ...props, currentSessionId: S1, canSendBrief: false });
+  rerender({ ...props, currentSessionId: S1, canSendBrief: true });
+  expect(sendBrief).toHaveBeenCalledTimes(2);
+});
+
+test("the brief does not go into another chat opened while its picture uploads", async () => {
+  at("/val?setup=setup-1");
+  content(() => thread());
+  const { result, sendBrief } = chat({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+  });
+  await waitFor(() => expect(sendBrief).toHaveBeenCalledTimes(1));
+  const wanted = sendBrief.mock.calls[0][1];
+  sendBrief.mockClear();
+  act(() => result.current.onLoadSession(OTHER));
+  expect(wanted()).toBe(false);
 });
 
 test("a reload does not send the brief again: before content links it, and after", async () => {

@@ -533,6 +533,50 @@ test("the connection is lost while it builds, and the turn ends before it is bac
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
 });
 
+/** Two by two pixels. */
+const PICTURE = {
+  name: "shop.png",
+  dataUrl:
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNwaDgARAwQCgAoDgYBQzpj2gAAAABJRU5ErkJggg==",
+};
+
+test("the connection is lost while the brief's picture is uploaded: sent once it is back, and built", async ({
+  page,
+}) => {
+  await mock.setup(setup({ card: { closed: true }, picture: PICTURE }));
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await mock.aiScript({ steps: [report(PLAN)], response: ANSWER });
+  let uploads = 0;
+  let upload: () => void = () => {};
+  const held = new Promise<void>((resolve) => (upload = resolve));
+  await page.route("**/ai/images?**", async (route) => {
+    if (route.request().method() === "POST") {
+      uploads += 1;
+      await held;
+    }
+    await route.fallback();
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expect.poll(() => uploads, { timeout: 60_000 }).toBe(1);
+  await mock.aiOffline(true, { drop: true });
+  // Long enough for the Studio to have noticed.
+  await page.waitForTimeout(1_000);
+  upload();
+  await page.waitForTimeout(2_000);
+  expect((await mock.aiState()).prompts).toEqual([]);
+  await expectStage(page, "building");
+
+  await mock.aiOffline(false);
+  await expectStage(page, "ready");
+  const { prompts } = await mock.aiState();
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toMatchObject({ text: expect.stringContaining(BRIEF) });
+  expect(prompts[0].imageKeys).toHaveLength(1);
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+});
+
 test("everything can be edited while it builds, and is kept", async ({
   page,
 }) => {
