@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
   resetConversationThreads,
   setConversationThread,
@@ -8,10 +8,14 @@ import {
 import {
   noteFirstTurnSent,
   noteTurnEnded,
+  reportChatPhase,
   resetSetupTab,
   setupTabState,
 } from "../../hooks/setupMode";
-import { reportCodeMode } from "../../proposals/codeMode";
+import {
+  registerCodeModeTurnOn,
+  reportCodeMode,
+} from "../../proposals/codeMode";
 import { SetupPromptCard } from "./SetupMode";
 
 /**
@@ -95,4 +99,43 @@ test("stopped while open: the card stays, with Try again", () => {
   expect(setupTabState().closedHere).toBe(false);
   expect(screen.getByTestId("setup-card-failed")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Try again/ })).toBeTruthy();
+});
+
+describe("Try again with code mode off", () => {
+  const stopped = () => {
+    reportCodeMode({ name: "p1", displayName: "First version", on: false });
+    setConversationThread({ setup: setup(), segments: [] });
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, null);
+    render(<SetupPromptCard />);
+  };
+  const tryAgain = () =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    });
+  afterEach(() => registerCodeModeTurnOn(null));
+
+  test("on first, and asked once the chat is in its part", async () => {
+    const turnOn = jest.fn(() => Promise.resolve(null));
+    registerCodeModeTurnOn(turnOn);
+    stopped();
+    act(() => reportChatPhase("content"));
+    await tryAgain();
+    await tryAgain();
+    expect(turnOn).toHaveBeenCalledTimes(1);
+    expect(setupTabState().awaitingFirstTurn).toBe(false);
+    await act(async () => reportChatPhase("code"));
+    expect(setupTabState()).toMatchObject({
+      awaitingFirstTurn: true,
+      closedHere: true,
+    });
+  });
+
+  test("not turned on: nothing is asked, and it is still stopped", async () => {
+    registerCodeModeTurnOn(() => Promise.resolve("You may not turn it on."));
+    stopped();
+    await tryAgain();
+    expect(setupTabState().awaitingFirstTurn).toBe(false);
+    expect(screen.getByTestId("setup-card-failed")).toBeTruthy();
+  });
 });

@@ -387,7 +387,7 @@ export function useAI(
           .then((res) => {
             // The first version's steps, and how the turn that builds it
             // ended, when this is a part of its conversation.
-            replaySetupSession(sessionId, res?.entries ?? null, turnsSeen);
+            replaySetupSession(sessionId, res, turnsSeen);
             return res;
           })
           .catch((err: unknown) => {

@@ -10,6 +10,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -21,6 +22,8 @@ import { StudioMark } from "../shell/ValLogo";
 import type { ShellLogo } from "../shell/types";
 import { useAIChatActions } from "../AIChatActionsContext";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
+import { toast } from "../designSystem/sonner";
+import { codeModeState, turnOnCodeMode } from "../../proposals/codeMode";
 import { useSiteLinks } from "../../hooks/conversationThread";
 import {
   CARRY_ON_BUILDING,
@@ -32,6 +35,7 @@ import {
   noteSetupReady,
   useSetupMode,
   useSetupModeFact,
+  whenChatInCodeMode,
   type BuildStepView,
   type SetupMode,
 } from "../../hooks/setupMode";
@@ -298,6 +302,7 @@ export function SetupPromptCard({
 } = {}) {
   const mode = useSetupMode();
   const { askAssistant } = useAIChatActions();
+  const codeMode = useInCodeMode();
   const reducedMotion = usePrefersReducedMotion();
   const [closing, setClosing] = useState(false);
   const setupId = mode.kind === "on" ? mode.setupId : null;
@@ -336,10 +341,12 @@ export function SetupPromptCard({
   }, [readyWhileOpen, stayWhenReady]);
   const tryAgain = useCallback(() => {
     if (setupId === null) return;
-    noteFirstTurnSent();
-    closeSetupCard(setupId);
-    askAssistant(CARRY_ON_BUILDING);
-  }, [setupId, askAssistant]);
+    codeMode.run(() => {
+      noteFirstTurnSent();
+      closeSetupCard(setupId);
+      askAssistant(CARRY_ON_BUILDING);
+    });
+  }, [setupId, askAssistant, codeMode]);
   if (mode.kind === "off") return null;
   return (
     <>
@@ -657,17 +664,76 @@ export function SetupBuildPill() {
   );
 }
 
+/** How long the chat gets to be in code mode's part once it is on. */
+const CHAT_WAIT_MS = 30_000;
+
+/**
+ * Runs what asks the assistant to build, in code mode: turned on first where
+ * it is off. The assistant has the tools for the site's code only there, so
+ * asked without it, it built nothing and its answer still ended well.
+ */
+export function useInCodeMode(): {
+  run: (ask: () => void) => void;
+  turningOn: boolean;
+} {
+  const { openAIChat } = useAIChatActions();
+  const [turningOn, setTurningOn] = useState(false);
+  const askedRef = useRef(false);
+  const run = useCallback(
+    (ask: () => void) => {
+      if (askedRef.current) return;
+      if (codeModeState().proposal?.on !== false) {
+        ask();
+        return;
+      }
+      askedRef.current = true;
+      setTurningOn(true);
+      // The chat is what the message is sent from, in its own part.
+      openAIChat();
+      void (async () => {
+        const refused = await turnOnCodeMode();
+        const there =
+          refused === null && (await whenChatInCodeMode(CHAT_WAIT_MS));
+        askedRef.current = false;
+        setTurningOn(false);
+        if (there) {
+          ask();
+          return;
+        }
+        toast.error(
+          refused !== null
+            ? "Code mode could not be turned on"
+            : "The assistant could not be asked",
+          {
+            description:
+              refused ?? "The chat was not ready in time. Nothing was sent.",
+            action: { label: "Try again", onClick: () => runRef.current(ask) },
+          },
+        );
+      })();
+    },
+    [openAIChat],
+  );
+  const runRef = useRef(run);
+  runRef.current = run;
+  return useMemo(() => ({ run, turningOn }), [run, turningOn]);
+}
+
 /** Try again, where the first version stopped: the assistant carries on. */
 function TryAgainButton() {
   const { askAssistant } = useAIChatActions();
+  const codeMode = useInCodeMode();
   return (
     <button
       type="button"
-      onClick={() => {
-        noteFirstTurnSent();
-        askAssistant(CARRY_ON_BUILDING);
-      }}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised"
+      disabled={codeMode.turningOn}
+      onClick={() =>
+        codeMode.run(() => {
+          noteFirstTurnSent();
+          askAssistant(CARRY_ON_BUILDING);
+        })
+      }
+      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised disabled:opacity-60"
     >
       <RotateCcw size={12} /> Try again
     </button>

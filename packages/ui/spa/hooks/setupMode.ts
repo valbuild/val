@@ -15,7 +15,7 @@ import { z } from "zod";
 import { Internal } from "@valbuild/core";
 import type { AITranscriptEntry } from "@valbuild/shared/internal";
 import { changesCode } from "../proposals/changesCode";
-import { retryWithBackoff } from "../utils/retryWithBackoff";
+import { RETRY_ATTEMPTS, retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   codeModeState,
   setupIdOf,
@@ -141,9 +141,15 @@ export type SetupTabState = {
   /**
    * The parts of the setup's conversation that have been read. One that has
    * not may hold a later turn than the one known, so the first version is
-   * not ready before it is.
+   * not ready before it is. `false` for one that cannot say which turns were
+   * in it: content keeps no transcript of it, or not all of it.
    */
-  partsRead: readonly string[];
+  partsRead: ReadonlyMap<string, boolean>;
+  /**
+   * The phase the open chat is in place for: in the session it goes on in,
+   * or a new one. `null` while it is on its way there, or not open.
+   */
+  chatPhase: "content" | "code" | null;
   /*
    * Arriving with `?setup=<id>` (`SetupMode`'s `arriving`): nothing but the
    * setup's frame is drawn until both of these are known, so the Studio
@@ -172,7 +178,8 @@ const EMPTY: SetupTabState = {
   turnRunning: false,
   lastEnded: null,
   watched: null,
-  partsRead: [],
+  partsRead: new Map(),
+  chatPhase: null,
   setupAnswered: false,
   located: false,
   arrivalTimedOut: false,
@@ -211,6 +218,7 @@ export function useSetupTab(): SetupTabState {
 export function resetSetupTab(state: Partial<SetupTabState> = {}): void {
   known = null;
   transcripts.clear();
+  incompleteReads.clear();
   set({ ...EMPTY, ...state });
 }
 
@@ -372,7 +380,21 @@ export const CARRY_ON_BUILDING =
  * grows, so of two reads the one that reaches further is the newer, whichever
  * came first.
  */
-const transcripts = new Map<string, readonly AITranscriptEntry[]>();
+const transcripts = new Map<string, SetupTranscript>();
+
+/** How many times each part was read without all of it being there. */
+const incompleteReads = new Map<string, number>();
+
+/** A chat's transcript, as `GET .../transcript` answers it. */
+export type SetupTranscript = {
+  /**
+   * `false` when a question of the chat is not in it: being written this
+   * moment, or never written. Any question in it may then not be the one it
+   * looks to be -- the first one there is not known to be the brief.
+   */
+  complete: boolean;
+  entries: readonly AITranscriptEntry[];
+};
 
 function lastSeq(entries: readonly AITranscriptEntry[]): number {
   return entries.reduce((last, entry) => Math.max(last, entry.seq), 0);
@@ -380,7 +402,7 @@ function lastSeq(entries: readonly AITranscriptEntry[]): number {
 
 /** Whether this tab has read `sessionId`, as a part of the setup. */
 export function setupSessionRead(sessionId: string): boolean {
-  return tab.partsRead.includes(sessionId);
+  return tab.partsRead.has(sessionId);
 }
 
 /**
@@ -389,33 +411,47 @@ export function setupSessionRead(sessionId: string): boolean {
  * the first version went are taken from the whole of it, as far as it is
  * read: Try again runs in whichever part the chat is in.
  *
- * `entries` is `null` where content keeps no transcript: there is nothing
- * more to learn of that part. `turnsSeen` is {@link setupTurnsSeen} from
+ * `transcript` is `null` where content keeps none: there is nothing more to
+ * learn of that part. One that is not `complete` tells the steps and not the
+ * turns, and counts as read once it has been that way as many times as it is
+ * asked for: until then, what is missing may be on its way. `turnsSeen` is {@link setupTurnsSeen} from
  * before it was asked for. Returns the entries of the conversation in order,
  * or `null` for a chat that is not the setup's.
  */
 export function replaySetupSession(
   sessionId: string,
-  entries: readonly AITranscriptEntry[] | null,
+  transcript: SetupTranscript | null,
   turnsSeen: number,
 ): AITranscriptEntry[] | null {
   const segments = threadOfTab()?.segments ?? [];
   if (partOf(sessionId) === -1) return null;
   const before = transcripts.get(sessionId);
   if (
-    entries !== null &&
-    (before === undefined || lastSeq(entries) >= lastSeq(before))
+    transcript !== null &&
+    (before === undefined ||
+      lastSeq(transcript.entries) >= lastSeq(before.entries))
   ) {
-    transcripts.set(sessionId, entries);
+    transcripts.set(sessionId, transcript);
   }
   const all = segments.flatMap(
-    (segment) => transcripts.get(segment.sessionId) ?? [],
+    (segment) => transcripts.get(segment.sessionId)?.entries ?? [],
   );
   replayBuildSteps(all);
   replayBuildingTurn(turnsSeen);
   // Last, so the part is never read without what it says.
-  if (!setupSessionRead(sessionId)) {
-    set({ ...tab, partsRead: [...tab.partsRead, sessionId] });
+  const whole = transcript?.complete === true;
+  if (transcript !== null && !whole) {
+    const reads = (incompleteReads.get(sessionId) ?? 0) + 1;
+    incompleteReads.set(sessionId, reads);
+    if (reads < RETRY_ATTEMPTS) return all;
+  }
+  if (
+    whole ? tab.partsRead.get(sessionId) !== true : !setupSessionRead(sessionId)
+  ) {
+    set({
+      ...tab,
+      partsRead: new Map([...tab.partsRead, [sessionId, whole]]),
+    });
   }
   return all;
 }
@@ -551,7 +587,9 @@ function latestBuildingTurn(): BuildingTurnRead | null {
   segments.forEach(({ sessionId }, index) => {
     let turn: (BuildingTurnRead & { turnId: string }) | null = null;
     let first = index === 0;
-    for (const entry of transcripts.get(sessionId) ?? []) {
+    const transcript = transcripts.get(sessionId);
+    if (transcript?.complete !== true) return;
+    for (const entry of transcript.entries) {
       if (entry.kind === "user" && entry.from === "person") {
         if (latest !== null) latest.passed = true;
         const asked = first || saysCarryOn(entry.content);
@@ -965,23 +1003,30 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
    */
   const sessions = input.sessions ?? [];
   const known = state.buildingTurn;
-  const unread =
+  const later =
     known === null
       ? sessions
       : known.at === null
         ? []
         : sessions.slice(sessions.indexOf(known.at.sessionId) + 1);
-  const allRead = unread.every((each) => state.partsRead.includes(each));
+  const allRead = later.every((each) => state.partsRead.has(each));
+  /** One of them cannot say which turns were in it, so the steps have to. */
+  const unsaid =
+    allRead && later.some((each) => state.partsRead.get(each) === false);
   /*
    * The turn that builds it did, to the end. A turn that failed or was
    * stopped did not, whatever steps it reported. Only where no turn is known
-   * to build it -- content that keeps no transcript -- do its steps say so.
+   * to build it -- content that keeps no transcript, or not all of it -- do
+   * its steps say so; with steps left and nobody at work, it stopped.
    */
   const incomplete =
-    known !== null &&
-    known.needsSteps &&
-    firstTurn?.status === "ok" &&
-    !allDone;
+    !allDone &&
+    (firstTurn !== null
+      ? firstTurn.status === "ok" && (known?.needsSteps === true || unsaid)
+      : known === null &&
+        unsaid &&
+        !working &&
+        state.watched?.running === false);
   const finished =
     firstTurn !== null
       ? firstTurn.status === "ok" && !incomplete
@@ -1054,6 +1099,31 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     readyHere: state.readyHere,
     tellOver: left && !readyOnServer && !state.readyHere,
   };
+}
+
+/** Where the open chat is: `useThreadInChat`, as it moves. */
+export function reportChatPhase(phase: SetupTabState["chatPhase"]): void {
+  if (tab.chatPhase !== phase) set({ ...tab, chatPhase: phase });
+}
+
+/**
+ * Whether the open chat is in place for code mode, waiting for it to get
+ * there: a prompt sent before would go to the content part it is leaving.
+ * `false` after `timeoutMs` without.
+ */
+export function whenChatInCodeMode(timeoutMs: number): Promise<boolean> {
+  if (tab.chatPhase === "code") return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = (there: boolean) => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(there);
+    };
+    const unsubscribe = subscribe(() => {
+      if (tab.chatPhase === "code") done(true);
+    });
+    const timer = setTimeout(() => done(false), timeoutMs);
+  });
 }
 
 let last: {
