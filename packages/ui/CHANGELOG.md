@@ -1,5 +1,23 @@
 # @valbuild/ui
 
+## 0.165.1
+
+### Patch Changes
+
+- [#1222](https://github.com/valbuild/val/pull/1222) [`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae) Thanks [@freekh](https://github.com/freekh)! - When one of your project's AI keys is turned down by its provider (revoked or out of credit, say), the assistant no longer picks that provider's model as its default. It starts on a model from a provider that answered.
+
+- [#1221](https://github.com/valbuild/val/pull/1221) [`7d82455`](https://github.com/valbuild/val/commit/7d8245520b4efa5a8d89c6ffdc74aa65df496006) Thanks [@freekh](https://github.com/freekh)! - **Requests in the Studio.**
+
+  - A request about a proposal now opens at the proposal's own address, where the work is, rather than on the site.
+  - Declining a request no longer lets an earlier refresh bring it back for a moment.
+  - When many notices are open at once, the stack now scrolls rather than reaching above the window.
+
+- [#1222](https://github.com/valbuild/val/pull/1222) [`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae) Thanks [@freekh](https://github.com/freekh)! - **Opening a new site from val.build no longer flashes the full Studio first.** Until the Studio knows whether your first version is still being built, it shows only the preview and your prompt card, so it never jumps from the full Studio to the card. If there is nothing to build, the Studio opens as usual, with the panel and preview your link asked for.
+
+  **When your first version is done while the card is still open, the card moves into the assistant by itself,** just as it does when you close it, and stays closed after a reload. If the build stopped, the card stays open so you can try again.
+
+  **The progress bar on a new site's first version only moves forward.** If the assistant adds more steps partway through, the part already filled stays filled and the new steps share the rest. Reloading the page shows the same progress or more.
+
 ## 0.165.0
 
 ### Patch Changes
