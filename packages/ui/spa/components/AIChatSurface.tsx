@@ -12,6 +12,7 @@ import { useGetNavPath } from "./ValFieldProvider";
 import { VAL_AI_SESSION_STORAGE_KEY } from "@valbuild/shared/internal";
 import { AIChat, type AIChatHandle } from "./AIChat";
 import { useAI } from "../hooks/useAI";
+import { aiCreditsState } from "./aiCreditsModel";
 import { useAIChatActions } from "./AIChatActionsContext";
 import {
   useAICredits,
@@ -202,24 +203,29 @@ function ConnectedChat({ className }: { className?: string }) {
   );
   /*
    * Setup mode says why the first version cannot be built, beside what
-   * helps. Read as the composer is: connected and still no model is no key.
+   * helps. Read as the composer is: connected and still no model is no key,
+   * and spent credits send nothing. The brief waits for either, unsent, and
+   * goes by itself once it can.
    */
   const refreshModels = useRefreshAIModels();
   const unreachable = unavailable?.message ?? null;
   const retryConnection = unavailable?.retry;
   const noModel = isConnected && availableModel === null;
+  const spent = aiCreditsState(credits) === "out" ? credits : null;
   useEffect(() => {
     reportAssistantUnavailable(
       authError
         ? { kind: "signed-out" }
         : unreachable !== null
           ? { kind: "assistant-unreachable", message: unreachable }
-          : noModel
-            ? { kind: "no-model" }
-            : null,
+          : spent !== null
+            ? { kind: "out-of-credits", credits: spent }
+            : noModel
+              ? { kind: "no-model" }
+              : null,
       retryConnection ?? refreshModels,
     );
-  }, [authError, unreachable, noModel, retryConnection, refreshModels]);
+  }, [authError, unreachable, spent, noModel, retryConnection, refreshModels]);
   /** While the first version is built, what is asked waits for it. */
   const firstVersionBuilding = useSetupModeFact(isFirstVersionBuilding);
   const thread = useThreadInChat({
@@ -229,7 +235,8 @@ function ConnectedChat({ className }: { className?: string }) {
     loadSession,
     newSession,
     readChat: readChatMessages,
-    canSendBrief: isConnected && !authError && availableModel !== null,
+    canSendBrief:
+      isConnected && !authError && availableModel !== null && spent === null,
     sendBrief,
   });
 

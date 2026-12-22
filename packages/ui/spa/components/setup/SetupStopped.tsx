@@ -1,7 +1,14 @@
-import { ChevronRight, RotateCcw, TriangleAlert } from "lucide-react";
+import {
+  ChevronRight,
+  KeyRound,
+  RotateCcw,
+  TriangleAlert,
+  Zap,
+} from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { SetupLogLine } from "../../hooks/setupLog";
 import { useAskingToBuild } from "../../hooks/setupMode";
+import { aiCreditsOutMessage, type AICredits } from "../aiCreditsModel";
 import { cn } from "../designSystem/cn";
 import { SetupWindow } from "./SetupWindow";
 
@@ -29,6 +36,12 @@ export type SetupStop =
     }
   /** Signing in is at `signInHref`, which comes back to this page. */
   | { kind: "signed-out"; signInHref: string }
+  /** The free AI from Val is used up, or not to be had now. */
+  | {
+      kind: "out-of-credits";
+      credits: AICredits;
+      onTryAgain: () => void | Promise<void>;
+    }
   /** No AI model answers this project; a key can have been added since. */
   | { kind: "no-model"; onTryAgain: () => void | Promise<void> };
 
@@ -60,7 +73,7 @@ export function SetupStopped({
           aria-hidden="true"
           className="shrink-0 text-fg-warning-primary-alt"
         />
-        <b className="font-semibold">{TITLES[stop.kind]}</b>
+        <b className="font-semibold">{titleOf(stop)}</b>
       </div>
       <Why stop={stop} />
       <SetupWindow lines={lines} />
@@ -72,12 +85,24 @@ export function SetupStopped({
   );
 }
 
-const TITLES: Record<SetupStop["kind"], string> = {
+function titleOf(stop: SetupStop): string {
+  return stop.kind === "out-of-credits"
+    ? aiCreditsOutMessage(stop.credits).title
+    : TITLES[stop.kind];
+}
+
+const TITLES: Record<Exclude<SetupStop["kind"], "out-of-credits">, string> = {
   "turn-failed": "The first version could not be finished",
   "preview-failed": "The preview could not be built",
   "assistant-unreachable": "The assistant could not be reached",
   "signed-out": "You have been signed out",
   "no-model": "The assistant has no AI key",
+};
+
+/** What it says when it is still stopped, where nothing else says so. */
+const STILL: Partial<Record<SetupStop["kind"], string>> = {
+  "no-model": "There is still no AI key.",
+  "out-of-credits": "The free AI is still not available.",
 };
 
 /**
@@ -103,6 +128,7 @@ function Again({ stop }: { stop: SetupStop }) {
       </a>
     );
   }
+  const still = asked === "still" ? STILL[stop.kind] : undefined;
   const tryAgain = async () => {
     setAsked("asking");
     await stop.onTryAgain();
@@ -110,21 +136,24 @@ function Again({ stop }: { stop: SetupStop }) {
   };
   return (
     <>
-      <CardButton primary disabled={trying} onClick={() => void tryAgain()}>
+      <CardButton
+        // On spent credits, the ways to get more come first.
+        primary={stop.kind !== "out-of-credits"}
+        disabled={trying}
+        onClick={() => void tryAgain()}
+      >
         <RotateCcw size={13} aria-hidden="true" />{" "}
         {trying ? "Trying again…" : "Try again"}
       </CardButton>
       <span
         role="status"
         className={
-          asked === "still" && stop.kind === "no-model"
+          still !== undefined
             ? "order-last basis-full text-[12.5px] text-fg-secondary"
             : "sr-only"
         }
       >
-        {asked === "still" && stop.kind === "no-model"
-          ? "There is still no AI key."
-          : ""}
+        {still ?? ""}
       </span>
     </>
   );
@@ -189,6 +218,18 @@ function Why({ stop }: { stop: SetupStop }) {
           carries on.
         </p>
       );
+    case "out-of-credits":
+      return (
+        <>
+          <p className={cn(said, "pl-[25px]")}>
+            Your prompt and what was built are kept.{" "}
+            {stop.credits.actions.upgrade !== null
+              ? "Upgrade, or use an AI key of your own, and come back here: the assistant can then go on."
+              : "Use an AI key of your own and come back here: the assistant can then go on."}
+          </p>
+          <CreditsActions credits={stop.credits} />
+        </>
+      );
     case "no-model":
       return (
         <p className={cn(said, "pl-[25px]")}>
@@ -197,6 +238,33 @@ function Why({ stop }: { stop: SetupStop }) {
         </p>
       );
   }
+}
+
+/** The chat's own two ways on (`AICreditsActions`), as the card draws them. */
+function CreditsActions({ credits }: { credits: AICredits }) {
+  const { upgrade, ownKey } = credits.actions;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {upgrade !== null && (
+        <a
+          href={upgrade.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={cardButtonClass(true)}
+        >
+          <Zap size={13} aria-hidden="true" /> {upgrade.label}
+        </a>
+      )}
+      <a
+        href={ownKey.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={cardButtonClass(upgrade === null)}
+      >
+        <KeyRound size={13} aria-hidden="true" /> {ownKey.label}
+      </a>
+    </div>
+  );
 }
 
 export function cardButtonClass(primary: boolean): string {

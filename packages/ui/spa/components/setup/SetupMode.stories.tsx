@@ -572,6 +572,35 @@ export const CardNoModel: Story = {
   render: () => <Unavailable why={{ kind: "no-model" }} />,
 };
 
+/** The free AI from Val is used up: the ways to get more, as in the chat. */
+export const CardOutOfCredits: Story = {
+  render: () => (
+    <Unavailable
+      why={{
+        kind: "out-of-credits",
+        credits: {
+          active: true,
+          available: false,
+          percentLeft: 0,
+          level: "out",
+          reason: "spent",
+          spentByPhase: { setup: 4, code: 96, content: 0 },
+          actions: {
+            upgrade: {
+              label: "Upgrade to Pro",
+              url: "https://admin.val.build/~/acme?section=billing",
+            },
+            ownKey: {
+              label: "Use your own OpenAI or Anthropic key",
+              url: "https://admin.val.build/~/acme/bakery/ai?add=mine",
+            },
+          },
+        },
+      }}
+    />
+  ),
+};
+
 /** The pill in the preview's header. */
 function Pill() {
   return (

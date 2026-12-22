@@ -26,6 +26,7 @@ import {
   resetProposalBuild,
   setProposalBuildState,
 } from "../../proposals/proposalBuildStore";
+import type { AICredits } from "../aiCreditsModel";
 import { SetupPromptCard, setupChromeOf } from "./SetupMode";
 import { SetupStopped } from "./SetupStopped";
 
@@ -308,7 +309,28 @@ const STOPS: [string, () => void][] = [
     "no AI key",
     () => reportAssistantUnavailable({ kind: "no-model" }, () => {}),
   ],
+  [
+    "out of free AI",
+    () =>
+      reportAssistantUnavailable(
+        { kind: "out-of-credits", credits: CREDITS },
+        () => {},
+      ),
+  ],
 ];
+
+const CREDITS: AICredits = {
+  active: true,
+  available: false,
+  percentLeft: 0,
+  level: "out",
+  reason: "spent",
+  spentByPhase: { setup: 4, code: 96, content: 0 },
+  actions: {
+    upgrade: { label: "Upgrade to Pro", url: "https://admin.val.build/pro" },
+    ownKey: { label: "Use your own key", url: "https://admin.val.build/key" },
+  },
+};
 
 describe.each(STOPS)("stopped: %s", (_name, stop) => {
   test("the card tries again, and goes on in the assistant with nothing held back", () => {
@@ -356,6 +378,38 @@ test("Try again says so when there is still no AI key", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   });
   expect(screen.getByText("There is still no AI key.")).toBeTruthy();
+});
+
+test("out of free AI: why, and the chat's ways to get more", async () => {
+  render(<SetupPromptCard />);
+  const spent = (credits: AICredits) =>
+    act(() =>
+      reportAssistantUnavailable(
+        { kind: "out-of-credits", credits },
+        async () => {},
+      ),
+    );
+  spent(CREDITS);
+  expect(screen.getByText("You've used your free AI.")).toBeTruthy();
+  const link = (name: string) =>
+    screen.queryByRole("link", { name })?.getAttribute("href");
+  expect(link("Upgrade to Pro")).toBe("https://admin.val.build/pro");
+  expect(link("Use your own key")).toBe("https://admin.val.build/key");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  });
+  expect(screen.getByText("The free AI is still not available.")).toBeTruthy();
+  // On Pro already: nothing to upgrade to.
+  spent({
+    ...CREDITS,
+    reason: "paused_today",
+    actions: { ...CREDITS.actions, upgrade: null },
+  });
+  expect(screen.getByText(/^Free AI is paused for today/)).toBeTruthy();
+  expect(link("Upgrade to Pro")).toBeUndefined();
+  expect(link("Use your own key")).toBe("https://admin.val.build/key");
+  act(() => reportAssistantUnavailable(null, () => {}));
+  expect(screen.getByTestId("setup-card-building")).toBeTruthy();
 });
 
 test("the preview could not be built: the error is under Details, and the assistant can fix it", () => {

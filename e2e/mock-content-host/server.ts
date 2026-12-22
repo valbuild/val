@@ -715,6 +715,11 @@ type State = {
    */
   setupUpdatesToLose: number;
   /**
+   * The person's free AI, as `ai_get_credits` is answered; `undefined` for a
+   * content service without it, which never answers.
+   */
+  credits: unknown;
+  /**
    * Relay a chat's turns to every other Studio, as home does to those that
    * watch it (`ai_watched`), and answer a watch with whether one runs: see
    * `watchSession`.
@@ -849,6 +854,7 @@ function emptyState(): State {
     aiPrompts: [],
     setups: new Map(),
     setupUpdatesToLose: 0,
+    credits: undefined,
     relayTurns: false,
     aiReleased: new Set(),
     tour: null,
@@ -6073,6 +6079,11 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { ok: true });
     return;
   }
+  if (action === "credits" && req.method === "POST") {
+    state.credits = (await readJsonBody<{ credits?: unknown }>(req))?.credits;
+    json(res, 200, { ok: true });
+    return;
+  }
   if (action === "setup-updates-lost" && req.method === "POST") {
     const body = await readJsonBody<{ count?: number }>(req);
     state.setupUpdatesToLose = body?.count ?? 0;
@@ -6707,6 +6718,17 @@ aiWss.on("connection", (socket) => {
               firstVersion?: unknown;
             },
           ),
+        }),
+      );
+      return;
+    }
+    if (message.type === "ai_get_credits" && typeof message.id === "string") {
+      if (state.credits === undefined) return;
+      socket.send(
+        JSON.stringify({
+          type: "ai_credits",
+          id: message.id,
+          credits: state.credits,
         }),
       );
       return;

@@ -263,12 +263,25 @@ describe("setup mode", () => {
       const mode = setupModeOf(input());
       return mode.kind === "on" ? mode.status : mode.kind;
     };
-    reportAssistantUnavailable({ kind: "no-model" }, () => {});
-    expect(status()).toBe("failed");
-    // A turn that runs has a model.
-    reportSetupTurnRunning(true);
-    expect(status()).toBe("building");
-    reportSetupTurnRunning(false);
+    const noCredits: AssistantUnavailable = {
+      kind: "out-of-credits",
+      credits: {
+        active: true,
+        available: false,
+        percentLeft: 0,
+        level: "out",
+        spentByPhase: { setup: 0, code: 100, content: 0 },
+        actions: { upgrade: null, ownKey: { label: "Use your key", url: "/" } },
+      },
+    };
+    for (const why of [{ kind: "no-model" as const }, noCredits]) {
+      reportAssistantUnavailable(why, () => {});
+      expect(status()).toBe("failed");
+      // A turn that runs has a model, and is paid for.
+      reportSetupTurnRunning(true);
+      expect(status()).toBe("building");
+      reportSetupTurnRunning(false);
+    }
     reportAssistantUnavailable(null, () => {});
     expect(status()).toBe("building");
     reportBuildSteps(PLAN);

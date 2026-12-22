@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { MOCK_PROPOSAL } from "../http/config";
-import type { MockSetupInput } from "../http/httpMode";
+import type { MockCredits, MockSetupInput } from "../http/httpMode";
 import { mock, openHttpStudio, sessionCookie } from "./codeModeStudio";
 
 /**
@@ -187,6 +187,69 @@ test("the card over the preview, closed into the assistant, everything editable 
     .poll(async () => (await mock.setups())[0].firstVersion?.status)
     .toBe("ready");
   await shot(page, "13-setup-ready");
+});
+
+test("out of free AI: the brief waits with the ways to get more, and goes once there is some", async ({
+  page,
+}) => {
+  const credits: MockCredits = {
+    active: true,
+    available: false,
+    percentLeft: 0,
+    level: "out",
+    reason: "spent",
+    spentByPhase: { setup: 4, code: 96, content: 0 },
+    actions: {
+      upgrade: { label: "Upgrade to Pro", url: "https://admin.val.build/pro" },
+      ownKey: {
+        label: "Use your own OpenAI or Anthropic key",
+        url: "https://admin.val.build/key",
+      },
+    },
+  };
+  const prompts = async () =>
+    (await mock.aiState()).prompts.filter((each) => !each.hidden);
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.credits(credits);
+  await mock.aiScript({
+    steps: [
+      { type: "tool", name: "report_build_steps", arguments: PLAN },
+      { type: "pause", ms: 60_000 },
+    ],
+    response: READY_ANSWER,
+  });
+  await arrive(page);
+  const card = studioOf(page).getByTestId("setup-card-failed");
+  await expect(card.getByText("You've used your free AI.")).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(
+    card.getByRole("link", { name: "Upgrade to Pro" }),
+  ).toHaveAttribute("href", "https://admin.val.build/pro");
+  await expect(
+    card.getByRole("link", { name: "Use your own OpenAI or Anthropic key" }),
+  ).toHaveAttribute("href", "https://admin.val.build/key");
+  await shot(page, "12-setup-card-credits");
+  await card.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    card.getByText("The free AI is still not available."),
+  ).toBeVisible();
+  expect(await prompts()).toHaveLength(0);
+
+  // Upgraded, in another tab.
+  await mock.credits({
+    ...credits,
+    available: true,
+    percentLeft: 90,
+    level: "plenty",
+    reason: undefined,
+  });
+  await card.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    studioOf(page).getByText("Step 1 of 3", { exact: true }),
+  ).toBeVisible({ timeout: 30_000 });
+  expect(await prompts()).toHaveLength(1);
 });
 
 test("a reload keeps the card closed and the steps where they were", async ({

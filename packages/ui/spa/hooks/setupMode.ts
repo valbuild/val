@@ -24,6 +24,7 @@ import {
   subscribeCodeMode,
 } from "../proposals/codeMode";
 import type { AITool, AIWatchedMessage } from "./useAIWebSocket";
+import type { AICredits } from "../components/aiCreditsModel";
 import {
   conversationThread,
   proposalFactsNow,
@@ -77,12 +78,14 @@ export type BuildStepView = BuildStep & {
 
 /**
  * Why the assistant cannot start, or carry on, as the Studio's connection
- * to it says: given up on, signed out, or with no AI key to answer with.
+ * to it says: given up on, signed out, with the free AI from Val used up (or
+ * not to be had now), or with no AI key to answer with.
  * Not while it connects or comes back by itself.
  */
 export type AssistantUnavailable =
   | { kind: "assistant-unreachable"; message: string }
   | { kind: "signed-out" }
+  | { kind: "out-of-credits"; credits: AICredits }
   | { kind: "no-model" };
 
 /** How a turn ended. */
@@ -1139,14 +1142,19 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
    * The assistant has more to do, and cannot. With its part over, and all of
    * the conversation read, only the preview's build is waited for, which does
    * not need it, unless that failed: then the assistant has to fix it. A turn
-   * that runs has a model, so that is no reason while one does.
+   * that runs has a model and is paid for, so neither is a reason while one
+   * does.
    */
   const previewAlone =
     finished && allRead && (input.buildError ?? null) === null;
   const unavailable =
     !ready &&
     !previewAlone &&
-    !(state.turnRunning && state.unavailable?.kind === "no-model")
+    !(
+      state.turnRunning &&
+      (state.unavailable?.kind === "no-model" ||
+        state.unavailable?.kind === "out-of-credits")
+    )
       ? state.unavailable
       : null;
   /*

@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 import { urlOf } from "@valbuild/shared/internal";
+import { useAIChatActions } from "../AIChatActionsContext";
 import { cn } from "../designSystem/cn";
 import { Avatar } from "../Avatar";
 import { StudioMark } from "../shell/ValLogo";
@@ -578,6 +579,8 @@ function stopOf(
       return { ...unavailable, onTryAgain: askForAssistantAgain };
     case "no-model":
       return { ...unavailable, onTryAgain: askForAssistantAgain };
+    case "out-of-credits":
+      return { ...unavailable, onTryAgain: askForAssistantAgain };
     case "signed-out":
       return { ...unavailable, signInHref: signInHref() };
     case undefined:
@@ -708,7 +711,9 @@ export function SetupBuildPill() {
           : mode.carryingOn
             ? "The assistant is working on it"
             : mode.unavailable !== null
-              ? "The assistant is not available"
+              ? mode.unavailable.kind === "out-of-credits"
+                ? "Free AI is not available"
+                : "The assistant is not available"
               : mode.buildError !== null
                 ? "The preview could not be built"
                 : "The first version stopped"}
@@ -757,6 +762,7 @@ function TryAgainButton({
   mode: Extract<SetupMode, { kind: "on" }>;
 }) {
   const { ask, asking } = useAskToBuild();
+  const { openAIChat } = useAIChatActions();
   const look =
     "inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised disabled:opacity-60";
   if (mode.unavailable?.kind === "signed-out") {
@@ -772,6 +778,8 @@ function TryAgainButton({
       disabled={asking}
       onClick={() => {
         if (mode.unavailable !== null) {
+          // Still spent: the assistant says so, with the ways to get more.
+          if (mode.unavailable.kind === "out-of-credits") openAIChat();
           void askForAssistantAgain();
           return;
         }

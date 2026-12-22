@@ -66,8 +66,11 @@ The pill keeps Try again from then on, after a reload too.
   Details, and Try again sends them to the assistant (`carryOnMessage`):
   building the same code again would only fail the same way.
 - **The assistant cannot start**: not reached, signed out ("Sign in and try
-  again"), or no AI key. The chat reports it (`reportAssistantUnavailable`), and
-  the build goes on by itself once it can.
+  again"), out of free AI, or no AI key. The chat reports it
+  (`reportAssistantUnavailable`), and the build goes on by itself once it can:
+  the brief waits, unsent. Out of free AI has the chat's two ways to get more,
+  Upgrade and a key of one's own. A turn that used up the last of it failed, and
+  Try again is there once there is more.
 - **After a reload** the transcript's `turn_ended` says how the last turn ended,
   so a stopped version is stopped, not being built for ever.
 
