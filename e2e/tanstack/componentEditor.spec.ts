@@ -104,6 +104,54 @@ test("a section's controls open it in the Components view", async ({
   await expect(page.getByTestId("component-fields")).toContainText("Hero");
 });
 
+/**
+ * A field's box is drawn outside the field and the component's has to be
+ * outside that, which only shows when the field fills the component. Every
+ * section of the showcase has padding, so it is taken away here.
+ */
+test("a component's outline goes around the boxes of its fields", async ({
+  page,
+}) => {
+  const frame = await openLanding(page);
+  const quote = sectionsOf(frame).nth(2);
+  await expect(quote).toBeVisible({ timeout: 60_000 });
+  await quote.locator("section").evaluate((section) => {
+    section.style.padding = "0";
+  });
+  // On the quote itself, so that its box is the wider one of a hovered field
+  await showControls(frame, quote);
+  const overhang = await quote.evaluate((item) => {
+    const outline = document
+      .querySelector("[data-val-component-outline]")
+      ?.getBoundingClientRect();
+    if (outline === undefined) {
+      throw new Error("the component has no outline");
+    }
+    // The inside of the outline's own line: a field's box may touch it
+    const line = 2;
+    return Array.from(item.querySelectorAll("[data-val-path]")).map((field) => {
+      const rect = field.getBoundingClientRect();
+      const style = getComputedStyle(field);
+      const box =
+        parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      return {
+        box,
+        most: Math.max(
+          outline.left + line - (rect.left - box),
+          outline.top + line - (rect.top - box),
+          rect.right + box - (outline.right - line),
+          rect.bottom + box - (outline.bottom - line),
+        ),
+      };
+    });
+  });
+  // The hovered field (3px) and the resting one (2px)
+  expect(overhang.map(({ box }) => box)).toEqual([3, 2]);
+  for (const { most } of overhang) {
+    expect(most).toBeLessThanOrEqual(0.01);
+  }
+});
+
 test.describe("arranging sections on the page", () => {
   test.afterEach(async ({ page }) => {
     await discardAll(page);
