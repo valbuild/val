@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -10,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from "react";
 
 /** A rectangle in the viewport: what `getBoundingClientRect` gives. */
@@ -92,20 +94,24 @@ const TOOLBAR_TEXT = "#fafafa";
 const TOOLBAR_HAIRLINE = "rgba(255, 255, 255, 0.14)";
 const BUTTON_HOVER = "rgba(255, 255, 255, 0.14)";
 
-/** What removing looks like: the button, and the item that would go. */
+/** What removing looks like. */
 const DANGER = "#dc2626";
 const DANGER_HOVER = "#b91c1c";
 /** Readable as an icon on the toolbar, which {@link DANGER} is not. */
 const DANGER_ICON = "#fca5a5";
 const DANGER_ICON_BACKGROUND = "rgba(248, 113, 113, 0.18)";
+/** The bin, pointed at or with its question open. */
+const BIN_ACTIVE: CSSProperties = {
+  background: DANGER_ICON_BACKGROUND,
+  color: DANGER_ICON,
+};
 
 /**
  * How far from the window's left edge the toolbar's right edge must stay for
- * all of it to be in the window: a little more than its own width, with the
- * buttons in it and with the question.
+ * all of it to be in the window: a little more than its own width. The
+ * question under it is narrower.
  */
 const TOOLBAR_ROOM = 208;
-const CONFIRM_ROOM = 272;
 
 /** The toolbar's height: its buttons, and the padding around them. */
 const TOOLBAR_HEIGHT = 32;
@@ -149,31 +155,12 @@ export function ItemControls({
   onRemove: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
-  const removeRef = useRef<HTMLButtonElement>(null);
-  // The question takes the place of the button that asked it, and with it the
-  // focus: on Cancel while it is asked, and back on the button after. Without
-  // this the keyboard would be on nothing, twice.
-  const asked = useRef(false);
-  useEffect(() => {
-    if (!confirming && asked.current) {
-      removeRef.current?.focus({ preventScroll: true });
-    }
-    asked.current = confirming;
-  }, [confirming]);
-  // Escape is an answer to the question wherever the focus is. Heard on the
-  // way down and kept, or the Studio would take it as its own: Escape on the
-  // page is also what turns Select off.
-  useEffect(() => {
-    if (!confirming) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setConfirming(false);
-    };
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
-  }, [confirming]);
+  const binRef = useRef<HTMLButtonElement>(null);
+  const cancel = () => {
+    setConfirming(false);
+    // The focus was in the question, which is gone
+    binRef.current?.focus({ preventScroll: true });
+  };
 
   return (
     <>
@@ -181,64 +168,57 @@ export function ItemControls({
         style={{
           position: "absolute",
           ...rect,
-          boxSizing: "border-box",
-          border: `2px solid ${confirming ? DANGER : color}`,
-          // What the question is about, marked where it is
-          background: confirming ? "rgba(220, 38, 38, 0.08)" : "transparent",
+          outline: `2px solid ${color}`,
+          outlineOffset: -2,
           pointerEvents: "none",
         }}
       />
-      {/* While the question is asked, answering it is all there is to do. */}
-      {!confirming && (
-        <>
-          {/* The outline is a handle too: a strip along each edge, inside the
+      {/* The outline is a handle too: a strip along each edge, inside the
               item, that starts the same drag as the toolbar's grip. Before the
               add buttons and the toolbar, so those stay on top of it. */}
-          {borderStrips(rect).map((strip) => (
-            <div
-              key={strip.edge}
-              {...{ [VAL_COMPONENT_BORDER_ATTRIBUTE]: strip.edge }}
-              onPointerDown={onStartDrag}
-              style={{
-                position: "absolute",
-                ...strip.style,
-                cursor: "grab",
-                touchAction: "none",
-              }}
-            />
-          ))}
-          <AddButton
-            title="Add a section before this one"
-            color={color}
-            style={
-              horizontal
-                ? { top: rect.top + rect.height / 2 - 12, left: rect.left - 12 }
-                : { top: rect.top - 12, left: rect.left + rect.width / 2 - 12 }
-            }
-            onClick={() => onInsert(index)}
-          />
-          <AddButton
-            title="Add a section after this one"
-            color={color}
-            style={
-              horizontal
-                ? {
-                    top: rect.top + rect.height / 2 - 12,
-                    left: rect.left + rect.width - 12,
-                  }
-                : {
-                    top: rect.top + rect.height - 12,
-                    left: rect.left + rect.width / 2 - 12,
-                  }
-            }
-            onClick={() => onInsert(index + 1)}
-          />
-        </>
-      )}
+      {borderStrips(rect).map((strip) => (
+        <div
+          key={strip.edge}
+          {...{ [VAL_COMPONENT_BORDER_ATTRIBUTE]: strip.edge }}
+          onPointerDown={onStartDrag}
+          style={{
+            position: "absolute",
+            ...strip.style,
+            cursor: "grab",
+            touchAction: "none",
+          }}
+        />
+      ))}
+      <AddButton
+        title="Add a section before this one"
+        color={color}
+        style={
+          horizontal
+            ? { top: rect.top + rect.height / 2 - 12, left: rect.left - 12 }
+            : { top: rect.top - 12, left: rect.left + rect.width / 2 - 12 }
+        }
+        onClick={() => onInsert(index)}
+      />
+      <AddButton
+        title="Add a section after this one"
+        color={color}
+        style={
+          horizontal
+            ? {
+                top: rect.top + rect.height / 2 - 12,
+                left: rect.left + rect.width - 12,
+              }
+            : {
+                top: rect.top + rect.height - 12,
+                left: rect.left + rect.width / 2 - 12,
+              }
+        }
+        onClick={() => onInsert(index + 1)}
+      />
       <div
         data-val-component-toolbar=""
         role="group"
-        aria-label={confirming ? "Remove this section?" : "Section controls"}
+        aria-label="Section controls"
         style={{
           position: "absolute",
           boxSizing: "border-box",
@@ -249,10 +229,7 @@ export function ItemControls({
           // else. Never off the top of the window: a section that starts
           // above it keeps its controls in reach, inside its corner.
           top: Math.max(rect.top - TOOLBAR_HEIGHT, 8),
-          left: Math.max(
-            rect.left + rect.width,
-            confirming ? CONFIRM_ROOM : TOOLBAR_ROOM,
-          ),
+          left: Math.max(rect.left + rect.width, TOOLBAR_ROOM),
           transform: "translateX(-100%)",
           display: "flex",
           alignItems: "center",
@@ -266,103 +243,179 @@ export function ItemControls({
           whiteSpace: "nowrap",
         }}
       >
-        {confirming ? (
+        <ToolbarButton
+          title="Drag to move"
+          style={{ cursor: "grab", touchAction: "none" }}
+          onPointerDown={onStartDrag}
+        >
+          <Icon name="grip" />
+        </ToolbarButton>
+        <ToolbarButton
+          title="Move up"
+          disabled={index === 0}
+          onClick={() => onMove(index - 1)}
+        >
+          <Icon name={horizontal ? "left" : "up"} />
+        </ToolbarButton>
+        <ToolbarButton
+          title="Move down"
+          disabled={index === count - 1}
+          onClick={() => onMove(index + 1)}
+        >
+          <Icon name={horizontal ? "right" : "down"} />
+        </ToolbarButton>
+        <Divider />
+        <ToolbarButton title="Edit the content" onClick={onOpen}>
+          <Icon name="pencil" />
+        </ToolbarButton>
+        <ToolbarButton title="Open in Components" onClick={onOpenComponent}>
+          <Icon name="blocks" />
+        </ToolbarButton>
+        <Divider />
+        <ToolbarButton
+          ref={binRef}
+          // Pressed again it takes the question back, and says so
+          title={confirming ? "Keep this section" : "Remove this section"}
+          style={confirming ? BIN_ACTIVE : undefined}
+          hoverStyle={BIN_ACTIVE}
+          onClick={(event) => {
+            // The second half of a double click would close what the
+            // first half opened
+            if (event.detail > 1) return;
+            setConfirming(!confirming);
+          }}
+        >
+          <Icon name="trash" />
+        </ToolbarButton>
+        {confirming && (
           <ConfirmRemove
-            onCancel={() => setConfirming(false)}
+            binRef={binRef}
+            onCancel={cancel}
+            onDismiss={() => setConfirming(false)}
             onRemove={onRemove}
           />
-        ) : (
-          <>
-            <ToolbarButton
-              title="Drag to move"
-              style={{ cursor: "grab", touchAction: "none" }}
-              onPointerDown={onStartDrag}
-            >
-              <Icon name="grip" />
-            </ToolbarButton>
-            <ToolbarButton
-              title="Move up"
-              disabled={index === 0}
-              onClick={() => onMove(index - 1)}
-            >
-              <Icon name={horizontal ? "left" : "up"} />
-            </ToolbarButton>
-            <ToolbarButton
-              title="Move down"
-              disabled={index === count - 1}
-              onClick={() => onMove(index + 1)}
-            >
-              <Icon name={horizontal ? "right" : "down"} />
-            </ToolbarButton>
-            <Divider />
-            <ToolbarButton title="Edit the content" onClick={onOpen}>
-              <Icon name="pencil" />
-            </ToolbarButton>
-            <ToolbarButton title="Open in Components" onClick={onOpenComponent}>
-              <Icon name="blocks" />
-            </ToolbarButton>
-            <Divider />
-            <ToolbarButton
-              ref={removeRef}
-              title="Remove this section"
-              hoverStyle={{
-                background: DANGER_ICON_BACKGROUND,
-                color: DANGER_ICON,
-              }}
-              onClick={() => setConfirming(true)}
-            >
-              <Icon name="trash" />
-            </ToolbarButton>
-          </>
         )}
       </div>
     </>
   );
 }
 
-/** Asks before a section is removed, where the toolbar was. */
+/** Between the toolbar and the question under it. */
+const CONFIRM_GAP = 6;
+const CONFIRM_FADE_MS = 120;
+
+/**
+ * Asks before a section is removed, in a box under the bin. The toolbar stays
+ * as it was: nothing that was under the pointer has become something else.
+ */
 function ConfirmRemove({
+  binRef,
   onCancel,
+  onDismiss,
   onRemove,
 }: {
+  binRef: RefObject<HTMLButtonElement | null>;
+  /** Answered no: the focus goes back to where it came from. */
   onCancel: () => void;
+  /** Clicked somewhere else, which is where the focus belongs now. */
+  onDismiss: () => void;
   onRemove: () => void;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
+  // Under the toolbar, unless that is below the window: then over it
+  const [above, setAbove] = useState(false);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    setAbove(element.getBoundingClientRect().bottom > window.innerHeight);
     // The answer that loses nothing, for an Enter pressed once too often
     cancelRef.current?.focus({ preventScroll: true });
+    // Not every environment has it (jsdom); the box is simply there then
+    if (typeof element.animate !== "function") return;
+    const fade = element.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: CONFIRM_FADE_MS,
+      easing: "ease-out",
+    });
+    return () => fade.cancel();
   }, []);
+  useEffect(() => {
+    // Escape is an answer wherever the focus is. Heard on the way down and
+    // kept, or the Studio would take it as its own: Escape on the page is
+    // also what turns Select off.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      // The bin closes it itself, when it is clicked
+      if (ref.current?.contains(target) || binRef.current?.contains(target)) {
+        return;
+      }
+      onDismiss();
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [binRef, onCancel, onDismiss]);
   return (
-    <>
-      <span style={{ padding: "0 8px" }}>Remove section?</span>
-      <ToolbarButton
-        ref={cancelRef}
+    <div
+      ref={ref}
+      role="dialog"
+      aria-label="Remove this section?"
+      style={{
+        position: "absolute",
+        right: 0,
+        // The gap is part of the box, so the pointer crosses from the bin to
+        // the answers without being over another section on the way, which
+        // would take the controls there.
+        ...(above
+          ? { bottom: "100%", paddingBottom: CONFIRM_GAP }
+          : { top: "100%", paddingTop: CONFIRM_GAP }),
+      }}
+    >
+      <div
         style={{
-          padding: "0 9px",
-          marginRight: 2,
-          background: "rgba(255, 255, 255, 0.1)",
-        }}
-        hoverStyle={{ background: "rgba(255, 255, 255, 0.2)" }}
-        onClick={onCancel}
-      >
-        Cancel
-      </ToolbarButton>
-      <ToolbarButton
-        label="Remove this section"
-        style={{ padding: "0 9px", background: DANGER, color: "#ffffff" }}
-        hoverStyle={{ background: DANGER_HOVER }}
-        onClick={(event) => {
-          // This is where the bin was, so the second half of a double click
-          // on it lands here. That is not an answer to a question nobody has
-          // had time to read.
-          if (event.detail > 1) return;
-          onRemove();
+          display: "flex",
+          flexDirection: "column",
+          gap: 12,
+          padding: 12,
+          borderRadius: 10,
+          background: TOOLBAR_BACKGROUND,
+          boxShadow: `0 0 0 1px ${TOOLBAR_HAIRLINE}, 0 8px 24px rgba(0, 0, 0, 0.3)`,
         }}
       >
-        Remove
-      </ToolbarButton>
-    </>
+        <span>Remove this section?</span>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
+          <ToolbarButton
+            ref={cancelRef}
+            style={{
+              padding: "0 11px",
+              background: "rgba(255, 255, 255, 0.1)",
+            }}
+            hoverStyle={{ background: "rgba(255, 255, 255, 0.2)" }}
+            onClick={onCancel}
+          >
+            Cancel
+          </ToolbarButton>
+          <ToolbarButton
+            label="Remove this section"
+            style={{ padding: "0 11px", background: DANGER, color: "#ffffff" }}
+            hoverStyle={{ background: DANGER_HOVER }}
+            onClick={onRemove}
+          >
+            Remove
+          </ToolbarButton>
+        </div>
+      </div>
+    </div>
   );
 }
 

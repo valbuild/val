@@ -212,7 +212,7 @@ sets (`--val-canvas-selection`), for the same reason.
   (`ValComponentItemControls.tsx`) draws the outline, the add buttons and the
   toolbar, and is handed where the item is and what each button does. Its
   stories are beside it, under "Page/Component editor controls" in the
-  Studio's Storybook. Removing asks first, in the toolbar's place; Escape
+  Studio's Storybook. Removing asks first, in a box under the bin; Escape
   answers no and is kept from the page, where it would turn Select off.
 - **No `react-dom`.** The layer is the list's last child, `position: fixed`
   and measured rather than assumed to be at the window's corner

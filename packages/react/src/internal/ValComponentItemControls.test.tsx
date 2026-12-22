@@ -32,18 +32,38 @@ describe("removing a section", () => {
     fireEvent.click(remove(), { detail: 1 });
     expect(onRemove).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("group", { name: "Remove this section?" }),
+      screen.getByRole("dialog", { name: "Remove this section?" }),
     ).toBeTruthy();
     fireEvent.click(remove(), { detail: 1 });
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 
-  test("the second half of a double click is not an answer", () => {
+  test("a double click on the bin asks, and leaves the question open", () => {
     const onRemove = show();
-    fireEvent.click(remove(), { detail: 1 });
-    fireEvent.click(remove(), { detail: 2 });
+    const bin = remove();
+    fireEvent.click(bin, { detail: 1 });
+    fireEvent.click(bin, { detail: 2 });
     expect(onRemove).not.toHaveBeenCalled();
     expect(cancel()).not.toBe(null);
+  });
+
+  test("the bin stays where it is, and pressed again takes it back", () => {
+    const onRemove = show();
+    const bin = remove();
+    fireEvent.click(bin);
+    expect(screen.getByRole("button", { name: "Keep this section" })).toBe(bin);
+    fireEvent.click(bin);
+    expect(cancel()).toBe(null);
+    expect(remove()).toBe(bin);
+    expect(onRemove).not.toHaveBeenCalled();
+  });
+
+  test("pressing somewhere else on the page closes it", () => {
+    const onRemove = show();
+    fireEvent.click(remove());
+    fireEvent.pointerDown(document.body);
+    expect(cancel()).toBe(null);
+    expect(onRemove).not.toHaveBeenCalled();
   });
 
   test("the focus is on Cancel, and back on the button after it", () => {
