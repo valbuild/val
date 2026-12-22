@@ -27,7 +27,7 @@ import { mock, openHttpStudio, sessionCookie } from "./codeModeStudio";
  *
  * What a person sees is recorded frame by frame (`recordStages`), because
  * what went wrong here was on screen for a moment: a card that came back, an
- * announcement repeated on every open, the Studio unlocked before it knew.
+ * announcement repeated on every open.
  */
 test.use({
   storageState: { cookies: [sessionCookie("ada")], origins: [] },
@@ -108,7 +108,7 @@ async function recordStages(page: Page): Promise<void> {
         ?.querySelector('[data-testid="setup-pill"]')
         ?.getAttribute("data-state");
       const stage = has(
-        '[data-testid="setup-ready"], [data-testid="setup-card-ready"], [data-testid="setup-pill"][data-state="ready"]',
+        '[data-testid="setup-ready"], [data-testid="setup-card-ready"]',
       )
         ? "ready"
         : has('[data-testid="setup-arriving-card"]')
@@ -173,8 +173,6 @@ async function expectOrdinaryProposal(page: Page): Promise<void> {
     "setup-arriving-card",
     "setup-pill",
     "setup-ready",
-    "setup-status",
-    "setup-being-built",
   ]) {
     await expect(studio.getByTestId(id), id).toHaveCount(0);
   }
@@ -255,9 +253,6 @@ test("from landing to an ordinary proposal, only forward, with a reload at every
   await expect(studio.getByTestId("setup-pill")).toContainText("3/3", {
     timeout: 30_000,
   });
-  await expect(
-    studio.getByRole("button", { name: "Publish", exact: true }),
-  ).toHaveAttribute("aria-disabled", "true");
   await shot(page, "2-building-reloaded");
 
   // The turn is over and the preview is not there yet: still building, and
@@ -353,6 +348,10 @@ test("the turn ended while nobody was looking, with a step never reported: ready
   await expect(studioOf(page).getByTestId("setup-pill")).toContainText("2/3", {
     timeout: 60_000,
   });
+  // The address follows the panes a moment later (`useWriteShellUrlState`).
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("panel"))
+    .toBe("ai");
   const address = page.url();
   await page.goto("about:blank");
   await mock.aiRelease("away");
@@ -440,9 +439,45 @@ test("what the assistant made could not be built: stopped, with Try again, not b
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
 });
 
-test("stopped, and closed to go on in the assistant: an ordinary proposal with the conversation, for good", async ({
+test("everything can be edited while it builds, and is kept", async ({
   page,
 }) => {
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({
+    steps: [report(PLAN), hold("editing"), report({ done: "hero" })],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val/~/src/content/site.val.ts?setup=setup-1");
+  await expectStage(page, "building");
+  const studio = studioOf(page);
+  // The first field: the address over the preview is a textbox as well.
+  const field = studio
+    .getByRole("textbox")
+    .and(studio.locator(':not([aria-label="Canvas route"])'))
+    .first();
+  // Content is behind its switch once the setup is known, which can be before
+  // or after the address opened the module in it.
+  const openContent = studio.getByRole("button", { name: "Open Content" });
+  await expect(async () => {
+    if (await openContent.isVisible()) await openContent.click();
+    await field.fill("Bergen Bakery", { timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
+  await expect
+    .poll(async () => (await mock.state()).patches, { timeout: 60_000 })
+    .toMatchObject([{ path: "/src/content/site.val.ts" }]);
+  await expectStage(page, "building");
+
+  await mock.aiRelease("editing");
+  await expect(studio.getByText(ANSWER)).toBeVisible({ timeout: 60_000 });
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await expectStage(page, "ready");
+  await expect(field).toHaveValue("Bergen Bakery");
+});
+
+/** Stopped with the card open, and closed to go on in the assistant. */
+async function stopAndContinue(page: Page): Promise<void> {
   await mock.setup(setup());
   await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
   await mock.aiScript({
@@ -451,25 +486,76 @@ test("stopped, and closed to go on in the assistant: an ordinary proposal with t
   });
   await recordStages(page);
   await openHttpStudio(page, "/val?setup=setup-1");
+  const failed = studioOf(page).getByTestId("setup-card-failed");
+  await expect(failed).toBeVisible({ timeout: 120_000 });
+  await failed.getByRole("button", { name: "Close" }).click();
+  await expectStage(page, "failed");
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get("panel"))
+    .toBe("ai");
+}
+
+/** The card is gone, the assistant has the conversation, nothing is held. */
+async function expectStoppedPill(page: Page): Promise<void> {
   const studio = studioOf(page);
-  await expect(studio.getByTestId("setup-card-failed")).toBeVisible({
-    timeout: 120_000,
+  await expect(studio.getByTestId("setup-pill")).toBeVisible();
+  await expect(studio.getByTestId("setup-prompt-card")).toHaveCount(0);
+  await expect(
+    studio.getByText(BRIEF).filter({ visible: true }).first(),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(studio.getByTestId("ai-composer-hint")).toHaveCount(0);
+  await expect(
+    studio.getByRole("button", { name: "Publish", exact: true }),
+  ).not.toHaveAttribute("aria-disabled", "true");
+}
+
+test("stopped, and closed to go on in the assistant: the pill, also after a reload, never the card, and Try again on it finishes", async ({
+  page,
+}) => {
+  await stopAndContinue(page);
+  await expectStoppedPill(page);
+  await shot(page, "6-stopped-closed");
+  await expect
+    .poll(async () => (await mock.setups())[0].card)
+    .toEqual({ closed: true });
+
+  await page.reload();
+  await expectStage(page, "failed");
+  await page.waitForTimeout(1_500);
+  expect(await stagesOf(page)).not.toContain("card");
+  await expectStoppedPill(page);
+  expect(await firstVersion()).toBe("building");
+
+  await mock.aiScript({
+    steps: [report({ done: "menu" }), report({ done: "hours" })],
+    response: ANSWER,
   });
+  await studioOf(page)
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  await expectStage(page, "ready");
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+  await expectOrdinaryProposal(page);
+});
+
+test("stopped, and the pill dismissed: an ordinary proposal with the conversation, for good", async ({
+  page,
+}) => {
+  await stopAndContinue(page);
+  const studio = studioOf(page);
   // The first telling is lost: the way out does not depend on it.
   await mock.loseSetupUpdates(1);
   await studio
-    .getByTestId("setup-card-failed")
-    .getByRole("button", { name: "Close" })
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Dismiss" })
     .click();
-  // The assistant is open on the conversation, and nothing is held back.
   await expectOrdinaryProposal(page);
   await expect(studio.getByTestId("setup-steps-done")).toContainText(
     "1 of 3 steps",
   );
-  await shot(page, "6-stopped-closed");
-  await expect
-    .poll(() => new URL(page.url()).searchParams.get("panel"))
-    .toBe("ai");
+  await shot(page, "7-stopped-dismissed");
 
   // Not back on a reload, also before content has heard of it.
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
@@ -483,6 +569,31 @@ test("stopped, and closed to go on in the assistant: an ordinary proposal with t
     timeout: 60_000,
   });
   expect(await stagesOf(page)).toEqual(["studio"]);
+});
+
+test("stopped in two tabs, and finished from one: not stopped in the other", async ({
+  page,
+}) => {
+  await mock.relayTurnEnds();
+  await stopAndContinue(page);
+  // As a tab that was not there when it stopped: from the transcript.
+  await page.reload();
+  await expectStage(page, "failed");
+  const other = await page.context().newPage();
+  await recordStages(other);
+  await other.goto(page.url());
+  await expectStage(other, "failed");
+  await mock.aiScript({
+    steps: [report({ done: "menu" }), report({ done: "hours" })],
+    response: ANSWER,
+  });
+  await studioOf(other)
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  await expectStage(other, "ready");
+  await expectStage(page, "ready");
+  await expect(studioOf(page).getByTestId("setup-pill")).toHaveCount(0);
 });
 
 test("from the site, code mode with a setup lands in the proposal, in setup mode", async ({

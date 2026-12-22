@@ -153,10 +153,9 @@ test("the card over the preview, closed into the assistant, everything editable 
     .toEqual({ closed: true });
   await shot(page, "08-setup-closed");
 
-  // The Studio is an ordinary one meanwhile: the fields can be written, and
-  // Publish says nothing of the first version.
+  // The Studio is an ordinary one meanwhile (`setupJourney.spec.ts` edits in
+  // it): Publish says nothing of the first version.
   await studio.getByRole("button", { name: "Open Content" }).click();
-  await expect(studio.getByRole("textbox").first()).toBeEditable();
   await expect(
     studio.getByText("Publish opens when the first version is done."),
   ).toHaveCount(0);

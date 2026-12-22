@@ -11,5 +11,4 @@
 - **A long wait is explained.** If nothing has arrived for half a minute, the card says that it is still working, and if the connection to the assistant is lost, it says that it is reconnecting.
 - **If something goes wrong, you are never stuck.** The card says what happened, with "Try again" and "Continue in the assistant", where you have the conversation and what was built. "Try again" stays there after a reload too.
 - **When your site is ready, the card says what you can do next**: continue in the assistant, or use a coding agent of your own. "Use your own coding agent" has the steps for Claude Code, Codex, Cursor and any other agent, ready to copy. The card used to close by itself.
-- **The "Your site is ready" label over the preview is gone.** The card and the chat say it.
 - **The page says "Opening your site…"** under the spinner while the Studio loads.

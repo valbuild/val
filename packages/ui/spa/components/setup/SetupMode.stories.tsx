@@ -572,18 +572,41 @@ export const CardNoModel: Story = {
   render: () => <Unavailable why={{ kind: "no-model" }} />,
 };
 
-/** Closed: the pill in the preview's header is what still says it builds. */
+/** The pill in the preview's header. */
+function Pill() {
+  return (
+    <div
+      className="flex min-h-[100svh] justify-center bg-bg-canvas p-6 font-sans text-fg-primary"
+      data-mode="dark"
+    >
+      <SetupBuildPill />
+    </div>
+  );
+}
+
+/** Closed: what the Studio says over the preview while it builds. */
 export const WhileItBuilds: Story = {
   render: () => (
     <SetupState done={2} closed>
-      <div
-        className="flex min-h-[100svh] flex-col gap-6 bg-bg-canvas p-6 font-sans text-fg-primary"
-        data-mode="dark"
-      >
-        <div className="flex justify-center">
-          <SetupBuildPill />
-        </div>
-      </div>
+      <Pill />
+    </SetupState>
+  ),
+};
+
+/** Closed where it stopped: nothing is held back, and Try again stays. */
+export const PillStopped: Story = {
+  render: () => (
+    <SetupState
+      done={2}
+      closed
+      tab={{
+        firstTurn: {
+          status: "failed",
+          reason: "The model is overloaded right now.",
+        },
+      }}
+    >
+      <Pill />
     </SetupState>
   ),
 };

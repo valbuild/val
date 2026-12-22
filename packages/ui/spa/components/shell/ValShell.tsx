@@ -2,7 +2,6 @@ import {
   CommentsFollowChat,
   CommentsProvider,
 } from "../comments/CommentsContext";
-import {} from "../../hooks/setupMode";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ValBuildAccess } from "./useValBuildAccess";

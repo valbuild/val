@@ -113,7 +113,7 @@ Everything else is the Studio's:
   (`SETUP_BUILD_PROMPT_SECTION`): first the plan, three to six steps, each a
   section of a page's body or a whole page and never the header, footer or
   navigation; then `{ done: id }` as each is finished. The Studio draws the card,
-  the pill, the status bar and the chat's list from those calls, live, and
+  the pill and the chat's list from those calls, live, and
   replays them from the transcript after a reload. Content stores nothing of
   them.
 - **Ready** is decided here: the turn that builds the first version ended
@@ -126,8 +126,9 @@ Everything else is the Studio's:
   from the transcript after a reload), or it ended well and what it made could
   not be built (`codeFailure`; `buildError` has the builder's words). Either way
   Try again is offered, which asks the assistant to carry on, and its turn is
-  then the one that counts. Closing the card there is the other way on:
-  below.
+  then the one that counts. So is a later one in another tab: the transcript is
+  read again after each turn, and a newer end replaces the one this tab knows
+  (`replayFirstTurn`). Closing the card there is the other way on: below.
 
 ## The states, and when it is over
 
@@ -145,7 +146,7 @@ is what announced the site again on every reload.
 
 While the first version is being built the address keeps `?setup=<id>`, next to
 the chat's `?session=`, so a reload is `arriving` from its first frame rather
-than an ordinary, unlocked Studio until the thread is read. It is taken out
+than an ordinary Studio until the thread is read. It is taken out
 once it is ready. That a setup is over is also noted in the browser
 (`val:setup-done:<id>`), only so an old link that still names it does not draw
 the setup's frame while content is asked again.
@@ -176,7 +177,7 @@ built in code mode) and never shows the switch.
 - `packages/ui/spa/hooks/conversationThread.ts` — `card`, `firstVersion`,
   `ai_setup_update`, `writeSetup`.
 - `packages/ui/spa/components/setup/SetupMode.tsx` — the card, the minimal top
-  bar, the pill, the status bar's words, the note over the fields, the steps in
+  bar, the pill, the steps in
   the chat, and `setupChromeOf`, which is all the shell reads.
 - `packages/ui/spa/components/setup/SetupWindow.tsx` — the window;
   `SetupStopped.tsx`, the card where it stopped, with what helps for each reason.

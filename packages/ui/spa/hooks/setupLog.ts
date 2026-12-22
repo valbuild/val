@@ -541,10 +541,14 @@ export function noteSetupHeard(sessionId: string | null): boolean {
  * The session that builds the first version was read, after a reload or as
  * its turn was taken over: its steps and its lines again (`useAI`).
  */
-export function replaySetup(entries: readonly AITranscriptEntry[]): void {
+export function replaySetup(
+  entries: readonly AITranscriptEntry[],
+  /** `setupTurnsSeen()`, read before the transcript was asked for. */
+  turnsSeen: number,
+): void {
   replayBuildSteps(entries);
   set(replayedLog(log, eventsOfTranscript(entries)));
-  replayFirstTurn(entries);
+  replayFirstTurn(entries, turnsSeen);
 }
 
 /* ---- The bar ------------------------------------------------------- */

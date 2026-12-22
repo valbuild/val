@@ -179,6 +179,7 @@ import {
   reportBuildSteps,
   reportSetupTurnRunning,
   setupBuildingNow,
+  setupTurnsSeen,
 } from "./setupMode";
 import {
   noteSetupEvent,
@@ -381,6 +382,7 @@ export function useAI(
       /** The chat's running turn, which this Studio re-attached to. */
       snapshot?: TurnSnapshot,
     ): Promise<{ messages: ServerMessage[]; shown: ChatMessage[] }> => {
+      const turnsSeen = setupTurnsSeen();
       const [res, transcript] = await Promise.all([
         aiGetSessionMessages(sessionId),
         aiGetSessionTranscript(sessionId).catch((err: unknown) => {
@@ -398,6 +400,7 @@ export function useAI(
           snapshot === undefined
             ? transcript.entries
             : withSnapshot(transcript.entries, snapshot),
+          turnsSeen,
         );
       }
       return {

@@ -27,9 +27,15 @@ import {
   setupModeNow,
   setupModeOf,
   setupTabState,
+  setupTurnsSeen,
   type SetupModeInput,
   type SetupTabState,
 } from "./setupMode";
+
+/** The transcript, read with no turn of this tab's since it was asked for. */
+function replay(entries: Parameters<typeof replayFirstTurn>[0]): void {
+  replayFirstTurn(entries, setupTurnsSeen());
+}
 
 function setup(over: Partial<SetupForStudio> = {}): SetupForStudio {
   return {
@@ -436,28 +442,28 @@ describe("content is told until it keeps it", () => {
   });
 });
 
-describe("the turn that builds it, from the transcript after a reload", () => {
-  const says = (turnId: string, content: string): AITranscriptEntry => ({
-    kind: "user",
-    seq: 0,
-    turnId,
-    from: "person",
-    messageId: null,
-    content,
-    authorId: null,
-  });
-  const ended = (turnId: string, reason: string): AITranscriptEntry => ({
-    kind: "turn_ended",
-    seq: 0,
-    turnId,
-    reason,
-    outputTokens: null,
-    elapsedMs: null,
-  });
+const says = (turnId: string, content: string): AITranscriptEntry => ({
+  kind: "user",
+  seq: 0,
+  turnId,
+  from: "person",
+  messageId: null,
+  content,
+  authorId: null,
+});
+const ended = (turnId: string, reason: string): AITranscriptEntry => ({
+  kind: "turn_ended",
+  seq: 0,
+  turnId,
+  reason,
+  outputTokens: null,
+  elapsedMs: null,
+});
 
+describe("the turn that builds it, from the transcript after a reload", () => {
   test("ended well with a step never reported: ready once built, not building for ever", () => {
     reportBuildSteps(PLAN);
-    replayFirstTurn([says("t1", "A bakery"), ended("t1", "done")]);
+    replay([says("t1", "A bakery"), ended("t1", "done")]);
     expect(setupModeOf(input()).kind === "on").toBe(true);
     expect(setupModeOf(input())).toMatchObject({ status: "building" });
     expect(setupModeOf(input({ built: true }))).toMatchObject({
@@ -467,30 +473,26 @@ describe("the turn that builds it, from the transcript after a reload", () => {
   });
 
   test("still running: nothing is known yet", () => {
-    replayFirstTurn([says("t1", "A bakery")]);
+    replay([says("t1", "A bakery")]);
     expect(tabNow().firstTurn).toBe(null);
   });
 
   test("stopped: still stopped, and Try again's turn is the one that counts after", () => {
     const stopped = [says("t1", "A bakery"), ended("t1", "cancelled")];
-    replayFirstTurn(stopped);
+    replay(stopped);
     expect(setupModeOf(input({ built: true }))).toMatchObject({
       status: "failed",
       failure: BUILD_STOPPED,
     });
     resetSetupTab();
-    replayFirstTurn([...stopped, says("t2", CARRY_ON_BUILDING)]);
+    replay([...stopped, says("t2", CARRY_ON_BUILDING)]);
     expect(tabNow().firstTurn).toBe(null);
-    replayFirstTurn([
-      ...stopped,
-      says("t2", CARRY_ON_BUILDING),
-      ended("t2", "done"),
-    ]);
+    replay([...stopped, says("t2", CARRY_ON_BUILDING), ended("t2", "done")]);
     expect(tabNow().firstTurn).toEqual({ status: "ok" });
   });
 
   test("another message's turn is not the one that builds it", () => {
-    replayFirstTurn([
+    replay([
       says("t1", "A bakery"),
       ended("t1", "error"),
       says("t2", "What colours did you pick?"),
@@ -501,8 +503,54 @@ describe("the turn that builds it, from the transcript after a reload", () => {
 
   test("what this tab saw stands", () => {
     noteFirstTurnSent();
-    replayFirstTurn([says("t1", "A bakery"), ended("t1", "cancelled")]);
+    replay([says("t1", "A bakery"), ended("t1", "cancelled")]);
     expect(tabNow().firstTurn).toBe(null);
+  });
+});
+
+describe("the transcript read again, after another tab's turn", () => {
+  const stopped = [says("t1", "A bakery"), ended("t1", "error")];
+  const finishedElsewhere = [
+    ...stopped,
+    says("t2", CARRY_ON_BUILDING),
+    ended("t2", "done"),
+  ];
+
+  test("Try again pressed in another tab: not stopped here either", () => {
+    replay(stopped);
+    expect(setupModeOf(input({ built: true }))).toMatchObject({
+      status: "failed",
+    });
+    replay(finishedElsewhere);
+    expect(setupModeOf(input({ built: true }))).toMatchObject({
+      status: "ready",
+    });
+  });
+
+  test("also when this tab saw it stop itself", () => {
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+    replay(finishedElsewhere);
+    expect(tabNow().firstTurn).toEqual({ status: "ok" });
+  });
+
+  test("the same end again keeps this tab's words for it", () => {
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+    replay(stopped);
+    expect(tabNow().firstTurn).toEqual({
+      status: "failed",
+      reason: "Overloaded",
+    });
+  });
+
+  test("an answer from before a turn of this tab's does not undo it", () => {
+    replay(stopped);
+    const asked = setupTurnsSeen();
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "ok" }, S1);
+    replayFirstTurn(stopped, asked);
+    expect(tabNow().firstTurn).toEqual({ status: "ok" });
   });
 });
 

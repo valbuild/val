@@ -19,7 +19,6 @@ import {
   reportBuildSteps,
   resetSetupTab,
   setupBuildingNow,
-  setupHoldsWritesNow,
   setupModeNow,
 } from "../../hooks/setupMode";
 import { reportCodeMode } from "../../proposals/codeMode";
@@ -238,11 +237,10 @@ describe.each(STOPS)("stopped: %s", (_name, stop) => {
       screen.getByRole("button", { name: "Continue in the assistant" }),
     );
     pass(1);
-    // The card is away, fields and Publish are the person's, and the pill
+    // The card is away, and the pill
     // still offers to try again.
     expect(setupChromeOf(setupModeNow())).toBe("stopped");
     expect(firstVersionBuilding(setupModeNow())).toBe(false);
-    expect(setupHoldsWritesNow()).toBe(false);
     // What the assistant is asked now is still about the first version.
     expect(setupBuildingNow()).toBe(true);
   });

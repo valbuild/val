@@ -31,7 +31,7 @@ import {
   type StudioPhase,
 } from "./conversationThread";
 import {
-  firstVersionBuilding,
+  firstVersionUnfinished,
   noteFirstTurnSent,
   noteSetupAnswered,
   setupTabState,
@@ -207,7 +207,7 @@ export function useThreadInChat({
    */
   const building =
     thread?.setup.firstVersion?.status === "building" &&
-    (build.kind === "arriving" || firstVersionBuilding(build));
+    (build.kind === "arriving" || firstVersionUnfinished(build));
   const locatorSetup =
     thread === null
       ? null

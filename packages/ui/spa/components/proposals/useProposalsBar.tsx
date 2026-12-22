@@ -152,7 +152,6 @@ import { AlertTriangle, GitCommit } from "lucide-react";
 import { SetupNotOpenedNotice } from "./SetupNotOpenedNotice";
 import { arriveInCodeMode } from "../../proposals/codeModeArrival";
 import {
-  firstVersionBuilding as isFirstVersionBuilding,
   firstVersionUnfinished as isFirstVersionUnfinished,
   reportStudioLocated,
   useSetupModeFact,
@@ -328,7 +327,6 @@ export function useProposalsBar({
    * Setup mode (`setupMode.ts`): the first version is being built here, so
    * code mode goes on by itself and Publish waits for it.
    */
-  const firstVersionBuilding = useSetupModeFact(isFirstVersionBuilding);
   const firstVersionUnfinished = useSetupModeFact(isFirstVersionUnfinished);
   /*
    * Nothing is known about where this Studio is yet: the bar says it is
@@ -632,15 +630,11 @@ export function useProposalsBar({
       overlay: jobState(currentJson?.overlay),
       renderCheck: jobState(currentJson?.renderCheck),
       publishBlockedBy:
-        (firstVersionBuilding
-          ? "Publish opens when the first version is done."
-          : null) ??
         publishBlockedByStatus(currentJson?.status) ??
         publishBlockedByUpgrade(currentJson?.upgrade),
       code,
     };
   }, [
-    firstVersionBuilding,
     here,
     currentJson,
     viewer,

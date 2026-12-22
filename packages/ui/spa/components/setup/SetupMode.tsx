@@ -71,11 +71,11 @@ export type SetupChrome =
   /** The Studio around the preview, nothing editable, Publish locked. */
   | "building"
   /**
-   * It stopped, and the card is closed: the Studio as it always is, with
-   * nothing held back, and the pill that says so with Try again.
+   * It stopped, and the card is closed: the same Studio, and the pill that
+   * says so, with Try again and a way to be done with it.
    */
   | "stopped"
-  /** Built while this tab watched: the green pill stays for the visit. */
+  /** Built while this tab watched: said in the chat, for the visit. */
   | "ready"
   /**
    * The address names a setup, and whether it puts the Studio in setup
