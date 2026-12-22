@@ -231,6 +231,143 @@ test("a reload keeps the card closed and the steps where they were", async ({
   ).toHaveLength(1);
 });
 
+test("built while the card is open: the card goes into the assistant by itself, and stays closed", async ({
+  page,
+}) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({
+    steps: [
+      { type: "tool", name: "report_build_steps", arguments: PLAN },
+      { type: "tool", name: "report_build_steps", arguments: { done: "plan" } },
+      { type: "tool", name: "report_build_steps", arguments: { done: "hero" } },
+      { type: "tool", name: "report_build_steps", arguments: { done: "menu" } },
+    ],
+    response: READY_ANSWER,
+  });
+  await arrive(page);
+  const studio = studioOf(page);
+  await expect(studio.getByText(READY_ANSWER)).toBeAttached({
+    timeout: 60_000,
+  });
+  // Still open: the first version is not ready until its build lands.
+  await expect(studio.getByTestId("setup-prompt-card")).toBeVisible();
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+
+  // Ready: the card goes, as Close takes it, and the assistant has it.
+  await expect(studio.getByTestId("setup-prompt-card")).toHaveCount(0, {
+    timeout: 30_000,
+  });
+  await expect(studio.getByTestId("setup-prompt-message")).toBeVisible();
+  await expect(studio.getByTestId("setup-ready")).toBeVisible();
+  await expect(studio.getByTestId("setup-pill")).toHaveAttribute(
+    "data-state",
+    "ready",
+  );
+  await expect(
+    studio.getByRole("button", { name: "Publish", exact: true }),
+  ).not.toHaveAttribute("aria-disabled", "true");
+  await expect
+    .poll(async () => (await mock.setups())[0].card)
+    .toEqual({ closed: true });
+  await expect
+    .poll(async () => (await mock.setups())[0].firstVersion?.status)
+    .toBe("ready");
+  await shot(page, "13b-ready-card-moved");
+
+  // A reload keeps it closed.
+  await page.reload();
+  await expect(studio.getByTestId("setup-prompt-card")).toHaveCount(0);
+  await expect(studio.locator('nav[aria-label="Main"]')).toBeVisible({
+    timeout: 120_000,
+  });
+});
+
+/** The green drawn, in pixels: what a person sees grow or shrink. */
+async function barGreenPixels(page: Page): Promise<number> {
+  return studioOf(page)
+    .getByTestId("setup-progress")
+    .evaluate((bar) => {
+      let green = 0;
+      for (const segment of Array.from(
+        bar.querySelectorAll('.val-build-seg[data-state="done"]'),
+      )) {
+        green += segment.getBoundingClientRect().width;
+      }
+      return green;
+    });
+}
+
+/** How much of the card's bar is full: the done segments' share of its width. */
+async function barFilled(page: Page): Promise<number> {
+  return studioOf(page)
+    .getByTestId("setup-progress")
+    .evaluate((bar) => {
+      const total = bar.getBoundingClientRect().width;
+      let filled = 0;
+      for (const segment of Array.from(bar.children)) {
+        if (segment.getAttribute("data-state") === "done") {
+          filled += segment.getBoundingClientRect().width;
+        }
+      }
+      return total === 0 ? 0 : filled / total;
+    });
+}
+
+test("the bar never goes back when the assistant plans again with more steps", async ({
+  page,
+}) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({
+    steps: [
+      { type: "tool", name: "report_build_steps", arguments: PLAN },
+      { type: "tool", name: "report_build_steps", arguments: { done: "plan" } },
+      { type: "tool", name: "report_build_steps", arguments: { done: "hero" } },
+      { type: "pause", ms: 4_000 },
+      {
+        type: "tool",
+        name: "report_build_steps",
+        arguments: {
+          steps: [
+            ...PLAN.steps,
+            { id: "hours", doing: "Adding the opening hours", done: "Hours" },
+            { id: "about", doing: "Writing about the bakery", done: "About" },
+            {
+              id: "cakes",
+              doing: "Writing the wedding cakes page",
+              done: "Wedding cakes page",
+            },
+          ],
+        },
+      },
+      { type: "pause", ms: 60_000 },
+    ],
+    response: READY_ANSWER,
+  });
+  await arrive(page);
+  const studio = studioOf(page);
+  await expect(studio.getByText("Step 3 of 3", { exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
+  const before = await barFilled(page);
+  expect(before).toBeCloseTo(2 / 3, 2);
+  const greenBefore = await barGreenPixels(page);
+  await shot(page, "progress-before-replan");
+
+  // Planned again with six steps: 2 of 6 would be a third; the bar keeps
+  // its two thirds, and the step count goes on from where it was.
+  await expect(studio.getByText("Step 3 of 6", { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  const after = await barFilled(page);
+  expect(after).toBeGreaterThanOrEqual(before - 0.005);
+  // In pixels as well: the gaps between segments are not taken out of the
+  // full ones when more segments arrive.
+  expect(await barGreenPixels(page)).toBeGreaterThanOrEqual(greenBefore - 0.5);
+  await shot(page, "progress-after-replan");
+});
+
 test("content that does not know first versions opens the Studio as before", async ({
   page,
 }) => {
@@ -244,4 +381,175 @@ test("content that does not know first versions opens the Studio as before", asy
   ).toBeVisible({ timeout: 120_000 });
   await expect(studio.getByTestId("setup-prompt-card")).toHaveCount(0);
   await expect(studio.getByTestId("setup-top-bar")).toHaveCount(0);
+});
+
+/**
+ * What the shell shows, frame by frame, from before the Studio's first
+ * paint: the setup's top bar, its card (or the card while the setup is
+ * read), the rail, and the Studio's own top bar in the site's or the
+ * proposal's look. Each change is kept once, in order.
+ */
+async function recordFrames(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { __frames: string[] }).__frames = seen;
+    const tick = () => {
+      const root = document.getElementById("val-shadow-root")?.shadowRoot;
+      let frame = "nothing";
+      if (root) {
+        const parts = [];
+        if (root.querySelector('[data-testid="setup-top-bar"]')) {
+          parts.push("setup-bar");
+        }
+        if (root.querySelector('[data-testid="setup-arriving-card"]')) {
+          parts.push("arriving-card");
+        }
+        if (root.querySelector('[data-testid="setup-prompt-card"]')) {
+          parts.push("card");
+        }
+        if (root.querySelector('nav[aria-label="Main"]')) parts.push("rail");
+        if (root.querySelector('[role="dialog"][aria-label="Pages"]')) {
+          parts.push("pages");
+        }
+        const chat = root.querySelector(".val-chat-editor-content");
+        if (chat !== null && chat.checkVisibility()) parts.push("chat");
+        if (root.querySelector('[data-val-tour="publish"]')) {
+          parts.push(
+            root.querySelector('header[class*="border-border-proposal"]')
+              ? "top-bar-proposal"
+              : "top-bar-site",
+          );
+        }
+        frame = parts.length > 0 ? parts.join("+") : "empty";
+      }
+      if (seen[seen.length - 1] !== frame) seen.push(frame);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+async function framesOf(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () => (window as unknown as { __frames: string[] }).__frames,
+  );
+}
+
+/**
+ * Every frame the browser paints while the Studio arrives, when asked
+ * (`VAL_E2E_SCREENSHOTS`): a screencast, so a frame on screen for a moment
+ * is caught too. Returns a stop that writes the frames out.
+ */
+async function filmArrival(
+  page: Page,
+  name: string,
+): Promise<() => Promise<void>> {
+  const dir = process.env.VAL_E2E_SCREENSHOTS;
+  if (!dir) return async () => {};
+  const { writeFileSync } = await import("node:fs");
+  const cdp = await page.context().newCDPSession(page);
+  const frames: Buffer[] = [];
+  cdp.on("Page.screencastFrame", (frame) => {
+    frames.push(Buffer.from(frame.data, "base64"));
+    void cdp
+      .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
+      .catch(() => {});
+  });
+  await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70 });
+  return async () => {
+    await cdp.send("Page.stopScreencast").catch(() => {});
+    frames.forEach((frame, i) =>
+      writeFileSync(`${dir}/${name}-${String(i).padStart(3, "0")}.jpg`, frame),
+    );
+  };
+}
+
+test("arriving with ?setup=, nothing but the setup frame is drawn until it is known", async ({
+  page,
+}) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({ steps: [{ type: "pause", ms: 60_000 }] });
+  await recordFrames(page);
+  const stopFilming = await filmArrival(page, "arrival");
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expect(studioOf(page).getByTestId("setup-prompt-card")).toBeVisible({
+    timeout: 120_000,
+  });
+  await page.waitForTimeout(500);
+  await stopFilming();
+  const frames = await framesOf(page);
+  const firstCard = frames.findIndex((frame) => frame.includes("card"));
+  expect(firstCard).toBeGreaterThan(-1);
+  // Before the card: the setup frame only, never the Studio's own chrome.
+  for (const frame of frames.slice(0, firstCard + 1)) {
+    expect(frame, `frames: ${frames.join(" → ")}`).not.toMatch(
+      /rail|top-bar-site|top-bar-proposal/,
+    );
+  }
+  // Nothing after it either, while the card is open.
+  for (const frame of frames.slice(firstCard)) {
+    expect(frame, `frames: ${frames.join(" → ")}`).not.toMatch(/rail|top-bar/);
+  }
+});
+
+test("arriving with ?setup= for a setup with no first version goes straight to the Studio", async ({
+  page,
+}) => {
+  const { card: _card, firstVersion: _firstVersion, ...before } = setup();
+  await mock.setup(before);
+  await mock.aiScript({ steps: [{ type: "pause", ms: 60_000 }] });
+  await recordFrames(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  const studio = studioOf(page);
+  await expect(studio.locator('nav[aria-label="Main"]')).toBeVisible({
+    timeout: 120_000,
+  });
+  const frames = await framesOf(page);
+  // Never the setup's card: content said there is no setup mode.
+  expect(frames.join(" → ")).not.toMatch(/(^|\+)card/);
+});
+
+test("a panel the link asks for waits behind the card", async ({ page }) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.aiScript({ steps: [{ type: "pause", ms: 60_000 }] });
+  await recordFrames(page);
+  await openHttpStudio(page, "/val?setup=setup-1&panel=pages");
+  await expect(studioOf(page).getByTestId("setup-prompt-card")).toBeVisible({
+    timeout: 120_000,
+  });
+  await page.waitForTimeout(500);
+  const frames = await framesOf(page);
+  for (const frame of frames) {
+    expect(frame, `frames: ${frames.join(" → ")}`).not.toMatch(/pages|chat/);
+  }
+});
+
+test("with no setup mode after all, the Studio opens as the link asked", async ({
+  page,
+}) => {
+  const { card: _card, firstVersion: _firstVersion, ...before } = setup();
+  await mock.setup(before);
+  await mock.aiScript({ steps: [{ type: "pause", ms: 60_000 }] });
+  await recordFrames(page);
+  await openHttpStudio(page, "/val?setup=setup-1&panel=pages");
+  const studio = studioOf(page);
+  await expect(studio.locator('nav[aria-label="Main"]')).toBeVisible({
+    timeout: 120_000,
+  });
+  // The panel it asked for, which the arrival held back.
+  await expect(
+    studio.locator('[role="dialog"][aria-label="Pages"]'),
+  ).toBeVisible();
+  // And the preview as it opens without `canvas=1`: closed. The arrival
+  // showed it whatever the link said.
+  await expect(studio.locator('[data-val-tour="canvas"] iframe')).toHaveCount(
+    0,
+  );
+  const frames = await framesOf(page);
+  const firstRail = frames.findIndex((frame) => frame.includes("rail"));
+  for (const frame of frames.slice(0, Math.max(0, firstRail))) {
+    expect(frame, `frames: ${frames.join(" → ")}`).not.toMatch(/pages|chat/);
+  }
 });

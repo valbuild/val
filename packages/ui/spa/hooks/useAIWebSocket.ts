@@ -123,16 +123,31 @@ export function resolveModels(json: AIInitializeModels): {
   offered: AIModelInfo[];
   selected: AIModel | null;
 } {
-  const fallback = pickAvailableModel(json.providers);
   // What the providers actually offer, when the server could ask them. The
   // built-in catalog is the fallback, filtered to reachable providers, so an
   // older content server or a provider that would not answer still leaves a
   // usable picker rather than an empty one.
   const reported = toModelInfos(json.models);
+  /*
+   * Where the server listed models, only the providers it listed them for:
+   * a key that decrypts but that its provider rejects is still in
+   * `providers`, with no models, and the catalog's pick must not land on
+   * it. `selected` was always one of the models on offer; the default now
+   * is too.
+   */
+  const fallback = pickAvailableModel(
+    reported.length > 0
+      ? Array.from(new Set(reported.map((info) => info.ref.provider)))
+      : json.providers,
+  );
   const offered =
     reported.length > 0 ? reported : fallbackModels(json.providers, fallback);
   const refs = offered.map((info) => info.ref);
-  const defaultModel = offeredModel(refs, json.defaultModel) ?? fallback;
+  const defaultModel =
+    offeredModel(refs, json.defaultModel) ??
+    offeredModel(refs, fallback) ??
+    refs[0] ??
+    fallback;
   return {
     defaultModel,
     offered,

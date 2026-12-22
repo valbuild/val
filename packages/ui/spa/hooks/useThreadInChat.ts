@@ -32,6 +32,7 @@ import {
 } from "./conversationThread";
 import {
   noteFirstTurnSent,
+  noteSetupAnswered,
   setupTabState,
   useSetupMode,
   type SetupMode,
@@ -151,6 +152,8 @@ export function useThreadInChat({
         leaveOpenChatRef.current = found !== null;
       }
       setConversationThread(found);
+      // After the thread, so setup mode never sees "answered" without it.
+      if ("setupId" in query) noteSetupAnswered();
     });
     return () => {
       stale = true;
@@ -248,7 +251,7 @@ export function useThreadInChat({
   useEffect(() => {
     if (firstSession === null || stepsReadRef.current === firstSession) return;
     const tab = setupTabState();
-    if (tab.plan !== null || tab.awaitingFirstTurn) return;
+    if (tab.build.plan !== null || tab.awaitingFirstTurn) return;
     stepsReadRef.current = firstSession;
     readChat(firstSession).catch((error) => {
       Internal.log.debug("Could not read the first version's steps", error);

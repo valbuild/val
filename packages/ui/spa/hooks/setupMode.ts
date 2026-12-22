@@ -1,6 +1,22 @@
 import { useSyncExternalStore } from "react";
+import {
+  NO_PROGRESS,
+  applyReport,
+  doneCount,
+  replayed,
+  shownFraction,
+  stepShares,
+  type BuildProgress,
+  type BuildReport,
+  type BuildStep,
+  type BuildStepsAnswer,
+} from "./buildProgress";
 import { z } from "zod";
-import { codeModeState, subscribeCodeMode } from "../proposals/codeMode";
+import {
+  codeModeState,
+  setupIdOf,
+  subscribeCodeMode,
+} from "../proposals/codeMode";
 import type { AITool } from "./useAIWebSocket";
 import {
   proposalFactsNow,
@@ -37,26 +53,22 @@ import {
  * told nothing: what this tab decided holds for it.
  */
 
-/** One step of the build, as the assistant planned it. */
-export type BuildStep = {
-  id: string;
-  /** While it runs: "Writing the hero". */
-  doing: string;
-  /** Once it is done: "Hero". */
-  done: string;
-  /** Under the done line, quietly: "Your shop photo, warm colours". */
-  detail: string | null;
-};
+export type { BuildStep, BuildStepsAnswer } from "./buildProgress";
 
 /** A step as it is shown: done, the one being worked on, or still to do. */
-export type BuildStepView = BuildStep & { state: "done" | "doing" | "todo" };
+export type BuildStepView = BuildStep & {
+  state: "done" | "doing" | "todo";
+  /** Its share of the progress bar: the shares add up to 1. */
+  share: number;
+};
 
 /** What this tab knows of the setup that content does not keep. */
 export type SetupTabState = {
-  /** The steps, once the assistant planned them; `null` before. */
-  plan: BuildStep[] | null;
-  /** The steps marked done, by id, with what was said of each. */
-  finished: ReadonlyMap<string, string | null>;
+  /**
+   * The steps the assistant planned and which are done, forward only
+   * (`buildProgress.ts`).
+   */
+  build: BuildProgress;
   /**
    * How the first turn (the brief) went, as this tab saw it end; `null`
    * when it did not see it -- after a reload, before it ended.
@@ -83,17 +95,34 @@ export type SetupTabState = {
     sessionId: string | null;
     outcome: { status: "ok" } | { status: "failed"; reason: string };
   } | null;
+  /*
+   * Arriving with `?setup=<id>` (`SetupMode`'s `arriving`): nothing but the
+   * setup's frame is drawn until both of these are known, so the Studio
+   * never flashes its own chrome -- the site's, then the proposal's --
+   * before the card.
+   */
+  /** Content answered for the setup in the address, with a thread or none. */
+  setupAnswered: boolean;
+  /**
+   * Where this Studio is is known: the site, or a proposal with its own
+   * read (`useProposalsBar`).
+   */
+  located: boolean;
+  /** Neither came in time: the Studio opens as it would without a setup. */
+  arrivalTimedOut: boolean;
 };
 
 const EMPTY: SetupTabState = {
-  plan: null,
-  finished: new Map(),
+  build: NO_PROGRESS,
   firstTurn: null,
   closedHere: false,
   readyHere: false,
   awaitingFirstTurn: false,
   turnRunning: false,
   lastEnded: null,
+  setupAnswered: false,
+  located: false,
+  arrivalTimedOut: false,
 };
 
 let tab: SetupTabState = EMPTY;
@@ -130,6 +159,44 @@ export function resetSetupTab(state: Partial<SetupTabState> = {}): void {
   set({ ...EMPTY, ...state });
 }
 
+/**
+ * The setup in the address this tab opened with (`?setup=<id>`), read once:
+ * while it is not known whether it puts the Studio in setup mode, setup
+ * mode is `arriving`. `undefined` until first read.
+ */
+let arrivingSetupId: string | null | undefined;
+
+function arrivalSetupId(): string | null {
+  if (arrivingSetupId === undefined) {
+    arrivingSetupId =
+      typeof window === "undefined" ? null : setupIdOf(window.location.href);
+  }
+  return arrivingSetupId;
+}
+
+/** For tests and stories: the setup the tab arrived with. */
+export function setArrivalSetupId(id: string | null): void {
+  arrivingSetupId = id;
+  for (const listener of listeners) listener();
+}
+
+/**
+ * How long the setup's frame waits to know before the Studio opens as it
+ * would without a setup: past the thread's own wait (`THREAD_TIMEOUT_MS`).
+ */
+export const ARRIVAL_TIMEOUT_MS = 12_000;
+let arrivalTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Content answered for the setup in the address (`useThreadInChat`). */
+export function noteSetupAnswered(): void {
+  if (!tab.setupAnswered) set({ ...tab, setupAnswered: true });
+}
+
+/** Whether it is known where this Studio is: `useProposalsBar`. */
+export function reportStudioLocated(located: boolean): void {
+  if (tab.located !== located) set({ ...tab, located });
+}
+
 const StepJson = z.object({
   id: z.string().min(1),
   doing: z.string().min(1),
@@ -142,11 +209,6 @@ const ReportJson = z.union([
   z.object({ steps: z.array(StepJson).min(1).max(12) }),
   z.object({ done: z.string().min(1), detail: z.string().nullish() }),
 ]);
-
-/** What `report_build_steps` answers the model. */
-export type BuildStepsAnswer =
-  | { success: true; note: string }
-  | { success: false; error: string };
 
 /**
  * A `report_build_steps` call: the plan, which replaces any plan before it,
@@ -163,48 +225,9 @@ export function reportBuildSteps(args: unknown): BuildStepsAnswer {
         'Call it with the plan, { "steps": [{ "id", "doing", "done", "detail"? }] } (one to twelve steps), or with one step done, { "done": "<id>", "detail"? }.',
     };
   }
-  const report = parsed.data;
-  if ("steps" in report) {
-    set({
-      ...tab,
-      plan: report.steps.map((step) => ({
-        id: step.id,
-        doing: step.doing,
-        done: step.done,
-        detail: step.detail ?? null,
-      })),
-      finished: new Map(),
-    });
-    return {
-      success: true,
-      note: `The person sees the ${report.steps.length} steps. Call report_build_steps with { "done": "<id>" } as each one is finished.`,
-    };
-  }
-  const plan = tab.plan;
-  if (plan === null) {
-    return {
-      success: false,
-      error:
-        'There is no plan yet: call report_build_steps with { "steps": [...] } first.',
-    };
-  }
-  if (!plan.some((step) => step.id === report.done)) {
-    return {
-      success: false,
-      error: `There is no step "${report.done}". The steps are: ${plan.map((step) => step.id).join(", ")}.`,
-    };
-  }
-  const finished = new Map(tab.finished);
-  finished.set(report.done, report.detail ?? null);
-  set({ ...tab, finished });
-  const left = plan.filter((step) => !finished.has(step.id)).length;
-  return {
-    success: true,
-    note:
-      left === 0
-        ? "Every step is done. Finish with a short message for the person: what the site has now, and that they can edit it."
-        : `${left} step${left === 1 ? "" : "s"} left.`,
-  };
+  const { progress, answer } = applyReport(tab.build, reportOf(parsed.data));
+  if (progress !== tab.build) set({ ...tab, build: progress });
+  return answer;
 }
 
 /**
@@ -215,14 +238,34 @@ export function reportBuildSteps(args: unknown): BuildStepsAnswer {
 export function replayBuildSteps(
   entries: readonly { kind: string; name?: string; arguments?: unknown }[],
 ): void {
+  const reports: BuildReport[] = [];
   for (const entry of entries) {
     if (
-      entry.kind === "tool_call" &&
-      entry.name === REPORT_BUILD_STEPS_TOOL.name
+      entry.kind !== "tool_call" ||
+      entry.name !== REPORT_BUILD_STEPS_TOOL.name
     ) {
-      reportBuildSteps(entry.arguments);
+      continue;
     }
+    const parsed = ReportJson.safeParse(entry.arguments);
+    if (parsed.success) reports.push(reportOf(parsed.data));
   }
+  // Forward only: a transcript behind what this tab saw adds, never takes.
+  const build = replayed(tab.build, reports);
+  if (build !== tab.build) set({ ...tab, build });
+}
+
+/** A call's arguments, as the reducer takes them. */
+function reportOf(report: z.infer<typeof ReportJson>): BuildReport {
+  return "steps" in report
+    ? {
+        steps: report.steps.map((step) => ({
+          id: step.id,
+          doing: step.doing,
+          done: step.done,
+          detail: step.detail ?? null,
+        })),
+      }
+    : { done: report.done, detail: report.detail ?? null };
 }
 
 /**
@@ -274,6 +317,12 @@ export function noteSetupReady(setupId: string): void {
 /** What the Studio shows, in setup mode or not. */
 export type SetupMode =
   | { kind: "off" }
+  /**
+   * The address names a setup, and it is not known yet whether it puts
+   * the Studio in setup mode: the proposal's own read, or content's answer
+   * for the setup, has not come. Only the setup's frame is drawn.
+   */
+  | { kind: "arriving" }
   | {
       kind: "on";
       setupId: string;
@@ -289,7 +338,15 @@ export type SetupMode =
        */
       status: "building" | "ready" | "failed";
       steps: BuildStepView[];
-      /** The step being worked on, and where it is in the plan. */
+      /**
+       * How much of the bar is full, 0 to 1. Never goes down within a
+       * setup (`buildProgress.ts`), and is 1 once ready.
+       */
+      progress: number;
+      /**
+       * The step being worked on: `index` is how many are done, so "Step
+       * n of N" never counts down even when the plan grows.
+       */
       current: { index: number; total: number; doing: string } | null;
       /** Why the first turn failed, in the assistant's words. */
       failure: string | null;
@@ -317,6 +374,8 @@ export type SetupModeInput = {
   updating: boolean;
   /** The session that builds the first version: the thread's first. */
   firstSession: string | null;
+  /** The setup in the address the tab opened with (`?setup=`), if any. */
+  arrivingSetupId?: string | null;
 };
 
 /**
@@ -328,12 +387,20 @@ export type SetupModeInput = {
  */
 export function setupModeOf(input: SetupModeInput): SetupMode {
   const { setup, here, tab: state } = input;
+  if (
+    (input.arrivingSetupId ?? null) !== null &&
+    !state.arrivalTimedOut &&
+    (!state.located || !state.setupAnswered)
+  ) {
+    return { kind: "arriving" };
+  }
   if (setup === null || setup.firstVersion === null || here === null) {
     return { kind: "off" };
   }
   const proposal = setup.firstVersion.proposal ?? setupProposalName(setup);
   if (proposal !== here) return { kind: "off" };
-  const plan = state.plan ?? [];
+  const plan = state.build.plan ?? [];
+  const finishedSteps = state.build.finished;
   /*
    * How the first turn ended: as this tab saw it, or -- taken over after a
    * reload -- the last turn it saw end in the session that builds it.
@@ -347,7 +414,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
       ? state.lastEnded.outcome
       : null);
   const allDone =
-    plan.length > 0 && plan.every((step) => state.finished.has(step.id));
+    plan.length > 0 && plan.every((step) => finishedSteps.has(step.id));
   const landed = input.built && !input.updating;
   const readyOnServer = setup.firstVersion.status === "ready";
   const readySeen =
@@ -367,13 +434,15 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
   const doingIndex =
     status === "ready"
       ? -1
-      : plan.findIndex((step) => !state.finished.has(step.id));
+      : plan.findIndex((step) => !finishedSteps.has(step.id));
+  const shares = stepShares(state.build);
   const steps = plan.map(
     (step, index): BuildStepView => ({
       ...step,
-      detail: state.finished.get(step.id) ?? step.detail,
+      share: shares[index] ?? 0,
+      detail: finishedSteps.get(step.id) ?? step.detail,
       state:
-        status === "ready" || state.finished.has(step.id)
+        status === "ready" || finishedSteps.has(step.id)
           ? "done"
           : index === doingIndex
             ? "doing"
@@ -393,7 +462,12 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     current:
       doing === undefined
         ? null
-        : { index: doingIndex, total: plan.length, doing: doing.doing },
+        : {
+            index: Math.min(doneCount(state.build), plan.length - 1),
+            total: plan.length,
+            doing: doing.doing,
+          },
+    progress: status === "ready" ? 1 : shownFraction(state.build),
     failure:
       status === "failed" && firstTurn?.status === "failed"
         ? firstTurn.reason
@@ -406,6 +480,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
 let last: {
   setup: SetupForStudio | null;
   firstSession: string | null;
+  arriving: string | null;
   here: string | null;
   tab: SetupTabState;
   built: boolean;
@@ -423,6 +498,7 @@ export function setupModeNow(): SetupMode {
   const thread = threadOfTab();
   const setup = thread?.setup ?? null;
   const firstSession = thread?.segments[0]?.sessionId ?? null;
+  const arriving = arrivalSetupId();
   const here = codeModeState().proposal?.name ?? null;
   const proposal =
     setup === null || setup.firstVersion === null
@@ -436,6 +512,7 @@ export function setupModeNow(): SetupMode {
     last !== null &&
     last.setup === setup &&
     last.firstSession === firstSession &&
+    last.arriving === arriving &&
     last.here === here &&
     last.tab === tab &&
     last.built === built &&
@@ -443,14 +520,28 @@ export function setupModeNow(): SetupMode {
   ) {
     return last.mode;
   }
-  const next = setupModeOf({ setup, here, tab, built, updating, firstSession });
+  const next = setupModeOf({
+    setup,
+    here,
+    tab,
+    built,
+    updating,
+    firstSession,
+    arrivingSetupId: arriving,
+  });
   const mode =
     last !== null && sameSetupMode(last.mode, next) ? last.mode : next;
-  last = { setup, firstSession, here, tab, built, updating, mode };
+  last = { setup, firstSession, arriving, here, tab, built, updating, mode };
   return mode;
 }
 
 function subscribeSetupMode(listener: () => void): () => void {
+  // The setup's frame does not wait for ever: see `ARRIVAL_TIMEOUT_MS`.
+  if (arrivalTimer === null && arrivalSetupId() !== null) {
+    arrivalTimer = setTimeout(() => {
+      if (!tab.arrivalTimedOut) set({ ...tab, arrivalTimedOut: true });
+    }, ARRIVAL_TIMEOUT_MS);
+  }
   const stops = [
     subscribe(listener),
     subscribeConversationThread(listener),
@@ -488,7 +579,7 @@ export function firstVersionBuilding(mode: SetupMode): boolean {
 }
 
 function sameSetupMode(a: SetupMode, b: SetupMode): boolean {
-  if (a.kind === "off" || b.kind === "off") return a.kind === b.kind;
+  if (a.kind !== "on" || b.kind !== "on") return a.kind === b.kind;
   // The picture by reference: it is the setup's, and can be large.
   return (
     a.picture === b.picture &&
