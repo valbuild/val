@@ -5,8 +5,12 @@ import {
 } from "./conversationThread";
 import { reportCodeMode } from "../proposals/codeMode";
 import {
+  firstVersionBuilding,
+  firstVersionUnfinished,
   noteFirstTurnSent,
   noteTurnEnded,
+  noteTurnEndedBefore,
+  reportAssistantUnavailable,
   reportBuildSteps,
   reportSetupTurnRunning,
   resetSetupTab,
@@ -153,6 +157,66 @@ describe("setup mode", () => {
       status: "failed",
       failure: "The model is overloaded",
     });
+  });
+
+  test("a failure is made good by a later turn in the session that builds it", () => {
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "The model is overloaded" }, S1);
+    // Asked in the person's own words, not with Try again.
+    reportSetupTurnRunning(true);
+    expect(setupModeOf(input({ firstSession: S1 }))).toMatchObject({
+      status: "failed",
+      carryingOn: true,
+    });
+    reportSetupTurnRunning(false);
+    noteTurnEnded({ status: "ok" }, S2);
+    expect(setupModeOf(input({ firstSession: S1, built: true }))).toMatchObject(
+      { status: "failed", carryingOn: false },
+    );
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(setupModeOf(input({ firstSession: S1, built: true }))).toMatchObject(
+      { status: "ready", tellReady: true },
+    );
+  });
+
+  test("stopped holds nothing back, building does", () => {
+    noteFirstTurnSent();
+    expect(firstVersionBuilding(setupModeOf(input()))).toBe(true);
+    noteTurnEnded({ status: "failed", reason: "The model is overloaded" }, S1);
+    expect(firstVersionBuilding(setupModeOf(input()))).toBe(false);
+    expect(firstVersionUnfinished(setupModeOf(input()))).toBe(true);
+  });
+
+  test("an assistant that cannot start stops it, until it can or its part is done", () => {
+    const status = () => {
+      const mode = setupModeOf(input());
+      return mode.kind === "on" ? mode.status : mode.kind;
+    };
+    reportAssistantUnavailable({ kind: "no-model" }, () => {});
+    expect(status()).toBe("failed");
+    // A turn that runs has a model.
+    reportSetupTurnRunning(true);
+    expect(status()).toBe("building");
+    reportSetupTurnRunning(false);
+    reportAssistantUnavailable(null, () => {});
+    expect(status()).toBe("building");
+    reportBuildSteps(PLAN);
+    for (const step of PLAN.steps) reportBuildSteps({ done: step.id });
+    reportAssistantUnavailable({ kind: "signed-out" }, () => {});
+    expect(status()).toBe("building");
+  });
+
+  test("how the turn ended before a reload counts, unless this tab knows better", () => {
+    noteTurnEndedBefore({ status: "failed", reason: "Interrupted" }, S1);
+    expect(setupModeOf(input({ firstSession: S1 }))).toMatchObject({
+      status: "failed",
+      failure: "Interrupted",
+    });
+    resetSetupTab();
+    noteFirstTurnSent();
+    noteTurnEndedBefore({ status: "failed", reason: "Interrupted" }, S1);
+    const asked = setupModeOf(input({ firstSession: S1 }));
+    expect(asked.kind === "on" && asked.status).toBe("building");
   });
 
   test("after a reload, ready when every step is done, the build landed and nothing runs", () => {

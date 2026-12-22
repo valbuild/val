@@ -64,6 +64,16 @@ export type BuildStepView = BuildStep & {
   share: number;
 };
 
+/**
+ * Why the assistant cannot start, or carry on, as the Studio's connection
+ * to it says: given up on, signed out, or with no AI key to answer with.
+ * Not while it connects or comes back by itself.
+ */
+export type AssistantUnavailable =
+  | { kind: "assistant-unreachable"; message: string }
+  | { kind: "signed-out" }
+  | { kind: "no-model" };
+
 /** What this tab knows of the setup that content does not keep. */
 export type SetupTabState = {
   /**
@@ -97,6 +107,8 @@ export type SetupTabState = {
     sessionId: string | null;
     outcome: { status: "ok" } | { status: "failed"; reason: string };
   } | null;
+  /** Why the assistant cannot build now; `null` while it can. */
+  unavailable: AssistantUnavailable | null;
   /*
    * Arriving with `?setup=<id>` (`SetupMode`'s `arriving`): nothing but the
    * setup's frame is drawn until both of these are known, so the Studio
@@ -122,6 +134,7 @@ const EMPTY: SetupTabState = {
   awaitingFirstTurn: false,
   turnRunning: false,
   lastEnded: null,
+  unavailable: null,
   setupAnswered: false,
   located: false,
   arrivalTimedOut: false,
@@ -313,6 +326,48 @@ export function noteTurnEnded(
   });
 }
 
+/**
+ * How the last turn of the session that builds the first version ended, as
+ * its transcript has it: after a reload, for a turn that ended before it.
+ * Only when this tab saw nothing of its own, which is newer.
+ */
+export function noteTurnEndedBefore(
+  outcome: { status: "ok" } | { status: "failed"; reason: string },
+  sessionId: string,
+): void {
+  if (
+    tab.firstTurn !== null ||
+    tab.lastEnded !== null ||
+    tab.awaitingFirstTurn ||
+    tab.turnRunning
+  ) {
+    return;
+  }
+  set({ ...tab, lastEnded: { sessionId, outcome } });
+}
+
+/** Asks for the assistant again; `reportAssistantUnavailable`'s. */
+let retryAssistant: () => void | Promise<void> = () => {};
+
+/**
+ * Whether the assistant can build, and what asks for it again: the chat,
+ * which holds the connection, as it changes.
+ */
+export function reportAssistantUnavailable(
+  unavailable: AssistantUnavailable | null,
+  retry: () => void | Promise<void>,
+): void {
+  retryAssistant = retry;
+  if (JSON.stringify(tab.unavailable) !== JSON.stringify(unavailable)) {
+    set({ ...tab, unavailable });
+  }
+}
+
+/** Try again, where the assistant could not start. */
+export async function askForAssistantAgain(): Promise<void> {
+  await retryAssistant();
+}
+
 /** Whether a turn runs in the chat: `useAI`, as it changes. */
 export function reportSetupTurnRunning(running: boolean): void {
   if (tab.turnRunning !== running) set({ ...tab, turnRunning: running });
@@ -350,8 +405,10 @@ export type SetupMode =
       /** The prompt card is over the preview. */
       cardOpen: boolean;
       /**
-       * `failed`: the first turn ended with an error. The person can try
-       * again; nothing of it is the server's.
+       * `failed`: the first turn ended with an error, or the assistant
+       * cannot start (`unavailable`). The person can try again, or go on by
+       * themselves: nothing is held back any more (`firstVersionBuilding`).
+       * Nothing of it is the server's.
        */
       status: "building" | "ready" | "failed";
       steps: BuildStepView[];
@@ -367,6 +424,10 @@ export type SetupMode =
       current: { index: number; total: number; doing: string } | null;
       /** Why the first turn failed, in the assistant's words. */
       failure: string | null;
+      /** `failed` because the assistant cannot build: why. */
+      unavailable: AssistantUnavailable | null;
+      /** `failed`, and a turn runs again: the person asked for something. */
+      carryingOn: boolean;
       /**
        * Ready by what this tab saw, and content not told yet: the Studio
        * tells it (`noteSetupReady`).
@@ -422,14 +483,22 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
    * How the first turn ended: as this tab saw it, or -- taken over after a
    * reload -- the last turn it saw end in the session that builds it.
    */
-  const firstTurn =
-    state.firstTurn ??
-    (!state.awaitingFirstTurn &&
+  const lastInSession =
+    !state.awaitingFirstTurn &&
     state.lastEnded !== null &&
     input.firstSession !== null &&
     state.lastEnded.sessionId === input.firstSession
       ? state.lastEnded.outcome
-      : null);
+      : null;
+  /*
+   * A failure does not stand for good: the person can ask for what is
+   * missing in their own words instead of pressing Try again, and when that
+   * turn ends well, the first version is what it made.
+   */
+  const firstTurn =
+    state.firstTurn?.status === "failed" && lastInSession?.status === "ok"
+      ? lastInSession
+      : (state.firstTurn ?? lastInSession);
   const allDone =
     plan.length > 0 && plan.every((step) => finishedSteps.has(step.id));
   const landed = input.built && !input.updating;
@@ -442,12 +511,24 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
         allDone &&
         landed &&
         !state.turnRunning;
-  const status: "building" | "ready" | "failed" =
-    readyOnServer || state.readyHere || readySeen
-      ? "ready"
-      : firstTurn?.status === "failed"
-        ? "failed"
-        : "building";
+  const ready = readyOnServer || state.readyHere || readySeen;
+  /*
+   * The assistant has more to do, and cannot. With its part done, only the
+   * preview's build is waited for, which does not need it. A turn that runs
+   * has a model, so that is no reason while one does.
+   */
+  const unavailable =
+    !ready &&
+    !allDone &&
+    firstTurn?.status !== "ok" &&
+    !(state.turnRunning && state.unavailable?.kind === "no-model")
+      ? state.unavailable
+      : null;
+  const status: "building" | "ready" | "failed" = ready
+    ? "ready"
+    : firstTurn?.status === "failed" || unavailable !== null
+      ? "failed"
+      : "building";
   const doingIndex =
     status === "ready"
       ? -1
@@ -489,6 +570,9 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
       status === "failed" && firstTurn?.status === "failed"
         ? firstTurn.reason
         : null,
+    unavailable,
+    carryingOn:
+      status === "failed" && unavailable === null && state.turnRunning,
     tellReady: status === "ready" && !readyOnServer && !state.readyHere,
     readyHere: state.readyHere,
   };
@@ -590,8 +674,20 @@ export function useSetupModeFact<T extends string | number | boolean | null>(
   return useSyncExternalStore(subscribeSetupMode, read, read);
 }
 
-/** Whether the first version is being built here: setup mode, not ready. */
+/**
+ * Whether the first version is being built here: nothing can be edited and
+ * Publish is off. Not once it stopped (`failed`): then the person may go on
+ * by themselves, with the assistant or without.
+ */
 export function firstVersionBuilding(mode: SetupMode): boolean {
+  return mode.kind === "on" && mode.status === "building";
+}
+
+/**
+ * Whether there is no first version yet, being built or stopped: what the
+ * assistant does in its session is still about it.
+ */
+export function firstVersionUnfinished(mode: SetupMode): boolean {
   return mode.kind === "on" && mode.status !== "ready";
 }
 
@@ -680,10 +776,17 @@ export const FIRST_VERSION_WRITES_HELD =
   "Being built. You can edit this in a moment.";
 
 /**
- * Whether the first version is being built here now: what the assistant is
- * offered and told, and whether a write from the Studio's own controls is
- * refused (`useAddPatch`). The assistant's writes are its own and go on.
+ * Whether there is no first version here yet: what the assistant is offered
+ * and told, also when it is asked to carry on where it stopped.
  */
 export function setupBuildingNow(): boolean {
+  return firstVersionUnfinished(setupModeNow());
+}
+
+/**
+ * Whether a write from the Studio's own controls is refused now
+ * (`useAddPatch`). The assistant's writes are its own and go on.
+ */
+export function setupHoldsWritesNow(): boolean {
   return firstVersionBuilding(setupModeNow());
 }

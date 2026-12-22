@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import {
   firstVersionBuilding as isFirstVersionBuilding,
+  reportAssistantUnavailable,
   useSetupModeFact,
 } from "../hooks/setupMode";
 import { ASK_WHILE_BUILDING } from "./setup/SetupMode";
@@ -15,6 +16,7 @@ import { useAIChatActions } from "./AIChatActionsContext";
 import {
   useAICredits,
   useAIConnectionError,
+  useRefreshAIModels,
   useAIModelSelection,
   useAvailableAIModel,
   useCurrentProposal,
@@ -198,6 +200,26 @@ function ConnectedChat({ className }: { className?: string }) {
     },
     [uploadAiImage],
   );
+  /*
+   * Setup mode says why the first version cannot be built, beside what
+   * helps. Read as the composer is: connected and still no model is no key.
+   */
+  const refreshModels = useRefreshAIModels();
+  const unreachable = unavailable?.message ?? null;
+  const retryConnection = unavailable?.retry;
+  const noModel = isConnected && availableModel === null;
+  useEffect(() => {
+    reportAssistantUnavailable(
+      authError
+        ? { kind: "signed-out" }
+        : unreachable !== null
+          ? { kind: "assistant-unreachable", message: unreachable }
+          : noModel
+            ? { kind: "no-model" }
+            : null,
+      retryConnection ?? refreshModels,
+    );
+  }, [authError, unreachable, noModel, retryConnection, refreshModels]);
   /** While the first version is built, what is asked waits for it. */
   const firstVersionBuilding = useSetupModeFact(isFirstVersionBuilding);
   const thread = useThreadInChat({

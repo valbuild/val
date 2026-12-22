@@ -12,13 +12,18 @@ import {
   resetSetupLog,
 } from "../../hooks/setupLog";
 import {
+  firstVersionBuilding,
   noteFirstTurnSent,
   noteTurnEnded,
+  reportAssistantUnavailable,
   reportBuildSteps,
   resetSetupTab,
+  setupBuildingNow,
+  setupHoldsWritesNow,
+  setupModeNow,
 } from "../../hooks/setupMode";
 import { reportCodeMode } from "../../proposals/codeMode";
-import { SetupPromptCard, SetupStatusNotice } from "./SetupMode";
+import { SetupPromptCard, SetupStatusNotice, setupChromeOf } from "./SetupMode";
 import { SetupStopped } from "./SetupStopped";
 
 /**
@@ -201,75 +206,104 @@ test("stopped: how far it came is kept, and nothing is said to go on", () => {
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 });
 
-describe("each way it stops has what helps beside it", () => {
-  const close = jest.fn();
-  const does = jest.fn();
-  beforeEach(() => {
-    close.mockClear();
-    does.mockClear();
-  });
+/** Every way the first version can stop, as the Studio finds it. */
+const STOPS: [string, () => void][] = [
+  [
+    "the turn failed",
+    () => noteTurnEnded({ status: "failed", reason: "It broke" }, null),
+  ],
+  [
+    "the assistant cannot be reached",
+    () =>
+      reportAssistantUnavailable(
+        { kind: "assistant-unreachable", message: "No answer" },
+        () => {},
+      ),
+  ],
+  [
+    "signed out",
+    () => reportAssistantUnavailable({ kind: "signed-out" }, () => {}),
+  ],
+  [
+    "no AI key",
+    () => reportAssistantUnavailable({ kind: "no-model" }, () => {}),
+  ],
+];
 
-  test("the preview could not be built", () => {
-    const again = jest.fn();
-    render(
-      <SetupStopped
-        lines={[]}
-        onClose={close}
-        stop={{
-          kind: "preview-failed",
-          error: "Price is not exported",
-          onAskToFix: does,
-          onBuildAgain: again,
-        }}
-      />,
-    );
-    // The error itself is there for whoever wants it, under Details.
+describe.each(STOPS)("stopped: %s", (_name, stop) => {
+  test("the card tries again, and goes on in the assistant with nothing held back", () => {
+    render(<SetupPromptCard />);
+    expect(firstVersionBuilding(setupModeNow())).toBe(true);
+    act(stop);
     expect(
-      screen.getByText("Price is not exported").closest("details")?.open,
-    ).toBe(false);
+      screen.queryByRole("button", { name: "Try again" }) ??
+        screen.queryByRole("link", { name: "Sign in and try again" }),
+    ).not.toBeNull();
     fireEvent.click(
-      screen.getByRole("button", { name: "Ask the assistant to fix it" }),
+      screen.getByRole("button", { name: "Continue in the assistant" }),
     );
-    expect(does).toHaveBeenCalledTimes(1);
+    pass(1);
+    // The card is away, fields and Publish are the person's, and the pill
+    // still offers to try again.
+    expect(setupChromeOf(setupModeNow())).toBe("stopped");
+    expect(firstVersionBuilding(setupModeNow())).toBe(false);
+    expect(setupHoldsWritesNow()).toBe(false);
+    // What the assistant is asked now is still about the first version.
+    expect(setupBuildingNow()).toBe(true);
+  });
+});
+
+test("the assistant can be reached again: the build goes on by itself", () => {
+  render(<SetupPromptCard />);
+  const retry = jest.fn(() => reportAssistantUnavailable(null, () => {}));
+  act(() =>
+    reportAssistantUnavailable(
+      { kind: "assistant-unreachable", message: "No answer" },
+      retry,
+    ),
+  );
+  expect(screen.getByText("No answer")).toBeTruthy();
+  act(() => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(again).toHaveBeenCalledTimes(1);
   });
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId("setup-card-building")).toBeTruthy();
+});
 
-  test("the assistant cannot be reached", () => {
-    render(
-      <SetupStopped
-        lines={[]}
-        onClose={close}
-        stop={{
-          kind: "assistant-unreachable",
-          message: null,
-          onReconnect: does,
-        }}
-      />,
-    );
+test("Try again says so when there is still no AI key", async () => {
+  render(<SetupPromptCard />);
+  act(() => reportAssistantUnavailable({ kind: "no-model" }, async () => {}));
+  await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  });
+  expect(screen.getByText("There is still no AI key.")).toBeTruthy();
+});
+
+test("the preview could not be built: the error is under Details, and the assistant can fix it", () => {
+  const close = jest.fn();
+  const fix = jest.fn();
+  const again = jest.fn();
+  render(
+    <SetupStopped
+      lines={[]}
+      onClose={close}
+      stop={{
+        kind: "preview-failed",
+        error: "Price is not exported",
+        onAskToFix: fix,
+        onTryAgain: again,
+      }}
+    />,
+  );
+  expect(
+    screen.getByText("Price is not exported").closest("details")?.open,
+  ).toBe(false);
+  for (const [name, does] of [
+    ["Ask the assistant to fix it", fix],
+    ["Try again", again],
+    ["Continue in the assistant", close],
+  ] as const) {
+    fireEvent.click(screen.getByRole("button", { name }));
     expect(does).toHaveBeenCalledTimes(1);
-  });
-
-  test("signed out", () => {
-    render(
-      <SetupStopped
-        lines={[]}
-        onClose={close}
-        stop={{ kind: "signed-out", signInHref: "/api/val/authorize" }}
-      />,
-    );
-    expect(
-      screen.getByRole("link", { name: "Sign in" }).getAttribute("href"),
-    ).toBe("/api/val/authorize");
-  });
-
-  test("no AI key: trying again cannot help, so it is not offered", () => {
-    render(
-      <SetupStopped lines={[]} onClose={close} stop={{ kind: "no-model" }} />,
-    );
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open the assistant" }));
-    expect(close).toHaveBeenCalledTimes(1);
-  });
+  }
 });

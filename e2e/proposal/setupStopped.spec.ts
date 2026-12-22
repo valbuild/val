@@ -1,0 +1,214 @@
+import { expect, test, type Page } from "@playwright/test";
+import { MOCK_PROPOSAL } from "../http/config";
+import { composer, send } from "../http/assistant";
+import { mock, openHttpStudio, sessionCookie } from "./codeModeStudio";
+
+/**
+ * Setup mode where the first version stopped: the person can always try
+ * again, and always go on without it -- the card goes into the assistant,
+ * with the conversation and what was built, and nothing in the Studio is
+ * held back any more (`firstVersionBuilding`). Also after a reload.
+ */
+test.use({
+  storageState: { cookies: [sessionCookie("ada")], origins: [] },
+  viewport: { width: 1600, height: 1000 },
+});
+
+// The first test compiles the Studio for this server.
+test.setTimeout(300_000);
+
+const PLAN = {
+  steps: [
+    { id: "hero", doing: "Writing the hero", done: "Hero" },
+    { id: "menu", doing: "Adding the menu", done: "Menu" },
+  ],
+};
+const BRIEF = "A site for my bakery in Bergen";
+/** Half built, and then an error. */
+const STOPS_HALFWAY = {
+  steps: [
+    { type: "tool" as const, name: "report_build_steps", arguments: PLAN },
+    {
+      type: "tool" as const,
+      name: "report_build_steps",
+      arguments: { done: "hero" },
+    },
+  ],
+  fail: "The model is overloaded right now.",
+};
+
+test.beforeEach(async () => {
+  await mock.reset();
+  await mock.aiOffline(false);
+  await mock.proposal(MOCK_PROPOSAL);
+  await mock.setup({
+    id: "setup-1",
+    brief: BRIEF,
+    picture: null,
+    summary: "A bakery in Bergen.",
+    features: ["Menu"],
+    progress: [],
+    proposal: { name: MOCK_PROPOSAL, status: "building", removing: [] },
+    card: { closed: false },
+    firstVersion: { status: "building", proposal: MOCK_PROPOSAL },
+  });
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+});
+test.afterEach(async () => {
+  await mock.aiOffline(false);
+});
+
+const studioOf = (page: Page) => page.locator("#val-shadow-root");
+
+async function shot(page: Page, name: string): Promise<void> {
+  const dir = process.env.VAL_E2E_SCREENSHOTS;
+  if (!dir) return;
+  await page.screenshot({ path: `${dir}/${name}.png` });
+}
+
+const stoppedCard = (page: Page) =>
+  studioOf(page).getByTestId("setup-card-failed");
+
+/** The assistant, with the prompt, and a Studio that holds nothing back. */
+async function expectNothingHeldBack(page: Page): Promise<void> {
+  const studio = studioOf(page);
+  await expect(studio.getByTestId("setup-prompt-card")).toHaveCount(0);
+  await expect(studio.getByTestId("setup-pill")).toHaveAttribute(
+    "data-state",
+    "failed",
+  );
+  // Nothing says that it is still being built.
+  await expect(studio.getByTestId("setup-status")).toHaveCount(0);
+  await expect(studio.getByTestId("ai-composer-hint")).toHaveCount(0);
+  await expect(
+    studio.getByRole("button", { name: "Publish", exact: true }),
+  ).not.toHaveAttribute("aria-disabled", "true");
+  await studio.getByRole("button", { name: "Open Content" }).click();
+  await expect(studio.getByRole("textbox").first()).toBeVisible();
+  await expect(studio.getByTestId("setup-being-built")).toHaveCount(0);
+}
+
+test("stopped halfway: on in the assistant, where asking for a fix finishes it", async ({
+  page,
+}) => {
+  await mock.aiScript(STOPS_HALFWAY);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  const studio = studioOf(page);
+  await expect(stoppedCard(page)).toBeVisible({ timeout: 120_000 });
+  await expect(stoppedCard(page)).toContainText(STOPS_HALFWAY.fail);
+  await expect(
+    stoppedCard(page).getByRole("button", { name: "Try again" }),
+  ).toBeVisible();
+  await shot(page, "stopped-card");
+  await stoppedCard(page)
+    .getByRole("button", { name: "Continue in the assistant" })
+    .click();
+  await expect(studio.getByTestId("setup-prompt-message")).toContainText(BRIEF);
+  await expect(studio.getByTestId("setup-steps")).toContainText("Hero");
+  await expect(studio.getByTestId("setup-stopped-in-chat")).toBeVisible();
+  await shot(page, "stopped-in-the-assistant");
+  await expectNothingHeldBack(page);
+
+  // In the person's own words, not with Try again.
+  await mock.aiScript({
+    steps: [
+      { type: "pause", ms: 3_000 },
+      { type: "tool", name: "report_build_steps", arguments: { done: "menu" } },
+    ],
+    response: "The menu is there now.",
+  });
+  await composer(page);
+  await send(page, "Skip what went wrong and add the menu");
+  await expect(studio.getByTestId("setup-pill")).toContainText(
+    "The assistant is working on it",
+  );
+  await expect(studio.getByText("The menu is there now.")).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(studio.getByTestId("setup-pill")).toHaveAttribute(
+    "data-state",
+    "ready",
+    { timeout: 30_000 },
+  );
+});
+
+test("stopped, and reloaded: still stopped, and still nothing held back", async ({
+  page,
+}) => {
+  await mock.aiScript(STOPS_HALFWAY);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expect(stoppedCard(page)).toBeVisible({ timeout: 120_000 });
+  await page.reload();
+  await expect(stoppedCard(page)).toBeVisible({ timeout: 120_000 });
+  await stoppedCard(page)
+    .getByRole("button", { name: "Continue in the assistant" })
+    .click();
+  await expectNothingHeldBack(page);
+
+  // Closed as well: a reload does not lock what was open.
+  await page.reload();
+  await expect(studioOf(page).getByTestId("setup-pill")).toHaveAttribute(
+    "data-state",
+    "failed",
+    { timeout: 120_000 },
+  );
+  await expect(studioOf(page).getByTestId("setup-status")).toHaveCount(0);
+
+  // Try again is there too, and carries on to the end.
+  await mock.aiScript({
+    steps: [
+      { type: "tool", name: "report_build_steps", arguments: { done: "menu" } },
+    ],
+    response: "All done.",
+  });
+  await studioOf(page)
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  await expect(studioOf(page).getByTestId("setup-pill")).toHaveAttribute(
+    "data-state",
+    "ready",
+    { timeout: 60_000 },
+  );
+});
+
+test("the assistant is lost halfway and cannot be reached: Try again goes on from there", async ({
+  page,
+}) => {
+  await mock.aiScript({
+    steps: [
+      { type: "tool", name: "report_build_steps", arguments: PLAN },
+      { type: "pause", ms: 60_000 },
+      { type: "tool", name: "report_build_steps", arguments: { done: "hero" } },
+      { type: "pause", ms: 60_000 },
+    ],
+  });
+  await openHttpStudio(page, "/val?setup=setup-1");
+  const studio = studioOf(page);
+  await expect(studio.getByText("Step 1 of 2", { exact: true })).toBeVisible({
+    timeout: 120_000,
+  });
+  await mock.aiOffline(true, { drop: true });
+  // First it comes back by itself, and says so.
+  await expect(studio.getByTestId("setup-window")).toContainText(
+    "Reconnecting to the assistant…",
+  );
+  // Five attempts, three seconds apart, before the Studio gives up.
+  await expect(stoppedCard(page)).toHaveAttribute(
+    "data-stop",
+    "assistant-unreachable",
+    { timeout: 60_000 },
+  );
+  await expect(
+    stoppedCard(page).getByRole("button", {
+      name: "Continue in the assistant",
+    }),
+  ).toBeVisible();
+  await shot(page, "stopped-unreachable");
+  await mock.aiOffline(false);
+  await stoppedCard(page).getByRole("button", { name: "Try again" }).click();
+  await expect(studio.getByTestId("setup-card-building")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(studio.getByText("Step 1 of 2", { exact: true })).toBeVisible();
+});

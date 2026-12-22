@@ -25,7 +25,7 @@ import {
   type SetupLogEvent,
   type SetupWindowInput,
 } from "./setupLog";
-import { reportBuildSteps, resetSetupTab } from "./setupMode";
+import { reportBuildSteps, resetSetupTab, setupTabState } from "./setupMode";
 import type { AIServerMessage } from "./useAIWebSocket";
 
 /**
@@ -205,7 +205,7 @@ test("the same after a reload, and the bar where it was", () => {
   // The page is loaded again: nothing is known, and the chat is read.
   resetSetupTab();
   resetSetupLog();
-  replaySetup(transcriptOfATurn());
+  replaySetup(transcriptOfATurn(), "s1");
   expect(texts()).toEqual(A_TURN.slice(0, -1));
   expect(setupBarNow().all).toBeCloseTo(bar);
   // And goes on from there with what arrives.
@@ -216,11 +216,11 @@ test("the same after a reload, and the bar where it was", () => {
 test("read again while it is shown, it adds nothing twice and loses nothing", () => {
   aTurn();
   const bar = setupBarNow().all;
-  replaySetup(transcriptOfATurn());
+  replaySetup(transcriptOfATurn(), "s1");
   expect(texts()).toEqual(A_TURN);
   expect(setupBarNow().all).toBeCloseTo(bar);
   // From a transcript that is behind, as well.
-  replaySetup(transcriptOfATurn().slice(0, 6));
+  replaySetup(transcriptOfATurn().slice(0, 6), "s1");
   expect(texts()).toEqual(A_TURN);
 });
 
@@ -506,4 +506,31 @@ describe("the last line is always what happens now", () => {
     ]);
     expect(lines[1].swatches).toEqual(["#fff", "#a00", "#000"]);
   });
+});
+
+test("a build that stopped before a reload is stopped after it", () => {
+  const stopped = transcriptOfATurn().slice(0, 6);
+  replaySetup(
+    [
+      ...stopped,
+      {
+        kind: "turn_ended",
+        seq: 99,
+        turnId: "t",
+        reason: "cancelled",
+        outputTokens: null,
+        elapsedMs: null,
+      },
+    ],
+    "s1",
+  );
+  expect(setupTabState().lastEnded).toEqual({
+    sessionId: "s1",
+    outcome: { status: "failed", reason: "The build was stopped." },
+  });
+});
+
+test("a turn that still runs after a reload is not stopped", () => {
+  replaySetup(transcriptOfATurn().slice(0, 6), "s1");
+  expect(setupTabState().lastEnded).toBeNull();
 });

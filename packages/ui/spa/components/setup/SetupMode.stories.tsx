@@ -12,6 +12,8 @@ import {
   useSetupMode,
   type SetupMode,
   type SetupTabState,
+  reportAssistantUnavailable,
+  type AssistantUnavailable,
 } from "../../hooks/setupMode";
 import {
   noteSetupEvent,
@@ -532,34 +534,38 @@ export const CardPreviewFailed: Story = {
         error:
           'src/routes/menu.tsx:14:9: "Price" is not exported by "src/components/Price.tsx".',
         onAskToFix: nothing,
-        onBuildAgain: nothing,
+        onTryAgain: nothing,
       }}
     />
   ),
 };
 
-/** The assistant cannot be reached: the prompt waits for it. */
+/** The assistant cannot build now, as the chat reports it. */
+function Unavailable({ why }: { why: AssistantUnavailable }) {
+  return (
+    <SetupState did={[]} after={() => reportAssistantUnavailable(why, nothing)}>
+      <OverThePreview />
+    </SetupState>
+  );
+}
+
 export const CardAssistantUnreachable: Story = {
   render: () => (
-    <Stopped
-      did={[]}
-      stop={{
+    <Unavailable
+      why={{
         kind: "assistant-unreachable",
         message: "The assistant did not answer.",
-        onReconnect: nothing,
       }}
     />
   ),
 };
 
 export const CardSignedOut: Story = {
-  render: () => (
-    <Stopped did={[]} stop={{ kind: "signed-out", signInHref: "#sign-in" }} />
-  ),
+  render: () => <Unavailable why={{ kind: "signed-out" }} />,
 };
 
 export const CardNoModel: Story = {
-  render: () => <Stopped did={[]} stop={{ kind: "no-model" }} />,
+  render: () => <Unavailable why={{ kind: "no-model" }} />,
 };
 
 /**

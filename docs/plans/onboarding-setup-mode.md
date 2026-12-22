@@ -52,6 +52,23 @@ when the step is reported done.
 
 After Close there is no window: the chat shows the same work as it goes.
 
+### Where it stops
+
+A stopped first version (`failed`) never blocks. The card always has both ways
+on (`SetupStopped`): **Try again**, and **Continue in the assistant**, where the
+conversation and what was built are. From then nothing is held back: fields can
+be written, Publish follows the proposal's own checks, and the pill keeps Try
+again. `firstVersionBuilding` is what holds things back, and is only true while
+it is being built.
+
+- **The turn failed or was stopped.** A later turn in the same session that ends
+  well makes it good, whether it was Try again or the person's own words.
+- **The assistant cannot start**: not reached, signed out ("Sign in and try
+  again"), or no AI key. The chat reports it (`reportAssistantUnavailable`), and
+  the build goes on by itself once it can.
+- **After a reload** the transcript's `turn_ended` says how the last turn ended,
+  so a stopped version is stopped, not being built for ever.
+
 ## Who keeps what
 
 Content keeps two facts on the setup, both forward only:

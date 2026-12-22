@@ -10,6 +10,7 @@ import { threadOfTab, type SetupProgress } from "./conversationThread";
 import {
   noteBuildAction,
   replayBuildSteps,
+  noteTurnEndedBefore,
   setupBuildingNow,
   setupTabState,
   subscribeSetupTab,
@@ -540,9 +541,28 @@ export function noteSetupHeard(sessionId: string | null): boolean {
  * The session that builds the first version was read, after a reload or as
  * its turn was taken over: its steps and its lines again (`useAI`).
  */
-export function replaySetup(entries: readonly AITranscriptEntry[]): void {
+export function replaySetup(
+  entries: readonly AITranscriptEntry[],
+  sessionId: string,
+): void {
   replayBuildSteps(entries);
   set(replayedLog(log, eventsOfTranscript(entries)));
+  // Nothing after its end: no turn runs. A build that stopped before a
+  // reload is stopped after it, not being built for ever.
+  const last = entries.at(-1);
+  if (last?.kind !== "turn_ended") return;
+  noteTurnEndedBefore(
+    last.reason === "done"
+      ? { status: "ok" }
+      : {
+          status: "failed",
+          reason:
+            last.reason === "cancelled"
+              ? "The build was stopped."
+              : "The assistant was interrupted.",
+        },
+    sessionId,
+  );
 }
 
 /* ---- The bar ------------------------------------------------------- */

@@ -2270,7 +2270,8 @@ const ShellFrame = memo(function ShellFrame({
     }
     const closed = before === "card";
     const arrivedClosed =
-      (before === "off" || before === "arriving") && setupChrome === "building";
+      (before === "off" || before === "arriving") &&
+      (setupChrome === "building" || setupChrome === "stopped");
     if (!closed && !arrivedClosed) return;
     setContentOpen(false);
     setOpenPanelState(null);
@@ -2620,7 +2621,9 @@ const ShellFrame = memo(function ShellFrame({
                 setup={
                   setupFrameOnly
                     ? { kind: "bare" }
-                    : setupChrome === "building" || setupChrome === "ready"
+                    : setupChrome === "building" ||
+                        setupChrome === "stopped" ||
+                        setupChrome === "ready"
                       ? {
                           kind: "pill",
                           pill: <SetupBuildPill />,

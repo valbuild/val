@@ -16,6 +16,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { urlOf } from "@valbuild/shared/internal";
 import { cn } from "../designSystem/cn";
 import { Avatar } from "../Avatar";
 import { StudioMark } from "../shell/ValLogo";
@@ -26,6 +27,7 @@ import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion
 import { useSiteLinks } from "../../hooks/conversationThread";
 import {
   FIRST_VERSION_WRITES_HELD,
+  askForAssistantAgain,
   closeSetupCard,
   noteFirstTurnSent,
   noteSetupReady,
@@ -42,7 +44,7 @@ import {
   useSetupBar,
   type SetupLogLine,
 } from "../../hooks/setupLog";
-import { SetupStopped } from "./SetupStopped";
+import { SetupStopped, type SetupStop } from "./SetupStopped";
 import { SetupWindow, useSetupWindowLines } from "./SetupWindow";
 
 /**
@@ -64,6 +66,11 @@ export type SetupChrome =
   | "card"
   /** The Studio around the preview, nothing editable, Publish locked. */
   | "building"
+  /**
+   * It stopped, and the card is closed: the Studio as it always is, with
+   * nothing held back, and the pill that says so with Try again.
+   */
+  | "stopped"
   /** Built while this tab watched: the green pill stays for the visit. */
   | "ready"
   /**
@@ -78,6 +85,7 @@ export function setupChromeOf(mode: SetupMode): SetupChrome {
   if (mode.kind === "off") return "off";
   if (mode.kind === "arriving") return "arriving";
   if (mode.cardOpen) return "card";
+  if (mode.status === "failed") return "stopped";
   if (mode.status !== "ready") return "building";
   return mode.tellReady || mode.readyHere ? "ready" : "off";
 }
@@ -510,7 +518,7 @@ function CardStatus({
   if (mode.status === "failed") {
     return (
       <SetupStopped
-        stop={{ kind: "turn-failed", message: mode.failure, onTryAgain }}
+        stop={stopOf(mode, onTryAgain)}
         lines={lines}
         onClose={onClose}
       />
@@ -551,6 +559,29 @@ function CardStatus({
       </span>
     </div>
   );
+}
+
+/** Why it stopped, with what helps: what the card draws. */
+function stopOf(
+  mode: Extract<SetupMode, { kind: "on" }>,
+  onTryAgain: () => void,
+): SetupStop {
+  const { unavailable } = mode;
+  switch (unavailable?.kind) {
+    case "assistant-unreachable":
+      return { ...unavailable, onTryAgain: askForAssistantAgain };
+    case "no-model":
+      return { ...unavailable, onTryAgain: askForAssistantAgain };
+    case "signed-out":
+      return { ...unavailable, signInHref: signInHref() };
+    case undefined:
+      return { kind: "turn-failed", message: mode.failure, onTryAgain };
+  }
+}
+
+/** Signing in, and back to this page, which then tries again by itself. */
+function signInHref(): string {
+  return urlOf("/api/val/authorize", { redirect_to: window.location.href });
 }
 
 /**
@@ -666,7 +697,7 @@ export function SetupBuildPill() {
       data-state={mode.status}
       className="inline-flex h-8 min-w-0 items-center gap-2.5 rounded-full border border-border-float bg-bg-float px-3.5 text-[0.8125rem]"
     >
-      {mode.status === "failed" ? (
+      {mode.status === "failed" && !mode.carryingOn ? (
         <TriangleAlert
           size={13}
           className="shrink-0 text-fg-warning-primary-alt"
@@ -675,9 +706,13 @@ export function SetupBuildPill() {
         <Pulse />
       )}
       <span className="shrink-0 font-medium">
-        {mode.status === "failed"
-          ? "The first version stopped"
-          : "Building your site"}
+        {mode.status !== "failed"
+          ? "Building your site"
+          : mode.carryingOn
+            ? "The assistant is working on it"
+            : mode.unavailable !== null
+              ? "The assistant is not available"
+              : "The first version stopped"}
       </span>
       {mode.status === "building" && (
         <span className="min-w-[4.5rem] truncate text-fg-secondary">
@@ -689,7 +724,9 @@ export function SetupBuildPill() {
           {mode.current.index + 1}/{mode.current.total}
         </span>
       )}
-      {mode.status === "failed" && <TryAgainButton />}
+      {mode.status === "failed" && !mode.carryingOn && (
+        <TryAgainButton mode={mode} />
+      )}
     </span>
   );
 }
@@ -704,16 +741,33 @@ function PillDoing({ mode }: { mode: Extract<SetupMode, { kind: "on" }> }) {
 }
 
 /** Try again, where the first version stopped: the assistant carries on. */
-function TryAgainButton() {
+function TryAgainButton({
+  mode,
+}: {
+  mode: Extract<SetupMode, { kind: "on" }>;
+}) {
   const { askAssistant } = useAIChatActions();
+  const look =
+    "inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised";
+  if (mode.unavailable?.kind === "signed-out") {
+    return (
+      <a href={signInHref()} className={look}>
+        Sign in
+      </a>
+    );
+  }
   return (
     <button
       type="button"
       onClick={() => {
+        if (mode.unavailable !== null) {
+          void askForAssistantAgain();
+          return;
+        }
         noteFirstTurnSent();
         askAssistant(CARRY_ON_BUILDING);
       }}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised"
+      className={look}
     >
       <RotateCcw size={12} /> Try again
     </button>
@@ -725,7 +779,7 @@ export function SetupStatusNotice() {
   const mode = useSetupMode();
   // The card's own bar, so the two never say different things.
   const share = useSetupBar().all;
-  if (mode.kind !== "on" || mode.status === "ready") return null;
+  if (mode.kind !== "on" || mode.status !== "building") return null;
   return (
     <span
       data-testid="setup-status"
@@ -792,8 +846,9 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
   return (
     <div className="flex flex-col gap-3" data-testid="setup-build">
       <div className="min-w-0 rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm leading-relaxed text-fg-primary touch:text-base">
-        Building the first version from your prompt. Look around while I work;
-        you can edit as soon as it is done.
+        {mode.status === "failed"
+          ? "I started on the first version from your prompt."
+          : "Building the first version from your prompt. Look around while I work; you can edit as soon as it is done."}
       </div>
       {mode.status === "ready" && mode.steps.length > 0 ? (
         <div className="flex flex-col gap-1.5">
@@ -814,8 +869,35 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
           {open && <BuildSteps steps={mode.steps} />}
         </div>
       ) : (
-        mode.steps.length > 0 && <BuildSteps steps={mode.steps} />
+        mode.steps.length > 0 && (
+          <BuildSteps
+            steps={mode.steps}
+            stopped={mode.status === "failed" && !mode.carryingOn}
+          />
+        )
       )}
+      {mode.status === "failed" &&
+        mode.unavailable === null &&
+        !mode.carryingOn && (
+          <div
+            data-testid="setup-stopped-in-chat"
+            className="flex flex-col items-start gap-2 rounded-lg border border-border-primary px-3.5 py-2.5 text-sm leading-relaxed"
+          >
+            <span className="flex items-center gap-2 font-semibold">
+              <TriangleAlert
+                size={14}
+                aria-hidden="true"
+                className="shrink-0 text-fg-warning-primary-alt"
+              />
+              The first version stopped before it was finished
+            </span>
+            <span className="text-fg-secondary">
+              What was built is kept, and you can edit it now. Ask me to fix it
+              or to change anything, or let me carry on from here.
+            </span>
+            <TryAgainButton mode={mode} />
+          </div>
+        )}
       {mode.status === "ready" && (
         <div
           data-testid="setup-ready"
@@ -832,7 +914,14 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
 }
 
 /** The steps, as the assistant's tool rows are drawn. */
-export function BuildSteps({ steps }: { steps: BuildStepView[] }) {
+export function BuildSteps({
+  steps,
+  stopped = false,
+}: {
+  steps: BuildStepView[];
+  /** Nothing works on the step that was being done. */
+  stopped?: boolean;
+}) {
   return (
     <ol
       aria-label="Building the first version"
@@ -848,6 +937,8 @@ export function BuildSteps({ steps }: { steps: BuildStepView[] }) {
           <span className="grid h-4 w-3.5 shrink-0 place-items-center">
             {step.state === "done" ? (
               <Check size={13} strokeWidth={2.6} className="text-[#38cd98]" />
+            ) : step.state === "doing" && stopped ? (
+              <X size={13} className="text-fg-warning-primary-alt" />
             ) : step.state === "doing" ? (
               <Pulse className="scale-[0.8]" />
             ) : (
@@ -863,7 +954,7 @@ export function BuildSteps({ steps }: { steps: BuildStepView[] }) {
                 step.state === "todo" && "text-fg-secondary-alt",
               )}
             >
-              {step.state === "doing"
+              {step.state === "doing" && !stopped
                 ? `${step.doing}…`
                 : step.state === "done"
                   ? step.done

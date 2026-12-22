@@ -153,6 +153,7 @@ import { SetupNotOpenedNotice } from "./SetupNotOpenedNotice";
 import { arriveInCodeMode } from "../../proposals/codeModeArrival";
 import {
   firstVersionBuilding as isFirstVersionBuilding,
+  firstVersionUnfinished as isFirstVersionUnfinished,
   reportStudioLocated,
   useSetupModeFact,
 } from "../../hooks/setupMode";
@@ -327,6 +328,7 @@ export function useProposalsBar({
    * code mode goes on by itself and Publish waits for it.
    */
   const firstVersionBuilding = useSetupModeFact(isFirstVersionBuilding);
+  const firstVersionUnfinished = useSetupModeFact(isFirstVersionUnfinished);
   /*
    * Nothing is known about where this Studio is yet: the bar says it is
    * loading rather than showing the site's switcher and Publish, which at a
@@ -875,7 +877,7 @@ export function useProposalsBar({
      * Setup mode (`setupMode.ts`) asks without a parameter: the first
      * version is built in code mode, and the person is not shown the switch.
      */
-    if (!asked && !firstVersionBuilding) return;
+    if (!asked && !firstVersionUnfinished) return;
     codeModeAsked.current = true;
     if (asked) {
       window.history.replaceState(
@@ -885,7 +887,7 @@ export function useProposalsBar({
       );
     }
     if (!codeOn) void toggleCodeMode(true);
-  }, [ownRead, codeOn, toggleCodeMode, firstVersionBuilding]);
+  }, [ownRead, codeOn, toggleCodeMode, firstVersionUnfinished]);
 
   /*
    * Save, and update the preview: Save is the proposal's one main button,

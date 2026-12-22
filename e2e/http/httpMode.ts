@@ -377,6 +377,8 @@ export type AiScript = {
   steps: AiScriptStep[];
   /** The assistant's closing message. */
   response?: string;
+  /** The turn ends with this error (`ai_error`) in place of an answer. */
+  fail?: string;
   /** The turn's exact output tokens, sent with `ai_response`. */
   outputTokens?: number;
 };
@@ -821,10 +823,14 @@ function mockOf(target: HttpTarget) {
      * assistant is unavailable, and no editor action can produce that — so a test
      * that wants to see the studio out of options has to say so here.
      */
-    async aiOffline(offline: boolean): Promise<void> {
+    async aiOffline(
+      offline: boolean,
+      /** `drop`: the connections there are, are lost as well. */
+      options: { drop?: boolean } = {},
+    ): Promise<void> {
       await control(target, "ai-offline", {
         method: "POST",
-        body: { offline },
+        body: { offline, ...options },
       });
     },
 

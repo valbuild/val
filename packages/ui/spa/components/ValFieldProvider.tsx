@@ -10,7 +10,7 @@ import React, {
 } from "react";
 import {
   FIRST_VERSION_WRITES_HELD,
-  setupBuildingNow,
+  setupHoldsWritesNow,
 } from "../hooks/setupMode";
 import {
   DEFAULT_APP_HOST,
@@ -533,7 +533,7 @@ export function useAddPatch(
        * this is for whatever else would (a header's button, a gallery, an
        * inline edit). Read, not subscribed: no field renders for it.
        */
-      if (setupBuildingNow()) {
+      if (setupHoldsWritesNow()) {
         return { status: "error", message: FIRST_VERSION_WRITES_HELD };
       }
       if (val === null) {

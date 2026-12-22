@@ -429,6 +429,8 @@ type AiScript = {
   steps: AiScriptStep[];
   /** The assistant's closing message. */
   response?: string;
+  /** The turn ends with this error (`ai_error`) in place of an answer. */
+  fail?: string;
   /** The turn's exact output tokens, sent with `ai_response`. */
   outputTokens?: number;
 };
@@ -588,7 +590,7 @@ type MockTranscriptEntry =
       kind: "turn_ended";
       seq: number;
       turnId: string;
-      reason: "done" | "cancelled" | "disconnected";
+      reason: "done" | "cancelled" | "disconnected" | "error";
       outputTokens: number | null;
       elapsedMs: number;
     };
@@ -3412,6 +3414,28 @@ async function playClaimedTurn(
     }
     return;
   }
+  if (script.fail !== undefined) {
+    // Saved as far as it got, as a stopped turn is.
+    if (written !== "") {
+      session.messages.push({ role: "assistant", content: written });
+    }
+    endStep();
+    held.push({
+      kind: "turn_ended",
+      turnId,
+      reason: "error",
+      outputTokens: script.outputTokens ?? null,
+      elapsedMs: Date.now() - startedAt,
+    });
+    save();
+    send({
+      type: "ai_error",
+      id: messageId,
+      code: "internal_error",
+      message: script.fail,
+    });
+    return;
+  }
   const response = script.response ?? "Done.";
   session.messages.push({ role: "assistant", content: response });
   // The reply is the last step's text: what streamed in it, then the rest.
@@ -5979,8 +6003,11 @@ const controlPlane: Handler = async (req, res, url) => {
     return;
   }
   if (action === "ai-offline" && req.method === "POST") {
-    const body = await readJsonBody<{ offline?: boolean }>(req);
+    const body = await readJsonBody<{ offline?: boolean; drop?: boolean }>(req);
     state.aiOffline = body?.offline !== false;
+    if (body?.drop === true) {
+      for (const socket of aiWss.clients) socket.terminate();
+    }
     json(res, 200, { offline: state.aiOffline });
     return;
   }

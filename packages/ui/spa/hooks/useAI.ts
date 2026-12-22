@@ -397,6 +397,7 @@ export function useAI(
           snapshot === undefined
             ? transcript.entries
             : withSnapshot(transcript.entries, snapshot),
+          sessionId,
         );
       }
       return {
