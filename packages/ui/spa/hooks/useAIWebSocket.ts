@@ -913,6 +913,10 @@ const MAX_CONNECT_ATTEMPTS = 5;
  * service that does not know the question may never answer it.
  */
 export const CREDITS_WAIT_MS = 8_000;
+/** Of the ids of the questions about it; an answer has its question's. */
+const CREDITS_ASK = "credits-";
+/** Makes each of those ids another one, also within a millisecond. */
+let creditsAsks = 0;
 
 export function useAIWebSocket(
   enabled: boolean,
@@ -935,9 +939,10 @@ export function useAIWebSocket(
   /**
    * Ask again which models the project's keys reach, without touching the
    * socket: after a key is added or removed in the Studio's AI setup, the
-   * assistant should come on (or go off) without a reload.
+   * assistant should come on (or go off) without a reload. Resolves to
+   * whether that was answered.
    */
-  refreshModels: () => Promise<void>;
+  refreshModels: () => Promise<boolean>;
   /**
    * The model to use, picked from what the server said is available.
    *
@@ -980,17 +985,27 @@ export function useAIWebSocket(
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [credits, setCredits] = useState<AICredits | null>(null);
   const [creditsKnown, setCreditsKnown] = useState(false);
-  /** The question about them that is not answered yet. */
+  /** The latest question about them, and its deadline. */
   const creditsAskedRef = useRef<{
     id: string;
     timer: ReturnType<typeof setTimeout>;
   } | null>(null);
-  const creditsAnswered = useCallback(() => {
-    if (creditsAskedRef.current === null) return;
-    clearTimeout(creditsAskedRef.current.timer);
-    creditsAskedRef.current = null;
-    setCreditsKnown(true);
-  }, []);
+  /**
+   * A message with that id, and the credits it says. An answer to an earlier
+   * question says what was true before this one was asked, so it counts for
+   * nothing; one about a turn is news, but not the answer.
+   */
+  const creditsHeard = useCallback(
+    (id: string | undefined, said: AICredits | null | undefined) => {
+      const latest = id !== undefined && id === creditsAskedRef.current?.id;
+      if (!latest && id?.startsWith(CREDITS_ASK)) return;
+      if (said !== undefined) setCredits(said);
+      if (!latest) return;
+      clearTimeout(creditsAskedRef.current?.timer);
+      setCreditsKnown(true);
+    },
+    [],
+  );
   const handlersRef = useRef<Set<AIMessageHandler>>(new Set());
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attemptsRef = useRef(0);
@@ -1028,7 +1043,7 @@ export function useAIWebSocket(
   applyModelsRef.current = applyModels;
 
   const refreshModels = useCallback(async () => {
-    if (!enabledRef.current) return;
+    if (!enabledRef.current) return false;
     try {
       const res = await clientRef.current("/ai/initialize", "POST", {});
       if (res.status === 200) {
@@ -1036,9 +1051,11 @@ export function useAIWebSocket(
       }
       // A key added or removed changes whether free AI is in play at all.
       askForCreditsRef.current();
+      return res.status === 200;
     } catch {
       // The socket's own retries report a connection that is gone; a refresh
       // that could not be made leaves the models as they were.
+      return false;
     }
   }, []);
 
@@ -1047,25 +1064,22 @@ export function useAIWebSocket(
    * not know the message answers with a generic error, which is ignored:
    * `credits` stays null, as for someone with a key of their own.
    */
-  const askForCredits = useCallback(
-    (ws: WebSocket | null = wsRef.current) => {
-      if (ws?.readyState !== WebSocket.OPEN) return;
-      const message: AIGetCreditsMessage = {
-        type: "ai_get_credits",
-        id: `credits-${Date.now()}`,
-      };
-      if (creditsAskedRef.current !== null) {
-        clearTimeout(creditsAskedRef.current.timer);
-      }
-      creditsAskedRef.current = {
-        id: message.id,
-        timer: setTimeout(creditsAnswered, CREDITS_WAIT_MS),
-      };
-      setCreditsKnown(false);
-      ws.send(JSON.stringify(message));
-    },
-    [creditsAnswered],
-  );
+  const askForCredits = useCallback((ws: WebSocket | null = wsRef.current) => {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    const message: AIGetCreditsMessage = {
+      type: "ai_get_credits",
+      id: `${CREDITS_ASK}${Date.now()}-${(creditsAsks += 1)}`,
+    };
+    if (creditsAskedRef.current !== null) {
+      clearTimeout(creditsAskedRef.current.timer);
+    }
+    creditsAskedRef.current = {
+      id: message.id,
+      timer: setTimeout(() => setCreditsKnown(true), CREDITS_WAIT_MS),
+    };
+    setCreditsKnown(false);
+    ws.send(JSON.stringify(message));
+  }, []);
   const askForCreditsRef = useRef(askForCredits);
   askForCreditsRef.current = askForCredits;
 
@@ -1203,16 +1217,10 @@ export function useAIWebSocket(
             return;
           }
           if (parsed.data.type === "ai_credits") {
-            setCredits(parsed.data.credits);
-            creditsAnswered();
+            creditsHeard(parsed.data.id, parsed.data.credits);
           } else if (parsed.data.type === "ai_error") {
-            if (parsed.data.credits !== undefined) {
-              setCredits(parsed.data.credits);
-              creditsAnswered();
-            } else if (parsed.data.id === creditsAskedRef.current?.id) {
-              // It does not know the question: there are none.
-              creditsAnswered();
-            }
+            // As the answer, without credits: it does not know the question.
+            creditsHeard(parsed.data.id, parsed.data.credits);
           }
           // Before the handlers: one of them may answer a tool call at once.
           studioAITurnTrace.received(parsed.data);
@@ -1249,7 +1257,7 @@ export function useAIWebSocket(
   }, [
     failed,
     askForCredits,
-    creditsAnswered,
+    creditsHeard,
     requestThread,
     writeSetupOnSocket,
     tourOnSocket,

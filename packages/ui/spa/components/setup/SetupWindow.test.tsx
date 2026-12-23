@@ -406,6 +406,27 @@ test("Try again says so when there is still no AI key", async () => {
   expect(screen.getByText("There is still no AI key.")).toBeTruthy();
 });
 
+test.each([
+  ["is never answered", () => new Promise<boolean>(() => {})],
+  ["fails", async () => false],
+])(
+  "Try again can be pressed again when it %s, and does not say there is no key",
+  async (_, retry) => {
+    render(<SetupPromptCard />);
+    act(() => reportAssistantUnavailable({ kind: "no-model" }, retry));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    const again = screen.getByRole("button", { name: "Try again" });
+    expect(again.hasAttribute("disabled")).toBe(false);
+    expect(screen.getByText(/could not be checked just now/)).toBeTruthy();
+    expect(screen.queryByText("There is still no AI key.")).toBeNull();
+  },
+);
+
 test("no AI key: a link to where the project's keys are", () => {
   render(<SetupPromptCard />);
   const aiSettings = "https://admin.val.build/manage-ai/acme/site";

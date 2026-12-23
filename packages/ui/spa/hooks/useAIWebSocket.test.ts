@@ -96,11 +96,17 @@ async function connected() {
     socket.readyState = FakeSocket.OPEN;
     socket.onopen?.();
   });
-  const asked = socket.sent.find((each) => each.type === "ai_get_credits");
-  if (asked === undefined) throw new Error("The credits were not asked for");
+  /** The latest question about the credits. */
+  const asked = () => {
+    const id = socket.sent
+      .filter((m) => m.type === "ai_get_credits")
+      .at(-1)?.id;
+    if (id === undefined) throw new Error("The credits were not asked for");
+    return id;
+  };
   const answer = (message: object) =>
     act(() => socket.onmessage?.({ data: JSON.stringify(message) }));
-  return { hook, id: asked.id, answer };
+  return { hook, id: asked(), asked, answer };
 }
 
 describe("whether the person's free AI is known", () => {
@@ -126,6 +132,34 @@ describe("whether the person's free AI is known", () => {
     expect(hook.result.current).toMatchObject({
       credits: null,
       creditsKnown: true,
+    });
+  });
+
+  test("a late answer to an earlier question is not the answer", async () => {
+    const { hook, id, asked, answer } = await connected();
+    // Asked again before that one is answered, as when the tab is seen again.
+    await act(async () => {
+      await hook.result.current.refreshModels();
+    });
+    expect(asked()).not.toBe(id);
+    answer({ type: "ai_credits", id, credits: null });
+    answer({ type: "ai_error", id, message: "Unknown message" });
+    expect(hook.result.current.creditsKnown).toBe(false);
+    answer({ type: "ai_credits", id: asked(), credits: SPENT });
+    // Nor does it undo the latest one.
+    answer({ type: "ai_credits", id, credits: null });
+    expect(hook.result.current).toMatchObject({
+      credits: SPENT,
+      creditsKnown: true,
+    });
+  });
+
+  test("what a running turn says of them is kept, and is not the answer", async () => {
+    const { hook, answer } = await connected();
+    answer({ type: "ai_credits", id: "a-turn", credits: SPENT });
+    expect(hook.result.current).toMatchObject({
+      credits: SPENT,
+      creditsKnown: false,
     });
   });
 

@@ -18,18 +18,17 @@ import { returnToThreadOfTab } from "../../hooks/conversationThread";
 const CHAT_WAIT_MS = 30_000;
 /** How long code mode gets to turn on: it saves every pending change first. */
 const CODE_MODE_WAIT_MS = 60_000;
+/** How long the assistant gets to be asked for again. */
+const ASSISTANT_WAIT_MS = 30_000;
 
-/** Turns it on; answers why not, also when nothing answers in time. */
-async function turnOnInTime(): Promise<string | null> {
+/** What `asked` resolves to, or `late` when it has not after `ms`. */
+async function inTime<T>(asked: Promise<T>, ms: number, late: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<string>((resolve) => {
-    timer = setTimeout(
-      () => resolve("It took too long. Nothing was sent."),
-      CODE_MODE_WAIT_MS,
-    );
+  const deadline = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(late), ms);
   });
   try {
-    return await Promise.race([turnOnCodeMode(), late]);
+    return await Promise.race([asked, deadline]);
   } finally {
     clearTimeout(timer);
   }
@@ -44,10 +43,13 @@ function backToSetupChat(): void {
   if (returnToThreadOfTab()) reportChatPhase(null);
 }
 
-/** Try again where the assistant cannot start: it is asked for once more. */
-export async function askForSetupAgain(): Promise<void> {
+/**
+ * Try again where the assistant cannot start: it is asked for once more.
+ * Resolves to whether that was answered, and in time.
+ */
+export function askForSetupAgain(): Promise<boolean> {
   backToSetupChat();
-  await askForAssistantAgain();
+  return inTime(askForAssistantAgain(), ASSISTANT_WAIT_MS, false);
 }
 
 /**
@@ -95,7 +97,11 @@ export function useAskToBuild(): {
       // The chat is what the message is sent from.
       if (setupChatNow(setupId) !== "there") openAIChat();
       if (codeModeState().proposal?.on === false) {
-        const refused = await turnOnInTime();
+        const refused = await inTime(
+          turnOnCodeMode(),
+          CODE_MODE_WAIT_MS,
+          "It took too long. Nothing was sent.",
+        );
         if (refused !== null && setupChatNow(setupId) !== "over") {
           refuse("Code mode could not be turned on", refused);
           return;

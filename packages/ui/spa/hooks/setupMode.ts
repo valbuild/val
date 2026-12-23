@@ -832,7 +832,7 @@ export function noteTurnEnded(
 }
 
 /** Asks for the assistant again; `reportAssistantUnavailable`'s. */
-let retryAssistant: () => void | Promise<void> = () => {};
+let retryAssistant: () => void | Promise<boolean | void> = () => {};
 
 /**
  * Whether the assistant can build, and what asks for it again: the chat,
@@ -840,7 +840,8 @@ let retryAssistant: () => void | Promise<void> = () => {};
  */
 export function reportAssistantUnavailable(
   unavailable: AssistantUnavailable | null,
-  retry: () => void | Promise<void>,
+  /** Resolves to whether it was answered, where that can be told. */
+  retry: () => void | Promise<boolean | void>,
 ): void {
   retryAssistant = retry;
   if (JSON.stringify(tab.unavailable) !== JSON.stringify(unavailable)) {
@@ -848,9 +849,12 @@ export function reportAssistantUnavailable(
   }
 }
 
-/** Try again, where the assistant could not start. */
-export async function askForAssistantAgain(): Promise<void> {
-  await retryAssistant();
+/**
+ * Try again, where the assistant could not start. Resolves to whether it was
+ * answered: when not, whatever stopped it may be gone all the same.
+ */
+export async function askForAssistantAgain(): Promise<boolean> {
+  return (await retryAssistant()) !== false;
 }
 
 /**

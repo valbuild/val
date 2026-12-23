@@ -32,7 +32,7 @@ export type SetupStop =
   | {
       kind: "assistant-unreachable";
       message: string | null;
-      onTryAgain: () => void | Promise<void>;
+      onTryAgain: AskAgain;
     }
   /** Signing in is at `signInHref`, which comes back to this page. */
   | { kind: "signed-out"; signInHref: string }
@@ -40,14 +40,17 @@ export type SetupStop =
   | {
       kind: "out-of-credits";
       credits: AICredits;
-      onTryAgain: () => void | Promise<void>;
+      onTryAgain: AskAgain;
     }
   /** No AI model answers this project; a key can have been added since. */
   | {
       kind: "no-model";
       aiSettings?: string;
-      onTryAgain: () => void | Promise<void>;
+      onTryAgain: AskAgain;
     };
+
+/** Asks for the assistant again; resolves to whether that was answered. */
+type AskAgain = () => void | Promise<boolean | void>;
 
 /**
  * The card where the first version stopped: what happened, in the person's
@@ -131,7 +134,9 @@ const STILL: Partial<Record<SetupStop["kind"], string>> = {
  * stopped after, it says so rather than looking as if nothing was pressed.
  */
 function Again({ stop }: { stop: SetupStop }) {
-  const [asked, setAsked] = useState<"no" | "asking" | "still">("no");
+  const [asked, setAsked] = useState<"no" | "asking" | "still" | "unanswered">(
+    "no",
+  );
   // Or from the pill or the chat: it is one attempt.
   const askingToBuild = useAskingToBuild();
   const trying = asked === "asking" || askingToBuild;
@@ -149,11 +154,16 @@ function Again({ stop }: { stop: SetupStop }) {
       </a>
     );
   }
-  const still = asked === "still" ? STILL[stop.kind] : undefined;
+  const still =
+    asked === "still"
+      ? STILL[stop.kind]
+      : asked === "unanswered"
+        ? "That could not be checked just now. Try again in a moment."
+        : undefined;
   const tryAgain = async () => {
     setAsked("asking");
-    await stop.onTryAgain();
-    if (shown.current) setAsked("still");
+    const answered = await stop.onTryAgain();
+    if (shown.current) setAsked(answered === false ? "unanswered" : "still");
   };
   return (
     <>
