@@ -479,9 +479,15 @@ describe("Try again with code mode off", () => {
     expect(setupTabState().awaitingFirstTurn).toBe(true);
   });
 
-  test("turning it on is never answered: told so, and it can be tried again", async () => {
+  test("turning it on is slow: told so, and trying again waits for the same request", async () => {
     const told = jest.spyOn(toast, "error").mockReturnValue(1);
-    const turnOn = jest.fn(() => new Promise<string | null>(() => {}));
+    let answer: (refused: string | null) => void = () => {};
+    const turnOn = jest.fn(
+      () =>
+        new Promise<string | null>((resolve) => {
+          answer = resolve;
+        }),
+    );
     registerCodeModeTurnOn(turnOn);
     stopped();
     await tryAgain();
@@ -493,7 +499,11 @@ describe("Try again with code mode off", () => {
     expect(setupTabState().askingToBuild).toBe(false);
     expect(sent).not.toHaveBeenCalled();
     await tryAgain();
-    expect(turnOn).toHaveBeenCalledTimes(2);
+    // A second one would save the same changes again.
+    expect(turnOn).toHaveBeenCalledTimes(1);
+    act(() => reportChatPhase("code"));
+    await act(async () => answer(null));
+    expect(sent).toHaveBeenCalledTimes(1);
     told.mockRestore();
   });
 

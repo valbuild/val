@@ -384,18 +384,40 @@ export function registerCodeModeTurnOn(
   turnOn = impl;
 }
 
+/** The proposal it is being turned on in, and the one request that does. */
+let turningOn: {
+  proposal: string | null;
+  asked: Promise<string | null>;
+} | null = null;
+
+/**
+ * One request at a time for a proposal, whoever asks: it saves every pending
+ * change first, so a second one next to it would save the same ones again.
+ */
 export function turnOnCodeMode(): Promise<string | null> {
   if (turnOn === null) {
     return Promise.resolve(
       "Code mode can only be turned on in a proposal, from its own Studio.",
     );
   }
-  return turnOn();
+  const proposal = state.proposal?.name ?? null;
+  if (turningOn !== null && turningOn.proposal === proposal) {
+    return turningOn.asked;
+  }
+  const mine = {
+    proposal,
+    asked: turnOn().finally(() => {
+      if (turningOn === mine) turningOn = null;
+    }),
+  };
+  turningOn = mine;
+  return mine.asked;
 }
 
 /** For tests and stories: back to nothing known. */
 export function resetCodeMode(): void {
   turnOn = null;
+  turningOn = null;
   openSiteCode = null;
   set({
     proposal: null,

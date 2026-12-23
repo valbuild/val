@@ -110,6 +110,7 @@ import {
   asksForCodeMode,
   noteCodeModeRefused,
   registerCodeModeTurnOn,
+  turnOnCodeMode,
   registerSiteCodeOpen,
   reportCodeMode,
   reportSiteCode,
@@ -835,7 +836,8 @@ export function useProposalsBar({
   );
   const toggleCodeMode = useCallback(
     async (on: boolean) => {
-      const failed = await setCodeMode(on);
+      // On, through the one request that everybody who asks for it shares.
+      const failed = await (on ? turnOnCodeMode() : setCodeMode(false));
       if (failed === null) return;
       toast.error(
         on

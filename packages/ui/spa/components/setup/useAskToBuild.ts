@@ -100,7 +100,7 @@ export function useAskToBuild(): {
         const refused = await inTime(
           turnOnCodeMode(),
           CODE_MODE_WAIT_MS,
-          "It took too long. Nothing was sent.",
+          "It is taking longer than usual, and nothing was sent yet. Try again in a moment.",
         );
         if (refused !== null && setupChatNow(setupId) !== "over") {
           refuse("Code mode could not be turned on", refused);
