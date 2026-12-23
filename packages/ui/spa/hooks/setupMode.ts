@@ -12,20 +12,31 @@ import {
   type BuildStepsAnswer,
 } from "./buildProgress";
 import { z } from "zod";
+import { Internal } from "@valbuild/core";
+import type { AITranscriptEntry } from "@valbuild/shared/internal";
+import { changesCode } from "../proposals/changesCode";
+import { RETRY_ATTEMPTS, retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   codeModeState,
   setupIdOf,
   subscribeCodeMode,
 } from "../proposals/codeMode";
-import type { AITool } from "./useAIWebSocket";
+import type { AITool, AIWatchedMessage } from "./useAIWebSocket";
 import {
+  briefSent,
+  conversationThread,
   proposalFactsNow,
+  rememberSetupLeft,
+  setupKnownDone,
+  setupWasLeft,
   setupProposalName,
   subscribeConversationThread,
   subscribeProposalFacts,
   threadOfTab,
   writeSetup,
+  type ConversationThread,
   type SetupForStudio,
+  type SetupUpdate,
 } from "./conversationThread";
 
 /**
@@ -38,17 +49,18 @@ import {
  *   assistant, where the prompt is the first message, and the Studio's
  *   chrome comes back. Closed is the setup's, kept by content, so a reload
  *   does not open it again.
- * - **Nothing can be changed** until the first version is done: fields are
- *   read-only and say why, Publish is off and says why. The chat stays open:
- *   what is asked waits behind the build.
+ * - **Nothing is locked** meanwhile: the Studio can be used as any other.
  * - **Ready** when the first turn ended without an error and the proposal's
  *   own build has landed. The Studio decides it and tells content once
- *   (`ai_setup_update`), so the next open is a normal one.
+ *   (`ai_setup_update`), so the next open is a normal one: content's word
+ *   alone is a setup that is over (`announcesReady`), and "Your site is
+ *   ready" is said only in the visit that found it so.
  *
  * The build's steps are the assistant's own work: it plans them with
  * `report_build_steps` and marks each done with it. Content stores nothing
  * of them: the Studio reads them from the tool calls, live, and from the
- * transcript after a reload. Nothing here is the server's, apart from
+ * transcript after a reload, and from there how the turn that builds it
+ * ended, if no tab saw that. Nothing here is the server's, apart from
  * `card.closed` and `firstVersion`, and older content that keeps neither is
  * told nothing: what this tab decided holds for it.
  */
@@ -62,6 +74,14 @@ export type BuildStepView = BuildStep & {
   share: number;
 };
 
+/** How a turn ended. */
+export type TurnOutcome =
+  | { status: "ok" }
+  | { status: "failed"; reason: string };
+
+/** Where a turn is in the setup's conversation: its question's entry. */
+type TurnPosition = { sessionId: string; seq: number };
+
 /** What this tab knows of the setup that content does not keep. */
 export type SetupTabState = {
   /**
@@ -70,14 +90,36 @@ export type SetupTabState = {
    */
   build: BuildProgress;
   /**
-   * How the first turn (the brief) went, as this tab saw it end; `null`
-   * when it did not see it -- after a reload, before it ended.
+   * How the turn that builds the first version ended: the brief's, or the
+   * last Try again's, whichever tab sent it (`buildingTurn` says which).
+   * `null` while it runs, and before this tab knows of it.
    */
-  firstTurn: { status: "ok" } | { status: "failed"; reason: string } | null;
+  firstTurn: TurnOutcome | null;
+  /**
+   * The turn {@link SetupTabState.firstTurn} is of: always the latest one
+   * that builds the first version, in any part of the setup's conversation.
+   * `null` before one was sent, seen to start or read.
+   */
+  buildingTurn: {
+    /** The session it runs in; `null` while this tab does not know. */
+    sessionId: string | null;
+    /**
+     * Asked for in the person's own words, after a turn that did not finish:
+     * it may be about a part of what is missing, so it is the end of the
+     * build only with every step done.
+     */
+    needsSteps: boolean;
+    /** Where it is in the conversation; `null` until a transcript has it. */
+    at: TurnPosition | null;
+    /** The turn before it, as far as read: it comes after this one. */
+    after: TurnPosition | null;
+  } | null;
   /** The card was closed here, whether or not content heard of it. */
   closedHere: boolean;
   /** The first version was found ready here. */
   readyHere: boolean;
+  /** The setup the person left here, unfinished (`leaveSetup`). */
+  left: string | null;
   /**
    * The brief went out from this tab (or Try again did), and its turn has
    * not ended: the next turn of this tab's to end is the first one.
@@ -91,10 +133,25 @@ export type SetupTabState = {
    * without having sent it, and when it is in the session that builds the
    * first version, how it ends is how the first turn ended.
    */
-  lastEnded: {
-    sessionId: string | null;
-    outcome: { status: "ok" } | { status: "failed"; reason: string };
-  } | null;
+  lastEnded: { sessionId: string | null; outcome: TurnOutcome } | null;
+  /**
+   * Whether a turn runs in the open chat, as content says to a tab that
+   * watches it: also one from another tab, which this one sees no other sign
+   * of when it is the same person's. `null` until content has said.
+   */
+  watched: { sessionId: string; running: boolean } | null;
+  /**
+   * The parts of the setup's conversation that have been read. One that has
+   * not may hold a later turn than the one known, so the first version is
+   * not ready before it is. `false` for one that cannot say which turns were
+   * in it: content keeps no transcript of it, or not all of it.
+   */
+  partsRead: ReadonlyMap<string, boolean>;
+  /**
+   * The phase the open chat is in place for: in the session it goes on in,
+   * or a new one. `null` while it is on its way there, or not open.
+   */
+  chatPhase: "content" | "code" | null;
   /*
    * Arriving with `?setup=<id>` (`SetupMode`'s `arriving`): nothing but the
    * setup's frame is drawn until both of these are known, so the Studio
@@ -115,11 +172,16 @@ export type SetupTabState = {
 const EMPTY: SetupTabState = {
   build: NO_PROGRESS,
   firstTurn: null,
+  buildingTurn: null,
   closedHere: false,
   readyHere: false,
+  left: null,
   awaitingFirstTurn: false,
   turnRunning: false,
   lastEnded: null,
+  watched: null,
+  partsRead: new Map(),
+  chatPhase: null,
   setupAnswered: false,
   located: false,
   arrivalTimedOut: false,
@@ -156,6 +218,9 @@ export function useSetupTab(): SetupTabState {
 
 /** For tests and stories: forget everything this tab knew. */
 export function resetSetupTab(state: Partial<SetupTabState> = {}): void {
+  known = null;
+  transcripts.clear();
+  incompleteReads.clear();
   set({ ...EMPTY, ...state });
 }
 
@@ -168,8 +233,10 @@ let arrivingSetupId: string | null | undefined;
 
 function arrivalSetupId(): string | null {
   if (arrivingSetupId === undefined) {
-    arrivingSetupId =
+    const id =
       typeof window === "undefined" ? null : setupIdOf(window.location.href);
+    // Known to be over: nothing to wait for before the Studio is drawn.
+    arrivingSetupId = id !== null && setupKnownDone(id) ? null : id;
   }
   return arrivingSetupId;
 }
@@ -216,7 +283,19 @@ const ReportJson = z.union([
  * transcript when a chat is read after a reload, so it must not care
  * whether it saw a call before.
  */
-export function reportBuildSteps(args: unknown): BuildStepsAnswer {
+export function reportBuildSteps(
+  args: unknown,
+  /** The session of the turn that calls it. */
+  sessionId: string | null = null,
+): BuildStepsAnswer {
+  if (isElsewhere(sessionId)) {
+    return {
+      success: false,
+      error:
+        "This chat is not the one that builds the first version, so there are no steps to report here. Go on without this tool.",
+    };
+  }
+  noteBuildWork(sessionId);
   const parsed = ReportJson.safeParse(args);
   if (!parsed.success) {
     return {
@@ -228,6 +307,59 @@ export function reportBuildSteps(args: unknown): BuildStepsAnswer {
   const { progress, answer } = applyReport(tab.build, reportOf(parsed.data));
   if (progress !== tab.build) set({ ...tab, build: progress });
   return answer;
+}
+
+/**
+ * A turn in `sessionId` works on the first version, so it is one that builds
+ * it, whoever asked for it in whatever words. After one that ended, it
+ * is a new one, and how it ends is what counts from here.
+ */
+function noteBuildWork(sessionId: string | null): void {
+  if (tab.awaitingFirstTurn) return;
+  if (tab.buildingTurn === null || tab.firstTurn === null) return;
+  seenTurns += 1;
+  set({
+    ...tab,
+    buildingTurn: {
+      ...newestTurn(sessionId),
+      needsSteps: leavesSteps(tab.buildingTurn.needsSteps, tab.firstTurn),
+    },
+    firstTurn: null,
+  });
+}
+
+/**
+ * One of the assistant's calls, live, in the chat it is made in. While the
+ * first version is not ready, one that changes the code is work on it, asked
+ * for in the person's own words: with every step reported before the turn
+ * failed, or before what it made could not be built, there is nothing left to
+ * report, and "fix it" is only code.
+ */
+export function noteBuildCall(
+  name: string,
+  args: unknown,
+  sessionId: string,
+): void {
+  if (partOf(sessionId) === -1 || firstVersionOver()) return;
+  if (editsCode(name, args)) noteBuildWork(sessionId);
+}
+
+/** Found ready, here or before: code changed after that is not a part of it. */
+function firstVersionOver(): boolean {
+  return tab.readyHere || threadOfTab()?.setup.firstVersion?.status === "ready";
+}
+
+/** Whether a call changes the site's code: what it was given may be unknown. */
+function editsCode(name: string, args: unknown): boolean {
+  return changesCode(name, { ...(typeof args === "object" ? args : null) });
+}
+
+/** Whether a turn that ended so leaves the next one steps to do. */
+function leavesSteps(
+  needsSteps: boolean,
+  outcome: TurnOutcome | null,
+): boolean {
+  return needsSteps || outcome?.status !== "ok";
 }
 
 /**
@@ -254,6 +386,308 @@ export function replayBuildSteps(
   if (build !== tab.build) set({ ...tab, build });
 }
 
+/** What Try again sends: the brief is in the chat already. */
+export const CARRY_ON_BUILDING =
+  "Carry on building the first version from my prompt.";
+
+/**
+ * The setup's sessions as far as this tab has read them. A transcript only
+ * grows, so of two reads the one that reaches further is the newer, whichever
+ * came first.
+ */
+const transcripts = new Map<string, SetupTranscript>();
+
+/** How many times each part was read without all of it being there. */
+const incompleteReads = new Map<string, number>();
+
+/** A chat's transcript, as `GET .../transcript` answers it. */
+export type SetupTranscript = {
+  /**
+   * `false` when a question of the chat is not in it: being written this
+   * moment, or never written. Any question in it may then not be the one it
+   * looks to be -- the first one there is not known to be the brief.
+   */
+  complete: boolean;
+  entries: readonly AITranscriptEntry[];
+};
+
+function lastSeq(entries: readonly AITranscriptEntry[]): number {
+  return entries.reduce((last, entry) => Math.max(last, entry.seq), 0);
+}
+
+/** Whether this tab has read `sessionId`, as a part of the setup. */
+export function setupSessionRead(sessionId: string): boolean {
+  return tab.partsRead.has(sessionId);
+}
+
+/**
+ * A session was read (`useAI`, for every one it reads). When it is a part of
+ * the setup's conversation, the build's steps and how the turn that builds
+ * the first version went are taken from the whole of it, as far as it is
+ * read: Try again runs in whichever part the chat is in.
+ *
+ * `transcript` is `null` where content keeps none: there is nothing more to
+ * learn of that part. One that is not `complete` tells the steps and not the
+ * turns, and counts as read once it has been that way as many times as it is
+ * asked for: until then, what is missing may be on its way. `turnsSeen` is {@link setupTurnsSeen} from
+ * before it was asked for. Returns the entries of the conversation in order,
+ * or `null` for a chat that is not the setup's.
+ */
+export function replaySetupSession(
+  sessionId: string,
+  transcript: SetupTranscript | null,
+  turnsSeen: number,
+): AITranscriptEntry[] | null {
+  const segments = threadOfTab()?.segments ?? [];
+  if (partOf(sessionId) === -1) return null;
+  const before = transcripts.get(sessionId);
+  if (
+    transcript !== null &&
+    (before === undefined ||
+      lastSeq(transcript.entries) >= lastSeq(before.entries))
+  ) {
+    transcripts.set(sessionId, transcript);
+  }
+  const all = segments.flatMap(
+    (segment) => transcripts.get(segment.sessionId)?.entries ?? [],
+  );
+  replayBuildSteps(all);
+  replayBuildingTurn(turnsSeen);
+  // Last, so the part is never read without what it says.
+  const whole = transcript?.complete === true;
+  if (transcript !== null && !whole) {
+    const reads = (incompleteReads.get(sessionId) ?? 0) + 1;
+    incompleteReads.set(sessionId, reads);
+    if (reads < RETRY_ATTEMPTS) return all;
+  }
+  if (
+    whole ? tab.partsRead.get(sessionId) !== true : !setupSessionRead(sessionId)
+  ) {
+    set({
+      ...tab,
+      partsRead: new Map([...tab.partsRead, [sessionId, whole]]),
+    });
+  }
+  return all;
+}
+
+/**
+ * The latest turn that builds the first version, from the transcripts: for
+ * one that ended with no tab to see it -- closed, or between two reloads --
+ * and for one another tab sent. Without this the Studio waited for an end
+ * that had already been, and a build that stopped had lost its Try again.
+ *
+ * A turn further on than the one this tab knows replaces it, ended or not.
+ * One this tab saw live has no place in the conversation until it is read, so
+ * there `turnsSeen` tells an answer that can have it from one asked for
+ * before it. The same end keeps this tab's words for it, which are better
+ * than the log's.
+ */
+function replayBuildingTurn(turnsSeen: number): void {
+  if (tab.awaitingFirstTurn) return;
+  const latest = latestBuildingTurn();
+  if (latest === null) return;
+  const { at, needsSteps } = latest;
+  const known = tab.buildingTurn;
+  const outcome = latest.outcome ?? unloggedEnd(latest, turnsSeen);
+  const placed = { sessionId: at.sessionId, at, after: null, needsSteps };
+  if (known !== null && known.at !== null) {
+    if (isAfter(at, known.at)) {
+      set({ ...tab, buildingTurn: placed, firstTurn: outcome });
+    } else if (!isAfter(known.at, at)) {
+      // What the log says of this turn, over what was made of its silence.
+      const said =
+        tab.firstTurn === null ||
+        (latest.outcome !== null &&
+          latest.outcome.status !== tab.firstTurn.status);
+      const firstTurn = said ? (outcome ?? tab.firstTurn) : tab.firstTurn;
+      // Known better once the part before it is read.
+      if (firstTurn !== tab.firstTurn || needsSteps !== known.needsSteps) {
+        set({ ...tab, firstTurn, buildingTurn: placed });
+      }
+    }
+    return;
+  }
+  if (known !== null) {
+    if (turnsSeen !== seenTurns) return;
+    if (known.after !== null && !isAfter(at, known.after)) return;
+    // From a part before the one it ran in.
+    if (
+      known.sessionId !== null &&
+      partOf(at.sessionId) < partOf(known.sessionId)
+    ) {
+      return;
+    }
+  }
+  set({
+    ...tab,
+    buildingTurn: placed,
+    firstTurn:
+      outcome !== null && outcome.status === tab.firstTurn?.status
+        ? tab.firstTurn
+        : outcome,
+  });
+}
+
+/**
+ * How a turn ended that the transcript has no end of: as this tab saw it
+ * since the transcript was asked for; or lost, when nobody is at work on it
+ * -- the content service went down under it -- so there is Try again rather
+ * than a build that never ends. `null` while it may still run.
+ */
+function unloggedEnd(
+  turn: BuildingTurnRead,
+  turnsSeen: number,
+): TurnOutcome | null {
+  const { sessionId } = turn.at;
+  if (lastEndedAt > turnsSeen && tab.lastEnded?.sessionId === sessionId) {
+    return tab.lastEnded.outcome;
+  }
+  const idle =
+    turnsSeen === seenTurns &&
+    !tab.turnRunning &&
+    tab.watched?.sessionId === sessionId &&
+    !tab.watched.running;
+  return idle || turn.passed
+    ? { status: "failed", reason: stoppedWords("disconnected") }
+    : null;
+}
+
+/** Which part of the setup's conversation `sessionId` is; -1 for none. */
+function partOf(sessionId: string): number {
+  return (threadOfTab()?.segments ?? []).findIndex(
+    (segment) => segment.sessionId === sessionId,
+  );
+}
+
+/** Whether `sessionId` is another chat than the setup's conversation. */
+function isElsewhere(sessionId: string | null): boolean {
+  return (
+    sessionId !== null && threadOfTab() !== null && partOf(sessionId) === -1
+  );
+}
+
+/** Whether `a` comes after `b` in the setup's conversation. */
+function isAfter(a: TurnPosition, b: TurnPosition): boolean {
+  return a.sessionId === b.sessionId
+    ? a.seq > b.seq
+    : partOf(a.sessionId) > partOf(b.sessionId);
+}
+
+/**
+ * Counts what this tab saw of turns: one sent, started or ended, and content
+ * saying that none runs.
+ */
+let seenTurns = 0;
+
+/** {@link seenTurns} as `lastEnded` ended. */
+let lastEndedAt = 0;
+
+/** How many turns this tab saw: for {@link replaySetupSession}. */
+export function setupTurnsSeen(): number {
+  return seenTurns;
+}
+
+/** A turn that builds the first version, as the transcripts have it. */
+type BuildingTurnRead = {
+  at: TurnPosition;
+  needsSteps: boolean;
+  /** `null` with no end in the transcript. */
+  outcome: TurnOutcome | null;
+  /** The person asked for something else after it, so it is over. */
+  passed: boolean;
+};
+
+/**
+ * The last of the turns that build the first version: the brief's, which is
+ * the conversation's first, every Try again's, any other that reports the
+ * build's steps, and one that changes the code while it is not ready: after
+ * one that did not finish, or whose code could not be built.
+ */
+function latestBuildingTurn(): BuildingTurnRead | null {
+  const over = firstVersionOver();
+  let latest: BuildingTurnRead | null = null;
+  const segments = threadOfTab()?.segments ?? [];
+  segments.forEach(({ sessionId }, index) => {
+    let turn: (BuildingTurnRead & { turnId: string }) | null = null;
+    let first = index === 0;
+    const transcript = transcripts.get(sessionId);
+    if (transcript?.complete !== true) return;
+    for (const entry of transcript.entries) {
+      if (entry.kind === "user" && entry.from === "person") {
+        if (latest !== null) latest.passed = true;
+        const asked = first || saysCarryOn(entry.content);
+        turn = {
+          turnId: entry.turnId,
+          at: { sessionId, seq: entry.seq },
+          needsSteps: false,
+          outcome: null,
+          passed: false,
+        };
+        if (asked) latest = turn;
+        first = false;
+      } else if (turn === null || entry.turnId !== turn.turnId) {
+        continue;
+      } else if (
+        entry.kind === "tool_call" &&
+        (entry.name === REPORT_BUILD_STEPS_TOOL.name ||
+          // As `noteBuildCall` has it.
+          (latest !== null &&
+            (latest.outcome?.status !== "ok" || !over) &&
+            editsCode(entry.name, entry.arguments)))
+      ) {
+        if (latest !== turn) {
+          turn.needsSteps = leavesSteps(
+            latest?.needsSteps ?? false,
+            latest?.outcome ?? null,
+          );
+          latest = turn;
+        }
+      } else if (entry.kind === "turn_ended") {
+        turn.outcome =
+          entry.reason === "done"
+            ? { status: "ok" }
+            : { status: "failed", reason: stoppedWords(entry.reason) };
+      }
+    }
+  });
+  return latest;
+}
+
+function saysCarryOn(
+  content: string | readonly { type: string; text?: string }[],
+): boolean {
+  return typeof content === "string"
+    ? content.includes(CARRY_ON_BUILDING)
+    : content.some(
+        (part) =>
+          part.type === "text" && part.text?.includes(CARRY_ON_BUILDING),
+      );
+}
+
+export const BUILD_STOPPED = "The build was stopped.";
+export const BUILD_INCOMPLETE =
+  "Some of the first version is still to be made.";
+export const BUILD_FAILED = "What the assistant made could not be built.";
+export const BRIEF_NOT_SENT =
+  "Your prompt has not been sent to the assistant yet.";
+
+/** Why a turn ended early, by the reason content's log keeps. */
+function stoppedWords(reason: string): string {
+  switch (reason) {
+    case "cancelled":
+      return BUILD_STOPPED;
+    case "disconnected":
+      return "The connection to the assistant was lost while it was building.";
+    case "max_iterations":
+      return "It took more steps than the assistant may take in one go.";
+    case "refused":
+      return "The assistant declined to go on.";
+    default:
+      return "The assistant ran into a problem while it was building.";
+  }
+}
+
 /** A call's arguments, as the reducer takes them. */
 function reportOf(report: z.infer<typeof ReportJson>): BuildReport {
   return "steps" in report
@@ -273,27 +707,172 @@ function reportOf(report: z.infer<typeof ReportJson>): BuildReport {
  * turn of this tab's to end is the first one, and how it ends decides.
  */
 export function noteFirstTurnSent(): void {
-  set({ ...tab, firstTurn: null, awaitingFirstTurn: true, lastEnded: null });
+  seenTurns += 1;
+  set({
+    ...tab,
+    firstTurn: null,
+    awaitingFirstTurn: true,
+    lastEnded: null,
+    buildingTurn: newestTurn(null),
+  });
+}
+
+/** A turn that just started, after the one known. */
+function newestTurn(
+  sessionId: string | null,
+): NonNullable<SetupTabState["buildingTurn"]> {
+  const known = tab.buildingTurn;
+  return {
+    sessionId,
+    at: null,
+    after: known?.at ?? known?.after ?? null,
+    needsSteps: false,
+  };
 }
 
 /**
  * A turn of this tab's ended, sent here or taken over after a reload:
  * `useAI`, for every one, with the chat's session. The first one after
- * {@link noteFirstTurnSent} is the first turn; any other counts as it when
- * it is in the session that builds the first version and this tab did not
- * see the first turn end (`setupModeOf`).
+ * {@link noteFirstTurnSent} is the one that builds the first version. With no
+ * such turn known yet, see `lastEnded`.
  */
 export function noteTurnEnded(
-  outcome: { status: "ok" } | { status: "failed"; reason: string },
+  outcome: TurnOutcome,
   sessionId: string | null,
 ): void {
+  seenTurns += 1;
+  lastEndedAt = seenTurns;
+  const { buildingTurn, watched } = tab;
+  // A chat has one turn at a time, so while the one that builds the first
+  // version runs in this session, it is that one.
+  const builds =
+    !isElsewhere(sessionId) &&
+    (tab.awaitingFirstTurn ||
+      (buildingTurn !== null &&
+        (buildingTurn.sessionId ?? sessionId) === sessionId &&
+        tab.firstTurn === null));
   set({
     ...tab,
     lastEnded: { sessionId, outcome },
-    ...(tab.awaitingFirstTurn
-      ? { firstTurn: outcome, awaitingFirstTurn: false }
+    watched:
+      watched !== null && watched.sessionId === sessionId
+        ? { ...watched, running: false }
+        : watched,
+    ...(builds
+      ? {
+          firstTurn: outcome,
+          awaitingFirstTurn: false,
+          buildingTurn: buildingTurn && { ...buildingTurn, sessionId },
+        }
       : {}),
   });
+}
+
+/**
+ * The connection was lost while a turn of this tab's ran in `sessionId`, and
+ * content says none runs there now: its end went by unseen. It is in the
+ * chat's transcript, which counts for the turn from here
+ * ({@link replaySetupSession}); one that has no end there either is settled
+ * by {@link settleMissedEnd}.
+ */
+export function noteTurnEndMissed(sessionId: string): void {
+  if (!tab.awaitingFirstTurn) return;
+  seenTurns += 1;
+  set({
+    ...tab,
+    awaitingFirstTurn: false,
+    buildingTurn: { ...(tab.buildingTurn ?? newestTurn(null)), sessionId },
+  });
+}
+
+/** Whether how the turn that builds it ended, in `sessionId`, is not known. */
+export function setupTurnOpen(sessionId: string): boolean {
+  return (
+    tab.buildingTurn?.sessionId === sessionId &&
+    tab.firstTurn === null &&
+    partOf(sessionId) !== -1
+  );
+}
+
+/** After {@link noteTurnEndMissed}, with no end in the transcript: lost. */
+export function settleMissedEnd(sessionId: string): void {
+  if (!setupTurnOpen(sessionId)) return;
+  noteTurnEnded(
+    { status: "failed", reason: stoppedWords("disconnected") },
+    sessionId,
+  );
+}
+
+/**
+ * An event of a turn from another tab in the open chat (`ai_watched`): Try
+ * again pressed there makes the end this tab knows a thing of the past, and
+ * how that turn ends is what counts.
+ */
+export function noteWatchedTurn(
+  event: AIWatchedMessage["event"],
+  sessionId: string,
+): void {
+  switch (event.type) {
+    case "ai_turn_started": {
+      const builds =
+        !tab.awaitingFirstTurn &&
+        saysCarryOn(event.message) &&
+        partOf(sessionId) !== -1;
+      if (builds) seenTurns += 1;
+      set({
+        ...tab,
+        watched: { sessionId, running: true },
+        ...(builds
+          ? { buildingTurn: newestTurn(sessionId), firstTurn: null }
+          : {}),
+      });
+      return;
+    }
+    case "ai_tool_activity":
+      if (
+        event.name === REPORT_BUILD_STEPS_TOOL.name &&
+        partOf(sessionId) !== -1
+      ) {
+        noteBuildWork(sessionId);
+      }
+      noteBuildCall(event.name, event.arguments, sessionId);
+      return;
+    case "ai_response":
+      if (!tab.awaitingFirstTurn) noteTurnEnded({ status: "ok" }, sessionId);
+      return;
+    case "ai_error":
+    case "ai_cancelled":
+      if (!tab.awaitingFirstTurn) {
+        noteTurnEnded(
+          {
+            status: "failed",
+            reason: event.type === "ai_error" ? event.message : BUILD_STOPPED,
+          },
+          sessionId,
+        );
+      }
+      return;
+    case "ai_turn_ended":
+      reportWatched({ sessionId, running: false });
+      return;
+    default:
+      return;
+  }
+}
+
+/**
+ * Whether a turn runs in the open chat, as content answers a tab that starts
+ * to watch it (`ai_watching`); `null` once it no longer does.
+ */
+export function reportWatched(watched: SetupTabState["watched"]): void {
+  if (
+    tab.watched?.sessionId !== watched?.sessionId ||
+    tab.watched?.running !== watched?.running
+  ) {
+    // What is read from now on has the end of any turn that ran before.
+    if (watched?.running === false) seenTurns += 1;
+    set({ ...tab, watched });
+  }
 }
 
 /** Whether a turn runs in the chat: `useAI`, as it changes. */
@@ -304,14 +883,53 @@ export function reportSetupTurnRunning(running: boolean): void {
 /** The prompt card was closed: here at once, and on every tab after. */
 export function closeSetupCard(setupId: string): void {
   if (!tab.closedHere) set({ ...tab, closedHere: true });
-  void writeSetup(setupId, { closed: true });
+  tellContent(setupId, { closed: true });
+}
+
+/**
+ * On from a first version that stopped, in the assistant: the setup is over
+ * without it, for good. The Studio is an ordinary proposal's from here, with
+ * what was built and the conversation, and the next open is one too. Known
+ * in this browser at once, since the assistant that cannot be reached is
+ * also the way to content; content is told when it can be, now or on the
+ * next open (`tellOver`).
+ */
+export function leaveSetup(setupId: string): void {
+  rememberSetupLeft(setupId);
+  if (tab.left !== setupId) set({ ...tab, left: setupId });
+}
+
+/** Content is told that a setup the person left is over: `SetupModeDriver`. */
+export function noteSetupLeft(setupId: string): void {
+  tellContent(setupId, { closed: true, firstVersion: "ready" });
 }
 
 /** The first version is ready: here at once, and for content, once. */
 export function noteSetupReady(setupId: string): void {
   if (tab.readyHere) return;
   set({ ...tab, readyHere: true });
-  void writeSetup(setupId, { firstVersion: "ready" });
+  tellContent(setupId, { firstVersion: "ready" });
+}
+
+/**
+ * Tells content, until it has it: this is all that keeps the setup from
+ * being gone through again on the next open. Asked once, a socket that
+ * dropped at that moment left the site "building" for content, and the next
+ * open announced it ready again. Content keeps each once and only forward,
+ * so telling it twice is the same as once.
+ */
+function tellContent(setupId: string, update: SetupUpdate): void {
+  retryWithBackoff(
+    async () => {
+      if ((await writeSetup(setupId, update)) === null) {
+        throw new Error("Content did not answer for the setup");
+      }
+    },
+    { isTransient: () => true },
+  ).catch((error) => {
+    // The next open finds the same, and tells it again.
+    Internal.log.debug("Could not tell content about the setup", error);
+  });
 }
 
 /** What the Studio shows, in setup mode or not. */
@@ -351,12 +969,19 @@ export type SetupMode =
       /** Why the first turn failed, in the assistant's words. */
       failure: string | null;
       /**
+       * `failed` because what the assistant made could not be built: the
+       * builder's own words, for "Details" and for the assistant.
+       */
+      buildError: string | null;
+      /**
        * Ready by what this tab saw, and content not told yet: the Studio
        * tells it (`noteSetupReady`).
        */
       tellReady: boolean;
       /** Found ready by this tab, which told content. */
       readyHere: boolean;
+      /** Left by the person, and content not told yet (`noteSetupLeft`). */
+      tellOver: boolean;
     };
 
 export type SetupModeInput = {
@@ -372,10 +997,21 @@ export type SetupModeInput = {
    * show the first version's changes.
    */
   updating: boolean;
+  /** Why that code could not be built (`codeFailure`). */
+  buildError?: string | null;
+  /**
+   * The person left the setup on an earlier open (`setupWasLeft`), whatever
+   * content says: it may not have been told.
+   */
+  leftBefore?: boolean;
   /** The session that builds the first version: the thread's first. */
   firstSession: string | null;
+  /** The sessions of the setup's conversation, in order. */
+  sessions?: readonly string[];
   /** The setup in the address the tab opened with (`?setup=`), if any. */
   arrivingSetupId?: string | null;
+  /** The brief has not gone, and where the chat is now it will not go. */
+  briefStuck?: boolean;
 };
 
 /**
@@ -402,39 +1038,95 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
   const plan = state.build.plan ?? [];
   const finishedSteps = state.build.finished;
   /*
-   * How the first turn ended: as this tab saw it, or -- taken over after a
-   * reload -- the last turn it saw end in the session that builds it.
+   * How the turn that builds it ended. With no transcript to say which turn
+   * that is, the last one seen to end in the session that builds it.
    */
   const firstTurn =
     state.firstTurn ??
-    (!state.awaitingFirstTurn &&
+    (state.buildingTurn === null &&
+    !state.awaitingFirstTurn &&
     state.lastEnded !== null &&
     input.firstSession !== null &&
     state.lastEnded.sessionId === input.firstSession
       ? state.lastEnded.outcome
       : null);
+  /** A turn is at work, in this tab or another. */
+  const working =
+    state.awaitingFirstTurn ||
+    state.turnRunning ||
+    state.watched?.running === true;
   const allDone =
     plan.length > 0 && plan.every((step) => finishedSteps.has(step.id));
   const landed = input.built && !input.updating;
   const readyOnServer = setup.firstVersion.status === "ready";
+  const left = state.left === setup.id || input.leftBefore === true;
+  /*
+   * Ready is told to content and is for good, so it is not said on less than
+   * the whole conversation: a part not read yet can have a Try again after
+   * the turn known. One seen live has nothing after it.
+   */
+  const sessions = input.sessions ?? [];
+  const known = state.buildingTurn;
+  const later =
+    known === null
+      ? sessions
+      : known.at === null
+        ? []
+        : sessions.slice(sessions.indexOf(known.at.sessionId) + 1);
+  const allRead = later.every((each) => state.partsRead.has(each));
+  /** One of them cannot say which turns were in it, so the steps have to. */
+  const unsaid =
+    allRead && later.some((each) => state.partsRead.get(each) === false);
+  /*
+   * The turn that builds it did, to the end. A turn that failed or was
+   * stopped did not, whatever steps it reported. Only where no turn is known
+   * to build it -- content that keeps no transcript, or not all of it -- do
+   * its steps say so; with steps left and nobody at work, it stopped.
+   */
+  const incomplete =
+    !allDone &&
+    (firstTurn !== null
+      ? firstTurn.status === "ok" && (known?.needsSteps === true || unsaid)
+      : known === null &&
+        unsaid &&
+        !working &&
+        state.watched?.running === false);
+  const finished =
+    firstTurn !== null
+      ? firstTurn.status === "ok" && !incomplete
+      : known === null && allDone && !working;
   const readySeen =
-    firstTurn?.status === "ok"
-      ? landed
-      : firstTurn === null &&
-        !state.awaitingFirstTurn &&
-        allDone &&
-        landed &&
-        !state.turnRunning;
+    finished && landed && allRead && state.watched?.running !== true;
+  /*
+   * The assistant is done and what it made could not be built: waiting is
+   * not going to make it ready, so it stopped here, with Try again. Not
+   * while a turn runs, which may be the assistant fixing it.
+   */
+  const buildError = finished && !working ? (input.buildError ?? null) : null;
+  const failure =
+    firstTurn?.status === "failed"
+      ? firstTurn.reason
+      : incomplete
+        ? BUILD_INCOMPLETE
+        : buildError !== null
+          ? BUILD_FAILED
+          : input.briefStuck === true &&
+              known === null &&
+              !state.awaitingFirstTurn
+            ? BRIEF_NOT_SENT
+            : null;
   const status: "building" | "ready" | "failed" =
-    readyOnServer || state.readyHere || readySeen
+    readyOnServer || state.readyHere || left || readySeen
       ? "ready"
-      : firstTurn?.status === "failed"
+      : failure !== null
         ? "failed"
         : "building";
   const doingIndex =
     status === "ready"
       ? -1
       : plan.findIndex((step) => !finishedSteps.has(step.id));
+  // Over without being finished: its steps say how far it came.
+  const unfinished = left || firstTurn?.status === "failed" || incomplete;
   const shares = stepShares(state.build);
   const steps = plan.map(
     (step, index): BuildStepView => ({
@@ -442,7 +1134,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
       share: shares[index] ?? 0,
       detail: finishedSteps.get(step.id) ?? step.detail,
       state:
-        status === "ready" || finishedSteps.has(step.id)
+        (status === "ready" && !unfinished) || finishedSteps.has(step.id)
           ? "done"
           : index === doingIndex
             ? "doing"
@@ -468,25 +1160,77 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
             doing: doing.doing,
           },
     progress: status === "ready" ? 1 : shownFraction(state.build),
-    failure:
-      status === "failed" && firstTurn?.status === "failed"
-        ? firstTurn.reason
-        : null,
-    tellReady: status === "ready" && !readyOnServer && !state.readyHere,
+    failure: status === "failed" ? failure : null,
+    buildError: status === "failed" ? buildError : null,
+    tellReady:
+      status === "ready" && !readyOnServer && !state.readyHere && !left,
     readyHere: state.readyHere,
+    tellOver: left && !readyOnServer && !state.readyHere,
   };
+}
+
+/** Where the open chat is: `useThreadInChat`, as it moves. */
+export function reportChatPhase(phase: SetupTabState["chatPhase"]): void {
+  if (tab.chatPhase !== phase) set({ ...tab, chatPhase: phase });
+}
+
+/**
+ * Whether the open chat is in place for code mode, waiting for it to get
+ * there: a prompt sent before would go to the content part it is leaving.
+ * `false` after `timeoutMs` without.
+ */
+export function whenChatInCodeMode(timeoutMs: number): Promise<boolean> {
+  if (tab.chatPhase === "code") return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = (there: boolean) => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(there);
+    };
+    const unsubscribe = subscribe(() => {
+      if (tab.chatPhase === "code") done(true);
+    });
+    const timer = setTimeout(() => done(false), timeoutMs);
+  });
+}
+
+/**
+ * Whether the brief has not gone and is not going to: the chat, which sends
+ * it (`useThreadInChat`), left the setup's conversation, or has no code mode
+ * to build it with. Try again takes the chat back there, and the brief goes.
+ */
+function isBriefStuck(thread: ConversationThread | null): boolean {
+  if (thread === null || thread.segments.length > 0) return false;
+  const { proposal, triedIn } = codeModeState();
+  const codeModeOff =
+    proposal !== null && !proposal.on && triedIn === proposal.name;
+  if (conversationThread() !== null && !codeModeOff) return false;
+  return thread.setup.brief.trim() !== "" && !briefSent(thread.setup.id);
 }
 
 let last: {
   setup: SetupForStudio | null;
-  firstSession: string | null;
+  segments: ConversationThread["segments"] | null;
   arriving: string | null;
   here: string | null;
   tab: SetupTabState;
   built: boolean;
   updating: boolean;
+  buildError: string | null;
+  briefStuck: boolean;
   mode: SetupMode;
 } | null = null;
+
+/**
+ * Whether the thread's setup was left on an earlier open: read once per
+ * setup, since leaving it on this one is the tab's own (`left`).
+ */
+let known: { id: string; left: boolean } | null = null;
+
+function leftBefore(id: string): boolean {
+  if (known?.id !== id) known = { id, left: setupWasLeft(id) };
+  return known.left;
+}
 
 /**
  * Setup mode now, from the stores it is made of: the thread, this tab, the
@@ -497,26 +1241,29 @@ export function setupModeNow(): SetupMode {
   // The tab's thread, not only the chat's: New chat does not end setup mode.
   const thread = threadOfTab();
   const setup = thread?.setup ?? null;
-  const firstSession = thread?.segments[0]?.sessionId ?? null;
+  const segments = thread?.segments ?? null;
   const arriving = arrivalSetupId();
   const here = codeModeState().proposal?.name ?? null;
   const proposal =
     setup === null || setup.firstVersion === null
       ? null
       : (setup.firstVersion.proposal ?? setupProposalName(setup));
-  const known = proposal === null ? null : proposalFactsNow(proposal);
-  const built =
-    known?.facts != null && (known.facts.built || known.facts.published);
-  const updating = known?.updating === true;
+  const now = proposal === null ? null : proposalFactsNow(proposal);
+  const built = now?.facts != null && (now.facts.built || now.facts.published);
+  const updating = now?.updating === true;
+  const buildError = now?.buildError ?? null;
+  const briefStuck = isBriefStuck(thread);
   if (
     last !== null &&
     last.setup === setup &&
-    last.firstSession === firstSession &&
+    last.segments === segments &&
     last.arriving === arriving &&
     last.here === here &&
     last.tab === tab &&
     last.built === built &&
-    last.updating === updating
+    last.updating === updating &&
+    last.buildError === buildError &&
+    last.briefStuck === briefStuck
   ) {
     return last.mode;
   }
@@ -526,12 +1273,27 @@ export function setupModeNow(): SetupMode {
     tab,
     built,
     updating,
-    firstSession,
+    buildError,
+    leftBefore: setup !== null && leftBefore(setup.id),
+    firstSession: segments?.[0]?.sessionId ?? null,
+    sessions: segments?.map((segment) => segment.sessionId) ?? [],
     arrivingSetupId: arriving,
+    briefStuck,
   });
   const mode =
     last !== null && sameSetupMode(last.mode, next) ? last.mode : next;
-  last = { setup, firstSession, arriving, here, tab, built, updating, mode };
+  last = {
+    setup,
+    segments,
+    arriving,
+    here,
+    tab,
+    built,
+    updating,
+    buildError,
+    briefStuck,
+    mode,
+  };
   return mode;
 }
 
@@ -573,8 +1335,33 @@ export function useSetupModeFact<T extends string | number | boolean | null>(
   return useSyncExternalStore(subscribeSetupMode, read, read);
 }
 
-/** Whether the first version is being built here: setup mode, not ready. */
+/**
+ * Whether "Your site is ready" is still to be said: this tab found it ready.
+ * Ready by content's word alone is a setup that is over -- a reload, another
+ * tab, another day -- and the Studio is an ordinary proposal's, whatever
+ * content has of the card.
+ */
+export function announcesReady(mode: SetupMode): boolean {
+  return (
+    mode.kind === "on" &&
+    mode.status === "ready" &&
+    (mode.tellReady || mode.readyHere)
+  );
+}
+
+/**
+ * Whether the first version is being built here, and has not stopped. The
+ * Studio is an ordinary one meanwhile: nothing is locked for it.
+ */
 export function firstVersionBuilding(mode: SetupMode): boolean {
+  return mode.kind === "on" && mode.status === "building";
+}
+
+/**
+ * Whether there is no first version yet, being built or stopped: what the
+ * assistant does in its session is still about it.
+ */
+export function firstVersionUnfinished(mode: SetupMode): boolean {
   return mode.kind === "on" && mode.status !== "ready";
 }
 
@@ -643,30 +1430,22 @@ export const REPORT_BUILD_STEPS_TOOL: AITool = {
 
 /**
  * What the assistant is told while the first version is built: the brief
- * is a prompt for a new site, the person can only watch until it is done,
- * and the steps go through {@link REPORT_BUILD_STEPS_TOOL}.
+ * is a prompt for a new site, the person watches it take shape, and the
+ * steps go through {@link REPORT_BUILD_STEPS_TOOL}.
  */
 export const SETUP_BUILD_PROMPT_SECTION = `
 
 ## Building the first version
-This conversation started on val.build. The person's first message is their prompt for a new site, and the site in this proposal is a pre-made starting point that was picked, named and coloured for it. Your first job is to make it the site they asked for: its first version. Until it is done the person can only watch -- nothing can be edited and Publish is off -- so build it in one go, without asking questions: where the prompt says nothing, choose what suits the site.
+This conversation started on val.build. The person's first message is their prompt for a new site, and the site in this proposal is a pre-made starting point that was picked, named and coloured for it. Your first job is to make it the site they asked for: its first version. The person is watching it take shape, so build it in one go, without asking questions: where the prompt says nothing, choose what suits the site.
 - Plan first. Before any change, call report_build_steps with the plan: three to six steps, in the order you will do them. Each step is a section of a page's body, or a whole page -- "Writing the hero", "Adding the menu", "Writing the wedding cakes page" -- never the header, the footer or the navigation, which the starting point has. \`doing\` is what the person reads while you work on it, \`done\` is what it became ("Hero"), and \`detail\` is a few quiet words about it.
 - As you finish each step, call report_build_steps with { "done": "<id>" } in the same reply as the step's last change, with a \`detail\` that says what you made if it helps.
 - When every step is done, end your turn with a short message: what the site has now, and that they can change anything by clicking it, or by asking you. The Studio updates the preview by itself when you are done, and nothing is live until they press Publish.
-- The person can write while you build. What they ask is for after the first version, unless it changes what you are building: then build it in.`;
+- The person can write while you build. What they ask is for after the first version, unless it changes what you are building: then build it in. They can also edit the site themselves meanwhile: keep what they changed.`;
 
 /**
- * What a write from the Studio is answered while the first version is
- * built: the same words the fields say.
- */
-export const FIRST_VERSION_WRITES_HELD =
-  "Being built. You can edit this in a moment.";
-
-/**
- * Whether the first version is being built here now: what the assistant is
- * offered and told, and whether a write from the Studio's own controls is
- * refused (`useAddPatch`). The assistant's writes are its own and go on.
+ * Whether there is no first version here yet: what the assistant is offered
+ * and told, also when it is asked to carry on where it stopped.
  */
 export function setupBuildingNow(): boolean {
-  return firstVersionBuilding(setupModeNow());
+  return firstVersionUnfinished(setupModeNow());
 }

@@ -1,4 +1,5 @@
 import {
+  codeFailure,
   codeOutstanding,
   contentIsWorkingOn,
   proposalCodeState,
@@ -114,5 +115,28 @@ describe("code not served yet, for setup mode's ready", () => {
     });
     expect(code).toEqual({ state: "required" });
     expect(codeOutstanding(code)).toBe(true);
+  });
+});
+
+describe("code that could not be built, for setup mode's Try again", () => {
+  test("is a failure with its error, and not a build that is due or on its way", () => {
+    expect(codeFailure({ state: "failed", error: "Type error" })).toBe(
+      "Type error",
+    );
+    expect(
+      codeFailure({ state: "dependencies-failed", error: "npm said no" }),
+    ).toBe("npm said no");
+    expect(codeFailure({ state: "dependencies-failed", error: null })).toMatch(
+      /dependencies/,
+    );
+    expect(
+      codeFailure({ state: "lockfile", computing: false, error: "No match" }),
+    ).toBe("No match");
+    expect(codeFailure(null)).toBe(null);
+    expect(codeFailure({ state: "building" })).toBe(null);
+    expect(codeFailure({ state: "required" })).toBe(null);
+    expect(
+      codeFailure({ state: "lockfile", computing: true, error: "No match" }),
+    ).toBe(null);
   });
 });

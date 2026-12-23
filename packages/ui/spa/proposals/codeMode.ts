@@ -219,6 +219,12 @@ export type CodeModeState = {
    * or before it is known.
    */
   proposal: { name: string; displayName: string; on: boolean } | null;
+  /**
+   * The proposal code mode has been on in here, or could not be turned on in.
+   * Off there is off until someone turns it on; off anywhere else may be on
+   * its way, since a setup's proposal opens with it off and turns it on.
+   */
+  triedIn: string | null;
   /** Turning it on or off now. */
   busy: boolean;
   /**
@@ -236,6 +242,7 @@ export type CodeModeState = {
 
 let state: CodeModeState = {
   proposal: null,
+  triedIn: null,
   busy: false,
   menuRequests: 0,
   siteCode: false,
@@ -319,7 +326,15 @@ export function reportCodeMode(proposal: CodeModeState["proposal"]): void {
   ) {
     return;
   }
-  set({ proposal });
+  set({
+    proposal,
+    ...(proposal?.on === true ? { triedIn: proposal.name } : {}),
+  });
+}
+
+/** Content did not turn it on in the proposal `name`. */
+export function noteCodeModeRefused(name: string): void {
+  if (state.triedIn !== name) set({ triedIn: name });
 }
 
 export function setCodeModeBusy(busy: boolean): void {
@@ -382,5 +397,11 @@ export function turnOnCodeMode(): Promise<string | null> {
 export function resetCodeMode(): void {
   turnOn = null;
   openSiteCode = null;
-  set({ proposal: null, busy: false, menuRequests: 0, siteCode: false });
+  set({
+    proposal: null,
+    triedIn: null,
+    busy: false,
+    menuRequests: 0,
+    siteCode: false,
+  });
 }

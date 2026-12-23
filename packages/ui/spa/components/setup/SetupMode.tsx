@@ -2,7 +2,6 @@ import {
   Check,
   ChevronRight,
   Circle,
-  Lock,
   RotateCcw,
   TextQuote,
   TriangleAlert,
@@ -18,6 +17,7 @@ import { useValSystem } from "../../stores/react/SystemContext";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -27,17 +27,29 @@ import { cn } from "../designSystem/cn";
 import { Avatar } from "../Avatar";
 import { StudioMark } from "../shell/ValLogo";
 import type { ShellLogo } from "../shell/types";
-import { PendingWriteHoldProvider } from "../PendingWriteHold";
 import { useAIChatActions } from "../AIChatActionsContext";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
-import { useSiteLinks } from "../../hooks/conversationThread";
+import { toast } from "../designSystem/sonner";
+import { codeModeState, turnOnCodeMode } from "../../proposals/codeMode";
 import {
-  FIRST_VERSION_WRITES_HELD,
+  conversationThread,
+  returnToThreadOfTab,
+  useSiteLinks,
+} from "../../hooks/conversationThread";
+import {
+  CARRY_ON_BUILDING,
+  announcesReady,
   closeSetupCard,
+  leaveSetup,
   noteFirstTurnSent,
+  noteSetupLeft,
   noteSetupReady,
+  reportChatPhase,
+  setupModeNow,
+  setupTabState,
   useSetupMode,
   useSetupModeFact,
+  whenChatInCodeMode,
   type BuildStepView,
   type SetupMode,
 } from "../../hooks/setupMode";
@@ -61,7 +73,12 @@ export type SetupChrome =
   | "card"
   /** The Studio around the preview, nothing editable, Publish locked. */
   | "building"
-  /** Built while this tab watched: the green pill stays for the visit. */
+  /**
+   * It stopped, and the card is closed: the same Studio, and the pill that
+   * says so, with Try again and a way to be done with it.
+   */
+  | "stopped"
+  /** Built while this tab watched: said in the chat, for the visit. */
   | "ready"
   /**
    * The address names a setup, and whether it puts the Studio in setup
@@ -74,9 +91,11 @@ export type SetupChrome =
 export function setupChromeOf(mode: SetupMode): SetupChrome {
   if (mode.kind === "off") return "off";
   if (mode.kind === "arriving") return "arriving";
+  // Over, whether or not content heard the card was closed.
+  if (mode.status === "ready" && !announcesReady(mode)) return "off";
   if (mode.cardOpen) return "card";
-  if (mode.status !== "ready") return "building";
-  return mode.tellReady || mode.readyHere ? "ready" : "off";
+  if (mode.status === "failed") return "stopped";
+  return mode.status === "ready" ? "ready" : "building";
 }
 
 /**
@@ -90,19 +109,19 @@ export function SetupModeDriver() {
   useEffect(() => {
     if (tell !== null) noteSetupReady(tell);
   }, [tell]);
+  // Left on this open, or on one that could not tell content.
+  const over = useSetupModeFact((mode) =>
+    mode.kind === "on" && mode.tellOver ? mode.setupId : null,
+  );
+  useEffect(() => {
+    if (over !== null) noteSetupLeft(over);
+  }, [over]);
   return null;
 }
-
-/** The words the person reads while nothing can be edited. */
-export const BEING_BUILT_NOTE = FIRST_VERSION_WRITES_HELD;
 
 /** What the composer says while the first version is built. */
 export const ASK_WHILE_BUILDING =
   "Ask now if you like: I'll make the change once the first version is done.";
-
-/** What Try again sends: the brief is in the chat already. */
-export const CARRY_ON_BUILDING =
-  "Carry on building the first version from my prompt.";
 
 /**
  * The top bar while the card is over the preview: the mark, the site's
@@ -297,6 +316,7 @@ export function SetupPromptCard({
 } = {}) {
   const mode = useSetupMode();
   const { askAssistant } = useAIChatActions();
+  const codeMode = useInCodeMode();
   const reducedMotion = usePrefersReducedMotion();
   const [closing, setClosing] = useState(false);
   const setupId = mode.kind === "on" ? mode.setupId : null;
@@ -335,10 +355,12 @@ export function SetupPromptCard({
   }, [readyWhileOpen, stayWhenReady]);
   const tryAgain = useCallback(() => {
     if (setupId === null) return;
-    noteFirstTurnSent();
-    closeSetupCard(setupId);
-    askAssistant(CARRY_ON_BUILDING);
-  }, [setupId, askAssistant]);
+    codeMode.run(() => {
+      noteFirstTurnSent();
+      closeSetupCard(setupId);
+      askAssistant(CARRY_ON_BUILDING);
+    });
+  }, [setupId, askAssistant, codeMode]);
   if (mode.kind === "off") return null;
   return (
     <>
@@ -488,8 +510,8 @@ function CardStatus({
           {mode.steps.length > 0
             ? `Built the first version in ${mode.steps.length} steps. `
             : ""}
-          Everything is editable now: click any text in the preview, or ask the
-          assistant for changes. Nothing is live until you press Publish.
+          Click any text in the preview to change it, or ask the assistant for
+          changes. Nothing is live until you press Publish.
         </p>
         {closeRow("Start editing", true)}
       </div>
@@ -556,7 +578,7 @@ function CardStatus({
       <BuildProgress steps={mode.steps} />
       <p className="m-0 text-[12.5px] leading-normal text-fg-secondary-alt">
         It is coming together behind this card. Close it to follow along with
-        the AI assistant; you can edit as soon as the first version is done.
+        the AI assistant, or to look around and edit meanwhile.
       </p>
       {closeRow("Close")}
       <span className="sr-only" aria-live="polite">
@@ -603,24 +625,12 @@ function BuildProgress({ steps }: { steps: BuildStepView[] }) {
 }
 
 /**
- * In the preview's header while the first version is built, and once,
- * green, when it is done.
+ * In the preview's header while the first version is built, or stopped. Not
+ * once it is ready: the site is what is under it.
  */
 export function SetupBuildPill() {
   const mode = useSetupMode();
-  if (mode.kind !== "on") return null;
-  if (mode.status === "ready") {
-    return (
-      <span
-        data-testid="setup-pill"
-        data-state="ready"
-        className="inline-flex h-8 items-center gap-2 rounded-full border border-[#38cd98]/40 bg-[#38cd98]/10 px-3.5 text-[0.8125rem] font-medium text-fg-primary"
-      >
-        <Check size={14} strokeWidth={2.6} className="text-[#38cd98]" />
-        Your site is ready
-      </span>
-    );
-  }
+  if (mode.kind !== "on" || mode.status === "ready") return null;
   return (
     <span
       data-testid="setup-pill"
@@ -650,103 +660,137 @@ export function SetupBuildPill() {
           {mode.current.index + 1}/{mode.current.total}
         </span>
       )}
-      {mode.status === "failed" && <TryAgainButton />}
+      {mode.status === "failed" && (
+        <>
+          <TryAgainButton />
+          <button
+            type="button"
+            aria-label="Dismiss"
+            title="Dismiss"
+            onClick={() => leaveSetup(mode.setupId)}
+            className="-mr-2 grid h-6 w-6 shrink-0 place-items-center rounded-full text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+          >
+            <X size={13} />
+          </button>
+        </>
+      )}
     </span>
   );
+}
+
+/** How long the chat gets to be in code mode's part once it is on. */
+const CHAT_WAIT_MS = 30_000;
+
+/**
+ * Runs what asks the assistant to build, in code mode: turned on first where
+ * it is off, and only once the chat is in its code part, however many times
+ * it is asked. The assistant has the tools for the site's code only there, so
+ * asked without it, it built nothing and its answer still ended well.
+ *
+ * In the setup's own conversation: another chat that is open is left for it.
+ * Where the brief had not gone, it goes once the chat is there, and nothing
+ * else is asked.
+ */
+export function useInCodeMode(): {
+  run: (ask: () => void) => void;
+  turningOn: boolean;
+} {
+  const { openAIChat } = useAIChatActions();
+  const [turningOn, setTurningOn] = useState(false);
+  const askedRef = useRef(false);
+  const run = useCallback(
+    (ask: () => void) => {
+      if (askedRef.current) return;
+      // Where the chat was says nothing of the one it goes back to.
+      if (returnToThreadOfTab()) reportChatPhase(null);
+      const on = codeModeState().proposal?.on;
+      if (on === undefined || (on && setupTabState().chatPhase === "code")) {
+        ask();
+        return;
+      }
+      askedRef.current = true;
+      setTurningOn(true);
+      // The chat is what the message is sent from, in its own part.
+      openAIChat();
+      void (async () => {
+        const refused = on ? null : await turnOnCodeMode();
+        // Nothing left to ask: the brief is on its way, or it goes on.
+        const goesOn = () => {
+          const mode = setupModeNow();
+          return (
+            refused === null && mode.kind === "on" && mode.status !== "failed"
+          );
+        };
+        const there =
+          refused === null &&
+          (goesOn() || (await whenChatInCodeMode(CHAT_WAIT_MS))) &&
+          conversationThread() !== null;
+        askedRef.current = false;
+        setTurningOn(false);
+        if (there) {
+          if (!goesOn()) ask();
+          return;
+        }
+        toast.error(
+          refused !== null
+            ? "Code mode could not be turned on"
+            : "The assistant could not be asked",
+          {
+            description:
+              refused ?? "The chat was not ready in time. Nothing was sent.",
+            action: { label: "Try again", onClick: () => runRef.current(ask) },
+          },
+        );
+      })();
+    },
+    [openAIChat],
+  );
+  const runRef = useRef(run);
+  runRef.current = run;
+  return useMemo(() => ({ run, turningOn }), [run, turningOn]);
 }
 
 /** Try again, where the first version stopped: the assistant carries on. */
 function TryAgainButton() {
   const { askAssistant } = useAIChatActions();
+  const codeMode = useInCodeMode();
   return (
     <button
       type="button"
-      onClick={() => {
-        noteFirstTurnSent();
-        askAssistant(CARRY_ON_BUILDING);
-      }}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised"
+      disabled={codeMode.turningOn}
+      onClick={() =>
+        codeMode.run(() => {
+          noteFirstTurnSent();
+          askAssistant(CARRY_ON_BUILDING);
+        })
+      }
+      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised disabled:opacity-60"
     >
       <RotateCcw size={12} /> Try again
     </button>
   );
 }
 
-/** The status bar's words while the first version is built. */
-export function SetupStatusNotice() {
-  const mode = useSetupMode();
-  if (mode.kind !== "on" || mode.status === "ready") return null;
-  // Forward only, as the card's bar (`buildProgress.ts`).
-  const share = mode.progress;
-  return (
-    <span
-      data-testid="setup-status"
-      className="flex items-center gap-3 whitespace-nowrap text-[0.8125rem] text-fg-secondary"
-    >
-      <span className="flex items-center gap-2">
-        <Pulse />
-        Building the first version
-        <span className="relative h-1 w-20 overflow-hidden rounded-full bg-bg-float-raised">
-          <span
-            className="absolute inset-y-0 left-0 rounded-full bg-[#38cd98] transition-[width] duration-700"
-            style={{ width: `${Math.max(6, share * 100)}%` }}
-          />
-        </span>
-      </span>
-      <span className="h-4 w-px bg-border-float" />
-      <span className="flex items-center gap-2">
-        <Lock size={12} aria-hidden="true" />
-        Read-only while it builds
-      </span>
-    </span>
-  );
-}
-
-/**
- * Nothing in here can be written while the first version is built: every
- * field in the Studio reads it (`AnyField`), wherever it is drawn -- the
- * editor, On this page, Settings, an override of the editor. Adds to a hold
- * from further up rather than lifting it (`PendingWriteHoldProvider`).
- */
-export function SetupHold({
-  held,
-  children,
-}: {
-  held: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <PendingWriteHoldProvider held={held}>{children}</PendingWriteHoldProvider>
-  );
-}
-
-/** Over the fields while they cannot be changed, saying why and until when. */
-export function BeingBuiltNote() {
-  return (
-    <div
-      data-testid="setup-being-built"
-      className="mb-4 flex items-start gap-2 rounded-md border border-border-float bg-bg-float-raised/60 px-2.5 py-2 text-xs leading-snug text-fg-secondary"
-    >
-      <Lock size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
-      {BEING_BUILT_NOTE}
-    </div>
-  );
-}
-
 /**
  * The build in the chat, under the prompt: what the assistant says it is
  * doing, its steps as it works through them, and once done, the steps
- * folded into one row and the site ready.
+ * folded into one row and the site ready. In an ordinary proposal later on,
+ * the folded row is all that is left of it: what was built, not that it is.
  */
 export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
   const [open, setOpen] = useState(false);
   if (mode.kind !== "on") return null;
+  const announcing = announcesReady(mode);
+  const over = mode.status === "ready" && !announcing;
+  if (over && mode.steps.length === 0) return null;
+  const finished = mode.steps.filter((step) => step.state === "done").length;
   return (
     <div className="flex flex-col gap-3" data-testid="setup-build">
-      <div className="min-w-0 rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm leading-relaxed text-fg-primary touch:text-base">
-        Building the first version from your prompt. Look around while I work;
-        you can edit as soon as it is done.
-      </div>
+      {!over && (
+        <div className="min-w-0 rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm leading-relaxed text-fg-primary touch:text-base">
+          Building the first version from your prompt. Look around while I work.
+        </div>
+      )}
       {mode.status === "ready" && mode.steps.length > 0 ? (
         <div className="flex flex-col gap-1.5">
           <button
@@ -760,15 +804,21 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
               size={12}
               className={cn("transition-transform", open && "rotate-90")}
             />
-            <Check size={12} className="text-[#38cd98]" />
-            Built the first version · {mode.steps.length} steps
+            {finished === mode.steps.length ? (
+              <>
+                <Check size={12} className="text-[#38cd98]" />
+                Built the first version · {finished} steps
+              </>
+            ) : (
+              `The first version · ${finished} of ${mode.steps.length} steps`
+            )}
           </button>
           {open && <BuildSteps steps={mode.steps} />}
         </div>
       ) : (
         mode.steps.length > 0 && <BuildSteps steps={mode.steps} />
       )}
-      {mode.status === "ready" && (
+      {announcing && (
         <div
           data-testid="setup-ready"
           className="flex items-center gap-2 rounded-lg border border-[#38cd98]/35 bg-[#38cd98]/[0.07] px-3.5 py-2.5 text-sm font-semibold"

@@ -181,6 +181,8 @@ import {
 } from "./assistantSettings";
 import { useAISearch } from "./useAISearch";
 import { randomUUID } from "../utils/randomUUID";
+import { createAskedTurns, type AskedTurn } from "./askedTurns";
+import { retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   conversationThread,
   noteThreadSessionBorn,
@@ -188,11 +190,20 @@ import {
   proposalFactsNow,
 } from "./conversationThread";
 import {
+  noteBuildCall,
   noteTurnEnded,
-  replayBuildSteps,
+  noteTurnEndMissed,
+  settleMissedEnd,
+  setupTurnOpen,
+  BUILD_STOPPED,
+  noteWatchedTurn,
+  replaySetupSession,
+  reportWatched,
   reportBuildSteps,
   reportSetupTurnRunning,
   setupBuildingNow,
+  setupTabState,
+  setupTurnsSeen,
 } from "./setupMode";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
@@ -400,24 +411,38 @@ export function useAI(
       sessionId: string,
       /** The chat's running turn, which this Studio re-attached to. */
       snapshot?: TurnSnapshot,
-    ): Promise<{ messages: ServerMessage[]; shown: ChatMessage[] }> => {
+    ): Promise<{
+      messages: ServerMessage[];
+      shown: ChatMessage[];
+      /** The chat's log; `null` where there is none, or it was not read. */
+      log: readonly AITranscriptEntry[] | null;
+    }> => {
+      const turnsSeen = setupTurnsSeen();
       const [res, transcript] = await Promise.all([
         aiGetSessionMessages(sessionId),
-        aiGetSessionTranscript(sessionId).catch((err: unknown) => {
-          Internal.log.debug("Could not read the chat's transcript:", err);
-          return null;
-        }),
+        aiGetSessionTranscript(sessionId)
+          .then((res) => {
+            // The first version's steps, and how the turn that builds it
+            // ended, when this is a part of its conversation.
+            replaySetupSession(sessionId, res, turnsSeen);
+            return res;
+          })
+          .catch((err: unknown) => {
+            Internal.log.debug("Could not read the chat's transcript:", err);
+            return null;
+          }),
       ]);
-      // The first version's steps, from the session that built it.
+      if (transcript !== null) noteJustBuild(sessionId, transcript.entries);
       if (
         transcript !== null &&
-        conversationThread()?.segments[0]?.sessionId === sessionId
+        sessionIdRef.current === sessionId &&
+        inFlightPromptIdRef.current === null
       ) {
-        replayBuildSteps(transcript.entries);
+        askedTurnsRef.current.logRead(transcript.entries);
       }
-      if (transcript !== null) noteJustBuild(sessionId, transcript.entries);
       return {
         messages: res.messages,
+        log: transcript?.entries ?? null,
         shown: chatMessagesOf(
           sessionId,
           transcript,
@@ -1157,6 +1182,13 @@ export function useAI(
   // settles it.
   const inFlightPromptIdRef = useRef<string | null>(null);
   /**
+   * The prompt that was running when the connection was last lost: only of
+   * that one does "nothing runs" mean its end went by unseen. A prompt sent
+   * since may not have reached the server's books yet.
+   */
+  const strandedPromptRef = useRef<string | null>(null);
+  const askedTurnsRef = useRef(createAskedTurns());
+  /**
    * Whether that prompt is running, as state: from the send, not from its
    * first event, as `isStreaming` is. What says a chat must not be moved
    * under its turn (`useThreadInChat`). Set with the ref, always.
@@ -1569,6 +1601,27 @@ export function useAI(
             playHeld(taken);
           }, SNAPSHOT_WAIT_MS);
         }
+        // The setup's turn may have moved on while this tab did not watch:
+        // from another tab, or between its reading the chat and now.
+        reportWatched({
+          sessionId: message.sessionId,
+          running:
+            message.runningAuthorId !== null ||
+            message.runningPromptId !== undefined,
+        });
+        const stranded = strandedPromptRef.current;
+        if (
+          stranded !== null &&
+          stranded === inFlightPromptIdRef.current &&
+          message.runningAuthorId === null &&
+          message.runningPromptId === undefined
+        ) {
+          recoverMissedEnd(message.sessionId, stranded);
+        } else if (setupBuildingNow() && !setupTabState().awaitingFirstTurn) {
+          readChat(message.sessionId).catch((err: unknown) => {
+            Internal.log.debug("Could not read the setup's chat:", err);
+          });
+        }
         // A plain watch of a chat that is not a proposal's: nothing relays.
         if (sharedProposalNameRef.current === null) return;
         watchedSessionIdRef.current = message.sessionId;
@@ -1585,6 +1638,17 @@ export function useAI(
       if (message.type === "ai_watched") {
         if (message.sessionId !== sessionIdRef.current) return;
         const sessionId = message.sessionId;
+        noteWatchedTurn(message.event, sessionId);
+        // Still this tab's lost connection's, for the server, so its end
+        // comes as another's.
+        const stranded = strandedPromptRef.current;
+        if (
+          message.event.type === "ai_turn_ended" &&
+          message.event.id === stranded &&
+          stranded === inFlightPromptIdRef.current
+        ) {
+          recoverMissedEnd(sessionId, stranded);
+        }
         applyWatchedEvent(message.event, {
           chat: chatRef.current,
           activeId: watchedActiveIdRef,
@@ -1660,6 +1724,10 @@ export function useAI(
       ) {
         const timing = turnTimer.end(message.id);
         if (timing !== null) Internal.log.info(describeTurnTiming(timing));
+        // One refused before it began is in no log.
+        if (message.type !== "ai_error" || activeIdRef.current === message.id) {
+          askedTurnsRef.current.answered(message.id);
+        }
         // The first version's turn, if it is this one (`setupMode.ts`):
         // sent here, or taken over after a reload (`ai_watching`).
         if (ownedPromptIdsRef.current.has(message.id)) {
@@ -1671,7 +1739,7 @@ export function useAI(
                   reason:
                     message.type === "ai_error"
                       ? message.message
-                      : "The build was stopped.",
+                      : BUILD_STOPPED,
                 },
             sessionIdRef.current,
           );
@@ -1893,6 +1961,9 @@ export function useAI(
         reportWaitingOnPerson(message.toolCallId);
       } else if (message.type === "ai_tool_call") {
         callNamesRef.current.set(message.toolCallId, message.name);
+        if (sessionIdRef.current !== null) {
+          noteBuildCall(message.name, message.arguments, sessionIdRef.current);
+        }
         // Sent again after a reload, and answered before it by this tab: the
         // same answer again, never the write a second time.
         if (message.redelivered === true && WRITE_TOOLS.has(message.name)) {
@@ -3058,7 +3129,10 @@ export function useAI(
           chatRef.current?.completeToolCall(message.id, message.toolCallId);
         } else if (message.name === "report_build_steps") {
           // The first version's steps (`setupMode.ts`): shown at once.
-          const answer = reportBuildSteps(message.arguments);
+          const answer = reportBuildSteps(
+            message.arguments,
+            sessionIdRef.current,
+          );
           sendToolResult({
             type: "ai_tool_result",
             toolCallId: message.toolCallId,
@@ -3905,6 +3979,79 @@ export function useAI(
       }
     };
 
+    /**
+     * This tab's own turn ended while its connection was down, so nothing
+     * more comes for it: the chat's log has what it did and how it ended.
+     */
+    function recoverMissedEnd(sessionId: string, promptId: string): void {
+      strandedPromptRef.current = null;
+      noteTurnEndMissed(sessionId);
+      const open = () => inFlightPromptIdRef.current === promptId;
+      const last: {
+        read: Awaited<ReturnType<typeof readChat>> | null;
+        turn: AskedTurn;
+      } = { read: null, turn: "absent" };
+      retryWithBackoff(
+        async () => {
+          if (!open()) return;
+          const read = await readChat(sessionId);
+          last.read = read;
+          if (read.log !== null) {
+            last.turn = askedTurnsRef.current.find(
+              promptId,
+              read.log,
+              activeIdRef.current === promptId,
+            );
+          }
+          // The end may still be on its way to the log.
+          if (last.turn !== "ended" || setupTurnOpen(sessionId)) {
+            throw new Error("No end of it yet");
+          }
+        },
+        { isTransient: () => true },
+      )
+        .catch((err: unknown) => {
+          Internal.log.debug("Could not read how the turn ended:", err);
+        })
+        .finally(() => {
+          // Left for another chat meanwhile.
+          if (!open()) return;
+          settleMissedEnd(sessionId);
+          retireOffers(promptId);
+          turnTimer.end(promptId);
+          const { read, turn } = last;
+          const opened = activeIdRef.current === promptId;
+          // By what the log has of it, not by what was seen of it here: the
+          // connection can go before its first word. With no log to say, a
+          // turn seen to begin is in the chat's messages.
+          const kept =
+            read !== null && (read.log === null ? opened : turn !== "absent");
+          if (kept) {
+            chatRef.current?.loadEndedTurn(read.shown);
+            takeServerMessages(sessionId, read.messages);
+          }
+          if (!kept || (read.log !== null && turn !== "ended")) {
+            // Not in the log, the message may not have arrived: it stays in
+            // the chat, to be sent again.
+            if (kept || !opened) {
+              chatRef.current?.startAssistantMessage(promptId);
+            }
+            chatRef.current?.errorAssistantMessage(
+              promptId,
+              "The connection to the assistant was lost before its answer came.",
+            );
+          }
+          // What was asked is told from what is asked next by the log as it
+          // is now.
+          if (kept && read.log !== null)
+            askedTurnsRef.current.logRead(read.log);
+          activeIdRef.current = null;
+          ownedPromptIdsRef.current.delete(promptId);
+          setInFlightPrompt(null);
+          setIsStreaming(false);
+        });
+    }
+
     /** The resumed turn's held events, in the order they came. */
     function playHeld(resuming: { held: AIServerMessage[] | null }) {
       const held = resuming.held ?? [];
@@ -4103,7 +4250,9 @@ export function useAI(
        */
       const threadFields = promptThreadFields(conversationThread(), sid, phase);
       /** The first version of a new site is being built: its steps are shown. */
-      const setupBuild = inCodeMode && setupBuildingNow();
+      // In the setup's own conversation: another chat builds something else.
+      const setupBuild =
+        inCodeMode && setupBuildingNow() && conversationThread() !== null;
       /** The editing tour can be shown: in the shell, where the project offers it. */
       const tourAvailable =
         shellTourRef.current !== null && valReads.isTourOffered();
@@ -4184,6 +4333,7 @@ export function useAI(
       const sent = sendWsMessage(message);
       if (sent) {
         setInFlightPrompt(message.id);
+        askedTurnsRef.current.sent(message.id, contentBlocks);
         ownedPromptIdsRef.current.add(message.id);
         if (inCodeModeRef.current) turnTimer.start(message.id);
         rideAlong?.sent();
@@ -4277,6 +4427,7 @@ export function useAI(
   useEffect(() => {
     const reconnected = isWsConnected && !wasConnectedRef.current;
     wasConnectedRef.current = isWsConnected;
+    if (!isWsConnected) strandedPromptRef.current = inFlightPromptIdRef.current;
     if (!reconnected) return;
     for (const message of steerLedgerRef.current.toResend()) {
       sendWsMessage(message);
@@ -4744,6 +4895,11 @@ export function useAI(
     if (id === null) return;
     sendWsMessage({ type: "ai_cancel", id });
     turnTimer.end(id);
+    // Not heard of again here, and it may be the one that builds the site.
+    noteTurnEnded(
+      { status: "failed", reason: BUILD_STOPPED },
+      sessionIdRef.current,
+    );
     ownedPromptIdsRef.current.delete(id);
     setInFlightPrompt(null);
     if (activeIdRef.current === id) activeIdRef.current = null;
@@ -4754,6 +4910,7 @@ export function useAI(
     leaveRunningTurn();
     rejectPendingQuestions("User started a new session.");
     sessionIdRef.current = null;
+    askedTurnsRef.current.reset();
     setCurrentSessionId(null);
     lockModel(null);
     serverMessagesRef.current = [];
@@ -4810,6 +4967,7 @@ export function useAI(
       if (sessionIdRef.current !== sessionId) lockModel(null);
       sessionIdRef.current = sessionId;
       setCurrentSessionId(sessionId);
+      askedTurnsRef.current.reset();
       chatRef.current?.clearMessages();
       setIsLoadingSession(true);
       try {
@@ -4861,6 +5019,7 @@ export function useAI(
     });
     return () => {
       sendWsMessage({ type: "ai_unwatch_session", sessionId });
+      reportWatched(null);
       if (watchedSessionIdRef.current === sessionId) {
         watchedSessionIdRef.current = null;
         setWatchedSessionId(null);

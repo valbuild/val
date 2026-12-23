@@ -7,12 +7,23 @@ import {
   conversationThread,
   registerThreadRequester,
   reportProposalFacts,
+  returnToThreadOfTab,
   setConversationThread,
   type ConversationThread,
   type SetupForStudio,
   type StudioPhase,
   type ThreadQuery,
 } from "./conversationThread";
+import {
+  replaySetupSession,
+  reportStudioLocated,
+  resetSetupTab,
+  setArrivalSetupId,
+  setupModeNow,
+  setupTabState,
+  setupTurnsSeen,
+} from "./setupMode";
+import { reportCodeMode, resetCodeMode } from "../proposals/codeMode";
 import type { ChatMessage } from "../components/AIChat";
 
 /**
@@ -112,7 +123,9 @@ function chat(initial: Props) {
   const loadSession = jest.fn<void, [string]>();
   const newSession = jest.fn<void, []>();
   const readChat = jest.fn(async (_sessionId: string) => CODE_SESSION);
-  const sendBrief = jest.fn<void, [SetupForStudio]>();
+  const sendBrief = jest.fn<Promise<boolean>, [SetupForStudio, () => boolean]>(
+    async () => true,
+  );
   const hook = renderHook(
     ({ canSendBrief = true, ...props }: Props) =>
       useThreadInChat({
@@ -145,7 +158,9 @@ afterEach(() => {
   registerThreadRequester(null);
   setConversationThread(null);
   reportProposalFacts(new Map(), { url: null, domainsUrl: null });
+  resetCodeMode();
   at("/val");
+  resetSetupTab();
 });
 
 test("arriving from the setup: the brief, its progress, and the brief sent once for the person", async () => {
@@ -211,6 +226,123 @@ test("the brief waits for code mode and for the assistant", async () => {
     canSendBrief: true,
   });
   expect(sendBrief).toHaveBeenCalledTimes(1);
+});
+
+test("the connection is lost while the brief's picture uploads: not sent, so it is sent again when it is back", async () => {
+  at("/val?setup=setup-1");
+  const asked = content((query) => ("setupId" in query ? thread() : null));
+  const { result, sendBrief, rerender } = chat({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+    canSendBrief: false,
+  });
+  await waitFor(() => expect(result.current.view).not.toBe(null));
+  let settle: (sent: boolean) => void = () => {};
+  sendBrief.mockImplementationOnce(
+    () => new Promise((resolve) => (settle = resolve)),
+  );
+  const props = { phase: "code" as const, busy: false };
+  rerender({ ...props, currentSessionId: null, canSendBrief: true });
+  expect(sendBrief).toHaveBeenCalledTimes(1);
+  // The upload gives the chat its session, which is the setup's.
+  rerender({ ...props, currentSessionId: S1, canSendBrief: true });
+  rerender({ ...props, currentSessionId: S1, canSendBrief: false });
+  await act(async () => settle(false));
+  expect(asked).toEqual([{ setupId: "setup-1" }]);
+  expect(result.current.view).not.toBe(null);
+  expect(setupTabState().awaitingFirstTurn).toBe(false);
+  expect(storage.size).toBe(0);
+
+  rerender({ ...props, currentSessionId: S1, canSendBrief: true });
+  expect(sendBrief).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(storage.size).toBe(1));
+  rerender({ ...props, currentSessionId: S1, canSendBrief: false });
+  rerender({ ...props, currentSessionId: S1, canSendBrief: true });
+  expect(sendBrief).toHaveBeenCalledTimes(2);
+});
+
+test("the brief does not go into another chat opened while its picture uploads", async () => {
+  at("/val?setup=setup-1");
+  content(() => thread());
+  const { result, sendBrief } = chat({
+    phase: "code",
+    currentSessionId: null,
+    busy: false,
+  });
+  await waitFor(() => expect(sendBrief).toHaveBeenCalledTimes(1));
+  const wanted = sendBrief.mock.calls[0][1];
+  sendBrief.mockClear();
+  act(() => result.current.onLoadSession(OTHER));
+  expect(wanted()).toBe(false);
+});
+
+describe("the chat leaves before the brief has gone", () => {
+  const building = {
+    firstVersion: { status: "building" as const, proposal: "p1" },
+  };
+  const status = () => {
+    const mode = setupModeNow();
+    return mode.kind === "on" ? mode.status : mode.kind;
+  };
+  /** Arrived in code mode, with the brief's picture on its way. */
+  async function uploading() {
+    at("/val?setup=setup-1");
+    content((query) => ("setupId" in query ? thread([], building) : null));
+    reportCodeMode({ name: "p1", displayName: "First version", on: true });
+    const hook = chat({ phase: null, currentSessionId: null, busy: false });
+    let settle: (sent: boolean) => void = () => {};
+    hook.sendBrief.mockImplementationOnce(
+      () => new Promise((resolve) => (settle = resolve)),
+    );
+    await waitFor(() => expect(hook.result.current.view).not.toBe(null));
+    hook.rerender({ phase: "code", currentSessionId: null, busy: false });
+    // The upload gives the chat its session.
+    hook.rerender({ phase: "code", currentSessionId: S1, busy: false });
+    expect(hook.sendBrief).toHaveBeenCalledTimes(1);
+    act(() => reportStudioLocated(true));
+    expect(status()).toBe("building");
+    return { ...hook, settle: (sent: boolean) => settle(sent) };
+  }
+
+  test("New chat: stopped, and it goes once the chat is back, also while the first try is on its way", async () => {
+    const { result, rerender, sendBrief, settle } = await uploading();
+    const wanted = sendBrief.mock.calls[0][1];
+    act(() => result.current.onNewSession());
+    rerender({ phase: "code", currentSessionId: null, busy: false });
+    expect(wanted()).toBe(false);
+    expect(status()).toBe("failed");
+
+    act(() => void returnToThreadOfTab());
+    expect(status()).toBe("building");
+    await act(async () => settle(false));
+    expect(sendBrief).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(storage.size).toBe(1));
+    expect(status()).toBe("building");
+    // Sent, so leaving now leaves it building.
+    act(() => result.current.onNewSession());
+    expect(status()).toBe("building");
+  });
+
+  test("code mode off: not sent without it, stopped, and it goes once it is on", async () => {
+    const { rerender, sendBrief, settle } = await uploading();
+    const wanted = sendBrief.mock.calls[0][1];
+    act(() =>
+      reportCodeMode({ name: "p1", displayName: "First version", on: false }),
+    );
+    rerender({ phase: "content", currentSessionId: S1, busy: false });
+    expect(wanted()).toBe(false);
+    await act(async () => settle(false));
+    expect(sendBrief).toHaveBeenCalledTimes(1);
+    expect(status()).toBe("failed");
+
+    act(() =>
+      reportCodeMode({ name: "p1", displayName: "First version", on: true }),
+    );
+    rerender({ phase: "code", currentSessionId: S1, busy: false });
+    expect(sendBrief).toHaveBeenCalledTimes(2);
+    expect(status()).toBe("building");
+  });
 });
 
 test("a reload does not send the brief again: before content links it, and after", async () => {
@@ -391,6 +523,159 @@ test("code mode off before anything is sent: the address names the setup, and a 
   expect(again.result.current.view?.welcome).toMatch(/^Code mode is off/);
 });
 
+describe("opened from the list of proposals, with no setup in the address", () => {
+  const building = (proposal: string) =>
+    thread([], {
+      card: { closed: false },
+      firstVersion: { status: "building", proposal },
+    });
+  const nothingOpen = { phase: null, currentSessionId: null, busy: false };
+
+  test("asked for by the proposal, once it is known, and once", async () => {
+    const asked = content(() => building("p1"));
+    const { rerender } = chat(nothingOpen);
+    expect(asked).toEqual([]);
+    act(() => reportCodeMode({ name: "p1", displayName: "P", on: false }));
+    await waitFor(() => expect(conversationThread()).toEqual(building("p1")));
+    // The address says so from here on, so a reload starts in it.
+    expect(new URL(window.location.href).searchParams.get("setup")).toBe(
+      "setup-1",
+    );
+    act(() => reportCodeMode({ name: "p1", displayName: "P", on: true }));
+    rerender({ ...nothingOpen, phase: "code" });
+    expect(asked).toEqual([{ proposal: "p1" }]);
+  });
+
+  test("a first version that is ready is an ordinary proposal, with no chat opened", async () => {
+    reportCodeMode({ name: "p1", displayName: "P", on: true });
+    const asked = content(() =>
+      thread([{ phase: "code", sessionId: S1 }], {
+        firstVersion: { status: "ready", proposal: "p1" },
+      }),
+    );
+    const { result, loadSession } = chat({ ...nothingOpen, phase: "code" });
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await act(async () => {});
+    expect(conversationThread()).toBe(null);
+    expect(result.current.view).toBe(null);
+    expect(loadSession).not.toHaveBeenCalled();
+  });
+
+  test("content that does not know the question: as before", async () => {
+    reportCodeMode({ name: "p1", displayName: "P", on: true });
+    const asked = content(() => null);
+    const { result, sendBrief } = chat({ ...nothingOpen, phase: "code" });
+    await waitFor(() => expect(asked).toHaveLength(1));
+    await act(async () => {});
+    expect(result.current.view).toBe(null);
+    expect(sendBrief).not.toHaveBeenCalled();
+  });
+
+  test("not with a chat open, nor after New chat", async () => {
+    reportCodeMode({ name: "p1", displayName: "P", on: true });
+    const asked = content(() => null);
+    const { result, rerender } = chat({
+      phase: "code",
+      currentSessionId: OTHER,
+      busy: false,
+    });
+    await waitFor(() => expect(asked).toEqual([{ sessionId: OTHER }]));
+    act(() => result.current.onNewSession());
+    rerender({ ...nothingOpen, phase: "code" });
+    await act(async () => {});
+    expect(asked).toEqual([{ sessionId: OTHER }]);
+  });
+});
+
+test("a first version made ready by a retry, opened again: the retry's steps count, though its chat was read before the thread was known", async () => {
+  setArrivalSetupId(null);
+  reportCodeMode({ name: "p1", displayName: "P", on: true });
+  at(`/val?session=${S2}`);
+  content(() =>
+    thread(
+      [
+        { phase: "code", sessionId: S1 },
+        { phase: "code", sessionId: S2 },
+      ],
+      { firstVersion: { status: "ready", proposal: "p1" } },
+    ),
+  );
+  const report = (args: unknown) => ({
+    kind: "tool_call" as const,
+    seq: 1,
+    turnId: "t1",
+    iteration: 1,
+    toolCallId: "c1",
+    name: "report_build_steps",
+    arguments: args,
+  });
+  const step = (id: string) => ({ id, doing: id, done: id });
+  const reports: Record<string, unknown[]> = {
+    [S1]: [{ steps: [step("hero"), step("menu")] }, { done: "hero" }],
+    [S2]: [{ done: "menu" }],
+  };
+  const { readChat } = chat({
+    phase: "code",
+    currentSessionId: S2,
+    busy: false,
+  });
+  // As `useAI` reads a chat.
+  readChat.mockImplementation(async (sessionId) => {
+    replaySetupSession(
+      sessionId,
+      { complete: true, entries: (reports[sessionId] ?? []).map(report) },
+      setupTurnsSeen(),
+    );
+    return CODE_SESSION;
+  });
+  await waitFor(() =>
+    expect(setupModeNow()).toMatchObject({
+      status: "ready",
+      steps: [{ id: "hero" }, { id: "menu" }],
+    }),
+  );
+  await waitFor(() => expect(setupTabState().partsRead.size).toBe(2));
+  expect(setupTabState().build.finished.size).toBe(2);
+});
+
+describe("whether the chat is in the part it goes on in (`chatPhase`)", () => {
+  const code = { phase: "code" as const, sessionId: S1 };
+  const words = { phase: "content" as const, sessionId: S2 };
+  const phaseNow = () => setupTabState().chatPhase;
+
+  test("not while it moves to a new part, then there", () => {
+    setConversationThread(thread([code, words]));
+    const props = { phase: "content" as const, busy: false };
+    const { rerender, newSession, unmount } = chat({
+      ...props,
+      currentSessionId: S2,
+    });
+    expect(phaseNow()).toBe("content");
+    rerender({ phase: "code", currentSessionId: S2, busy: false });
+    expect(newSession).toHaveBeenCalled();
+    expect(phaseNow()).toBe(null);
+    rerender({ phase: "code", currentSessionId: null, busy: false });
+    expect(phaseNow()).toBe("code");
+    unmount();
+    expect(phaseNow()).toBe(null);
+  });
+
+  test("not while its part loads; a part that could not be loaded leaves a new one", () => {
+    setConversationThread(thread([code]));
+    const { rerender, loadSession } = chat({
+      phase: "code",
+      currentSessionId: null,
+      busy: false,
+    });
+    expect(loadSession).toHaveBeenCalledWith(S1);
+    expect(phaseNow()).toBe(null);
+    rerender({ phase: "code", currentSessionId: S1, busy: true });
+    expect(phaseNow()).toBe(null);
+    rerender({ phase: "code", currentSessionId: null, busy: false });
+    expect(phaseNow()).toBe("code");
+  });
+});
+
 test("content without threads: an ordinary chat", async () => {
   at(`/val?setup=setup-1`);
   const asked = content(() => null);
@@ -421,6 +706,47 @@ test("New chat, or another chat from the list, leaves the thread", () => {
   act(() => result.current.onNewSession());
   expect(conversationThread()).toBe(null);
   expect(newSession).toHaveBeenCalled();
+});
+
+describe("asked back into the thread it left", () => {
+  test("another chat is left for the setup's, and only then is it in place", async () => {
+    setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+    content(() => null);
+    const { result, rerender, loadSession } = chat({
+      phase: "code",
+      currentSessionId: S1,
+      busy: false,
+    });
+    act(() => result.current.onLoadSession(OTHER));
+    const there = { phase: "code" as const, busy: false };
+    rerender({ ...there, currentSessionId: OTHER });
+    await act(async () => {});
+    expect(setupTabState().chatPhase).toBe("code");
+    act(() => void returnToThreadOfTab());
+    expect(loadSession).toHaveBeenLastCalledWith(S1);
+    expect(setupTabState().chatPhase).toBe(null);
+    rerender({ ...there, currentSessionId: S1 });
+    await act(async () => {});
+    expect(setupTabState().chatPhase).toBe("code");
+    expect(conversationThread()?.setup.id).toBe("setup-1");
+  });
+
+  test("with the last part of the other phase: a new part, not the other chat", () => {
+    setConversationThread(thread([{ phase: "content", sessionId: S1 }]));
+    content(() => null);
+    const { result, rerender, newSession } = chat({
+      phase: "content",
+      currentSessionId: S1,
+      busy: false,
+    });
+    act(() => result.current.onLoadSession(OTHER));
+    rerender({ phase: "code", currentSessionId: OTHER, busy: false });
+    act(() => void returnToThreadOfTab());
+    expect(newSession).toHaveBeenCalledTimes(1);
+    expect(setupTabState().chatPhase).toBe(null);
+    rerender({ phase: "code", currentSessionId: null, busy: false });
+    expect(setupTabState().chatPhase).toBe("code");
+  });
 });
 
 test("New chat before the first message takes the setup out, and a late answer does not bring the thread back", async () => {

@@ -66,6 +66,25 @@ export function codeOutstanding(code: ProposalCodeState | null): boolean {
 }
 
 /**
+ * Why the proposal's code could not be built, in the builder's words, when
+ * nothing is on its way to change that; `null` otherwise, also for a build
+ * that is due or being made. The first version is not going to be ready by
+ * waiting then (`hooks/setupMode.ts`).
+ */
+export function codeFailure(code: ProposalCodeState | null): string | null {
+  switch (code?.state) {
+    case "failed":
+      return code.error;
+    case "dependencies-failed":
+      return code.error ?? "Its dependencies could not be built.";
+    case "lockfile":
+      return code.computing ? null : code.error;
+    default:
+      return null;
+  }
+}
+
+/**
  * Whether content is working on the proposal by itself -- Val Build's
  * build, or the dependencies -- with nothing to tell this tab when it is
  * done: it asks again while it is.

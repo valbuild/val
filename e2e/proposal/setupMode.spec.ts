@@ -83,7 +83,7 @@ async function arrive(page: Page): Promise<void> {
   });
 }
 
-test("the card over the preview, closed into the assistant, nothing editable while it builds, and ready once built", async ({
+test("the card over the preview, closed into the assistant, everything editable while it builds, and ready once built", async ({
   page,
 }) => {
   await mock.setup(setup());
@@ -145,9 +145,6 @@ test("the card over the preview, closed into the assistant, nothing editable whi
   await expect(studio.getByTestId("setup-pill")).toContainText(
     "Writing the hero",
   );
-  await expect(studio.getByTestId("setup-status")).toContainText(
-    "Read-only while it builds",
-  );
   await expect(studio.getByTestId("ai-composer-hint")).toHaveText(
     "Ask now if you like: I'll make the change once the first version is done.",
   );
@@ -156,33 +153,27 @@ test("the card over the preview, closed into the assistant, nothing editable whi
     .toEqual({ closed: true });
   await shot(page, "08-setup-closed");
 
-  // Publish is there, locked, saying when it opens; the top bar is neutral.
-  const publish = studio.getByRole("button", { name: "Publish" });
-  await expect(publish).toHaveAttribute("aria-disabled", "true");
-  await publish.hover();
+  // The Studio is an ordinary one meanwhile (`setupJourney.spec.ts` edits in
+  // it): Publish says nothing of the first version.
+  await studio.getByRole("button", { name: "Open Content" }).click();
   await expect(
     studio.getByText("Publish opens when the first version is done."),
-  ).toBeVisible();
-
-  // Content, opened: what is on the page, read-only, saying why.
-  await studio.getByRole("button", { name: "Open Content" }).click();
-  await expect(studio.getByTestId("setup-being-built")).toBeVisible();
-  await shot(page, "12-setup-editing-locked");
+  ).toHaveCount(0);
+  await shot(page, "12-setup-editing-while-it-builds");
 
   // The turn ends, and the proposal's build lands: ready.
   await expect(studio.getByText(READY_ANSWER)).toBeVisible({
     timeout: 60_000,
   });
   await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
-  await expect(studio.getByTestId("setup-pill")).toHaveAttribute(
-    "data-state",
-    "ready",
-    { timeout: 30_000 },
-  );
+  // Said in the chat, and nothing over the preview.
+  await expect(studio.getByTestId("setup-ready")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(studio.getByTestId("setup-pill")).toHaveCount(0);
   await expect(studio.getByTestId("setup-steps-done")).toHaveText(
     /Built the first version · 3 steps/,
   );
-  await expect(studio.getByTestId("setup-being-built")).toHaveCount(0);
   await expect(studio.getByTestId("ai-composer-hint")).toHaveCount(0);
   await expect
     .poll(async () => (await mock.setups())[0].firstVersion?.status)
@@ -260,10 +251,7 @@ test("built while the card is open: the card goes into the assistant by itself, 
   });
   await expect(studio.getByTestId("setup-prompt-message")).toBeVisible();
   await expect(studio.getByTestId("setup-ready")).toBeVisible();
-  await expect(studio.getByTestId("setup-pill")).toHaveAttribute(
-    "data-state",
-    "ready",
-  );
+  await expect(studio.getByTestId("setup-pill")).toHaveCount(0);
   await expect(
     studio.getByRole("button", { name: "Publish", exact: true }),
   ).not.toHaveAttribute("aria-disabled", "true");
