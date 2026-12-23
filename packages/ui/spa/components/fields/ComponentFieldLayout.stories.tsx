@@ -1,8 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import { Play } from "lucide-react";
+import { Play, Upload } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "../designSystem/button";
 import { Input } from "../designSystem/input";
+import { Progress } from "../designSystem/progress";
 import { Label } from "../Label";
 import {
   ComponentFieldLayout,
@@ -66,7 +67,7 @@ function YouTubeEmbed({
   if (shown === undefined) {
     return (
       <div className="flex aspect-video items-center justify-center bg-bg-secondary p-6 text-center text-sm text-fg-secondary">
-        Choose a video under Fields to see it here.
+        Choose a video to see it here.
       </div>
     );
   }
@@ -119,6 +120,79 @@ function StoryField({
   );
 }
 
+/** Where an upload to YouTube is. Mocked: nothing is sent. */
+type UploadState =
+  | { status: "idle" }
+  | { status: "uploading"; percent: number }
+  | { status: "processing" }
+  | { status: "failed" };
+
+function UploadToYouTube({ initial }: { initial: UploadState }) {
+  const [upload, setUpload] = useState(initial);
+  if (upload.status === "idle") {
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        className="self-start border-border-primary"
+        onClick={() => setUpload({ status: "uploading", percent: 38 })}
+      >
+        <Upload size={14} className="mr-2" />
+        Upload to YouTube
+      </Button>
+    );
+  }
+  if (upload.status === "uploading") {
+    return (
+      <div className="flex flex-col gap-2 text-sm">
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate">launch-film.mp4</span>
+          <span className="tabular-nums text-fg-secondary">
+            {upload.percent}%
+          </span>
+        </div>
+        <Progress value={upload.percent} aria-label="Uploading to YouTube" />
+        <div className="flex items-center justify-between gap-2 text-fg-secondary">
+          <span>Keep this page open until it is done.</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setUpload({ status: "idle" })}
+          >
+            Cancel
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (upload.status === "processing") {
+    return (
+      <p role="status" className="m-0 text-sm text-fg-secondary">
+        Uploaded as unlisted. YouTube is processing it, so it may not play yet.
+        You can go on editing.
+      </p>
+    );
+  }
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center justify-between gap-2 text-sm"
+    >
+      <span className="min-w-0 flex-1">
+        The upload stopped at 38%. It can go on from there.
+      </span>
+      <Button
+        size="sm"
+        variant="outline"
+        className="border-border-primary"
+        onClick={() => setUpload({ status: "uploading", percent: 38 })}
+      >
+        Continue
+      </Button>
+    </div>
+  );
+}
+
 const MAX_CAPTION = 60;
 
 function YouTubeSection({
@@ -126,12 +200,15 @@ function YouTubeSection({
   initialVideo = "vid2",
   initialCaption = "Change a text where you see it.",
   unavailable = false,
+  upload,
 }: {
   fields: ComponentFieldsPlacement;
   initialVideo?: string | null;
   initialCaption?: string;
   /** The external store does not answer, until it is tried again. */
   unavailable?: boolean;
+  /** Offer to upload a video, starting from this state. */
+  upload?: UploadState;
 }) {
   const [video, setVideo] = useState(initialVideo);
   const [caption, setCaption] = useState(initialCaption);
@@ -177,6 +254,7 @@ function YouTubeSection({
               placeholder="Choose a video"
             />
           )}
+          {upload !== undefined && <UploadToYouTube initial={upload} />}
         </StoryField>
         <StoryField label="caption" error={captionError}>
           <Input
@@ -261,6 +339,41 @@ export const ErrorBehindTab: Story = {
 export const StoreUnavailable: Story = {
   name: "The external store does not answer",
   args: { fields: "below", unavailable: true },
+};
+
+export const UploadOffered: Story = {
+  name: "Upload to YouTube",
+  args: {
+    fields: "below",
+    initialVideo: null,
+    initialCaption: "",
+    upload: { status: "idle" },
+  },
+};
+
+export const UploadRunning: Story = {
+  name: "Upload to YouTube: uploading",
+  args: {
+    fields: "below",
+    initialVideo: null,
+    initialCaption: "",
+    upload: { status: "uploading", percent: 38 },
+  },
+};
+
+export const UploadProcessing: Story = {
+  name: "Upload to YouTube: processing",
+  args: { fields: "below", upload: { status: "processing" } },
+};
+
+export const UploadFailed: Story = {
+  name: "Upload to YouTube: interrupted",
+  args: {
+    fields: "below",
+    initialVideo: null,
+    initialCaption: "",
+    upload: { status: "failed" },
+  },
 };
 
 export const Phone: Story = {

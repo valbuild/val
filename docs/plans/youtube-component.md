@@ -100,12 +100,65 @@ after typing stops, not on every key. And YouTube's player is an iframe of
 another site inside the preview: a click on it never reaches Val, so the
 component should show a still image while it is being edited.
 
+## Uploading to YouTube from the Studio
+
+Possible, and a separate step from everything above. `putFile` is not the way:
+
+- it stores bytes at a path Val chose, where YouTube names the video itself,
+  and that name is the entry's key;
+- it is paired with `getFile`, which must give the bytes back. YouTube does
+  not.
+
+Nothing calls `put` or `putFile` yet either: publishing to an adapter is a
+later step of #1188. So this proposes a method of its own, which also works on
+a `.readonly()` record, since it adds a video and edits none:
+
+```ts
+// PROPOSED: not built
+youtube: entry(youtubeVal, {
+  keys,
+  get,
+  // Server: opens an upload with the channel's OAuth token, and answers with
+  // the one-off address YouTube gives for it.
+  startUpload: async ({ filename, mimeType, size, title }) => ({ url }),
+}),
+```
+
+The browser sends the file to that address in parts, so the bytes never pass
+through the site's server, and picks the id YouTube answers with. Whether
+YouTube accepts that request from a browser (CORS) is NOT confirmed and is the
+first thing to try. If it does not, the parts go through the app's server.
+
+Needed from Google, by the owner of the channel or by Val Build:
+
+- **OAuth consent for the channel.** An API key only reads. The refresh token
+  is a server secret. While the Google app is in "Testing" it is reported to
+  expire after 7 days.
+- **An audit of the Google API project.** Until it passes, every video uploaded
+  through a project made after 28 July 2020 is locked to private, so it cannot
+  be shown on the site. This decides whether the feature is usable at all.
+- **Quota.** 100 uploads a day per Google project by default. One project for
+  every Val customer would share those.
+
+What it means in the Studio:
+
+- An upload is not a draft. The video is on YouTube at once, whatever happens
+  to the page, so upload it as unlisted, which can be embedded. Discarding the
+  edit leaves the video there; say so rather than delete it.
+- YouTube processes a video after it is received, so it is pickable before it
+  plays.
+
+Before building it, compare two cheaper answers: paste a link to a video
+uploaded in YouTube Studio (needs `get` only, no OAuth and no audit), and
+`s.video()`, which already uploads and streams from Val's own hosting.
+
 ## Order
 
 1. Validation asks the store (1).
 2. The select and its previews (2, 3): the largest part, and #1188's Studio
    step needs it anyway.
 3. The layout (4), which depends on neither.
+4. Pasting a YouTube link, then uploading if pasting is not enough.
 
 ## To decide
 
