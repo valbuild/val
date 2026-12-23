@@ -18,6 +18,7 @@ const total = await fetchValCount(postsVal); // { count, exact } or "unavailable
 
 - An editor in draft mode sees their unpublished edits on top of the store, including new and removed entries; a visitor reads the store as it is, without starting Val's server.
 - `fetchVal` reads the whole store on every render. In development it warns once past 1,000 entries; `fetchValKeys` and `fetchValEntries` read a page at a time.
+- `fetchValKeys`, `fetchValEntries` and `fetchValCount` read any record, not only an external one: entries in the code and in `.jsonValues()` files answer the same way, so a page that pages through a record does not change when its content moves. A cursor belongs to where the content is now: do not store one.
 - The Studio does not show external records yet, and publishing does not write to the adapter yet.
 
 `useVal` and `useValKey` read them too, in any component inside a `<Suspense>` boundary, with no loader:

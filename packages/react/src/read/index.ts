@@ -73,7 +73,9 @@ export {
   externalReaders,
   type ExternalCount,
   type ExternalKeysPage,
-  type ExternalReaderFunctions,
+  recordReaders,
+  type RecordModule,
+  type RecordReaderFunctions,
   type ExternalSource,
 } from "./external";
 export {

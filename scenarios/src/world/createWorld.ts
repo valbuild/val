@@ -804,16 +804,16 @@ export type PageReaders = {
   ): Promise<unknown>;
   /** The real `fetchValKeys`: a page of an external record's keys. */
   fetchValKeys(
-    module: ValExternalModule,
+    module: ResolvableModule | ValExternalModule,
     opts?: { cursor?: string | null; limit?: number },
   ): Promise<{ keys: string[]; cursor: string | null }>;
   /** The real `fetchValEntries`, as a plain object. Edit tags removed. */
   fetchValEntries(
-    module: ValExternalModule,
+    module: ResolvableModule | ValExternalModule,
     keys: string[],
   ): Promise<Record<string, unknown>>;
   /** The real `fetchValCount`. */
-  fetchValCount(module: ValExternalModule): Promise<unknown>;
+  fetchValCount(module: ResolvableModule | ValExternalModule): Promise<unknown>;
 };
 
 type AnyModule = ValModule<SelectorSource>;

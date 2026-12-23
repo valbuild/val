@@ -1,14 +1,20 @@
 import {
+  Internal,
+  RecordSchema,
   type ModuleFilePath,
+  type ResolvableModule,
   type SelectorSource,
+  type SourceObject,
   type ValExternalModule,
   type ValModule,
 } from "@valbuild/core";
-import type { JsonEntryContentOf } from "../stega/stegaEncode";
+import type { RecordEntryOf } from "../stega/stegaEncode";
 import {
   encodeExternalEntry,
   encodeExternalRecord,
   externalModulePath,
+  isExternalModule,
+  isJsonValuesRecordSchema,
 } from "./jsonValues";
 
 /*
@@ -79,43 +85,154 @@ export function externalReaders(source: () => ExternalSource) {
         ? undefined
         : encodeExternalEntry(module, key, found[1], read.draft);
     },
+  };
+}
 
-    /**
-     * One page of an external record's keys, with an editor's draft on top:
-     * new entries first on the first page, removed ones left out.
-     */
-    fetchValKeys: async (
-      module: ValExternalModule,
-      opts: { cursor?: string | null; limit?: number } = {},
-    ): Promise<ExternalKeysPage> =>
-      source().keys(externalModulePath(module), {
-        cursor: opts.cursor ?? null,
-        limit: opts.limit ?? 100,
-      }),
+/** A record module, wherever its entries are. */
+export type RecordModule = ResolvableModule | ValExternalModule;
 
-    /**
-     * The given entries of an external record, by key, in the order asked.
-     * A key the store does not have (or a draft removed) is not in the map.
-     */
-    fetchValEntries: async <T extends ValExternalModule>(
-      module: T,
-      keys: readonly string[],
-    ): Promise<Map<string, JsonEntryContentOf<T>>> => {
+/** How a framework binding reads a record that is not external. */
+export type RepositoryRecordReads = {
+  /** The record, with `.jsonValues()` entries left as their markers. */
+  record(module: ResolvableModule): Promise<unknown>;
+  /** One `.jsonValues()` entry. */
+  entry(module: ResolvableModule, key: string): Promise<unknown>;
+};
+
+/**
+ * `fetchValKeys`, `fetchValEntries` and `fetchValCount`: a record read a page
+ * at a time.
+ *
+ * Of ANY record, with the same answers: where a record's entries are -- in
+ * the code, in JSON files or in a store -- is not the page's business, so a
+ * page that pages through one does not change when its content moves.
+ */
+export function recordReaders(
+  source: () => ExternalSource,
+  repository: RepositoryRecordReads,
+) {
+  /** A repository record's entries by key, `.jsonValues()` ones as markers. */
+  const entriesOf = async (
+    module: ResolvableModule,
+  ): Promise<Map<string, unknown>> => {
+    const target = Internal.resolveViewedModule<SourceObject>(module);
+    if (!(Internal.getSchema(target) instanceof RecordSchema)) {
+      throw new Error(
+        `'${String(Internal.getValPath(target))}' is not a record: fetchValKeys, fetchValEntries and fetchValCount read the entries of an s.record() or an s.router().`,
+      );
+    }
+    const record = await repository.record(module);
+    // A nullable record that is null has no entries.
+    return new Map(
+      typeof record === "object" && record !== null
+        ? Object.entries(record)
+        : [],
+    );
+  };
+
+  /*
+   * Overloads over a widened implementation, as `fetchValKey` has: a check on
+   * a generic module narrows nothing in its other branch.
+   */
+  function fetchValEntries<T extends RecordModule>(
+    module: T,
+    keys: readonly string[],
+  ): Promise<Map<string, RecordEntryOf<T>>>;
+  async function fetchValEntries(
+    module: RecordModule,
+    keys: readonly string[],
+  ): Promise<Map<string, unknown>> {
+    const out = new Map<string, unknown>();
+    if (isExternalModule(module)) {
       const read = await source().entries(externalModulePath(module), keys);
-      const out = new Map<string, JsonEntryContentOf<T>>();
       for (const [key, content] of read.entries) {
         out.set(key, encodeExternalEntry(module, key, content, read.draft));
       }
       return out;
+    }
+    if (
+      isJsonValuesRecordSchema(
+        Internal.getSchema(Internal.resolveViewedModule<SourceObject>(module)),
+      )
+    ) {
+      const read = await Promise.all(
+        keys.map((key) => repository.entry(module, key)),
+      );
+      keys.forEach((key, i) => {
+        if (read[i] !== undefined) out.set(key, read[i]);
+      });
+      return out;
+    }
+    const entries = await entriesOf(module);
+    for (const key of keys) {
+      if (entries.has(key)) out.set(key, entries.get(key));
+    }
+    return out;
+  }
+
+  return {
+    /**
+     * One page of a record's keys, with an editor's draft on top. An external
+     * record's are in its store's order (new entries first), any other's in
+     * the order the record is written in.
+     */
+    async fetchValKeys(
+      module: RecordModule,
+      opts: { cursor?: string | null; limit?: number } = {},
+    ): Promise<ExternalKeysPage> {
+      const cursor = opts.cursor ?? null;
+      const limit = Math.max(1, opts.limit ?? 100);
+      if (isExternalModule(module)) {
+        return source().keys(externalModulePath(module), { cursor, limit });
+      }
+      return pageOf([...(await entriesOf(module)).keys()], cursor, limit);
     },
 
     /**
-     * How many entries an external record has, with an editor's draft
-     * counted. `"unavailable"` when the adapter has `count: false`.
+     * The given entries, by key, in the order asked. A key the record does
+     * not have (or a draft removed) is not in the map.
      */
-    fetchValCount: async (module: ValExternalModule): Promise<ExternalCount> =>
-      source().count(externalModulePath(module)),
+    fetchValEntries,
+
+    /**
+     * How many entries a record has, with an editor's draft counted.
+     * `"unavailable"` when an external record's adapter has `count: false`.
+     */
+    async fetchValCount(module: RecordModule): Promise<ExternalCount> {
+      return isExternalModule(module)
+        ? source().count(externalModulePath(module))
+        : { count: (await entriesOf(module)).size, exact: true };
+    },
   };
 }
 
-export type ExternalReaderFunctions = ReturnType<typeof externalReaders>;
+/**
+ * A page of a repository record's keys. The cursor is the last key given and
+ * where it was: an entry added or removed before it moves neither the page
+ * nor the end, and one removed itself leaves its place to go on from.
+ */
+function pageOf(
+  keys: string[],
+  cursor: string | null,
+  limit: number,
+): ExternalKeysPage {
+  let from = 0;
+  if (cursor !== null) {
+    const [, at, key] = /^(\d+):([\s\S]*)$/.exec(cursor) ?? [];
+    if (at === undefined || key === undefined) {
+      throw new Error(
+        "This is not a cursor fetchValKeys gave for this record: start again without one.",
+      );
+    }
+    const found = keys.indexOf(key);
+    from = found === -1 ? Number(at) : found + 1;
+  }
+  const page = keys.slice(from, from + limit);
+  const last = from + page.length - 1;
+  return {
+    keys: page,
+    cursor: last + 1 < keys.length ? `${last}:${keys[last]}` : null,
+  };
+}
+
+export type RecordReaderFunctions = ReturnType<typeof recordReaders>;

@@ -952,7 +952,13 @@ export const ValTanStackProvider = (props: {
       >
         {props.children}
       </QuickPreviewRender>
-      <ExternalSeedScript store={external} nonce={router.options.ssr?.nonce} />
+      {/* The nonce is the server's to say: the browser writes no script. */}
+      <ExternalSeedScript
+        store={external}
+        nonce={
+          typeof window === "undefined" ? router.options.ssr?.nonce : undefined
+        }
+      />
       {platformAnalytics !== null && (
         <PlatformAnalytics value={platformAnalytics} />
       )}

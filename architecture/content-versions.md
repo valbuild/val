@@ -1016,6 +1016,13 @@ draft mode:
 | `fetchValKey(postsVal, key)`                | one entry, or `undefined`                                |
 | `fetchValCount(postsVal)`                   | `{ count, exact }`, or `"unavailable"` (`count: false`)  |
 
+The last four read a record wherever its entries are (`recordReaders` in
+`packages/react/src/read/external.ts`): content reads the same whether it is
+code, JSON or external, so moving it must not change the page. For a
+repository record `fetchValKeys` slices the resolved record, whose cursor is
+the last key given plus its position, and `fetchValEntries` of a
+`.jsonValues()` record loads only the entries asked for.
+
 `fetchVal` is allowed to read the whole store, deliberately: a page should not
 have to change when its content moves into a store, and for a small table
 reading everything is the right call. It is not free -- every entry, every

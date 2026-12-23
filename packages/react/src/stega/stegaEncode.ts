@@ -116,6 +116,18 @@ export type JsonEntryContentOf<T> =
         : never
       : never;
 
+/**
+ * One entry of a record module, wherever its entries are: in the code, in
+ * files of their own (`.jsonValues()`), or in a store (`.external()`).
+ */
+export type RecordEntryOf<T> = [JsonEntryContentOf<T>] extends [never]
+  ? SourceOfResolvable<T> extends Record<string, infer V>
+    ? V extends Source
+      ? StegaOfSource<V>
+      : never
+    : never
+  : JsonEntryContentOf<T>;
+
 /** What a route reader gives back for the entry the params matched. */
 export type RouteValueOf<T> =
   SourceOfResolvable<T> extends SourceObject
