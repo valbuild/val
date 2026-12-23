@@ -1,0 +1,104 @@
+import { initVal, modules, type ValConfig } from "@valbuild/core";
+import { defineExternal } from "./externalRecords";
+import { externalReadContext } from "./externalReaders";
+import { externalRegistryOf, serializedSchemaOf } from "./externalRegistry";
+import { createValRuntime } from "./createValRuntime";
+import { InMemoryPatchStore } from "./ValPatchStore";
+
+/**
+ * Which chain a page's server-side reader puts on top of the store, decided
+ * per request the way every draft read is. The draft-mode case, with an
+ * editor's patch on top, is driven end to end in
+ * `scenarios/src/external.scenario.test.ts`.
+ */
+const { s, c, config } = initVal();
+const postsVal = c.define(
+  "/content/posts.val.ts",
+  s.record(s.object({ title: s.string() })).external("posts"),
+  c.external(),
+);
+const pagesVal = c.define(
+  "/content/pages.val.ts",
+  s.record(s.object({ title: s.string() })),
+  {},
+);
+const valModules = modules(config, [
+  { def: async () => ({ default: postsVal }) },
+  { def: async () => ({ default: pagesVal }) },
+]);
+
+const { entry, modules: collect } = defineExternal();
+const external = collect({
+  posts: entry(postsVal, {
+    keys: async () => ({ keys: [], cursor: null }),
+    get: async () => ({}),
+    put: async () => {},
+    delete: async () => {},
+  }),
+});
+
+function pathOf(module: unknown) {
+  const found = serializedSchemaOf(module);
+  if (found === null) throw new Error("not a module");
+  return found.moduleFilePath;
+}
+
+function counting(valConfig: ValConfig) {
+  let started = 0;
+  const runtime = () => {
+    started++;
+    return createValRuntime(
+      valModules,
+      "/api/val",
+      { sourceFiles: {}, patchStore: new InMemoryPatchStore(), external },
+      valConfig,
+    );
+  };
+  return { runtime, started: () => started };
+}
+
+const noCookies = async () => ({ get: () => undefined });
+
+test("a visitor reads the store, and Val's runtime is never started", async () => {
+  const { runtime, started } = counting(config);
+  const read = await externalReadContext({
+    registry: externalRegistryOf(external),
+    runtime,
+    isEnabled: async () => false,
+    getCookies: noCookies,
+  })(pathOf(postsVal));
+  expect(read).toMatchObject({ status: "ready", draft: false });
+  expect(started()).toBe(0);
+});
+
+test("draft mode without a session Val accepts reads the store", async () => {
+  const { runtime } = counting(config);
+  const read = await externalReadContext({
+    registry: externalRegistryOf(external),
+    runtime,
+    isEnabled: async () => true,
+    getCookies: noCookies,
+  })(pathOf(postsVal));
+  expect(read).toMatchObject({ status: "ready", draft: false });
+});
+
+test("a module with no adapter says which option is missing", async () => {
+  const { runtime } = counting(config);
+  const read = await externalReadContext({
+    registry: null,
+    runtime,
+    isEnabled: async () => false,
+    getCookies: noCookies,
+  })(pathOf(postsVal));
+  expect(read).toMatchObject({ status: "not-external" });
+  expect(read.status === "not-external" && read.message).toMatch(
+    /`external` option/,
+  );
+  const plain = await externalReadContext({
+    registry: externalRegistryOf(external),
+    runtime,
+    isEnabled: async () => false,
+    getCookies: noCookies,
+  })(pathOf(pagesVal));
+  expect(plain.status).toBe("not-external");
+});

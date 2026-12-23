@@ -3,7 +3,9 @@ import {
   RecordSchema,
   type Schema,
   type SelectorSource,
+  type ValModule,
 } from "@valbuild/core";
+import { stegaEncode } from "../stega/stegaEncode";
 
 /*
  * `.jsonValues()` records, as the readers meet them. Moved here from the
@@ -78,4 +80,62 @@ export function getJsonEntryStegaRoot(
     // Where a `.component()` of the entry's objects lives: see `stegaEncode`.
     instance: schema["item"],
   };
+}
+
+// #region external records
+
+/**
+ * Is this a module whose root record is `.external()`: entries in the app's
+ * store, read through its adapter rather than from the bundle?
+ */
+export function isExternalModule(
+  value: unknown,
+): value is ValModule<SelectorSource> {
+  return (
+    Internal.isValModule(value) &&
+    Internal.isExternal(Internal.getSource(value))
+  );
+}
+
+/**
+ * One external entry, edit-tagged the way a `.jsonValues()` entry is: its
+ * path is `<module>?p="<key>"`, which is what the Studio opens on a click.
+ */
+export function encodeExternalEntry(
+  module: ValModule<SelectorSource>,
+  key: string,
+  content: unknown,
+  encode: boolean,
+) {
+  return stegaEncode(content, {
+    disabled: !encode,
+    root: getJsonEntryStegaRoot(module, key),
+  });
+}
+
+/**
+ * A whole external record, as `fetchVal` gives it back: the entries by key in
+ * the order the store listed them, edit-tagged like any record.
+ *
+ * A null-prototype object, so an entry keyed `__proto__` is an entry and
+ * `constructor` is absent unless the store has it -- which is also why the
+ * entries are encoded one by one rather than as one record: `stegaEncode`
+ * builds a record with `res[key] = ...`, where `__proto__` sets the prototype.
+ * Typed as what `stegaEncode` returns, as every reader's encoded value is.
+ */
+export function encodeExternalRecord(
+  module: ValModule<SelectorSource>,
+  entries: Iterable<readonly [key: string, content: unknown]>,
+  encode: boolean,
+): ReturnType<typeof stegaEncode> {
+  const record: Record<string, unknown> = Object.create(null);
+  for (const [key, content] of entries) {
+    Object.defineProperty(record, key, {
+      value: encodeExternalEntry(module, key, content, encode),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return record;
 }
