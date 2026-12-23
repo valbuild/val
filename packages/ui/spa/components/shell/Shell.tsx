@@ -1,3 +1,6 @@
+import { CommentMode } from "../comments/CommentMode";
+import { CommentCountBadge } from "../comments/CommentTray";
+import { useCommentModeOn, useComments } from "../comments/CommentsContext";
 import {
   CSSProperties,
   Fragment,
@@ -9,6 +12,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { PublishIndicator } from "../../publish/publishIndicatorView";
 import { ModuleFilePath, SourcePath } from "@valbuild/core";
@@ -134,6 +138,15 @@ import {
   type WorkspacePane as PhonePane,
 } from "./workspace/workspaceLayout";
 import { ColumnDivider } from "./workspace/ColumnDivider";
+import { useSetupModeFact } from "../../hooks/setupMode";
+import {
+  SetupBuildPill,
+  SetupModeDriver,
+  SetupPromptCard,
+  SetupTopBar,
+  setupChromeOf,
+  type SetupChrome,
+} from "../setup/SetupMode";
 import { useColumnWidths } from "./workspace/useColumnWidths";
 
 /** The panes right of the preview, whose left edge can be dragged. */
@@ -797,6 +810,22 @@ function tourRunKey(run: TourRun): string {
   return key;
 }
 
+const noSteps = () => () => {};
+/**
+ * A run's steps, following its `liveSteps` where it has them. Renders the
+ * shell only when those steps change, which is when the preview reports a
+ * different page -- never with a field write.
+ */
+function useTourRunSteps(run: TourRun | null): TourStep[] | null {
+  const live = run?.liveSteps;
+  const steps = useSyncExternalStore(
+    live?.subscribe ?? noSteps,
+    () => live?.get() ?? null,
+    () => live?.get() ?? null,
+  );
+  return run === null ? null : (steps ?? run.steps);
+}
+
 /**
  * The shell, as the app and the stories render it.
  *
@@ -967,6 +996,25 @@ const ShellFrame = memo(function ShellFrame({
   onOpenSearchResult,
 }: Omit<ShellProps, ShellLiveProps>) {
   const breakpoint = useShellBreakpoint();
+  /**
+   * Setup mode (`hooks/setupMode.ts`): what the shell draws around the
+   * preview while the first version of a new site is built. Moves a handful
+   * of times in a visit -- the card closed, the site ready -- never with a
+   * write.
+   */
+  /*
+   * Not gated on `aiEnabled`, which is false until the mode and access are
+   * known: that would draw the Studio's chrome first, the flash this
+   * prevents. Without an assistant nothing answers for the setup, and
+   * `ARRIVAL_TIMEOUT_MS` ends the wait.
+   */
+  const setupChrome = useSetupModeFact(setupChromeOf);
+  const setupChromeRef = useRef<SetupChrome>(setupChrome);
+  /**
+   * Only the preview and the card: while the card is open, and before it is
+   * known whether there is one, so the Studio's own chrome never flashes.
+   */
+  const setupFrameOnly = setupChrome === "card" || setupChrome === "arriving";
   // Changes once or twice per page at most: when the browser offers to
   // install the Studio, and when it has been.
   const install = useStudioInstall();
@@ -993,9 +1041,17 @@ const ShellFrame = memo(function ShellFrame({
   }, [inProposalForInstall, installSiteUrl, install]);
   const breakpointRef = useRef(breakpoint);
   breakpointRef.current = breakpoint;
-  const [openPanel, setOpenPanelState] = useState<ShellPanel | null>(
+  const [requestedPanel, setOpenPanelState] = useState<ShellPanel | null>(
     initialPanel,
   );
+  /*
+   * None while only the preview and the card are shown: a panel a link
+   * asked for (`?setup=…&panel=pages`) is kept, and comes back if the
+   * arrival turns out to have no setup mode (`setupChrome`'s effect). Read
+   * here rather than cleared, because the first render already has it, and
+   * an effect clearing it would draw it once.
+   */
+  const openPanel = setupFrameOnly ? null : requestedPanel;
   /**
    * The assistant: a PANE of the workspace (`workspaceLayout`), open or not
    * on its own, so opening Pages or Media does not close it. Above a phone
@@ -1003,6 +1059,8 @@ const ShellFrame = memo(function ShellFrame({
    * panes the bottom bar switches between.
    */
   const [chatOpen, setChatOpen] = useState(false);
+  /** Content reopened because setup mode's arrival ended: not a use of it. */
+  const contentBackFromSetupRef = useRef(false);
   /**
    * Which pane a phone shows: one at a time, switched from the bottom bar
    * (`PhonePaneBar`). Each stays mounted while it is open -- the page, the
@@ -1023,7 +1081,7 @@ const ShellFrame = memo(function ShellFrame({
      */
     page: "content" | "preview";
   }>(() => {
-    const pane = initialCanvasOpen ? "preview" : "content";
+    const pane = initialCanvasOpen || setupFrameOnly ? "preview" : "content";
     return { pane, page: pane };
   });
   const phonePane = phone.pane;
@@ -1054,6 +1112,36 @@ const ShellFrame = memo(function ShellFrame({
       }),
     [],
   );
+  /** The phone's Assistant pane in front, opening the assistant if need be. */
+  const openAssistantPane = useCallback(() => {
+    setChatOpen(true);
+    setPhonePane("chat");
+  }, [setPhonePane]);
+  /*
+   * Comment mode turned on from the composer, on a phone: the things to
+   * comment on are on the page, so go back to the pane the person came
+   * from. Read from the store, so the shell does not render for the mode.
+   */
+  const comments = useComments();
+  /** Renders the shell when the mode turns on or off, for the phone's room. */
+  const commenting = useCommentModeOn();
+  useEffect(() => {
+    if (comments === null) return;
+    return comments.mode.subscribe(() => {
+      if (!comments.mode.get() || breakpointRef.current !== "mobile") return;
+      setPhonePane((pane) => (pane === "chat" ? pagePaneRef.current : pane));
+    });
+  }, [comments, setPhonePane]);
+  /*
+   * A tray row's "Go to", on a phone: the editor it navigated has to be the
+   * pane in front, or the target is behind the conversation.
+   */
+  useEffect(() => {
+    if (comments === null) return;
+    return comments.wentTo.subscribe(() => {
+      if (breakpointRef.current === "mobile") setPhonePane("content");
+    });
+  }, [comments, setPhonePane]);
   /**
    * `setOpenPanel`, with the assistant routed to its pane, so every place
    * that opens it -- the top bar, the pane bar, a field's mention, a
@@ -1146,7 +1234,10 @@ const ShellFrame = memo(function ShellFrame({
     ).length;
   }, [data.externalPages, data.externalSchemes]);
   const [isSearchOpen, setIsSearchOpen] = useState(initialSearchOpen);
-  const [isCanvasOpen, setIsCanvasOpen] = useState(initialCanvasOpen);
+  // Under the setup's card the preview is all there is, from the first paint.
+  const [isCanvasOpen, setIsCanvasOpen] = useState(
+    initialCanvasOpen || setupFrameOnly,
+  );
   useEffect(() => {
     if (canvasPinned) setIsCanvasOpen(true);
   }, [canvasPinned]);
@@ -1292,6 +1383,7 @@ const ShellFrame = memo(function ShellFrame({
    * re-runs `onOpenPanel` whenever that does.
    */
   const tourRunRef = useRef<TourRun | null>(null);
+  const tourRunSteps = useTourRunSteps(tourRun);
   /**
    * The panel the tour opened to show a step's target, to close when a later
    * step does not need it. See `revealForTour`.
@@ -1368,8 +1460,13 @@ const ShellFrame = memo(function ShellFrame({
       const run = tourRunRef.current;
       tourRunRef.current = null;
       tourOpenedPanelRef.current = null;
+      unrevealContentForTourRef.current();
       setTourRevealRow(null);
       setIsTourOpen(false);
+      // And its steps with it: they follow the preview (`liveSteps`), and a
+      // run kept would render the shell for a card nobody sees. Before
+      // `onClose`, which may start another.
+      setTourRun(null);
       // A guide the assistant wrote is not the Studio's tour, and having
       // been shown where Publish is says nothing about having seen the rest.
       if (run?.from !== "assistant") {
@@ -1511,12 +1608,25 @@ const ShellFrame = memo(function ShellFrame({
    * outlined: the menu, panel, phone pane or folder it is in, or the page a
    * field is on. Never what the step asks the person to do.
    */
+  /**
+   * Content switched on and unfolded, for a step about a field: the field is
+   * opened in Content, and a folded or switched-off Content shows nothing
+   * to ring. Set further down, where the panes are.
+   */
+  const revealContentForTourRef = useRef<() => void>(() => {});
+  /**
+   * And its room handed back to the pane beside it once no step needs it:
+   * unfolding Content folds the assistant on a narrower screen, and the
+   * person was talking to it before the tour.
+   */
+  const unrevealContentForTourRef = useRef<() => void>(() => {});
   const revealForTour = useCallback(
     (step: TourStep) => {
       const reveal = withoutTheLesson(
         revealFor(step, breakpointRef.current, tourModulesRef.current),
         step.moveOn,
       );
+      if (reveal.field === undefined) unrevealContentForTourRef.current();
       /*
        * A panel the tour opened to show the last step's target, and this
        * step does not need, is closed again: the Review sheet a phone's step
@@ -1560,6 +1670,14 @@ const ShellFrame = memo(function ShellFrame({
         // Out from under a panel first, at every size: a panel floats over
         // the editor on a tablet as it does on a phone.
         setOpenPanel(null);
+        if (breakpointRef.current === "mobile") {
+          // Its pane in front, whether or not it has to be opened: a field
+          // that was open before the tour is still there, behind the
+          // Preview the last step showed.
+          setPhonePane("content");
+        } else {
+          revealContentForTourRef.current();
+        }
         // Opened only if it is not on the page at all: one scrolled away is
         // the field the person has open, and the tour scrolls to it
         // (`revealTarget`) rather than changing what they are editing.
@@ -1613,8 +1731,14 @@ const ShellFrame = memo(function ShellFrame({
   }, []);
   // A panel for a destination this project does not have cannot be opened, and
   // a link that asks for one lands on the editor rather than on an empty panel.
+  //
+  // Only once the navigation has loaded: until then `destinations` is a
+  // placeholder without Settings (`availableDestinations`), and judging by it
+  // closed every `?panel=settings` link -- an access request's included --
+  // before the project had said whether it has settings.
   useEffect(() => {
     if (
+      !isLoading &&
       openPanel !== null &&
       (openPanel === "pages" ||
         openPanel === "media" ||
@@ -1624,7 +1748,7 @@ const ShellFrame = memo(function ShellFrame({
     ) {
       setOpenPanel(null);
     }
-  }, [openPanel, destinations]);
+  }, [openPanel, destinations, isLoading]);
   // Same rule for the assistant, which is not a destination but is just as
   // absent: a `?panel=ai` link into a project without one would otherwise
   // restore an empty panel that nothing can fill.
@@ -2125,7 +2249,29 @@ const ShellFrame = memo(function ShellFrame({
    * look at the page alone, or beside the assistant. Going to something to
    * edit opens it again -- a field opened is a field to be seen.
    */
-  const [contentOpen, setContentOpen] = useState(true);
+  const [contentOpen, setContentOpen] = useState(() => !setupFrameOnly);
+  /** What Content was before the tour unfolded it, to put it back. */
+  const contentBeforeTour = useRef<{
+    front: "sketch" | "chat";
+    open: boolean;
+  } | null>(null);
+  revealContentForTourRef.current = () => {
+    if (
+      contentBeforeTour.current === null &&
+      (recentPanes[0] !== "content" || !contentOpen)
+    ) {
+      contentBeforeTour.current = { front: sideFront, open: contentOpen };
+    }
+    setContentOpen(true);
+    usePane("content");
+  };
+  unrevealContentForTourRef.current = () => {
+    const before = contentBeforeTour.current;
+    contentBeforeTour.current = null;
+    if (before === null) return;
+    usePane(before.front);
+    if (!before.open) setContentOpen(false);
+  };
   /**
    * Whether the stage is shown, while there is one: the Preview switch
    * shows and hides it as it does the page. Shown again each time the
@@ -2137,11 +2283,76 @@ const ShellFrame = memo(function ShellFrame({
     if (hasStage) setStageOpen(true);
   }, [hasStage]);
   useEffect(() => {
+    // Under the prompt card there is the preview, and nothing else.
+    const now = setupChromeRef.current;
+    if (now === "card" || now === "arriving") return;
     setContentOpen(true);
   }, [selectionId]);
+  /*
+   * Setup mode, as it moves. The card over the preview: the page alone. The
+   * card closed, there and then or before a reload: the assistant beside
+   * the preview, with the prompt as its first message, and Content behind
+   * its switch until the person opens it.
+   */
+  useEffect(() => {
+    const before = setupChromeRef.current;
+    setupChromeRef.current = setupChrome;
+    if (before === setupChrome) return;
+    if (before === "arriving" && setupChrome === "off") {
+      /*
+       * No setup mode after all: the Studio as it opens without one --
+       * Content back, behind an assistant that was asked to be open
+       * (`?panel=ai`), which keeps its column as it would have.
+       */
+      contentBackFromSetupRef.current = true;
+      setContentOpen(true);
+      // And the preview as it would have opened: the arrival showed it
+      // whatever the link said, and on a phone put it in front. An
+      // assistant the link asked for keeps the front (`openPanel`'s effect
+      // put it there first, in this same commit).
+      setIsCanvasOpen(initialCanvasOpen || canvasPinned);
+      const page = initialCanvasOpen ? "preview" : "content";
+      setPhone((current) => ({
+        pane: current.pane === "chat" ? "chat" : page,
+        page,
+      }));
+      return;
+    }
+    if (setupChrome === "card" || setupChrome === "arriving") {
+      if (before === "arriving") return;
+      setContentOpen(false);
+      setOpenPanelState(null);
+      setChatOpen(false);
+      if (canCanvas) {
+        setIsCanvasOpen(true);
+        if (breakpointRef.current === "mobile") setPhonePane("preview");
+      }
+      return;
+    }
+    const closed = before === "card";
+    const arrivedClosed =
+      (before === "off" || before === "arriving") &&
+      (setupChrome === "building" || setupChrome === "stopped");
+    if (!closed && !arrivedClosed) return;
+    setContentOpen(false);
+    setOpenPanelState(null);
+    if (canCanvas) setIsCanvasOpen(true);
+    if (aiEnabled) {
+      setChatOpen(true);
+      if (breakpointRef.current === "mobile") setPhonePane("chat");
+    }
+  }, [
+    setupChrome,
+    canCanvas,
+    aiEnabled,
+    setPhonePane,
+    initialCanvasOpen,
+    canvasPinned,
+  ]);
   const openPanes = useMemo(
     () => ({
-      content: contentOpen,
+      // Under the setup's card there is the preview, and nothing else.
+      content: contentOpen && !setupFrameOnly,
       // History and Logs take the preview's place: the column is there
       // either way.
       preview:
@@ -2151,9 +2362,10 @@ const ShellFrame = memo(function ShellFrame({
           : (isCanvasOpen && canCanvas) || history !== undefined),
       // A sketch is about a page, and the stage shows none
       sketch: sketchOpen && stage === undefined,
-      chat: aiEnabled && chatOpen,
+      chat: aiEnabled && chatOpen && !setupFrameOnly,
     }),
     [
+      setupFrameOnly,
       contentOpen,
       isCanvasOpen,
       canCanvas,
@@ -2193,7 +2405,14 @@ const ShellFrame = memo(function ShellFrame({
     if (aiEnabled && chatOpen) usePane("chat");
   }, [aiEnabled, chatOpen, usePane]);
   useEffect(() => {
-    if (contentOpen) usePane("content");
+    if (!contentOpen) return;
+    // Back because the arrival ended, not because it was used: the panes
+    // keep the order they would have had (`setupChrome`'s effect).
+    if (contentBackFromSetupRef.current) {
+      contentBackFromSetupRef.current = false;
+      return;
+    }
+    usePane("content");
   }, [contentOpen, usePane]);
   /*
    * The top bar's switches, in the Preview button's place from a tablet up.
@@ -2270,10 +2489,8 @@ const ShellFrame = memo(function ShellFrame({
   if (aiEnabled) {
     phonePanes.push({
       pane: "chat",
-      onShow: () => {
-        setChatOpen(true);
-        setPhonePane("chat");
-      },
+      onShow: openAssistantPane,
+      badge: <CommentCountBadge />,
     });
   }
   // While a Sketchpad is open it is a pane whether or not there is a way to
@@ -2373,9 +2590,16 @@ const ShellFrame = memo(function ShellFrame({
             height: "100svh",
             ...themeStyle,
             // Where the phone's panes start and end: see `PHONE_TOP`.
-            ...(breakpoint === "mobile" ? phoneInsets(phoneFullScreen) : {}),
+            ...(breakpoint === "mobile"
+              ? phoneInsets(phoneFullScreen, commenting)
+              : {}),
           }}
         >
+          <CommentMode
+            phone={breakpoint === "mobile"}
+            phoneFullScreen={phoneFullScreen}
+            onOpenAssistant={aiEnabled ? openAssistantPane : undefined}
+          />
           {/*
            * Everything the editor works in, which a docked assistant moves out
            * from under it rather than covering: the editor column, the canvas,
@@ -2447,6 +2671,13 @@ const ShellFrame = memo(function ShellFrame({
                   : undefined
               }
               codeMode={assistantSelect?.codeMode === true}
+              setup={
+                setupFrameOnly
+                  ? { kind: "bare" }
+                  : setupChrome === "building" || setupChrome === "stopped"
+                    ? { kind: "pill", pill: <SetupBuildPill /> }
+                    : undefined
+              }
               onUseContent={() => usePane("content")}
               // A pick opened a field in Content: switched off, it is switched
               // on, and folded, it is used, which is what unfolds it.
@@ -2600,7 +2831,7 @@ const ShellFrame = memo(function ShellFrame({
             />
           ))}
 
-          {breakpoint === "desktop" && (
+          {breakpoint === "desktop" && !setupFrameOnly && (
             <LiveLeftRail
               openPanel={openPanel}
               onSelect={togglePanel}
@@ -2613,8 +2844,15 @@ const ShellFrame = memo(function ShellFrame({
             />
           )}
 
+          {setupFrameOnly && (
+            <SetupTopBar
+              projectName={data.projectName}
+              user={data.user}
+              logo={data.logo}
+            />
+          )}
           {/* Full screen on a phone is the pane without the bars around it. */}
-          {!phoneFullScreen && (
+          {!phoneFullScreen && !setupFrameOnly && (
             <LiveTopBar
               breakpoint={breakpoint}
               projectName={data.projectName}
@@ -2695,7 +2933,7 @@ const ShellFrame = memo(function ShellFrame({
             />
           )}
 
-          {breakpoint === "mobile" ? (
+          {setupFrameOnly ? null : breakpoint === "mobile" ? (
             <PhonePaneBar
               panes={phonePanes}
               shown={phonePane}
@@ -2738,7 +2976,7 @@ const ShellFrame = memo(function ShellFrame({
               }
             />
           )}
-          {breakpoint !== "mobile" && (
+          {breakpoint !== "mobile" && !setupFrameOnly && (
             <FloatingNotices
               notices={openNotices}
               onDismiss={(id) => toggleNotice(id, true)}
@@ -3007,7 +3245,8 @@ const ShellFrame = memo(function ShellFrame({
               width={placed?.chat?.width}
               // While pointing, a click on the page is a pick, not a click
               // outside the panel that closes it.
-              modal={!assistantPicking}
+              // Commenting too: a click on the page is a target.
+              modal={!assistantPicking && !commenting}
               // A sheet over the preview folds back to its strip when closed,
               // handing its room back to the page; a column closes.
               onClose={
@@ -3042,6 +3281,9 @@ const ShellFrame = memo(function ShellFrame({
               {aiSlot ?? <NoAssistantConfigured />}
             </AIChatPanel>
           )}
+          {/* Setup mode: the person's prompt, over the preview. */}
+          {setupFrameOnly && <SetupPromptCard />}
+          <SetupModeDriver />
 
           {openPanel === "notifications" &&
             (breakpoint === "mobile" ? (
@@ -3100,7 +3342,7 @@ const ShellFrame = memo(function ShellFrame({
             <LiveStudioTour
               // A new run starts at its first step, even in place of another.
               key={tourRun === null ? "studio" : tourRunKey(tourRun)}
-              steps={tourRun?.steps ?? tourSteps}
+              steps={tourRunSteps ?? tourSteps}
               onFinish={tourRun?.onFinish}
               onClose={closeTour}
               onOpenPanel={openPanelForTour}
@@ -3108,6 +3350,8 @@ const ShellFrame = memo(function ShellFrame({
               onStepEnd={tourRun?.onStepEnd}
               onStepChange={tourRun?.onStepChange}
               from={tourRun?.from}
+              startAt={tourRun?.startAt}
+              endButton={tourRun?.endButton}
               onBackToChat={
                 tourRun?.from === "assistant" && breakpoint === "mobile"
                   ? backToChatFromTour

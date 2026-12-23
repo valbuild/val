@@ -55,6 +55,14 @@ export type FakeContentOptions = {
   head?: string;
   /** What `GET /v1/build-target` answers. {@link FAKE_BUILD_TARGET} by default. */
   buildTarget?: BuildTargetResponse;
+  /**
+   * Say how long verify's and promote's steps took, as content does since it
+   * started timing them. Off by default: an older content says nothing.
+   */
+  timings?: {
+    verify: Array<{ step: string; ms: number }>;
+    promote: Array<{ step: string; ms: number }>;
+  };
 };
 
 /**
@@ -405,6 +413,7 @@ export async function startFakeContentService(
         // URL here is testing a service that does not exist yet.
         previewUrl: null,
         problems: publish.problems,
+        ...(options.timings ? { timings: options.timings.verify } : {}),
       });
       return;
     }
@@ -454,6 +463,7 @@ export async function startFakeContentService(
         state: publish.state,
         url: "https://example.test",
         commit: publish.commit,
+        ...(options.timings ? { timings: options.timings.promote } : {}),
       });
       return;
     }

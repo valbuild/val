@@ -18,6 +18,7 @@ import {
   ChevronUp,
   CircleAlert,
   CircleHelp,
+  Clock,
   Rocket,
   X,
 } from "lucide-react";
@@ -285,7 +286,7 @@ export function DeploymentsStatus({
             onClick={() => onOpenChange(!open)}
             className={cn(
               "inline-flex items-center gap-1.5 rounded px-1 -mx-1 hover:text-fg-primary",
-              indicator.kind === "failed" && "text-fg-error-on-surface",
+              isError(indicator) && "text-fg-error-on-surface",
             )}
           >
             <IndicatorIcon indicator={indicator} />
@@ -372,9 +373,17 @@ function IndeterminateBar({ className }: { className?: string }) {
   );
 }
 
+/** Red: something went wrong. A blocked publish did nothing wrong, and waits. */
+function isError(indicator: PublishIndicator): boolean {
+  return indicator.kind === "failed" && indicator.cause !== "blocked";
+}
+
 function IndicatorIcon({ indicator }: { indicator: PublishIndicator }) {
   if (isInFlight(indicator)) {
     return <Spinner size={14} />;
+  }
+  if (indicator.kind === "failed" && indicator.cause === "blocked") {
+    return <Clock size={13} className="text-fg-secondary" />;
   }
   if (indicator.kind === "failed") {
     return <CircleAlert size={13} />;

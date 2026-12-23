@@ -55,6 +55,8 @@ import {
   readerSnapshot,
   servingBuildOf,
   readDraftChanges,
+  readBearerToken,
+  type DraftToken,
   type ReaderRuntime,
   type ValPatchStore,
 } from "@valbuild/server/internal";
@@ -136,6 +138,8 @@ export type ReaderDeps = {
    * draft on top for an editor. Absent where no reader of them was set up.
    */
   external?: ExternalReaders;
+  /** A page read with a token Val Build signed: see {@link requestToken}. */
+  token?: DraftToken;
 };
 
 /** The external readers, or why there are none, in the app's terms. */
@@ -168,6 +172,7 @@ function fetchValWithReads(deps: ReaderDeps) {
       isEnabled: deps.isEnabled,
       getCookies: deps.getCookies,
       modules: { getHeaders: deps.getHeaders },
+      token: deps.token,
       where: WHERE,
     });
     const env = requestEnv(enabled, draft, await deps.snapshot);
@@ -407,6 +412,7 @@ export const initFetchValKeyStega = (deps: Omit<ReaderDeps, "getHeaders">) => {
       runtime: deps.runtime,
       isEnabled: deps.isEnabled,
       getCookies: deps.getCookies,
+      token: deps.token,
     });
     const env = requestEnv(enabled, draft, await deps.snapshot);
     return (
@@ -466,6 +472,44 @@ async function requestHeaders(): Promise<{
     },
   };
 }
+
+/**
+ * A page read with a token Val Build signed for this site: admin.val.build's
+ * `view_draft_page`, which reads a page with its drafts for an agent. The
+ * token is checked by the runtime (`authorizeToken` in `@valbuild/server`),
+ * for the site's root as this request sees it.
+ *
+ * Accepted, the answer is `private, no-store`, so no cache in front of the
+ * site keeps a draft page and hands it to a visitor. Once the draft is read it
+ * says so (`x-val-draft: shown`), which is how Val Build tells a page with the
+ * drafts from a published one; when reading it failed and the page fell back
+ * to published content, `x-val-draft: failed`.
+ */
+const requestToken: DraftToken = {
+  async read() {
+    const { getRequestHeaders, getRequestUrl } =
+      await import("@tanstack/react-start/server");
+    let authorization: string | null;
+    try {
+      authorization = getRequestHeaders().get("authorization");
+    } catch {
+      // Outside a request (a loader re-run in the browser): no token, and
+      // nothing wrong.
+      return null;
+    }
+    const token = readBearerToken(authorization);
+    if (token === null) return null;
+    return { token, audience: `${getRequestUrl().origin}/` };
+  },
+  async accepted() {
+    const { setResponseHeader } = await import("@tanstack/react-start/server");
+    setResponseHeader("cache-control", "private, no-store");
+  },
+  async shown(read) {
+    const { setResponseHeader } = await import("@tanstack/react-start/server");
+    setResponseHeader("x-val-draft", read ? "shown" : "failed");
+  },
+};
 
 /** The request's cookies, in the `{ name, value }` shape the readers want. */
 async function requestCookies(): Promise<{
@@ -658,6 +702,7 @@ export function initValContent<Modules extends ValModules>(
         getCookies: requestCookies,
       }),
     ),
+    token: requestToken,
   };
   const external = externalReaders(() => externalOf(deps));
   const fetchValStega = initFetchValStega(deps);

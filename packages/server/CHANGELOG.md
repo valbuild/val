@@ -1,5 +1,157 @@
 # @valbuild/server
 
+## 0.165.2
+
+### Patch Changes
+
+- [#1229](https://github.com/valbuild/val/pull/1229) [`e29b3e8`](https://github.com/valbuild/val/commit/e29b3e81a702072dad9abca6c82140d90e660212) Thanks [@freekh](https://github.com/freekh)! - Dependencies: minimatch 11, which fixes the advisories every minimatch 10 has
+  ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249),
+  [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)) and
+  those of the `brace-expansion` 5.0.9 it pulled in. A site that installs
+  `@valbuild/*` no longer gets a vulnerable minimatch from us, and a security
+  update can now remove it.
+
+  - `@valbuild/mcp` uses minimatch 11 for the `include` / `exclude` globs of
+    `search_content`. The globs match exactly as before.
+  - `@valbuild/server` and `@valbuild/eslint-plugin` no longer depend on
+    minimatch at all: neither used it.
+  - `@valbuild/init` requires semver 7.8.6 or later, which fixes
+    [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
+
+- Updated dependencies []:
+  - @valbuild/ui@0.165.1
+
+## 0.165.1
+
+### Patch Changes
+
+- Updated dependencies [[`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae), [`7d82455`](https://github.com/valbuild/val/commit/7d8245520b4efa5a8d89c6ffdc74aa65df496006), [`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae)]:
+  - @valbuild/ui@0.165.1
+
+## 0.165.0
+
+### Minor Changes
+
+- [#1218](https://github.com/valbuild/val/pull/1218) [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816) Thanks [@freekh](https://github.com/freekh)! - MCP: agents can change an app's code, not only its content. On a project on Val Build, the app's MCP endpoint now has the code tools the Studio's assistant has:
+
+  - `create_proposal` opens a proposal for one piece of work, named by the agent ("New gallery page"), and `proposal_status` says where it is.
+  - `list_files`, `read_file` and `search_code` read the app's code.
+  - `write_files` and `edit_file` change it, and `build_proposal` builds it on Val Build.
+
+  Code only ever changes in a proposal, never on the site, and an agent never publishes it: a person reviews and publishes the proposal from the Studio or admin.val.build. The writes and the build run at the proposal's own address, which admin.val.build's `call_app_tool` reaches with `proposal: "<name>"`. Writes need the `val:write` scope.
+
+  Also fixed: at a proposal's address, the MCP endpoint now acts in that proposal. Before, a content edit made through it went to the site's pending changes.
+
+  For other hosts, `@valbuild/server` exports `createValProposalsApi`: the proposals API as a verified person, through the same code the Studio's `/proposals-api` route uses.
+
+### Patch Changes
+
+- Updated dependencies [[`6babce4`](https://github.com/valbuild/val/commit/6babce47d0e4e5fcdb8031ce9a78c48ce6694173), [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816)]:
+  - @valbuild/core@0.165.0
+  - @valbuild/shared@0.165.0
+  - @valbuild/ui@0.165.0
+
+## 0.164.0
+
+### Minor Changes
+
+- [#1217](https://github.com/valbuild/val/pull/1217) [`415eb47`](https://github.com/valbuild/val/commit/415eb474b1fa5167c1755ca18a3a1cf725910197) Thanks [@freekh](https://github.com/freekh)! - An agent can now read a page of your TanStack Start site with its drafts.
+
+  admin.val.build's MCP has a new tool, `view_draft_page`. It reads a page of your site as it will look once the pending changes are published, so an agent can check an edit it just made. Val Build fetches the page with a five-minute, read-only token signed for your project, and gives the agent only the page's text. The token never reaches the agent.
+
+  Your site shows the drafts for that token when:
+
+  - it runs this version of `@valbuild/tanstack`, in proxy mode (with an API key);
+  - it knows its own project: `project` in `val.config`, or `VAL_PROJECT`.
+
+  A page read this way answers `cache-control: private, no-store`, so no cache keeps it, and `x-val-draft: shown` once the drafts were read (`x-val-draft: failed` when they could not be, and the page fell back to the published content). A token for another project, another site or another Val Build is ignored, and the page is the published one. Nothing changes for visitors or editors.
+
+  Next.js sites are not supported yet: a server component cannot set the response header that says the drafts were shown.
+
+  `@valbuild/mcp` now checks access tokens with the same code, moved to `@valbuild/server` (`verifyValBuildToken`). Its behaviour is unchanged.
+
+### Patch Changes
+
+- Updated dependencies [[`85f8f98`](https://github.com/valbuild/val/commit/85f8f98826a50c23fec06e3e6df4cd4a2b52ef42), [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f)]:
+  - @valbuild/ui@0.164.0
+  - @valbuild/shared@0.164.0
+
+## 0.163.0
+
+### Patch Changes
+
+- Updated dependencies [[`aafccf6`](https://github.com/valbuild/val/commit/aafccf6326aeb2011fc452e5e8f4e7cf488bfa28)]:
+  - @valbuild/ui@0.163.0
+
+## 0.162.0
+
+### Patch Changes
+
+- Updated dependencies [[`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461), [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77)]:
+  - @valbuild/shared@0.162.0
+  - @valbuild/ui@0.161.2
+
+## 0.161.2
+
+### Patch Changes
+
+- Updated dependencies [[`73841e3`](https://github.com/valbuild/val/commit/73841e37ea4e7ad8ed38b003760fe537d491f552)]:
+  - @valbuild/ui@0.161.2
+
+## 0.161.1
+
+### Patch Changes
+
+- Updated dependencies [[`dc89327`](https://github.com/valbuild/val/commit/dc893277d81a6079917494b73801bb2f5763db9f)]:
+  - @valbuild/ui@0.161.1
+
+## 0.161.0
+
+### Patch Changes
+
+- Updated dependencies [[`eb882a0`](https://github.com/valbuild/val/commit/eb882a0a033ddf207395b78d35ec733553491bb7)]:
+  - @valbuild/core@0.161.0
+  - @valbuild/shared@0.161.0
+  - @valbuild/ui@0.161.0
+
+## 0.160.0
+
+### Patch Changes
+
+- Updated dependencies [[`b28cee0`](https://github.com/valbuild/val/commit/b28cee07dc8a07a8377755c9c9ecea97d0e5eea4), [`1bcd389`](https://github.com/valbuild/val/commit/1bcd389e3688b73f2c3b6cf033f81cdc2d8d9dda)]:
+  - @valbuild/ui@0.160.0
+
+## 0.159.14
+
+### Patch Changes
+
+- [#1196](https://github.com/valbuild/val/pull/1196) [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d) Thanks [@freekh](https://github.com/freekh)! - Val Build can now explain an error in its own words, with a link to where it is fixed, and the Studio shows that explanation instead of "Could not publish".
+
+  The first error explained this way is a GitHub repository Val Build cannot read. This happens when Val's GitHub app has lost access to the repository, for example after the repository was removed from the app's list of repositories on GitHub. Every publish fails until access is restored. The Studio now shows what is wrong and who can fix it, in a message that stays until you close it, with a button to the project's repository settings in Val Build. That page checks access straight away and links to the place on GitHub where it is restored. Your changes are kept, so you can publish again once that is fixed.
+
+  When saving a change fails for a reason Val Build explains, the notice shows the same button, and offers "Try again" only when trying again can help.
+
+  The server log now also says why a `.val.ts` file could not be read and at which commit. Before, it only said `Could not find file … in response`.
+
+- [#1170](https://github.com/valbuild/val/pull/1170) [`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb) Thanks [@freekh](https://github.com/freekh)! - **Validate: a file you fixed no longer comes back on the next check.** In a project that keeps its files in remote storage, Fix (or Fix everything) on the Validate page uploads each local file. Checking again then listed every one of them as _"in your unpublished changes, but its file is not"_, with nothing to press but Open. The same happened to any image or file uploaded in a field and not yet published. The check was looking for the uploaded bytes under the wrong name. It now finds them.
+
+  **Check again right after a fix now includes that fix.** A check started while a fix was still saving checked the content without it, and showed the row again with a Fix that could no longer work. A check, a Fix and Try again on a host now save your changes first, as Publish does, and say so if they cannot.
+
+  **Check everything finds more, and Fix does what it says.** The Validate page is where a project's media can be checked in full and fixed without leaving Val, so it now covers what it used to miss:
+
+  - In a hosted project, local images and files are compared with their bytes, and images inside `.jsonValues()` entries are checked with your unpublished edits.
+  - Images in rich text are checked like any other image: wrong size or type, and, for remote ones, an out-of-date address or a host that no longer has them.
+  - A video's own files are checked: a missing video, poster or caption track, a poster whose recorded size is wrong, and remote ones their host does not have.
+  - A field that picks from a media directory is listed when the directory no longer has its entry, including after Fix removed an entry whose file was gone.
+  - An image a field does not `accept` is listed.
+
+  And a row now says what to do when Fix cannot help: a Fix that changed nothing says why and offers the field instead of showing "Fixed"; a file that is gone is listed as gone, with the field to choose it again, rather than a Fix that always fails; an upload that finds a file missing offers the field or entry; a hosted project without a repository is no longer told to run `val validate --fix`; and a missing project id says where to find it. An upload Fix that renames a media directory entry also moves the `s.keyOf()` fields that name it, and pressing Fix everything twice makes each change once.
+
+- Updated dependencies [[`4d20221`](https://github.com/valbuild/val/commit/4d202212e75479ea618da89bd487a6162a26852c), [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d), [`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb)]:
+  - @valbuild/shared@0.159.14
+  - @valbuild/ui@0.159.14
+  - @valbuild/core@0.159.14
+
 ## 0.159.13
 
 ### Patch Changes

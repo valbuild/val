@@ -4,6 +4,7 @@ import {
   hostLabel,
   toActivity,
   toAdminLinks,
+  toDomainsHref,
   toWebComponentsUrl,
   toDataModules,
   toExternalPages,
@@ -743,5 +744,22 @@ describe("toWebComponentsUrl", () => {
     expect(
       toWebComponentsUrl({ project: "acme/marketing-site", appHost }),
     ).toBeUndefined();
+  });
+});
+
+describe("toDomainsHref", () => {
+  test("the project's own domain setting, not its settings page", () => {
+    expect(
+      toDomainsHref({
+        project: "acme/bakery",
+        appHost: "https://admin.val.build/",
+      }),
+    ).toBe("https://admin.val.build/~/acme/bakery/domains");
+  });
+
+  test("nowhere for a project that is not connected", () => {
+    expect(toDomainsHref({ appHost: "https://admin.val.build" })).toBe(
+      undefined,
+    );
   });
 });

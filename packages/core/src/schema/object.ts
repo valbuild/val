@@ -33,6 +33,12 @@ import {
   ValidationError,
   ValidationErrors,
 } from "./validation/ValidationError";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 export type SerializedObjectSchema = {
   type: "object";
@@ -43,6 +49,10 @@ export type SerializedObjectSchema = {
   customValidate?: boolean;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
   /** EXPERIMENTAL. See {@link ComponentRender}. */
   render?: SerializedComponentRender;
@@ -89,8 +99,8 @@ export class ObjectSchema<
     private readonly items: Props,
     private readonly opt: boolean = false,
     private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
     // `unknown`: `example` was checked against the source type where
@@ -329,7 +339,8 @@ export class ObjectSchema<
     );
   }
 
-  readonly(isReadonly: boolean = true): ObjectSchema<Props, Src> {
+  readonly(flag: AccessFlagInput = true): ObjectSchema<Props, Src> {
+    const isReadonly = toAccessFlag(flag);
     return new ObjectSchema(
       this.items,
       this.opt,
@@ -342,7 +353,8 @@ export class ObjectSchema<
     );
   }
 
-  hidden(isHidden: boolean = true): ObjectSchema<Props, Src> {
+  hidden(flag: AccessFlagInput = true): ObjectSchema<Props, Src> {
+    const isHidden = toAccessFlag(flag);
     return new ObjectSchema(
       this.items,
       this.opt,
@@ -525,8 +537,7 @@ export class ObjectSchema<
       customValidate:
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
       // Absent rather than `undefined` when there is none, so an object
       // without a component serializes exactly as it did before there was one.

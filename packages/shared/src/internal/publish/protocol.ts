@@ -90,17 +90,22 @@ const artifactsResponse: z.ZodType<ArtifactsResponse> = z.object({
   problems: z.array(publishProblem),
 });
 
+/** What content's verify and promote say each of their steps took. */
+const stepTimings = z.array(z.object({ step: z.string(), ms: z.number() }));
+
 const verifyResponse: z.ZodType<VerifyResponse> = z.object({
   state: publishState,
   ok: z.boolean(),
   previewUrl: z.string().nullable(),
   problems: z.array(publishProblem),
+  timings: stepTimings.optional(),
 });
 
 const promoteResponse: z.ZodType<PromoteResponse> = z.object({
   state: publishState,
   url: z.string().nullable(),
   commit: z.string().nullable(),
+  timings: stepTimings.optional(),
 });
 
 const statusResponse: z.ZodType<StatusResponse> = z.object({
@@ -222,6 +227,14 @@ const buildTargetResponse = z.object({
     modules: z.record(z.string(), z.string()),
     css: z.record(z.string(), z.string()),
     workerOnly: z.array(z.string()),
+    /*
+     * What this layer was built from (`layerInputKey` in
+     * @valbuild/tanstack-build), as the publish that sent it declared: a
+     * publisher with the same inputs names the layer instead of building it.
+     * Null when no publish said, and absent from a content service that
+     * predates it -- both mean "build it".
+     */
+    inputKey: z.string().nullable().optional(),
   }),
   /**
    * The project's branch: what a build is wired at, so its Val saves where
@@ -386,6 +399,7 @@ const requestStatus: z.ZodType<PublishRequestStatus> = z.union([
         changes: z.number(),
       })
       .optional(),
+    blocked: z.literal(true).optional(),
   }),
   z.object({ kind: z.literal("cancelled") }),
   z.object({ kind: z.literal("nothing-to-publish") }),

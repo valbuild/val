@@ -53,6 +53,48 @@ describe("describePublishRefusal", () => {
     expect(said.details).not.toMatch(/connection|try again/i);
   });
 
+  test("changes the service explained it cannot take say why, link to the fix, and offer no save that cannot help", () => {
+    const said = describePublishRefusal({
+      status: "refused",
+      reason: "unsaved-changes",
+      patchIds: ["p1" as PatchId],
+      saveFailure: "Val Build answered with an error.",
+      saveProblem: {
+        code: "repository-no-access",
+        message: "Val's GitHub app cannot read acme/site.",
+        action: {
+          label: "Open repository settings",
+          url: "https://admin.val.build/~/acme/site/repository?check=1",
+        },
+        retryable: false,
+      },
+    });
+    expect(said.message).toBe("Val's GitHub app cannot read acme/site.");
+    expect(said.action).toEqual({
+      kind: "open-url",
+      label: "Open repository settings",
+      url: "https://admin.val.build/~/acme/site/repository?check=1",
+    });
+    expect(said.details).toContain("saved once that is fixed");
+    expect(said.details).not.toMatch(/save them again/i);
+  });
+
+  test("an explained failure that asking again can help, with no page to fix it on, offers Save again", () => {
+    const said = describePublishRefusal({
+      status: "refused",
+      reason: "unsaved-changes",
+      patchIds: ["p1" as PatchId],
+      saveFailure: "Val Build is busy.",
+      saveProblem: {
+        code: "publish-in-progress",
+        message: "A publish is already in progress.",
+        retryable: true,
+      },
+    });
+    expect(said.message).toBe("A publish is already in progress.");
+    expect(said.action).toBe("retry-save");
+  });
+
   test("unsaved changes say nothing was lost", () => {
     const said = describePublishRefusal({
       status: "refused",

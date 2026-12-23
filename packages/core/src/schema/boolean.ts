@@ -11,6 +11,12 @@ import {
   ValidationError,
   ValidationErrors,
 } from "./validation/ValidationError";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 export type SerializedBooleanSchema = {
   type: "boolean";
@@ -20,6 +26,10 @@ export type SerializedBooleanSchema = {
   customValidate?: boolean;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -27,8 +37,8 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
   constructor(
     private readonly opt: boolean = false,
     private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
   ) {
@@ -97,8 +107,11 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
   }
 
   protected executeValidate(path: SourcePath, src: Src): ValidationErrors {
+    // The boolean's own validators: like `ArraySchema`, this used to leave them
+    // to the Studio's walk alone, so `val validate` never reported them.
+    const errors = this.executeCustomValidateAt(path, src);
     if (this.opt && (src === null || src === undefined)) {
-      return false;
+      return errors.length > 0 ? { [path]: errors } : false;
     }
     if (typeof src !== "boolean") {
       return {
@@ -107,7 +120,7 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
         ],
       } as ValidationErrors;
     }
-    return false;
+    return errors.length > 0 ? { [path]: errors } : false;
   }
 
   protected executeAssert(
@@ -163,7 +176,8 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
     );
   }
 
-  readonly(isReadonly: boolean = true): BooleanSchema<Src> {
+  readonly(flag: AccessFlagInput = true): BooleanSchema<Src> {
+    const isReadonly = toAccessFlag(flag);
     return new BooleanSchema<Src>(
       this.opt,
       this.customValidateFunctions,
@@ -174,7 +188,8 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
     );
   }
 
-  hidden(isHidden: boolean = true): BooleanSchema<Src> {
+  hidden(flag: AccessFlagInput = true): BooleanSchema<Src> {
+    const isHidden = toAccessFlag(flag);
     return new BooleanSchema<Src>(
       this.opt,
       this.customValidateFunctions,
@@ -239,8 +254,7 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
       customValidate:
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     };
   }

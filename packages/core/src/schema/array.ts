@@ -20,6 +20,12 @@ import {
   ValidationError,
   ValidationErrors,
 } from "./validation/ValidationError";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 export type SerializedArraySchema = {
   type: "array";
@@ -46,6 +52,10 @@ export type SerializedArraySchema = {
   customValidate?: boolean;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -59,8 +69,8 @@ export class ArraySchema<
     private readonly customValidateFunctions: ((
       src: Src,
     ) => false | string)[] = [],
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
     private readonly renderInput: FieldRender | null = null,
@@ -144,10 +154,20 @@ export class ArraySchema<
     if (!assertRes.success) {
       return assertRes.errors;
     }
+    // The array's own validators, which `val validate` and the server never ran
+    // before: only the Studio's walk (`collectCustomValidateTargets`) reached
+    // them, through `executeCustomValidateAt`. Run on null too, like every other
+    // nullable schema, because a validator may reject null.
+    const customValidationErrors = this.executeCustomValidateAt(path, src);
     if (assertRes.data === null) {
-      return false;
+      return customValidationErrors.length > 0
+        ? { [path]: customValidationErrors }
+        : false;
     }
-    let error: ValidationErrors = false;
+    let error: ValidationErrors =
+      customValidationErrors.length > 0
+        ? { [path]: customValidationErrors }
+        : false;
     for (const [idx, i] of Object.entries(assertRes.data)) {
       const subPath = unsafeCreateSourcePath(path, Number(idx));
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -219,7 +239,8 @@ export class ArraySchema<
     );
   }
 
-  readonly(isReadonly: boolean = true): ArraySchema<T, Src> {
+  readonly(flag: AccessFlagInput = true): ArraySchema<T, Src> {
+    const isReadonly = toAccessFlag(flag);
     return new ArraySchema(
       this.item,
       this.opt,
@@ -232,7 +253,8 @@ export class ArraySchema<
     );
   }
 
-  hidden(isHidden: boolean = true): ArraySchema<T, Src> {
+  hidden(flag: AccessFlagInput = true): ArraySchema<T, Src> {
+    const isHidden = toAccessFlag(flag);
     return new ArraySchema(
       this.item,
       this.opt,
@@ -273,8 +295,7 @@ export class ArraySchema<
       customValidate:
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     };
   }

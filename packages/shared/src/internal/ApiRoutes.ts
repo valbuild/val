@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Problem } from "./problem";
 import {
   type ValidationFix,
   type ModuleFilePath,
@@ -1890,6 +1891,8 @@ export const Api = {
             type: z.literal("service-error"),
             message: z.string(),
             details: z.string().optional(),
+            /** The service's own explanation, with where it is fixed. */
+            problem: Problem.optional(),
             newPatchIds: z.array(PatchId),
             parentRef: ParentRef,
             headVersion: z.number().optional(),
@@ -2566,6 +2569,17 @@ export const Api = {
                 z.literal("project-not-configured"),
                 z.literal("pat-error"),
               ]),
+            }),
+            /*
+             * The content service explained the failure to the person
+             * (`Problem`): Val Build could not read the repository, say.
+             * `message` is the problem's own sentence. `ValClient` validates
+             * against this union but hands on the body as sent, so the bare
+             * `{ message }` shape matching first does not strip `problem`.
+             */
+            z.object({
+              message: z.string(),
+              problem: Problem,
             }),
           ]),
         }),

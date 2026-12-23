@@ -1,3 +1,19 @@
+import type { CommentStore } from "../components/comments/commentStore";
+import { OFFER_COPY } from "../components/OfferCard";
+import {
+  editingTourRun,
+  tourPlaceOf,
+  type EditingTourStep,
+} from "../components/shell/editingTour";
+import { OfferSketchpadArgs, StartTourArgs } from "./onboardingOffers";
+import {
+  createOpenOffers,
+  offerResult,
+  saidJustBuild,
+} from "./assistantOffers";
+import { markTour, mayOfferTour, tourSeenNow } from "./tourSeen";
+import { isTourOffered, readStudioSettings } from "./studioSettings";
+import type { AssistantComment } from "../components/comments/assistantComments";
 import { finishedHere } from "../proposals/finishedProposal";
 import React, {
   useCallback,
@@ -9,7 +25,7 @@ import React, {
 import type { Json, PatchId, ValidationErrors } from "@valbuild/core";
 import { applyPatch, JSONOps, type JSONValue } from "@valbuild/core/patch";
 import { result } from "@valbuild/core/fp";
-import type { ParentRef } from "@valbuild/shared/internal";
+import type { AITranscriptEntry, ParentRef } from "@valbuild/shared/internal";
 
 /**
  * The JSON patch applier, shared by every speculative validation below.
@@ -154,6 +170,7 @@ import {
   promptContentBlocks,
   routeSteerStatus,
   steerContentBlocks,
+  withComments,
   createSteerLedger,
 } from "./steerWire";
 import {
@@ -164,6 +181,38 @@ import {
 } from "./assistantSettings";
 import { useAISearch } from "./useAISearch";
 import { randomUUID } from "../utils/randomUUID";
+import { createAskedTurns, type AskedTurn } from "./askedTurns";
+import { retryWithBackoff } from "../utils/retryWithBackoff";
+import {
+  conversationThread,
+  useConversationThread,
+  noteThreadSessionBorn,
+  promptThreadFields,
+  proposalFactsNow,
+} from "./conversationThread";
+import {
+  noteBuildCall,
+  noteTurnEnded,
+  noteTurnEndMissed,
+  settleMissedEnd,
+  setupTurnOpen,
+  BUILD_STOPPED,
+  noteWatchedTurn,
+  reportWatched,
+  reportBuildSteps,
+  reportSetupTurnRunning,
+  setupBuildingNow,
+  setupTabState,
+  setupTurnsSeen,
+} from "./setupMode";
+import {
+  noteSetupEvent,
+  noteSetupMessage,
+  replaySetup,
+  setupTakeover,
+  type SetupTakeover,
+  reportAssistantConnected,
+} from "./setupLog";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAIValidation } from "./useAIValidation";
@@ -176,6 +225,7 @@ import type {
 } from "@valbuild/core";
 import { getSourcePathFromRoute, Internal } from "@valbuild/core";
 import { Patch } from "@valbuild/shared/internal";
+import { localeWriteCheck } from "../components/access/localeWrite";
 import { useNavigation } from "../components/ValRouter";
 import { getNavPathFromAll } from "../components/getNavPath";
 import { filterBlockingValidationErrors } from "@valbuild/shared/internal";
@@ -204,6 +254,7 @@ import {
   type SessionKeyRemoteNamer,
 } from "./expandSessionKeysInPatch";
 import { useProjectLocales } from "./useProjectLocales";
+import { useAccess } from "./useAccess";
 import {
   stagedCode,
   isCodeTool,
@@ -294,6 +345,13 @@ export type UseAIOptions = {
    * Absent outside the Studio.
    */
   page?: AssistantPage | null;
+  /**
+   * The comments for the assistant, written around the Studio. A message
+   * carries its own (taken off the tray by the chat when it was written);
+   * this is only told when a new chat gets its id, so the drafts written
+   * for it move with it. Absent outside the Studio.
+   */
+  comments?: CommentStore | null;
 };
 
 /**
@@ -338,6 +396,18 @@ export function useAI(
     aiSessionImagesToPatchFile,
   } = useAIContext();
   /**
+   * The chats where the person said Just build it: no more sketch offers.
+   * Recorded as they press it, and from the transcript whenever a chat is
+   * read, so a reload or another tab's answer counts too.
+   */
+  const justBuildRef = useRef<Set<string>>(new Set());
+  const noteJustBuild = useCallback(
+    (sessionId: string, entries: readonly AITranscriptEntry[]) => {
+      if (saidJustBuild(entries)) justBuildRef.current.add(sessionId);
+    },
+    [],
+  );
+  /**
    * A chat as the content service has it: its messages, which the shared
    * chat's bookkeeping reads (`takeServerMessages`), and what to show of it
    * (`chatMessagesOf`): its transcript, in the order it happened, when there
@@ -349,16 +419,42 @@ export function useAI(
       sessionId: string,
       /** The chat's running turn, which this Studio re-attached to. */
       snapshot?: TurnSnapshot,
-    ): Promise<{ messages: ServerMessage[]; shown: ChatMessage[] }> => {
+      takeover?: SetupTakeover,
+    ): Promise<{
+      messages: ServerMessage[];
+      shown: ChatMessage[];
+      /** The chat's log; `null` where there is none, or it was not read. */
+      log: readonly AITranscriptEntry[] | null;
+    }> => {
+      const turnsSeen = setupTurnsSeen();
       const [res, transcript] = await Promise.all([
         aiGetSessionMessages(sessionId),
-        aiGetSessionTranscript(sessionId).catch((err: unknown) => {
-          Internal.log.debug("Could not read the chat's transcript:", err);
-          return null;
-        }),
+        aiGetSessionTranscript(sessionId)
+          .then((res) => {
+            // The first version's steps, what was done of them, and how the
+            // turn that builds it ended, when this is a part of its
+            // conversation.
+            if (takeover === undefined) replaySetup(sessionId, res, turnsSeen);
+            else takeover.read(res, turnsSeen);
+            return res;
+          })
+          .catch((err: unknown) => {
+            Internal.log.debug("Could not read the chat's transcript:", err);
+            takeover?.read(null, turnsSeen);
+            return null;
+          }),
       ]);
+      if (transcript !== null) noteJustBuild(sessionId, transcript.entries);
+      if (
+        transcript !== null &&
+        sessionIdRef.current === sessionId &&
+        inFlightPromptIdRef.current === null
+      ) {
+        askedTurnsRef.current.logRead(transcript.entries);
+      }
       return {
         messages: res.messages,
+        log: transcript?.entries ?? null,
         shown: chatMessagesOf(
           sessionId,
           transcript,
@@ -368,7 +464,12 @@ export function useAI(
         ),
       };
     },
-    [aiGetSessionMessages, aiGetSessionTranscript],
+    [aiGetSessionMessages, aiGetSessionTranscript, noteJustBuild],
+  );
+  const readChatMessages = useCallback(
+    async (sessionId: string): Promise<ChatMessage[]> =>
+      (await readChat(sessionId)).shown,
+    [readChat],
   );
   const valSystem = useValSystem();
   // For the socket's handlers, which outlive a render: the system as it is now.
@@ -411,6 +512,9 @@ export function useAI(
   const currentProposal = studioProposal;
   const currentProposalRef = useRef(currentProposal);
   currentProposalRef.current = currentProposal;
+  const valMode = useValMode();
+  const valModeRef = useRef(valMode);
+  valModeRef.current = valMode;
   const proposalBuild = useProposalBuild().build;
   const proposalBuildRef = useRef(proposalBuild);
   /**
@@ -424,6 +528,8 @@ export function useAI(
   const sessionFilesRef = useRef(new Map<string, File>());
   const pageRef = useRef(opts?.page ?? null);
   pageRef.current = opts?.page ?? null;
+  const commentStoreRef = useRef(opts?.comments ?? null);
+  commentStoreRef.current = opts?.comments ?? null;
   /**
    * The element the last message carried. The pick is cleared once it is
    * sent, and the turn that message starts is when `read_page`'s `picked` is
@@ -467,14 +573,56 @@ export function useAI(
    * needs: a tool call answers about the project as it is at that moment, not as
    * it was when the socket handler was created.
    */
+  const { asSeenAll, access } = useAccess();
   const valReads = useMemo(() => {
     const system = valSystem?.system ?? null;
     return {
+      /**
+       * As this person sees them: the assistant acts for the person at the
+       * keyboard, so a field read-only for them is read-only for it.
+       */
       getAllSchemasSnapshot(): Record<ModuleFilePath, SerializedSchema> {
-        return system?.schemaStore.all() ?? {};
+        return system === null ? {} : asSeenAll(system.schemaStore.all());
       },
       getAllSourcesSnapshot(): Record<ModuleFilePath, Json> {
         return system?.sourceStore.allSources() ?? {};
+      },
+      /**
+       * The paths a patch writes that are in a language this person may not
+       * write (`localeWriteCheck`): for them, the assistant is a pair of hands
+       * that keeps to the same languages.
+       */
+      pathsOutsideLocaleScope(
+        moduleFilePath: ModuleFilePath,
+        patch: readonly { op: string; path: string[]; from?: string[] }[],
+      ): SourcePath[] {
+        if (system === null) return [];
+        const mayWrite = localeWriteCheck(
+          access,
+          projectLocales,
+          system.schemaStore.all(),
+          system.sourceStore.allSources(),
+        );
+        if (mayWrite === null) return [];
+        const refused: SourcePath[] = [];
+        for (const op of patch) {
+          // A move takes from one place as well as writing another; a copy
+          // only reads where it copies from.
+          const written =
+            op.op === "move" && op.from !== undefined
+              ? [op.from, op.path]
+              : [op.path];
+          for (const patchPath of written) {
+            const path = Internal.joinModuleFilePathAndModulePath(
+              moduleFilePath,
+              Internal.patchPathToModulePath(patchPath),
+            );
+            if (!mayWrite(path) && !refused.includes(path)) {
+              refused.push(path);
+            }
+          }
+        }
+        return refused;
       },
       /**
        * The project's own settings for the assistant.
@@ -483,6 +631,19 @@ export function useAI(
        * the tone of voice and sends a message expects the next message to use
        * it, not the next time the Studio is reloaded.
        */
+      /** Whether the project offers the tour (`studio.tour`). */
+      isTourOffered(): boolean {
+        const moduleFilePath = settingsModuleFilePath(
+          system?.schemaStore.all() ?? {},
+        );
+        return isTourOffered(
+          readStudioSettings(
+            moduleFilePath === null
+              ? undefined
+              : system?.sourceStore.moduleSource(moduleFilePath),
+          ),
+        );
+      },
       getAssistantSettings(): AssistantSettings {
         const moduleFilePath = settingsModuleFilePath(
           system?.schemaStore.all() ?? {},
@@ -624,7 +785,24 @@ export function useAI(
         return patches;
       },
     };
-  }, [valSystem]);
+  }, [valSystem, asSeenAll, access, projectLocales]);
+  /**
+   * The editing tour as the screen is now: which Studio this is, the heading
+   * the preview shows, and whether the Sketchpad is open (`editingTour.ts`).
+   */
+  const editingTourNow = useCallback(
+    (step: EditingTourStep | undefined) =>
+      editingTourRun({
+        place: tourPlaceOf(valModeRef.current, currentProposalRef.current),
+        readSource: (moduleFilePath) => {
+          const snapshot = valReads.getSourceSnapshot(moduleFilePath);
+          return snapshot.status === "success" ? snapshot.data : undefined;
+        },
+        sketchpadOpen: sketchpadsStateRef.current?.getSnapshot().openId != null,
+        step,
+      }),
+    [valReads],
+  );
   /**
    * An AI write, through the store.
    *
@@ -743,7 +921,6 @@ export function useAI(
    * The code tools, and asking for code mode, only where code is changed in
    * proposals: a hosted Studio. Local development changes code in an editor.
    */
-  const valMode = useValMode();
   const hostedRef = useRef(valMode === "http");
   hostedRef.current = valMode === "http";
   /**
@@ -990,6 +1167,25 @@ export function useAI(
     onSessionBornRef.current = opts?.onSessionBorn;
     onSessionClearedRef.current = opts?.onSessionCleared;
   });
+  /**
+   * The chat the URL was last told about (`onSessionBorn`). An id minted
+   * for a first message is not one until the server has something under
+   * it: a send or an upload that worked.
+   */
+  const reportedSessionRef = useRef<string | null>(
+    opts?.initialSessionId ?? null,
+  );
+  /**
+   * A minted id has something under it now: the URL learns it, and the
+   * drafts written for the chat before it had one move to it -- with it,
+   * never before, so a failed first send leaves them where the URL says.
+   */
+  const bornNow = useCallback((sid: string) => {
+    if (reportedSessionRef.current === sid) return;
+    reportedSessionRef.current = sid;
+    commentStoreRef.current?.adopt(sid);
+    onSessionBornRef.current?.(sid);
+  }, []);
   // Track active streaming ID — startAssistantMessage always appends a new
   // message (NOT idempotent), so we must only call it once per message ID.
   const activeIdRef = useRef<string | null>(null);
@@ -997,6 +1193,23 @@ export function useAI(
   // a successful send and cleared by whichever of response/error/cancelled
   // settles it.
   const inFlightPromptIdRef = useRef<string | null>(null);
+  /**
+   * The prompt that was running when the connection was last lost: only of
+   * that one does "nothing runs" mean its end went by unseen. A prompt sent
+   * since may not have reached the server's books yet.
+   */
+  const strandedPromptRef = useRef<string | null>(null);
+  const askedTurnsRef = useRef(createAskedTurns());
+  /**
+   * Whether that prompt is running, as state: from the send, not from its
+   * first event, as `isStreaming` is. What says a chat must not be moved
+   * under its turn (`useThreadInChat`). Set with the ref, always.
+   */
+  const [promptInFlight, setPromptInFlight] = useState(false);
+  const setInFlightPrompt = useCallback((id: string | null) => {
+    inFlightPromptIdRef.current = id;
+    setPromptInFlight(id !== null);
+  }, []);
 
   /*
    * A proposal's chats are everyone's on the project (valbuild/home
@@ -1093,6 +1306,8 @@ export function useAI(
     promptId: string;
     sessionId: string;
     held: AIServerMessage[] | null;
+    /** The setup's log of it, once its snapshot came. */
+    log: SetupTakeover | null;
   } | null>(null);
   // Pending ask_user_question tool calls, as toolCallId -> the id of the
   // assistant message that opened the card. Needed to reject them on session
@@ -1111,6 +1326,27 @@ export function useAI(
   shellTourRef.current = shellTour;
   // The `show_guide` cards open, by tool call. See `GuideCall`.
   const guidesRef = useRef<Map<string, GuideCall>>(new Map());
+  /**
+   * The offer cards open (`start_tour` with an offer, `offer_sketchpad`), by
+   * tool call: their buttons come through `guideActions`.
+   */
+  const offersRef = useRef(createOpenOffers());
+  /**
+   * The turn is over with these still waiting on the person: close them, so
+   * nothing left on screen starts a tour or answers a call nobody is waiting
+   * on. Called BEFORE the turn is settled: `AIChat` moves a settled message
+   * among the finished ones from inside a state update, so a change to one of
+   * its calls made right after finds it in neither place, and is lost.
+   */
+  const retireOffers = useCallback(
+    (messageId: string) => {
+      for (const toolCallId of offersRef.current.retire(messageId)) {
+        pendingQuestionsRef.current.delete(toolCallId);
+        chatRef.current?.setOffer(messageId, toolCallId, null);
+      }
+    },
+    [chatRef],
+  );
   // Prompts whose turn has searched the web: see `webSearchGate.ts`.
   const webSearchedPromptsRef = useRef<Set<string>>(new Set());
   // Tool calls held for the person, by tool call, and which gate holds each:
@@ -1190,6 +1426,14 @@ export function useAI(
       if (error !== undefined) {
         chatRef.current?.noteToolError(toolResult.toolCallId, error);
       }
+      noteSetupEvent(
+        {
+          type: "call-ended",
+          id: toolResult.toolCallId,
+          ok: toolResult.isError !== true,
+        },
+        sessionIdRef.current,
+      );
       // A write's answer is kept, so a reload before it reaches the content
       // service sends it again rather than run the write again.
       rememberAnswer(
@@ -1313,7 +1557,15 @@ export function useAI(
         const sessionId = message.sessionId;
         // The log as it is now: what it has of the turn up to `afterSeq` was
         // written after the chat was first read, perhaps.
-        readChat(sessionId, snapshot)
+        // One that comes when the turn's events went on already is drawn
+        // still, as after a reconnect; the log keeps what it has.
+        const takeover = setupTakeover(
+          sessionId,
+          snapshot,
+          resuming.held !== null,
+        );
+        resuming.log = takeover;
+        readChat(sessionId, snapshot, takeover)
           .then((res) => {
             if (sessionIdRef.current !== sessionId) return;
             chatRef.current?.loadMessages(res.shown, message.id);
@@ -1322,7 +1574,12 @@ export function useAI(
           .catch((err: unknown) => {
             Internal.log.debug("Could not draw the resumed turn:", err);
           })
-          .finally(() => playHeld(resuming));
+          .finally(() => {
+            // The messages can fail before the transcript is read.
+            takeover.goOn();
+            playHeld(resuming);
+            takeover.played();
+          });
         return;
       }
       if (message.type === "ai_steer_status") {
@@ -1362,13 +1619,14 @@ export function useAI(
           // it is ours now. Its snapshot comes next; until it is drawn, the
           // turn's events wait (`resumeRef`).
           ownedPromptIdsRef.current.add(resumed);
-          inFlightPromptIdRef.current = resumed;
+          setInFlightPrompt(resumed);
           activeIdRef.current = resumed;
           setIsStreaming(true);
-          const taken = {
+          const taken: NonNullable<typeof resumeRef.current> = {
             promptId: resumed,
             sessionId: message.sessionId,
             held: [],
+            log: null,
           };
           resumeRef.current = taken;
           // A content service that sends no snapshot (before #450): the
@@ -1376,8 +1634,31 @@ export function useAI(
           setTimeout(() => {
             if (taken.held === null) return;
             if (activeIdRef.current === resumed) activeIdRef.current = null;
+            taken.log?.goOn();
             playHeld(taken);
+            taken.log?.played();
           }, SNAPSHOT_WAIT_MS);
+        }
+        // The setup's turn may have moved on while this tab did not watch:
+        // from another tab, or between its reading the chat and now.
+        reportWatched({
+          sessionId: message.sessionId,
+          running:
+            message.runningAuthorId !== null ||
+            message.runningPromptId !== undefined,
+        });
+        const stranded = strandedPromptRef.current;
+        if (
+          stranded !== null &&
+          stranded === inFlightPromptIdRef.current &&
+          message.runningAuthorId === null &&
+          message.runningPromptId === undefined
+        ) {
+          recoverMissedEnd(message.sessionId, stranded);
+        } else if (setupBuildingNow() && !setupTabState().awaitingFirstTurn) {
+          readChat(message.sessionId).catch((err: unknown) => {
+            Internal.log.debug("Could not read the setup's chat:", err);
+          });
         }
         // A plain watch of a chat that is not a proposal's: nothing relays.
         if (sharedProposalNameRef.current === null) return;
@@ -1395,6 +1676,19 @@ export function useAI(
       if (message.type === "ai_watched") {
         if (message.sessionId !== sessionIdRef.current) return;
         const sessionId = message.sessionId;
+        // The first version, built from another tab: this one tells of it too.
+        noteSetupMessage(message.event, sessionId);
+        noteWatchedTurn(message.event, sessionId);
+        // Still this tab's lost connection's, for the server, so its end
+        // comes as another's.
+        const stranded = strandedPromptRef.current;
+        if (
+          message.event.type === "ai_turn_ended" &&
+          message.event.id === stranded &&
+          stranded === inFlightPromptIdRef.current
+        ) {
+          recoverMissedEnd(sessionId, stranded);
+        }
         applyWatchedEvent(message.event, {
           chat: chatRef.current,
           activeId: watchedActiveIdRef,
@@ -1434,6 +1728,7 @@ export function useAI(
       if ("id" in message && !ownedPromptIdsRef.current.has(message.id)) {
         return;
       }
+      noteSetupMessage(message, sessionIdRef.current);
       if (message.type === "ai_tool_activity") {
         // A tool of this turn the server ran itself, as this Studio let it
         // (`SERVER_TOOLS`): a row to draw, never a call to answer.
@@ -1470,6 +1765,26 @@ export function useAI(
       ) {
         const timing = turnTimer.end(message.id);
         if (timing !== null) Internal.log.info(describeTurnTiming(timing));
+        // One refused before it began is in no log.
+        if (message.type !== "ai_error" || activeIdRef.current === message.id) {
+          askedTurnsRef.current.answered(message.id);
+        }
+        // The first version's turn, if it is this one (`setupMode.ts`):
+        // sent here, or taken over after a reload (`ai_watching`).
+        if (ownedPromptIdsRef.current.has(message.id)) {
+          noteTurnEnded(
+            message.type === "ai_response"
+              ? { status: "ok" }
+              : {
+                  status: "failed",
+                  reason:
+                    message.type === "ai_error"
+                      ? message.message
+                      : BUILD_STOPPED,
+                },
+            sessionIdRef.current,
+          );
+        }
         // A change not checked yet is checked now, beside what comes next.
         if (message.type === "ai_response") {
           pageCheckRef.current.turnEnded();
@@ -1498,7 +1813,7 @@ export function useAI(
         });
         activeIdRef.current = null;
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
@@ -1687,6 +2002,9 @@ export function useAI(
         reportWaitingOnPerson(message.toolCallId);
       } else if (message.type === "ai_tool_call") {
         callNamesRef.current.set(message.toolCallId, message.name);
+        if (sessionIdRef.current !== null) {
+          noteBuildCall(message.name, message.arguments, sessionIdRef.current);
+        }
         // Sent again after a reload, and answered before it by this tab: the
         // same answer again, never the write a second time.
         if (message.redelivered === true && WRITE_TOOLS.has(message.name)) {
@@ -1806,6 +2124,116 @@ export function useAI(
             // Waits on the person, as a question does: answered by the card.
             pendingQuestionsRef.current.set(message.toolCallId, message.id);
           }
+        } else if (message.name === "start_tour") {
+          const refuse = (error: string) => {
+            sendToolResult({
+              type: "ai_tool_result",
+              toolCallId: message.toolCallId,
+              result: { success: false, error },
+              isError: true,
+            });
+            chatRef.current?.errorToolCall(message.id, message.toolCallId);
+          };
+          const parsed = StartTourArgs.safeParse(message.arguments);
+          if (!parsed.success) {
+            refuse(`Malformed arguments: ${z.prettifyError(parsed.error)}`);
+            return;
+          }
+          const tour = shellTourRef.current;
+          const chat = chatRef.current;
+          if (tour === null || chat === null) {
+            refuse(
+              "The tour cannot be shown here. Answer the question in words instead.",
+            );
+            return;
+          }
+          if (!valReads.isTourOffered()) {
+            refuse(
+              "This project has turned the tour off. Answer the question in words instead.",
+            );
+            return;
+          }
+          const { step, offer } = parsed.data;
+          if (offer === true && !mayOfferTour(tourSeenNow())) {
+            refuse(
+              "The person has finished or turned down the tour, so it is not offered again. If they ask how something works, start it without offer at the step that answers them, or answer in words.",
+            );
+            return;
+          }
+          const proposalName = codeModeState().proposal?.name ?? null;
+          if (
+            offer === true &&
+            proposalName !== null &&
+            proposalFactsNow(proposalName).updating
+          ) {
+            refuse(
+              "The preview is being updated. Offer the tour once it is up to date, if at all.",
+            );
+            return;
+          }
+          if (offer !== true) {
+            tour.start(editingTourNow(step));
+            sendToolResult({
+              type: "ai_tool_result",
+              toolCallId: message.toolCallId,
+              result: {
+                success: true,
+                note: `The tour is open${step !== undefined ? ` at its ${step} step` : ""}. The person can still write to you while it is.`,
+              },
+            });
+            chat.completeToolCall(message.id, message.toolCallId);
+            return;
+          }
+          offersRef.current.open(message.toolCallId, {
+            kind: "tour",
+            messageId: message.id,
+            step,
+          });
+          chat.setOffer(message.id, message.toolCallId, {
+            kind: "tour",
+            text: OFFER_COPY.tour.asked,
+            state: "asking",
+          });
+          // Waits on the person, as a question does: answered by the card.
+          pendingQuestionsRef.current.set(message.toolCallId, message.id);
+        } else if (message.name === "offer_sketchpad") {
+          const refuse = (error: string) => {
+            sendToolResult({
+              type: "ai_tool_result",
+              toolCallId: message.toolCallId,
+              result: { success: false, error },
+              isError: true,
+            });
+            chatRef.current?.errorToolCall(message.id, message.toolCallId);
+          };
+          const parsed = OfferSketchpadArgs.safeParse(message.arguments);
+          if (!parsed.success) {
+            refuse(`Malformed arguments: ${z.prettifyError(parsed.error)}`);
+            return;
+          }
+          const chat = chatRef.current;
+          if (chat === null) {
+            refuse("The offer cannot be shown here. Ask in plain text.");
+            return;
+          }
+          const sessionId = sessionIdRef.current;
+          if (sessionId !== null && justBuildRef.current.has(sessionId)) {
+            refuse(
+              "The person chose Just build it in this conversation: build it now, without offering a sketch.",
+            );
+            return;
+          }
+          offersRef.current.open(message.toolCallId, {
+            kind: "sketchpad",
+            messageId: message.id,
+            sessionId,
+          });
+          chat.setOffer(message.id, message.toolCallId, {
+            kind: "sketchpad",
+            text: OFFER_COPY.sketchpad.asked,
+            state: "asking",
+          });
+          pendingQuestionsRef.current.set(message.toolCallId, message.id);
         } else if (message.name === "show_guide") {
           const refuse = (error: string) => {
             sendToolResult({
@@ -2019,6 +2447,23 @@ export function useAI(
               moduleSourceSnap.status === "success"
                 ? (moduleSourceSnap.data as Source | undefined)
                 : undefined;
+            const outsideScope = valReads.pathsOutsideLocaleScope(
+              moduleFilePath,
+              inputPatch,
+            );
+            if (outsideScope.length > 0) {
+              sendToolResult({
+                type: "ai_tool_result",
+                toolCallId: message.toolCallId,
+                result: {
+                  success: false,
+                  error: `The person you are working for may not change content in this language, so neither may you: ${outsideScope.join(", ")}. Tell them, and that the project's admins can give them access to it.`,
+                },
+                isError: true,
+              });
+              chatRef.current?.errorToolCall(message.id, message.toolCallId);
+              return;
+            }
             if (answeredAsStaged(message)) return;
             const patchId = valReads.createPatchId();
             rememberWrite(tabStorage(), message.toolCallId, patchId);
@@ -2723,6 +3168,23 @@ export function useAI(
             ),
           });
           chatRef.current?.completeToolCall(message.id, message.toolCallId);
+        } else if (message.name === "report_build_steps") {
+          // The first version's steps (`setupMode.ts`): shown at once.
+          const answer = reportBuildSteps(
+            message.arguments,
+            sessionIdRef.current,
+          );
+          sendToolResult({
+            type: "ai_tool_result",
+            toolCallId: message.toolCallId,
+            result: answer,
+            ...(answer.success ? {} : { isError: true }),
+          });
+          if (answer.success) {
+            chatRef.current?.completeToolCall(message.id, message.toolCallId);
+          } else {
+            chatRef.current?.errorToolCall(message.id, message.toolCallId);
+          }
         } else if (message.name === "set_session_name") {
           const args = message.arguments as { name: string };
           const name = String(args.name ?? "").slice(0, 60);
@@ -3452,11 +3914,18 @@ export function useAI(
           });
         }
       } else if (message.type === "ai_error") {
-        Internal.log.error("Received AI error message", message);
+        if (message.code === "credits_exhausted") {
+          // Expected, and shown in the chat with what to do about it: nothing
+          // for the site's developer to act on in their console.
+          Internal.log.debug("Free AI is used up", message);
+        } else {
+          Internal.log.error("Received AI error message", message);
+        }
         if (!chatRef.current) return;
         if (activeIdRef.current !== message.id) {
           chatRef.current.startAssistantMessage(message.id);
         }
+        retireOffers(message.id);
         chatRef.current.errorAssistantMessage(
           message.id,
           message.message,
@@ -3466,7 +3935,7 @@ export function useAI(
         );
         activeIdRef.current = null;
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
         }
         ownedPromptIdsRef.current.delete(message.id);
         setIsStreaming(false);
@@ -3480,6 +3949,7 @@ export function useAI(
         // keying only off `partialResponse` turned a streamed answer into a red
         // error, which is the opposite of settling it.
         const wasStreaming = activeIdRef.current === message.id;
+        retireOffers(message.id);
         if (!wasStreaming) {
           chatRef.current.startAssistantMessage(message.id);
           if (message.partialResponse) {
@@ -3521,7 +3991,7 @@ export function useAI(
         // A late settle for an abandoned turn must not clear the tracking of a
         // newer one, or its streamed text is orphaned and Stop goes inert.
         if (inFlightPromptIdRef.current === message.id) {
-          inFlightPromptIdRef.current = null;
+          setInFlightPrompt(null);
           setIsStreaming(false);
         }
         ownedPromptIdsRef.current.delete(message.id);
@@ -3538,6 +4008,9 @@ export function useAI(
       } else if (message.type === "ai_step_timing") {
         // The turn trace reads the timings at the socket (`aiTurnTrace.ts`):
         // named so that the exhaustive check below still fails for a new type.
+      } else if (message.type === "ai_credits") {
+        // Kept at the socket (`useAIWebSocket`), read through `useAICredits`:
+        // the pill and the composer's notices, not the chat, show it.
       } else {
         const _exhaustiveCheck: never = message;
         Internal.log.error(
@@ -3546,6 +4019,79 @@ export function useAI(
         );
       }
     };
+
+    /**
+     * This tab's own turn ended while its connection was down, so nothing
+     * more comes for it: the chat's log has what it did and how it ended.
+     */
+    function recoverMissedEnd(sessionId: string, promptId: string): void {
+      strandedPromptRef.current = null;
+      noteTurnEndMissed(sessionId);
+      const open = () => inFlightPromptIdRef.current === promptId;
+      const last: {
+        read: Awaited<ReturnType<typeof readChat>> | null;
+        turn: AskedTurn;
+      } = { read: null, turn: "absent" };
+      retryWithBackoff(
+        async () => {
+          if (!open()) return;
+          const read = await readChat(sessionId);
+          last.read = read;
+          if (read.log !== null) {
+            last.turn = askedTurnsRef.current.find(
+              promptId,
+              read.log,
+              activeIdRef.current === promptId,
+            );
+          }
+          // The end may still be on its way to the log.
+          if (last.turn !== "ended" || setupTurnOpen(sessionId)) {
+            throw new Error("No end of it yet");
+          }
+        },
+        { isTransient: () => true },
+      )
+        .catch((err: unknown) => {
+          Internal.log.debug("Could not read how the turn ended:", err);
+        })
+        .finally(() => {
+          // Left for another chat meanwhile.
+          if (!open()) return;
+          settleMissedEnd(sessionId);
+          retireOffers(promptId);
+          turnTimer.end(promptId);
+          const { read, turn } = last;
+          const opened = activeIdRef.current === promptId;
+          // By what the log has of it, not by what was seen of it here: the
+          // connection can go before its first word. With no log to say, a
+          // turn seen to begin is in the chat's messages.
+          const kept =
+            read !== null && (read.log === null ? opened : turn !== "absent");
+          if (kept) {
+            chatRef.current?.loadEndedTurn(read.shown);
+            takeServerMessages(sessionId, read.messages);
+          }
+          if (!kept || (read.log !== null && turn !== "ended")) {
+            // Not in the log, the message may not have arrived: it stays in
+            // the chat, to be sent again.
+            if (kept || !opened) {
+              chatRef.current?.startAssistantMessage(promptId);
+            }
+            chatRef.current?.errorAssistantMessage(
+              promptId,
+              "The connection to the assistant was lost before its answer came.",
+            );
+          }
+          // What was asked is told from what is asked next by the log as it
+          // is now.
+          if (kept && read.log !== null)
+            askedTurnsRef.current.logRead(read.log);
+          activeIdRef.current = null;
+          ownedPromptIdsRef.current.delete(promptId);
+          setInFlightPrompt(null);
+          setIsStreaming(false);
+        });
+    }
 
     /** The resumed turn's held events, in the order they came. */
     function playHeld(resuming: { held: AIServerMessage[] | null }) {
@@ -3587,7 +4133,6 @@ export function useAI(
       // Uploading an image attaches binary data to the session on the server,
       // so it counts as "using" the session — mint the id now if still unborn.
       let sid = sessionIdRef.current;
-      const wasUnborn = sid == null;
       if (sid == null) {
         sid = randomUUID();
         sessionIdRef.current = sid;
@@ -3626,9 +4171,9 @@ export function useAI(
         throw new Error(`Upload failed: ${res.status} ${res.statusText}`);
       }
       const body = (await res.json()) as { key: string };
-      if (wasUnborn) {
-        onSessionBornRef.current?.(sid);
-      }
+      // Not if another chat was opened while it uploaded: the URL and the
+      // tray are that chat's now.
+      if (sessionIdRef.current === sid) bornNow(sid);
       sessionFilesRef.current.set(body.key, file);
       // A Sketchpad's box can show it, and name it, from now on.
       sketchpadsStateRef.current?.addSessionImage({
@@ -3638,7 +4183,7 @@ export function useAI(
       });
       return body;
     },
-    [getDirectFileUploadSettings],
+    [getDirectFileUploadSettings, bornNow],
   );
   uploadAiImageRef.current = uploadAiImage;
   // A file put in a Sketchpad's box goes into this chat's session first.
@@ -3663,6 +4208,8 @@ export function useAI(
        * queue: its picked element, rather than whatever is picked now.
        */
       context?: SendContext,
+      /** The comments written for this message, taken off the tray. */
+      comments: readonly AssistantComment[] = [],
     ): boolean => {
       // No reachable provider means no key is configured for any of them. Refuse
       // here rather than send a prompt the server will refuse: this way the chat
@@ -3683,7 +4230,6 @@ export function useAI(
       // Lazily mint the session id on the first send so unborn sessions don't
       // appear in the URL or on the server until the user actually says something.
       let sid = sessionIdRef.current;
-      const wasUnborn = sid == null;
       if (sid == null) {
         sid = randomUUID();
         sessionIdRef.current = sid;
@@ -3704,11 +4250,14 @@ export function useAI(
           ? followUp.rideAlong(checksProposal)
           : null;
       const contentBlocks = withRideAlong(
-        promptContentBlocks(
-          content,
-          attachments,
-          pointedAt,
-          pickedSourcesOf(pointedAt),
+        withComments(
+          promptContentBlocks(
+            content,
+            attachments,
+            pointedAt,
+            pickedSourcesOf(pointedAt),
+          ),
+          comments,
         ),
         rideAlong?.text ?? null,
       );
@@ -3732,6 +4281,22 @@ export function useAI(
       }
       /** Whether a page check reads the preview after this turn's changes. */
       const pageChecked = inCodeMode && pageCheckRef.current.canCheck();
+      const phase = inCodeMode ? "code" : "content";
+      /*
+       * A new session in a conversation carried on from the setup on
+       * val.build (`conversationThread.ts`): its first prompt names the
+       * setup, or the session it carries on, and content seeds it from
+       * their summaries. Not "unborn": an image attached first mints the
+       * session's id at its upload, and the first prompt is still its first.
+       */
+      const threadFields = promptThreadFields(conversationThread(), sid, phase);
+      /** The first version of a new site is being built: its steps are shown. */
+      // In the setup's own conversation: another chat builds something else.
+      const setupBuild =
+        inCodeMode && setupBuildingNow() && conversationThread() !== null;
+      /** The editing tour can be shown: in the shell, where the project offers it. */
+      const tourAvailable =
+        shellTourRef.current !== null && valReads.isTourOffered();
       const message: AIPromptMessage = {
         type: "ai_prompt",
         message: contentBlocks,
@@ -3743,6 +4308,13 @@ export function useAI(
         // service that does not know them drops the fields.
         reportToolCallProgress: true,
         reportThinking: true,
+        // The free AI pill moves with each step, and on free AI the phase
+        // picks Val's model for the turn (valbuild/home
+        // `docs/plans/free-ai-credits.md`). On a key of one's own the phase
+        // is only recorded.
+        reportCredits: true,
+        phase,
+        ...threadFields,
         // What the server may run itself: it goes on while the tab reloads.
         serverTools: [...SERVER_TOOLS],
         // Makes a new chat the proposal's; ignored for one that exists.
@@ -3779,6 +4351,8 @@ export function useAI(
               guides: shellTourRef.current !== null,
               projectInstructions: projectContext?.instructions ?? null,
               projectMap: projectContext?.mapText ?? null,
+              setupBuild,
+              tour: tourAvailable,
             }),
             tools: assistantTools({
               guides: shellTourRef.current !== null,
@@ -3789,6 +4363,8 @@ export function useAI(
               pageCheck: pageChecked,
               webSearch: valReads.getAssistantSettings().webSearch === true,
               webSearchSetting: valReads.getWebSearchSetting(),
+              setupBuild,
+              tour: tourAvailable,
             }),
           },
         ],
@@ -3797,7 +4373,8 @@ export function useAI(
       offeredToolsRef.current.offer(message.id, message.agents[0]?.tools ?? []);
       const sent = sendWsMessage(message);
       if (sent) {
-        inFlightPromptIdRef.current = message.id;
+        setInFlightPrompt(message.id);
+        askedTurnsRef.current.sent(message.id, contentBlocks);
         ownedPromptIdsRef.current.add(message.id);
         if (inCodeModeRef.current) turnTimer.start(message.id);
         rideAlong?.sent();
@@ -3807,13 +4384,26 @@ export function useAI(
         }
       }
       // Notify the session was "born" only after a successful send so a failed
-      // first send doesn't leak an empty session id into the URL.
-      if (sent && wasUnborn) {
-        onSessionBornRef.current?.(sid);
+      // first send doesn't leak an empty session id into the URL. A retry
+      // of it, under the same id, is what tells it.
+      if (
+        sent &&
+        (threadFields.setup !== undefined ||
+          threadFields.continues !== undefined)
+      ) {
+        noteThreadSessionBorn(sid, phase);
       }
+      if (sent) bornNow(sid);
       return sent;
     },
-    [chatModel, chatRef, sendWsMessage, lockModel, refreshProjectContext],
+    [
+      chatModel,
+      chatRef,
+      sendWsMessage,
+      lockModel,
+      refreshProjectContext,
+      bornNow,
+    ],
   );
 
   /**
@@ -3828,17 +4418,22 @@ export function useAI(
       attachments: ChatMessageAttachment[] | undefined,
       context: SendContext | undefined,
       steerId: string,
+      /** The comments written for this message, taken off the tray. */
+      comments: readonly AssistantComment[] = [],
     ): boolean => {
       const promptId = inFlightPromptIdRef.current;
       const sessionId = sessionIdRef.current;
       if (promptId === null || sessionId === null) return false;
       const steeredAt = takePointedAt(context, pageRef.current);
       const blocks = steerContentBlocks(
-        promptContentBlocks(
-          content,
-          attachments,
-          steeredAt,
-          pickedSourcesOf(steeredAt),
+        withComments(
+          promptContentBlocks(
+            content,
+            attachments,
+            steeredAt,
+            pickedSourcesOf(steeredAt),
+          ),
+          comments,
         ),
       );
       // Nothing to say: the server refuses an empty steer.
@@ -3873,6 +4468,7 @@ export function useAI(
   useEffect(() => {
     const reconnected = isWsConnected && !wasConnectedRef.current;
     wasConnectedRef.current = isWsConnected;
+    if (!isWsConnected) strandedPromptRef.current = inFlightPromptIdRef.current;
     if (!reconnected) return;
     for (const message of steerLedgerRef.current.toResend()) {
       sendWsMessage(message);
@@ -3916,6 +4512,7 @@ export function useAI(
     if (id === null) {
       const streamingId = activeIdRef.current;
       if (streamingId !== null) {
+        retireOffers(streamingId);
         chatRef.current?.completeAssistantMessage(streamingId, {
           stopped: true,
         });
@@ -3926,6 +4523,7 @@ export function useAI(
     }
     const sent = sendWsMessage({ type: "ai_cancel", id });
     if (!sent) {
+      retireOffers(id);
       // Its guides too, as the `ai_cancelled` branch retires them.
       for (const [toolCallId, turnId] of Array.from(
         pendingQuestionsRef.current.entries(),
@@ -3944,12 +4542,12 @@ export function useAI(
         });
       }
       chatRef.current?.completeAssistantMessage(id, { stopped: true });
-      inFlightPromptIdRef.current = null;
+      setInFlightPrompt(null);
       activeIdRef.current = null;
       setIsStreaming(false);
     }
     return true;
-  }, [sendWsMessage, chatRef, refuseHeldPageRequests]);
+  }, [sendWsMessage, chatRef, refuseHeldPageRequests, retireOffers]);
 
   /**
    * The person answered the Studio's question about a call it held -- after
@@ -4227,20 +4825,63 @@ export function useAI(
     [answerCodeModeRequest],
   );
 
+  /**
+   * An offer card's answer (`OfferCard`): Show me starts the tour, Sketch it
+   * together lets the assistant draft; Not now and Just build it are kept,
+   * so neither is offered again. `false` when the call is not an offer.
+   */
+  const answerOffer = useCallback(
+    (toolCallId: string, accepted: boolean): boolean => {
+      const offer = offersRef.current.take(toolCallId);
+      if (offer === undefined) return false;
+      pendingQuestionsRef.current.delete(toolCallId);
+      const state = accepted ? "accepted" : "declined";
+      chatRef.current?.setOffer(offer.messageId, toolCallId, {
+        kind: offer.kind,
+        text: OFFER_COPY[offer.kind].asked,
+        state,
+      });
+      if (offer.kind === "tour") {
+        if (accepted) shellTourRef.current?.start(editingTourNow(offer.step));
+        else markTour("dismissed");
+      } else if (!accepted) {
+        // The chat may have got its id since the card was shown.
+        const sessionId = offer.sessionId ?? sessionIdRef.current;
+        if (sessionId !== null) justBuildRef.current.add(sessionId);
+      }
+      const sent = sendWsMessage({
+        type: "ai_tool_result",
+        toolCallId,
+        result: offerResult(offer.kind, state),
+      });
+      if (!sent) {
+        failUndeliveredQuestion(offer.messageId);
+        return true;
+      }
+      chatRef.current?.completeToolCall(offer.messageId, toolCallId);
+      return true;
+    },
+    [sendWsMessage, failUndeliveredQuestion, editingTourNow],
+  );
+
   /** A `show_guide` card's buttons. See `GuideRequestCard`. */
   const guideActions = useMemo<GuideCardActions>(
     () => ({
       start: (toolCallId) => {
+        if (answerOffer(toolCallId, true)) return;
         const tour = shellTourRef.current;
         if (tour !== null) guidesRef.current.get(toolCallId)?.start(tour);
       },
-      decline: (toolCallId) => guidesRef.current.get(toolCallId)?.decline(),
+      decline: (toolCallId) => {
+        if (answerOffer(toolCallId, false)) return;
+        guidesRef.current.get(toolCallId)?.decline();
+      },
       stop: (toolCallId) => {
         const tour = shellTourRef.current;
         if (tour !== null) guidesRef.current.get(toolCallId)?.stop(tour);
       },
     }),
-    [],
+    [answerOffer],
   );
 
   // Reject any pending ask_user_question tool calls. ask_user_question sets
@@ -4264,6 +4905,7 @@ export function useAI(
         call.retire(shellTourRef.current);
       }
       guidesRef.current.clear();
+      offersRef.current.clear();
       pendingQuestionsRef.current.clear();
       codeModeRequestsRef.current.clear();
       gatedCallsRef.current.clear();
@@ -4294,8 +4936,14 @@ export function useAI(
     if (id === null) return;
     sendWsMessage({ type: "ai_cancel", id });
     turnTimer.end(id);
+    // Not heard of again here, and it may be the one that builds the site.
+    noteSetupEvent({ type: "turn-ended", ok: false }, sessionIdRef.current);
+    noteTurnEnded(
+      { status: "failed", reason: BUILD_STOPPED },
+      sessionIdRef.current,
+    );
     ownedPromptIdsRef.current.delete(id);
-    inFlightPromptIdRef.current = null;
+    setInFlightPrompt(null);
     if (activeIdRef.current === id) activeIdRef.current = null;
     setIsStreaming(false);
   }, [sendWsMessage, turnTimer]);
@@ -4304,12 +4952,14 @@ export function useAI(
     leaveRunningTurn();
     rejectPendingQuestions("User started a new session.");
     sessionIdRef.current = null;
+    askedTurnsRef.current.reset();
     setCurrentSessionId(null);
     lockModel(null);
     serverMessagesRef.current = [];
     setServerMessages([]);
     setTurnBy(null);
     chatRef.current?.clearMessages();
+    reportedSessionRef.current = null;
     onSessionClearedRef.current?.();
   }, [chatRef, rejectPendingQuestions, lockModel, leaveRunningTurn]);
 
@@ -4359,12 +5009,14 @@ export function useAI(
       if (sessionIdRef.current !== sessionId) lockModel(null);
       sessionIdRef.current = sessionId;
       setCurrentSessionId(sessionId);
+      askedTurnsRef.current.reset();
       chatRef.current?.clearMessages();
       setIsLoadingSession(true);
       try {
         const res = await readChat(sessionId);
         chatRef.current?.loadMessages(res.shown);
         takeServerMessages(sessionId, res.messages);
+        reportedSessionRef.current = sessionId;
         onSessionBornRef.current?.(sessionId);
         return res.messages;
       } catch (err) {
@@ -4372,6 +5024,7 @@ export function useAI(
         sessionIdRef.current = null;
         setCurrentSessionId(null);
         chatRef.current?.clearMessages();
+        reportedSessionRef.current = null;
         onSessionClearedRef.current?.();
         return null;
       } finally {
@@ -4408,6 +5061,7 @@ export function useAI(
     });
     return () => {
       sendWsMessage({ type: "ai_unwatch_session", sessionId });
+      reportWatched(null);
       if (watchedSessionIdRef.current === sessionId) {
         watchedSessionIdRef.current = null;
         setWatchedSessionId(null);
@@ -4465,6 +5119,7 @@ export function useAI(
             return null;
           },
         );
+        if (transcript !== null) noteJustBuild(sid, transcript.entries);
         if (stopped || sessionIdRef.current !== sid) return;
         chatRef.current?.loadMessages(
           chatMessagesOf(
@@ -4489,6 +5144,7 @@ export function useAI(
     aiGetSessionTranscript,
     chatRef,
     takeServerMessages,
+    noteJustBuild,
   ]);
 
   /** Everyone in the open chat, and in each listed chat: `together`. */
@@ -4581,12 +5237,37 @@ export function useAI(
     }
   }, [isChatEnabled, isWsConnected]);
 
+  // Whether the first version's turn may still run (`setupMode.ts`).
+  const anyTurnRunning = promptInFlight || turnBy !== null || isStreaming;
+  // Asked again as the thread moves: it says whose chat this is.
+  const chatThread = useConversationThread();
+  useEffect(() => {
+    reportSetupTurnRunning(anyTurnRunning, currentSessionId);
+  }, [anyTurnRunning, currentSessionId, chatThread]);
+  // Lost, and coming back by itself: the setup's window says so. Not before
+  // it was ever up, which is the Studio opening.
+  const everConnectedRef = useRef(false);
+  useEffect(() => {
+    if (isWsConnected) everConnectedRef.current = true;
+    reportAssistantConnected(isWsConnected || !everConnectedRef.current);
+  }, [isWsConnected]);
+
   return {
     sendMessage,
+    /**
+     * A chat as it is shown when opened (`readChat`), without opening it: an
+     * earlier session of a thread, drawn as it was (`useThreadInChat`).
+     */
+    readChatMessages,
     steerMessage,
     captureSendContext,
     uploadAiImage,
     isStreaming,
+    /**
+     * A turn runs in the open chat: this tab's, from the moment it is sent,
+     * or someone else's in a proposal's shared chat.
+     */
+    turnRunning: promptInFlight || turnBy !== null,
     /** Stop the running prompt. False when there is nothing running. */
     cancel,
     isLoadingSession,

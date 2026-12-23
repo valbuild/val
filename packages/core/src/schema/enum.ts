@@ -11,6 +11,12 @@ import {
   ValidationError,
   ValidationErrors,
 } from "./validation/ValidationError";
+import {
+  AccessFlag,
+  AccessFlagInput,
+  serializeAccessFlags,
+  toAccessFlag,
+} from "../access/accessFlag";
 
 export type SerializedEnumSchema = {
   type: "enum";
@@ -35,6 +41,10 @@ export type SerializedEnumSchema = {
   customValidate?: boolean;
   readonly?: boolean;
   hidden?: boolean;
+  /** `.readonly({ unless })`: read-only except for holders of one of these. */
+  readonlyUnless?: string[];
+  /** `.hidden({ unless })`: hidden except for holders of one of these. */
+  hiddenUnless?: string[];
   description?: string;
 };
 
@@ -62,8 +72,8 @@ export class EnumSchema<Src extends string | null> extends Schema<Src> {
     private readonly values: readonly string[],
     private readonly opt: boolean = false,
     private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
-    private readonly isReadonly: boolean = false,
-    private readonly isHidden: boolean = false,
+    private readonly isReadonly: AccessFlag = false,
+    private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
     /** Set by `.locales(...)`: the language each value means. */
@@ -384,7 +394,8 @@ export class EnumSchema<Src extends string | null> extends Schema<Src> {
     );
   }
 
-  readonly(isReadonly: boolean = true): EnumSchema<Src> {
+  readonly(flag: AccessFlagInput = true): EnumSchema<Src> {
+    const isReadonly = toAccessFlag(flag);
     return new EnumSchema<Src>(
       this.values,
       this.opt,
@@ -398,7 +409,8 @@ export class EnumSchema<Src extends string | null> extends Schema<Src> {
     );
   }
 
-  hidden(isHidden: boolean = true): EnumSchema<Src> {
+  hidden(flag: AccessFlagInput = true): EnumSchema<Src> {
+    const isHidden = toAccessFlag(flag);
     return new EnumSchema<Src>(
       this.values,
       this.opt,
@@ -553,8 +565,7 @@ export class EnumSchema<Src extends string | null> extends Schema<Src> {
       customValidate:
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
-      readonly: this.isReadonly,
-      hidden: this.isHidden,
+      ...serializeAccessFlags(this.isReadonly, this.isHidden),
       description: this.description,
     };
   }

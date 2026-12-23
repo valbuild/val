@@ -212,6 +212,12 @@ export type PageWorkspaceProps = {
   onUseContent?: () => void;
   /** Code mode: the preview's frame is in the proposal's colour. */
   codeMode?: boolean;
+  /**
+   * Setup mode (`hooks/setupMode.ts`): `bare` while the prompt card is over
+   * the preview -- the page alone, the whole screen under a minimal top bar
+   * -- and `pill` while the first version is built, in the preview's header.
+   */
+  setup?: { kind: "bare" } | { kind: "pill"; pill: ReactNode };
   /** Close Content's sheet, handing the room back to the pane beside it. */
   onFoldContent?: () => void;
   /**
@@ -334,6 +340,7 @@ export function PageWorkspace({
   codeMode = false,
   onFoldContent,
   onRevealContent,
+  setup,
 }: PageWorkspaceProps) {
   const isPhone = breakpoint === "mobile";
   const reducedMotion = usePrefersReducedMotion();
@@ -1037,7 +1044,9 @@ export function PageWorkspace({
       reloadable={renderCanvas !== undefined}
       onReload={onPreviewReload}
       onPageClick={() => setSelectedFieldId(null)}
-      tone={codeMode ? "proposal" : undefined}
+      tone={codeMode && setup?.kind !== "bare" ? "proposal" : undefined}
+      bare={setup?.kind === "bare"}
+      headerCenter={setup?.kind === "pill" ? setup.pill : undefined}
       renderPage={(viewport) =>
         renderCanvas?.({
           ...viewport,
@@ -1297,10 +1306,15 @@ export function PageWorkspace({
            * where it used to sit 6px off on the left and 12px off on the
            * right, which reads as the divider being nudged towards the page.
            */
-          "min-w-0 flex-1 pt-20 pb-14 pl-1.5 pr-3",
+          setup?.kind === "bare"
+            ? // Under the setup's top bar, and nothing else around it.
+              "min-w-0 flex-1 px-3 pt-[4.25rem] pb-3"
+            : "min-w-0 flex-1 pt-20 pb-14 pl-1.5 pr-3",
           // With Content switched off the preview starts where it would
           // have: clear of the rail, or of the gutter.
-          contentHidden && (breakpoint === "desktop" ? "pl-[5.5rem]" : "pl-3"),
+          setup?.kind !== "bare" &&
+            contentHidden &&
+            (breakpoint === "desktop" ? "pl-[5.5rem]" : "pl-3"),
           split
             ? "scale-100 opacity-100"
             : "invisible pointer-events-none scale-95 opacity-0",

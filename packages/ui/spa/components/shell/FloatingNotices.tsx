@@ -29,7 +29,7 @@ export type FloatingNoticeItem = {
 
 /**
  * The open notices, bottom right above the status bar, newest at the
- * bottom. Under the panels (`z-window`, below their `z-full`): a panel
+ * bottom, scrolling once they are taller than the window allows. Under the panels (`z-window`, below their `z-full`): a panel
  * opened over one covers it rather than the other way round.
  */
 export function FloatingNotices({
@@ -46,6 +46,10 @@ export function FloatingNotices({
     <div
       className={cn(
         "absolute z-window flex w-[28rem] max-w-[calc(100%-1.5rem)] flex-col gap-2",
+        // However many there are (a request each, besides the rest), the
+        // stack stays on screen and scrolls, rather than pushing the top
+        // ones, and their buttons, above the window.
+        "max-h-[calc(100dvh-8rem)] overflow-y-auto overscroll-contain",
         className,
       )}
     >
@@ -53,7 +57,7 @@ export function FloatingNotices({
         <div
           key={notice.id}
           className={cn(
-            "relative rounded-lg bg-bg-float shadow-xl",
+            "relative shrink-0 rounded-lg bg-bg-float shadow-xl",
             "animate-in fade-in-0 slide-in-from-bottom-4 duration-300",
             // Room for the dismiss button in the notice's own heading.
             "[&>section]:pr-10",

@@ -1,5 +1,110 @@
 # @valbuild/shared
 
+## 0.165.0
+
+### Patch Changes
+
+- [#1218](https://github.com/valbuild/val/pull/1218) [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816) Thanks [@freekh](https://github.com/freekh)! - MCP: agents can change an app's code, not only its content. On a project on Val Build, the app's MCP endpoint now has the code tools the Studio's assistant has:
+
+  - `create_proposal` opens a proposal for one piece of work, named by the agent ("New gallery page"), and `proposal_status` says where it is.
+  - `list_files`, `read_file` and `search_code` read the app's code.
+  - `write_files` and `edit_file` change it, and `build_proposal` builds it on Val Build.
+
+  Code only ever changes in a proposal, never on the site, and an agent never publishes it: a person reviews and publishes the proposal from the Studio or admin.val.build. The writes and the build run at the proposal's own address, which admin.val.build's `call_app_tool` reaches with `proposal: "<name>"`. Writes need the `val:write` scope.
+
+  Also fixed: at a proposal's address, the MCP endpoint now acts in that proposal. Before, a content edit made through it went to the site's pending changes.
+
+  For other hosts, `@valbuild/server` exports `createValProposalsApi`: the proposals API as a verified person, through the same code the Studio's `/proposals-api` route uses.
+
+- Updated dependencies [[`6babce4`](https://github.com/valbuild/val/commit/6babce47d0e4e5fcdb8031ce9a78c48ce6694173)]:
+  - @valbuild/core@0.165.0
+
+## 0.164.0
+
+### Patch Changes
+
+- [#1214](https://github.com/valbuild/val/pull/1214) [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f) Thanks [@freekh](https://github.com/freekh)! - **A developer's push no longer reads as "Publishing broke the site".** On a site connected to GitHub, when a developer has pushed a change to the content files that is not live yet, Val does not publish on top of it. The Studio used to show that as a red "Publishing broke the site" and point you to a proposal. Now it says **Not published yet** and names the file the developer changed. Your changes stay where they are, and **Try again** publishes them once the developer's change is live. The status bar shows it as waiting, not as an error. A branch protection that refuses Val's push is shown the same way.
+
+  This needs the matching change on Val Build. Until it is live, the Studio shows these publishes as before.
+
+## 0.162.0
+
+### Patch Changes
+
+- [#1198](https://github.com/valbuild/val/pull/1198) [`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461) Thanks [@freekh](https://github.com/freekh)! - `val publish` no longer rebuilds the dependency layer when nothing it is built from has changed. It hashes the lockfile, the installed versions of the dependencies the site imports, their stylesheets, the platform's base layer and the builder's version, and declares that key with the layer. When Val Build hands the same key back, the publish names the layer Val Build already holds instead of building it, which saves several seconds per publish on a CI runner.
+
+  A project without a lockfile, or with a dependency linked in from a workspace rather than installed, always builds its layer. `val publish --rebuild-layer` builds it regardless.
+
+- [#1197](https://github.com/valbuild/val/pull/1197) [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77) Thanks [@freekh](https://github.com/freekh)! - `val publish --timings` prints how long each step of the publish took once it ends: validating, typechecking, building the dependency layer and the site, uploading, and content's check of the build. `--timings-file <path>` writes the same steps as JSON, with when each one started, so a CI job can keep them. Both work on a publish that fails too. Where content reports how long its own verify and promote steps took, they are listed under each.
+
+## 0.161.0
+
+### Minor Changes
+
+- [#1187](https://github.com/valbuild/val/pull/1187) [`eb882a0`](https://github.com/valbuild/val/commit/eb882a0a033ddf207395b78d35ec733553491bb7) Thanks [@freekh](https://github.com/freekh)! - Roles and permissions: decide in the settings module who may do what in the Studio.
+
+  ```ts
+  export default c.define("/settings.val.ts", s.settings(), {
+    access: {
+      roles: {
+        editor: ["val:main:write"],
+        admin: ["val:settings:read", "val:settings:write"],
+      },
+      members: {
+        "ola@company.com": {
+          roles: ["editor"],
+          locales: { "en-US": "read", "nb-NO": "write" },
+        },
+      },
+      default: ["editor"],
+    },
+  });
+  ```
+
+  - `roles` are sets of permissions. Val's own are `val:main:write`,
+    `val:proposal:write`, `val:proposal:merge`, `val:publish`,
+    `val:assistant:use`, `val:assistant:code-mode`, `val:settings:read` and
+    `val:settings:write`. A project can add its own.
+  - `members` are keyed by profile id or email, and can be limited to reading or
+    writing some languages.
+  - `default` is given to everyone, on top of their own roles.
+  - `.hidden({ unless: "permission" })` and `.readonly({ unless: "permission" })`
+    work on every schema, so a field can be shown or editable only to some
+    people.
+
+  In the Studio, what someone may not change is read-only, with a lock that says
+  why and who can change it. Settings has an **Access** tab for managing roles
+  and members. In a project on Val Build, anyone who lacks something can
+  **Request access** from the people who can give it to them. The request is
+  emailed, and the people asked see it in their Studio, where they can open
+  Access on that person or decline. The person who asked is told when it is
+  granted or declined.
+
+  Access is checked in the Studio only. It decides what the Studio offers, not
+  what the server accepts.
+
+### Patch Changes
+
+- Updated dependencies [[`eb882a0`](https://github.com/valbuild/val/commit/eb882a0a033ddf207395b78d35ec733553491bb7)]:
+  - @valbuild/core@0.161.0
+
+## 0.159.14
+
+### Patch Changes
+
+- [#1194](https://github.com/valbuild/val/pull/1194) [`4d20221`](https://github.com/valbuild/val/commit/4d202212e75479ea618da89bd487a6162a26852c) Thanks [@freekh](https://github.com/freekh)! - **Code mode's TypeScript answers read better.** When the assistant asks where a component is used, each place is listed once: a closing tag such as `</LinkButton>` is no longer counted as a separate use, and a line that names the component twice appears once. When it asks what a prop accepts, the values come in the order they were declared (`"xs" | "sm" | "md" | "lg"`) instead of the order TypeScript happened to meet them.
+
+- [#1196](https://github.com/valbuild/val/pull/1196) [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d) Thanks [@freekh](https://github.com/freekh)! - Val Build can now explain an error in its own words, with a link to where it is fixed, and the Studio shows that explanation instead of "Could not publish".
+
+  The first error explained this way is a GitHub repository Val Build cannot read. This happens when Val's GitHub app has lost access to the repository, for example after the repository was removed from the app's list of repositories on GitHub. Every publish fails until access is restored. The Studio now shows what is wrong and who can fix it, in a message that stays until you close it, with a button to the project's repository settings in Val Build. That page checks access straight away and links to the place on GitHub where it is restored. Your changes are kept, so you can publish again once that is fixed.
+
+  When saving a change fails for a reason Val Build explains, the notice shows the same button, and offers "Try again" only when trying again can help.
+
+  The server log now also says why a `.val.ts` file could not be read and at which commit. Before, it only said `Could not find file … in response`.
+
+- Updated dependencies [[`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb)]:
+  - @valbuild/core@0.159.14
+
 ## 0.159.13
 
 ### Patch Changes

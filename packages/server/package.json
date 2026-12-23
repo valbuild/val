@@ -37,7 +37,7 @@
     ],
     "exports": true
   },
-  "version": "0.159.13",
+  "version": "0.165.2",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "jest",
@@ -54,7 +54,6 @@
     "@valbuild/ui": "workspace:*",
     "chokidar": "^5.0.0",
     "image-size": "^2.0.3",
-    "minimatch": "^10.2.6",
     "sucrase": "^3.35.1",
     "typescript": "^6.0.3",
     "zod": "^4.6.6",

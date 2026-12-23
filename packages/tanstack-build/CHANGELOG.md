@@ -1,5 +1,39 @@
 # @valbuild/tanstack-build
 
+## 0.164.0
+
+### Patch Changes
+
+- [#1093](https://github.com/valbuild/val/pull/1093) [`235e13c`](https://github.com/valbuild/val/commit/235e13c65d048726561191df9d4089ad786cba43) Thanks [@freekh](https://github.com/freekh)! - `val publish` fixes, from moving a real TanStack Start site onto Val:
+
+  - **`@config` / `@plugin` with a relative path works.** `@config "../tailwind.config.js"`
+    in `src/styles.css` is resolved from the stylesheet, as under Vite. When it
+    cannot be resolved, the error says whether the file does not exist or the
+    package is not installed.
+  - **No warning for TanStack Start's `tanstack-start-manifest:v`.** It is
+    left external on purpose, and the publish no longer prints an
+    `UNRESOLVED_IMPORT` for it.
+  - **Build tools in `dependencies` are left out of the dependency layer.** A
+    Vite plugin, `vite` or `tailwindcss` that nothing imports is no longer
+    bundled, and the publish says to move it to `devDependencies`. So does the
+    warning for any dependency nothing imports that cannot be bundled.
+
+## 0.162.0
+
+### Patch Changes
+
+- [#1198](https://github.com/valbuild/val/pull/1198) [`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461) Thanks [@freekh](https://github.com/freekh)! - `val publish` no longer rebuilds the dependency layer when nothing it is built from has changed. It hashes the lockfile, the installed versions of the dependencies the site imports, their stylesheets, the platform's base layer and the builder's version, and declares that key with the layer. When Val Build hands the same key back, the publish names the layer Val Build already holds instead of building it, which saves several seconds per publish on a CI runner.
+
+  A project without a lockfile, or with a dependency linked in from a workspace rather than installed, always builds its layer. `val publish --rebuild-layer` builds it regardless.
+
+## 0.159.15
+
+### Patch Changes
+
+- [#1199](https://github.com/valbuild/val/pull/1199) [`bc25ecf`](https://github.com/valbuild/val/commit/bc25ecfb5ed6247f1fb565c60a1de0ccc611eb5a) Thanks [@freekh](https://github.com/freekh)! - A dependency that `require`s React, or any other module the platform's base layer carries, no longer stops a hosted site's server before its first page.
+
+  A webpack UMD bundle such as `@typeform/embed-react` does `module.exports = t(require("react"))` in its CommonJS branch. The dependency layer left that `require` of the base layer's React as a call the isolate cannot answer, so the site's server stopped with "Calling `require` for "../vendor/react.js" in an environment that doesn't expose the `require` function". A `require` of a base-layer module is now answered by the base chunk itself, in the server's build and the browser's.
+
 ## 0.159.12
 
 ### Patch Changes

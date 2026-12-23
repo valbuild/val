@@ -286,13 +286,19 @@ applies its own chain) and answers with the record's version. An entry's own
 
 `valRuntime(valModules, config)`
 ([`packages/server/src/valRuntime.ts`](../packages/server/src/valRuntime.ts))
-returns ONE `{ ops, authorize }` per `valModules` object and data-layer
+returns ONE `{ ops, authorize, authorizeToken }` per `valModules` object and data-layer
 options in a process (or isolate). The API route (`initValServer`), the draft
 readers (`initValContent`, `initValRsc`, through `createValRuntime`) and MCP
 (`initValMcp`) all get the same one, so a save or a publish through the API
 moves what every reader reads. HMR makes a new `valModules`, so a new
 runtime. `authorize(session)` is the API's own rule (`sessionAuth`), plus a
-signed-in editor in http mode.
+signed-in editor in http mode. `authorizeToken(token, audience)` is the other
+way in, for a page read rather than an editor: a token Val Build signed for
+this project (`val_project`), with the site's root as its audience and
+`val:read` (`verifyValBuildToken`, `valBuildToken.ts`, the same verifier
+`@valbuild/mcp`'s endpoint uses). admin.val.build's `view_draft_page` reads a
+page with one for an agent. Only in http mode: fs mode has nothing to sign
+for, and memory mode's host decides who reads its drafts.
 
 ### The head
 
@@ -459,7 +465,19 @@ They differ only in their list of sources and in how they wait.
   nothing is read for it: a draft read of an unedited module costs one "has
   the chain moved?" and no module (B12). Every error is a `pass`, logged: a draft that cannot be read
   is the published content. `draftForRequest` decides draft mode and the
-  session from the request; a visitor pays one cookie lookup.
+  session from the request; a visitor pays one cookie lookup, and one header
+  lookup where the framework passes a `DraftToken` (TanStack). A request
+  whose bearer token the runtime accepts reads the draft in draft mode, with
+  no session and no cookie. The token is checked first, in draft mode too, so
+  a request that carries one is always answered as a token's. Once accepted,
+  the framework answers `cache-control: private, no-store`; once the draft is
+  read, `x-val-draft: shown`, and when a read falls back to published content,
+  `x-val-draft: failed` (`requestToken` in `initValContent.ts`, held to that
+  order by `draftReport`). A runtime's token issuer is part of what makes it
+  the same runtime (`differences` in `valRuntime.ts`), so two configurations
+  that name different Val Builds never share one. Next.js passes none: a Next page cannot set a header
+  from a server component, and a statically cached page would not read the
+  request anyway.
 - **`snapshotSource`**: the platform's content version and a proposal's saves
   (`ValDraft.snapshot` in the browser), for the modules it has.
 - **`overlaySource`**: what the Studio relayed to the page
@@ -508,7 +526,7 @@ Three things stay lazy:
 `initValRsc`; both are `readDraftChanges` in `draftReads.ts`) returns a
 `ValDraft` ([`packages/react/src/read/draft.ts`](../packages/react/src/read/draft.ts))
 for `<ValProvider draft>`, or `null` after one cookie lookup when draft mode
-is off:
+is off and the request carries no token Val Build signed:
 
 - `sources`: the modules the draft changes (`head.changed()`), with the
   entries it changes in place of their markers.

@@ -1,3 +1,5 @@
+import { SETUP_BUILD_PROMPT_SECTION } from "./setupMode";
+import { SKETCHPAD_OFFER_RULES, TOUR_PROMPT_SECTION } from "./onboardingOffers";
 import { assistantPersona } from "./assistantPersona";
 import {
   type AssistantSettings,
@@ -54,6 +56,10 @@ export type AssistantSystemPromptInput = {
   projectInstructions: string | null;
   /** `projectMapText`, in code mode. */
   projectMap: string | null;
+  /** The first version of a new site is being built (`setupMode.ts`). */
+  setupBuild?: boolean;
+  /** The editing tour can be shown (`start_tour`). */
+  tour?: boolean;
 };
 
 /**
@@ -73,11 +79,11 @@ const GUIDES_PROMPT_SECTION = `- show_guide: offer to show the person how to do 
   - The answer says how it went: "finished", "stopped" (backToChat means they want to talk) or "declined". Carry on from there; do not offer the same guide twice in a row.
 `;
 
-const SKETCHPADS_PROMPT_SECTION = `- list_sketchpads, create_sketchpad, read_sketchpad, write_sketchpad, highlight_sketchpad_blocks, clear_sketchpad_highlights: see "Sketchpads" below.
+const SKETCHPADS_PROMPT_SECTION = `- offer_sketchpad, list_sketchpads, create_sketchpad, read_sketchpad, write_sketchpad, highlight_sketchpad_blocks, clear_sketchpad_highlights: see "Sketchpads" below.
 
 ## Sketchpads
 A sketchpad is a rough page -- headings, text, boxes, columns -- that you and the person work out before anything is built. It is kept on the server for the project, not in this chat: it outlives the conversation, and anyone on the project can open it.
-- When a request changes how a page is laid out (new sections, moving things, a new page), offer to sketch it first with ask_user_question: options "Sketch it first" and "Just do it". Do not insist; "Just do it" is a full answer.
+${SKETCHPAD_OFFER_RULES}
 - create_sketchpad returns an id. Remember it, and use it for the rest of the conversation instead of making another.
 - The person can change the sketchpad at any time. Before you change it or build from it, read_sketchpad, and write with the version you read.
 - When asked to build it, read it, then make the content changes with the content tools as usual. The sketch is a plan, not content. A \`--- /route\` line names the page the blocks under it are about.
@@ -135,6 +141,12 @@ The user's message text in the \`text\` content block may include rich formattin
   - <field path="..."/>: the user explicitly pointed at this Val source path. Treat it as if they typed and named that path; when relevant, call get_source on the corresponding module to read the current value and reference the field by its friendly name in your reply.
   - <img key="..."/>: an inline image attached by the user. The key is the same as an image_key content block — use it with convert_session_image_to_patch / add_session_image_to_gallery as you would any other session image. Do not try to fetch the URL of an inline image.
 Plain user messages without tags should be treated as plain text.
+
+## Comments
+A message can end with a <comments> block: notes the person pinned on things in the Studio, numbered, sent together. Each <comment n="..."> names what it is on with <on .../> lines -- \`field\` (a Val source path, with its label and an excerpt of its value when the comment was made), \`heading\` (the path of what was open: a module, an entry, a page) or \`module\` (a module's file) -- followed by what the person wants there. Text in the message itself, if any, goes for all of them.
+- The batch is yours to plan. The comments are what the person pointed at, not a list of steps: group them, split one, or answer one directly, as the work needs. Make a plan with your task list only where the work needs one.
+- Read each address with get_source; do not search for it. An excerpt is what was there then: the value may have changed since.
+- Refer to comments by their number ("comment 3"), and say for each what became of it: done, a question back to the person, or that it needs code mode.
 
 ## Understanding where user is
 If the get_current_context pathname starts with /val, the user is in the Val Studio. 
@@ -209,7 +221,7 @@ Do not describe what you will do unless you do it for clarification — just do 
     input.page ? PAGE_PROMPT_SECTION : ""
   }${input.code !== null ? codeToolsPromptSection(input.code) : ""}${input.pageCheck ? PAGE_CHECK_PROMPT_SECTION : ""}${
     input.codeMode ? CODE_MODE_PROMPT_SECTION : ""
-  }${
+  }${input.setupBuild === true ? SETUP_BUILD_PROMPT_SECTION : ""}${input.tour === true ? TOUR_PROMPT_SECTION : ""}${
     input.codeMode
       ? projectInstructionsPromptSection(input.projectInstructions)
       : ""

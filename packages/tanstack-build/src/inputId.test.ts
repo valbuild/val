@@ -52,6 +52,19 @@ describe("a build's id", () => {
     expect(await buildInputId(input())).toMatch(/^[0-9a-f]{32}$/);
   });
 
+  test("whatever a content service sends beside the layer the build reads", async () => {
+    // `inputKey` says what the layer was built from: the same layer, and so
+    // the same build, whatever it says. Spread from a wider object, as a
+    // parsed response reaches a build.
+    const answer = {
+      ...target,
+      project: { ...target.project, inputKey: "l1-0123" },
+    };
+    expect(await buildInputId(input({ target: answer }))).toBe(
+      await buildInputId(input()),
+    );
+  });
+
   test("whatever order the files are listed in", async () => {
     const reversed = Object.fromEntries(Object.entries(files).reverse());
     expect(await buildInputId(input({ files: reversed }))).toBe(

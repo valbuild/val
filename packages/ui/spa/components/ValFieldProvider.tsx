@@ -24,6 +24,7 @@ import {
 } from "@valbuild/core";
 import { useRemoteHost } from "./ValRemoteProvider";
 import { useValSystem, type ValSystem } from "../stores/react/SystemContext";
+import { useAccess } from "../hooks/useAccess";
 import { useStoreValue } from "../stores/react/useStoreValue";
 import { writePatch as writeFieldPatch } from "../stores/react/writePatch";
 import type { UploadProgress } from "../stores/PatchStore";
@@ -968,13 +969,18 @@ function useSchemaAtPathInternal(
   const ownId = useId();
   const seen = usePeek(val, path, creatorId ?? ownId);
   useEntryDemand(val, path, seen);
+  // The schema as this person sees it: `hidden` and `readonly` decided for
+  // them, so every field below reads the two booleans it always has.
+  const { asSeen } = useAccess();
 
   const resolvedSchemaAtPathRes = useMemo<ResolvedSchemaAtPathResult>(() => {
     if (val === null) {
       return { status: "loading" };
     }
     void schemaVersion;
-    const schema = val.system.schemaStore.get(moduleFilePath);
+    const storedSchema = val.system.schemaStore.get(moduleFilePath);
+    const schema =
+      storedSchema === undefined ? undefined : asSeen(storedSchema);
     if (schema === undefined) {
       // Before intake this is "not yet"; after it, there is no such module. The
       // timestamp is the only thing that tells them apart — see
@@ -1057,6 +1063,7 @@ function useSchemaAtPathInternal(
     schemaVersion,
     seen,
     sourceOverride,
+    asSeen,
     moduleFilePath,
     modulePath,
     sourcePath,
@@ -1142,6 +1149,7 @@ export function useSchemas():
   const val = useValSystem();
   const initializedAt = useInitialized(val);
   const schemaVersion = useSchemasVersion(val);
+  const { asSeenAll } = useAccess();
   return useMemo(() => {
     if (val === null || initializedAt === null) {
       return { status: "loading" };
@@ -1150,9 +1158,10 @@ export function useSchemas():
     // The store's own record, not a copy. The engine deep-cloned every schema on
     // every read of this; nothing downstream writes to a schema, so the clone
     // bought only the cost of copying the project's schemas on each keystroke
-    // that invalidated the cache.
-    return { status: "success", data: val.system.schemaStore.all() };
-  }, [val, initializedAt, schemaVersion]);
+    // that invalidated the cache. As this person sees it, which is that same
+    // record wherever access changes nothing.
+    return { status: "success", data: asSeenAll(val.system.schemaStore.all()) };
+  }, [val, initializedAt, schemaVersion, asSeenAll]);
 }
 
 /**
@@ -1178,13 +1187,15 @@ export function useModuleSchema(
     },
     [val],
   );
-  const getSnapshot = useCallback(
-    () =>
-      val === null || moduleFilePath === undefined
-        ? undefined
-        : val.system.schemaStore.get(moduleFilePath),
-    [val, moduleFilePath],
-  );
+  const { asSeen } = useAccess();
+  const getSnapshot = useCallback(() => {
+    if (val === null || moduleFilePath === undefined) {
+      return undefined;
+    }
+    const schema = val.system.schemaStore.get(moduleFilePath);
+    // Cached by the stored schema, so the snapshot is stable.
+    return schema === undefined ? undefined : asSeen(schema);
+  }, [val, moduleFilePath, asSeen]);
   return useSyncExternalStore(
     val === null ? noopSubscribe : subscribe,
     getSnapshot,

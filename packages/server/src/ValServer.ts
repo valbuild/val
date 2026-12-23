@@ -55,6 +55,7 @@ import {
   type ProjectVersion,
   type ManifestJsonT,
   type StatManifestT,
+  type Problem,
 } from "@valbuild/shared/internal";
 import type { JwtFailureReason, JwtResult } from "./jwt";
 import { clientConfig, historyBranchOf } from "./clientConfig";
@@ -79,6 +80,7 @@ import {
   SourcesSha,
   ValOps,
   type GenericErrorMessage,
+  type PatchSourceError,
   type PreparedCommit,
   bufferReader,
 } from "./ValOps";
@@ -336,7 +338,7 @@ const studioValidationUnavailable: {
   },
 };
 
-export const ValServer = (
+const valServerParts = (
   valModules: ValModules,
   options: ValServerConfig,
   callbacks: ValServerCallbacks,
@@ -345,7 +347,10 @@ export const ValServer = (
    * the demo passes the browser one. See {@link ValServerPlatform}.
    */
   platform: ValServerPlatform,
-): ServerOf<Api> => {
+): {
+  routes: ServerOf<Api>;
+  proposalsApiAs: (profileId: AuthorId) => ValServerProposalsApi;
+} => {
   const { decodeJwtWithoutVerifying, encodeJwt, getExpire, verifyJwt } =
     platform.jwt;
   const AIContentBlock = z.union([
@@ -846,14 +851,13 @@ export const ValServer = (
    * code changes (`docs/plans/one-content-model.md`, "Code mode").
    */
   const saveChanges = async (
-    cookies: Parameters<typeof getAuth>[0],
+    auth: SessionAuth,
     body: {
       patchIds?: PatchId[] | undefined;
       message?: string | undefined;
       expectedHeadCommitSha?: string | undefined;
     },
   ): Promise<SaveAnswer> => {
-    const auth = getAuth(cookies);
     if (auth.error) {
       return {
         status: 401,
@@ -1014,6 +1018,22 @@ export const ValServer = (
       }
     }
     if (preparedCommit.hasErrors) {
+      /*
+       * The content service explained the failure for a person -- the
+       * repository could not be read at all, say, so no change can be
+       * published until someone fixes it. Said as that, with the way there,
+       * rather than as a list of files that "could not be found": the files
+       * are fine, and the person reading this can do nothing about any of
+       * them.
+       */
+      const problem = firstProblem(preparedCommit.sourceFilePatchErrors);
+      if (problem !== null) {
+        Internal.log.error("Cannot publish:", problem.message);
+        return {
+          status: 400,
+          json: { message: problem.message, problem },
+        };
+      }
       Internal.log.error(
         "Failed to create commit",
         JSON.stringify(
@@ -1340,7 +1360,7 @@ export const ValServer = (
    * `null`: go on and hand the call to content. Anything else is the answer.
    */
   const beforeProposalCodeWrite = async (
-    cookies: Parameters<typeof getAuth>[0],
+    auth: SessionAuth,
     path: string,
     body: unknown,
     profileId: string | null,
@@ -1359,7 +1379,7 @@ export const ValServer = (
      */
     if (kind === "take-push") {
       const saved = await saveBeforeCode(
-        cookies,
+        auth,
         "Saved before their push was brought in",
       );
       return saved === null
@@ -1376,7 +1396,7 @@ export const ValServer = (
       const turning = z.object({ on: z.literal(true) }).safeParse(body);
       if (!turning.success) return null;
       const saved = await saveBeforeCode(
-        cookies,
+        auth,
         "Saved before code mode was turned on",
       );
       return saved === null
@@ -1413,7 +1433,7 @@ export const ValServer = (
       };
     }
     const saved = await saveBeforeCodeOutcome(
-      cookies,
+      auth,
       "Saved before the code was changed",
     );
     if ("saved" in saved) {
@@ -1447,10 +1467,10 @@ export const ValServer = (
    * `null` when there was nothing to save or it was saved, otherwise why not.
    */
   const saveBeforeCode = async (
-    cookies: Parameters<typeof getAuth>[0],
+    auth: SessionAuth,
     message: string,
   ): Promise<{ status: number; message: string } | null> => {
-    const outcome = await saveBeforeCodeOutcome(cookies, message);
+    const outcome = await saveBeforeCodeOutcome(auth, message);
     return "saved" in outcome ? null : outcome;
   };
 
@@ -1461,7 +1481,7 @@ export const ValServer = (
    * a save changed a `.val.ts` under them.
    */
   const saveBeforeCodeOutcome = async (
-    cookies: Parameters<typeof getAuth>[0],
+    auth: SessionAuth,
     message: string,
   ): Promise<{ saved: boolean } | { status: number; message: string }> => {
     const chain = await serverOps.fetchPatches({ excludePatchOps: true });
@@ -1472,7 +1492,7 @@ export const ValServer = (
       .filter((patch) => patch.appliedAt === null)
       .map((patch) => patch.patchId);
     if (pending.length === 0) return { saved: false };
-    const saved = await saveChanges(cookies, { patchIds: pending, message });
+    const saved = await saveChanges(auth, { patchIds: pending, message });
     if (saved.status === 200) return { saved: true };
     const said =
       "message" in saved.json && typeof saved.json.message === "string"
@@ -1664,11 +1684,56 @@ export const ValServer = (
         schemas: await serverOps.getSchemas(),
         sources,
         fileLastUpdatedByPatchId: analysis.fileLastUpdatedByPatchId,
+        // The same chain `sources` was made from, for `.jsonValues()`
+        // entries: not the newest, which a save since may have moved.
+        chain: patchOps.patches,
       },
     };
   };
 
-  return {
+  /**
+   * A POST to the proposals API by a person already established -- the
+   * Studio's session (`/proposals-api`), or an MCP caller's verified access
+   * token (`valServerProposalsApi`) -- and the one place such a write is
+   * made: in code mode it is saved first or refused
+   * (`beforeProposalCodeWrite`), then carried to content.
+   */
+  const proposalsApiPost = async (
+    auth: SessionAuth,
+    path: string,
+    body: unknown,
+  ): Promise<{ status: number; json: unknown }> => {
+    // Code mode: saved first, or refused. See `beforeProposalCodeWrite`.
+    const before = await beforeProposalCodeWrite(
+      auth,
+      path,
+      body,
+      profileOf(auth),
+    );
+    if (before !== null) return before;
+    return proxyProposalsApi(
+      path,
+      "POST",
+      profileOf(auth),
+      JSON.stringify(body ?? {}),
+    );
+  };
+
+  /**
+   * The proposals API for one established person: see
+   * {@link ValServerProposalsApi}.
+   */
+  const proposalsApiAs = (profileId: AuthorId): ValServerProposalsApi => {
+    const auth: SessionAuth = { id: profileId };
+    return {
+      get: (path) => proxyProposalsApi(path, "GET", profileId),
+      post: (path, body) => proposalsApiPost(auth, path, body),
+      patch: (path, body) =>
+        proxyProposalsApi(path, "PATCH", profileId, JSON.stringify(body ?? {})),
+    };
+  };
+
+  const routes: ServerOf<Api> = {
     ...createSketchpadRoutes({
       store: () => serverOps.sketchpads,
       getAuth,
@@ -2438,20 +2503,7 @@ export const ValServer = (
         if (auth.error) {
           return { status: 401, json: { message: auth.error } };
         }
-        // Code mode: saved first, or refused. See `beforeProposalCodeWrite`.
-        const before = await beforeProposalCodeWrite(
-          req.cookies,
-          req.path ?? "",
-          req.body,
-          profileOf(auth),
-        );
-        if (before !== null) return before;
-        return proxyProposalsApi(
-          req.path,
-          "POST",
-          profileOf(auth),
-          JSON.stringify(req.body ?? {}),
-        );
+        return proposalsApiPost(auth, req.path ?? "", req.body);
       },
       PATCH: async (req) => {
         const auth = getAuth(req.cookies);
@@ -2890,6 +2942,9 @@ export const ValServer = (
                   type: "service-error",
                   message: createPatchRes.error.message,
                   details: createPatchRes.error.details,
+                  ...(createPatchRes.error.problem !== undefined
+                    ? { problem: createPatchRes.error.problem }
+                    : {}),
                   ...savedSoFar(),
                 },
               };
@@ -3888,7 +3943,7 @@ export const ValServer = (
       },
     },
     "/save": {
-      POST: async (req) => saveChanges(req.cookies, req.body),
+      POST: async (req) => saveChanges(getAuth(req.cookies), req.body),
     },
 
     //#region ai proxy
@@ -5104,6 +5159,53 @@ export const ValServer = (
       },
     },
   };
+  return { routes, proposalsApiAs };
+};
+
+export const ValServer = (
+  ...args: Parameters<typeof valServerParts>
+): ServerOf<Api> => valServerParts(...args).routes;
+
+/**
+ * The proposals API as one established person -- who, the caller has
+ * already decided -- reached without HTTP: what the app's MCP code tools
+ * call (`@valbuild/mcp`), and the same functions the Studio's
+ * `/proposals-api` route calls, so a write in code mode is saved first or
+ * refused for either. Paths are as the route takes them: `""` to list or
+ * create, `/<name>` for one, `/<name>/files` and so on.
+ */
+export type ValServerProposalsApi = {
+  get(path: string): Promise<{ status: number; json: unknown }>;
+  post(path: string, body: unknown): Promise<{ status: number; json: unknown }>;
+  patch(
+    path: string,
+    body: unknown,
+  ): Promise<{ status: number; json: unknown }>;
+};
+
+/**
+ * {@link ValServerProposalsApi} for `profileId`, from a server built as
+ * `createValServer` builds the API's: the same options, so it shares the
+ * process's runtime (`valRuntime`) with the API and the readers.
+ *
+ * `profileId` must be one the caller VERIFIED -- the `sub` of an access
+ * token whose signature it checked -- never one it was handed: content
+ * takes the app's key as the project's word for who is asking.
+ */
+export function valServerProposalsApi(
+  valModules: ValModules,
+  options: ValServerConfig,
+  platform: ValServerPlatform,
+): (profileId: AuthorId) => ValServerProposalsApi {
+  return valServerParts(valModules, options, NO_DRAFT_MODE, platform)
+    .proposalsApiAs;
+}
+
+/** Callbacks for a server that never answers a browser: no draft mode. */
+const NO_DRAFT_MODE: ValServerCallbacks = {
+  isEnabled: async () => false,
+  onEnable: async () => {},
+  onDisable: async () => {},
 };
 
 export type ValServerCallbacks = {
@@ -5843,4 +5945,26 @@ function sourceFilePatchErrorsOf(json: unknown): string[] {
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The first source error the content service explained for a person. One is
+ * enough: a problem is about the project (its repository, say), not about the
+ * file it was found on, so they all have the same cause and the same fix.
+ */
+function firstProblem(
+  sourceFilePatchErrors: Record<string, PatchSourceError[]>,
+): Problem | null {
+  for (const errors of Object.values(sourceFilePatchErrors)) {
+    for (const error of errors) {
+      if (
+        !Array.isArray(error) &&
+        "problem" in error &&
+        error.problem !== undefined
+      ) {
+        return error.problem;
+      }
+    }
+  }
+  return null;
 }

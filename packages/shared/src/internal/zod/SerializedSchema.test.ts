@@ -370,6 +370,27 @@ describe("SerializedSchema keeps every field the schema wrote", () => {
     });
   });
 
+  test("`.hidden({ unless })` and `.readonly({ unless })` survive", () => {
+    // Stripped, the field would read as visible to everyone in the Studio:
+    // `hidden` itself is false, and the permissions are all that is left.
+    for (const schema of [
+      s.string().hidden({ unless: "seo:edit" }).readonly({ unless: "seo:w" }),
+      s.locale().hidden({ unless: "seo:edit" }).readonly({ unless: "seo:w" }),
+      s
+        .view(c.define("/test/viewed.val.ts", s.string(), ""))
+        .hidden({ unless: "seo:edit" })
+        .readonly({ unless: "seo:w" }),
+    ]) {
+      const parsed = SerializedSchema.safeParse(serialize(schema));
+      expect(parsed.success && parsed.data).toMatchObject({
+        hidden: false,
+        hiddenUnless: ["seo:edit"],
+        readonly: false,
+        readonlyUnless: ["seo:w"],
+      });
+    }
+  });
+
   test("a `.describe()` survives", () => {
     const parsed = SerializedSchema.safeParse(
       serialize(s.string().describe("What this field is for")),

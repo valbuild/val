@@ -2,7 +2,14 @@ import type { ExternalRecords } from "./externalRecords";
 import { ValConfig, ValModules, Internal } from "@valbuild/core";
 import type { ValServerGenericResult } from "@valbuild/shared/internal";
 import { createUIRequestHandler } from "@valbuild/ui/server";
-import { ValServer, ValServerCallbacks } from "./ValServer";
+import {
+  ValServer,
+  ValServerCallbacks,
+  valServerProposalsApi,
+  type ValServerConfig,
+  type ValServerProposalsApi,
+} from "./ValServer";
+import type { AuthorId } from "./ValOps";
 import { initHandlerOptions } from "./valServerConfig";
 import { nodePlatform } from "./nodePlatform";
 import { createValRequestHandler } from "./ValRouterCore";
@@ -267,6 +274,20 @@ type ValServerOverrides = Partial<{
    */
   disableCache?: boolean;
 }>;
+
+/**
+ * The proposals API as one verified person, for a host that is not the
+ * Studio's route: the app's MCP code tools (`@valbuild/mcp`). A server built
+ * from `options` as {@link createValServer} builds the API's, so a write
+ * goes through the same code -- saved first in code mode, or refused -- and
+ * the same runtime. See `valServerProposalsApi`.
+ */
+export function createValProposalsApi(
+  valModules: ValModules,
+  options: ValServerConfig,
+): (profileId: AuthorId) => ValServerProposalsApi {
+  return valServerProposalsApi(valModules, options, nodePlatform);
+}
 
 export async function createValServer(
   valModules: ValModules,

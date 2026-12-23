@@ -138,6 +138,16 @@ export type SitePreviewProps = {
    * adds to it, such as the way to close it.
    */
   headerEnd?: ReactNode;
+  /**
+   * In the middle of the header: setup mode's progress while the first
+   * version is built (`SetupBuildPill`).
+   */
+  headerCenter?: ReactNode;
+  /**
+   * The page and nothing else: no header, no toolbar. Setup mode, while the
+   * prompt card is over the preview.
+   */
+  bare?: boolean;
   /** The width the page starts at. The switch is the person's after that. */
   initialDevice?: CanvasDevice;
   /**
@@ -214,6 +224,8 @@ export function SitePreview({
   onRouteFollowed,
   routes,
   headerEnd,
+  headerCenter,
+  bare = false,
   initialDevice = "desktop",
   device: chosenDevice,
   initialTransform,
@@ -487,7 +499,11 @@ export function SitePreview({
         away={away}
         // Takes the row it is on, up to a width where a real route is readable
         // without the field running the length of a desk.
-        className="min-w-0 flex-1 md:max-w-[28rem]"
+        className={cn(
+          "flex-1 md:max-w-[28rem]",
+          // What is in the middle needs its width more than a route does.
+          headerCenter === undefined ? "min-w-0" : "min-w-24",
+        )}
       />
     </>
   );
@@ -512,9 +528,15 @@ export function SitePreview({
       data-val-site-preview=""
       className={cn("flex h-full min-h-0 flex-col gap-2", className)}
     >
-      {(routeBar || headerEnd) && (
-        <div className="flex shrink-0 items-center gap-2">
+      {!bare && (routeBar || headerEnd || headerCenter) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
           {routeBar}
+          {headerCenter !== undefined && (
+            // A row of its own on a phone, where the rest has no room for it.
+            <div className="order-last flex w-full min-w-0 flex-auto justify-center sm:order-none sm:w-auto">
+              {headerCenter}
+            </div>
+          )}
           {headerEnd}
         </div>
       )}
@@ -586,10 +608,12 @@ export function SitePreview({
             })}
           </div>
         </CanvasWindow>
-        {docked && toolbar}
+        {docked && !bare && toolbar}
       </div>
 
-      {!docked && <div className="flex shrink-0 justify-center">{toolbar}</div>}
+      {!docked && !bare && (
+        <div className="flex shrink-0 justify-center">{toolbar}</div>
+      )}
     </div>
   );
 }

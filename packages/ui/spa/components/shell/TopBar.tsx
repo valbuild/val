@@ -20,7 +20,16 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ComponentProps,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { hasPermission } from "@valbuild/core";
+import { useAccess } from "../../hooks/useAccess";
 import { cn } from "../designSystem/cn";
 import {
   Tooltip,
@@ -76,7 +85,8 @@ export type TopBarProposals = {
   open: ProposalSummary[];
   onOpenSite: () => void;
   onOpenProposal: (name: string) => void;
-  onNewProposal: () => void;
+  /** Absent for someone who may not start a proposal (`val:proposal:write`). */
+  onNewProposal?: () => void;
   onShowAllProposals: () => void;
   onSave: () => void;
   /**
@@ -502,16 +512,19 @@ export function TopBar({
           )}
         </>
       )}
+      {/* The editing tour's target, as the switcher above a phone is. */}
       {layout === "phone" && proposals !== undefined && (
-        <ProposalLocationChip
-          location={proposals.location}
-          problem={(proposals.previewProblem ?? null) !== null}
-          open={openPanel === "proposals"}
-          onClick={() => onTogglePanel("proposals")}
-          busy={
-            proposals.loading === true || (proposals.leaving ?? null) !== null
-          }
-        />
+        <span data-val-tour="proposal" className="inline-flex shrink-0">
+          <ProposalLocationChip
+            location={proposals.location}
+            problem={(proposals.previewProblem ?? null) !== null}
+            open={openPanel === "proposals"}
+            onClick={() => onTogglePanel("proposals")}
+            busy={
+              proposals.loading === true || (proposals.leaving ?? null) !== null
+            }
+          />
+        </span>
       )}
       {/* On a phone Search sits on the right, beside the account. */}
       {layout === "phone" && <div className="flex-1" />}
@@ -520,7 +533,12 @@ export function TopBar({
       {layout === "centered" && (
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5">
           {planStatus}
-          {switcher}
+          {/* Where you are: the editing tour's "Your proposal" points here. */}
+          {switcher && (
+            <span data-val-tour="proposal" className="inline-flex min-w-0">
+              {switcher}
+            </span>
+          )}
           {proposals?.codeMode !== undefined && (
             <CodeModeButton
               location={proposals.location}
@@ -1223,7 +1241,13 @@ function IconButton({
   );
 }
 
-export function PublishButton({
+/** The site's Publish, for someone who may (`val:publish`); nothing otherwise. */
+export function PublishButton(props: ComponentProps<typeof SitePublishButton>) {
+  const mayPublish = hasPermission(useAccess().access, "val:publish");
+  return mayPublish ? <SitePublishButton {...props} /> : null;
+}
+
+function SitePublishButton({
   pendingChanges,
   onPublish,
   publishState = "idle",

@@ -1,3 +1,4 @@
+import type { AICredits } from "./aiCreditsModel";
 import { useLoginRequiredOnRefusedSave } from "../hooks/useLoginRequiredOnRefusedSave";
 import { createRequestPublish } from "../publish/requestPublish";
 import { discardFailureNotice } from "./discardFailureNotice";
@@ -54,6 +55,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
+import { setTourPerson } from "../hooks/tourSeen";
 import {
   hasRemoteFileSchema,
   ImageMetadata,
@@ -67,6 +69,7 @@ import {
   ValConfig,
   ValModules,
   VideoSource,
+  hasPermission,
 } from "@valbuild/core";
 import { deepEqual, Patch, ReadonlyJSONValue } from "@valbuild/core/patch";
 import {
@@ -106,6 +109,20 @@ import { useSchemas } from "./ValFieldProvider";
 import { ValThemeProvider, Themes } from "./ValThemeProvider";
 import { ValErrorProvider } from "./ValErrorProvider";
 import { ProjectLocalesProvider } from "../hooks/ProjectLocalesProvider";
+import { useAccessViewOf } from "../hooks/useAccessViewOf";
+import {
+  AccessAdminsContext,
+  AccessContext,
+  AccessRequestsContext,
+  type AccessRequests,
+} from "../hooks/useAccess";
+import {
+  answerStudioRequest,
+  listStudioRequests,
+  sendStudioRequest,
+} from "./access/requests";
+import { createRequestsStore } from "./access/requestsStore";
+import { adminProfileIds, namesOfAdmins } from "./access/adminNames";
 import { ValPortalProvider } from "./ValPortalProvider";
 import { ValFieldProvider } from "./ValFieldProvider";
 import { ValStoreProvider } from "../stores/react/ValStoreProvider";
@@ -120,7 +137,7 @@ import {
   useStoreValue,
   type ValueStore,
 } from "../stores/react/useStoreValue";
-import type { StatusSnapshot } from "../stores/StatusStore";
+import { problemAction, type StatusSnapshot } from "../stores/StatusStore";
 import type { PatchErrorEntry, PatchRecord } from "../stores/types";
 import type { PatchAtPath } from "../stores/PatchStore";
 import {
@@ -345,7 +362,7 @@ type ValContextValue = {
    * Ask again which models the project's keys reach — after the AI setup
    * (`<val-ai-setup>`) saves or removes a key — without reconnecting.
    */
-  refreshAiModels: () => Promise<void>;
+  refreshAiModels: (what?: { credits: boolean }) => Promise<boolean>;
   aiGetSessions: (opts?: {
     limit?: number;
     cursor?: { updatedAt: string; id: string };
@@ -373,6 +390,10 @@ type ValContextValue = {
   availableAiModels: AIModelInfo[];
   selectedAiModel: AIModel | null;
   selectAiModel: (model: AIModel) => void;
+  /** Free AI from Val, or null without it: see `useAICredits`. */
+  aiCredits: AICredits | null;
+  /** Whether the service has said: see `useAICreditsKnown`. */
+  aiCreditsKnown: boolean;
   aiSessionImagesToPatchFile: (args: {
     patchId: PatchId;
     parentRef: ParentRef;
@@ -570,6 +591,8 @@ export function ValProvider({
     availableModels: availableAiModels,
     selectedModel: selectedAiModel,
     selectModel: selectAiModel,
+    credits: aiCredits,
+    creditsKnown: aiCreditsKnown,
   } = useAIWebSocket(wsEnabled, client);
 
   const aiGetSessions = useCallback(
@@ -724,6 +747,8 @@ export function ValProvider({
    */
   const statProfileId =
     "data" in stat && stat.data ? stat.data.profileId : null;
+  // Whose account a tour finished or turned down belongs on (`tourSeen.ts`).
+  useEffect(() => setTourPerson(statProfileId), [statProfileId]);
   /**
    * Unpublished changes the server threw away because it could not read them.
    *
@@ -1386,7 +1411,15 @@ export function ValProvider({
     };
     // In the person's terms, with what content wrote for the log folded away.
     const told = publishFailure(status.message);
-    toast.error("Could not publish", {
+    /*
+     * Blocked: nothing is wrong with the changes -- a developer's push that is
+     * not live yet stands in the way, or the repository's rules -- and they
+     * are still pending. Not an error, then: the message says what is in the
+     * way, and Try again is the one action (content offers no Discard).
+     */
+    const blocked = status.blocked === true;
+    const show = blocked ? toast : toast.error;
+    show(blocked ? "Not published yet" : "Could not publish", {
       id,
       description:
         told.details === undefined ? (
@@ -1615,6 +1648,35 @@ export function ValProvider({
       ? profilesData.data
       : NO_PROFILES;
   /*
+   * The signed-in person's email, for an access section that lists them by
+   * email rather than by profile id. Null until the profiles have loaded, and
+   * where the profile has none: they are then matched by id alone.
+   */
+  const currentEmail =
+    statProfileId !== null ? (profiles[statProfileId]?.email ?? null) : null;
+  /*
+   * What this person may do, from the PUBLISHED settings
+   * (`docs/plans/permissions.md`). Provided around everything below, the
+   * assistant's switch included, which is decided right here.
+   */
+  const accessView = useAccessViewOf(system, {
+    mode,
+    profileId: statProfileId,
+    email: currentEmail,
+    identityKnown:
+      statProfileId !== null &&
+      (profilesData.status === "done" ||
+        profilesData.status === "error" ||
+        profilesData.status === "auth-error"),
+    where: proposal !== null ? "proposal" : "main",
+  });
+  // Who can give someone access, by name: what every "you can't" names.
+  const accessAdmins = useMemo(
+    () => namesOfAdmins(accessView.settings, profiles),
+    [accessView.settings, profiles],
+  );
+  const mayUseAssistant = hasPermission(accessView.access, "val:assistant:use");
+  /*
    * One object per change to what it holds, not per render of this provider.
    *
    * It was an object literal in the JSX, so every render here -- each `/stat`
@@ -1668,6 +1730,8 @@ export function ValProvider({
       availableAiModels,
       selectedAiModel,
       selectAiModel,
+      aiCredits,
+      aiCreditsKnown,
       aiSessionImagesToPatchFile,
     }),
     [
@@ -1713,6 +1777,8 @@ export function ValProvider({
       availableAiModels,
       selectedAiModel,
       selectAiModel,
+      aiCredits,
+      aiCreditsKnown,
       aiSessionImagesToPatchFile,
     ],
   );
@@ -1730,82 +1796,158 @@ export function ValProvider({
     serverHeldBackPatchIds,
   ]);
 
+  /*
+   * Asking someone for access: who can be asked, who is asking, and the
+   * send. Only where Val Build can be reached on this person's behalf --
+   * proxy mode, signed in, in a known project. Elsewhere nothing is offered.
+   */
+  const studioProject = runtimeConfig?.project ?? null;
+  /*
+   * One per project and person, and not rebuilt when the profiles or the
+   * published settings move: a new store starts empty, and the notices it
+   * feeds would blink out until it had asked again.
+   */
+  const requestsStore = useMemo(
+    () =>
+      mode !== "http" || statProfileId === null || studioProject === null
+        ? null
+        : createRequestsStore({
+            list: () => listStudioRequests(studioProject),
+            answer: (id, status) =>
+              answerStudioRequest(studioProject, id, status),
+          }),
+    [mode, statProfileId, studioProject],
+  );
+  const accessRequests = useMemo((): AccessRequests | null => {
+    if (
+      requestsStore === null ||
+      statProfileId === null ||
+      studioProject === null
+    ) {
+      return null;
+    }
+    const store = requestsStore;
+    const me = profiles[statProfileId];
+    return {
+      people: Object.entries(profiles)
+        .filter(([profileId]) => profileId !== statProfileId)
+        .map(([profileId, profile]) => ({
+          profileId,
+          name: profile.fullName || profile.email || profileId,
+          email: profile.email ?? null,
+        })),
+      admins: adminProfileIds(accessView.settings, profiles).filter(
+        (profileId) => profileId !== statProfileId,
+      ),
+      requester: {
+        key: statProfileId,
+        name: me?.fullName || me?.email || "Someone",
+      },
+      send: async (request) => {
+        const outcome = await sendStudioRequest(studioProject, request);
+        // So the one just sent is listed where requests are shown.
+        if (outcome.kind === "sent") void store.refresh();
+        return outcome;
+      },
+      store,
+    };
+  }, [
+    requestsStore,
+    statProfileId,
+    studioProject,
+    profiles,
+    accessView.settings,
+  ]);
+
   return (
     <ValContext.Provider value={contextValue}>
-      <ValHoldsContext.Provider value={holdsStore}>
-        <TooltipProvider>
-          {/*
+      <AccessContext.Provider value={accessView}>
+        <AccessAdminsContext.Provider value={accessAdmins}>
+          <AccessRequestsContext.Provider value={accessRequests}>
+            <ValHoldsContext.Provider value={holdsStore}>
+              <TooltipProvider>
+                {/*
           Configured and connected are two different questions, and the studio
           answers them in two different places: whether to offer an assistant at
           all, and whether an affordance that needs a live conversation can do
           anything yet.
         */}
-          <AIChatActionsProvider
-            /*
-             * Shown unless the project has turned it off. An assistant nobody has
-             * decided about is still offered: the panel is where the offer is
-             * made, so hiding it would leave no way to accept.
-             */
-            isAIChatEnabled={wsEnabled && assistant !== "off"}
-            /*
-             * "Online" is stricter, and deliberately: it is what decides whether
-             * an affordance that needs a LIVE conversation is offered (mentioning
-             * a field, chiefly), and an unconfigured assistant cannot take a
-             * message until someone has said yes.
-             */
-            isAIChatOnline={wsEnabled && isWsConnected && assistant === "on"}
-          >
-            {theme !== undefined && setTheme ? (
-              <ValThemeProvider
-                theme={theme}
-                setTheme={setTheme}
-                config={runtimeConfig}
-                settingsTheme={settingsTheme}
-              >
-                <ValStoreProvider
-                  system={system}
-                  valModules={valModules ?? null}
-                  stat={storeStat}
+                <AIChatActionsProvider
+                  /*
+                   * Shown unless the project has turned it off. An assistant nobody has
+                   * decided about is still offered: the panel is where the offer is
+                   * made, so hiding it would leave no way to accept.
+                   */
+                  isAIChatEnabled={
+                    wsEnabled && assistant !== "off" && mayUseAssistant
+                  }
+                  /*
+                   * "Online" is stricter, and deliberately: it is what decides whether
+                   * an affordance that needs a LIVE conversation is offered (mentioning
+                   * a field, chiefly), and an unconfigured assistant cannot take a
+                   * message until someone has said yes.
+                   */
+                  isAIChatOnline={
+                    wsEnabled &&
+                    isWsConnected &&
+                    assistant === "on" &&
+                    mayUseAssistant
+                  }
                 >
-                  <ValErrorProvider>
-                    <AutoPublishProvider>
-                      <ValPortalProvider>
-                        <ValRemoteProvider remoteFiles={remoteFiles}>
-                          <ValFieldProvider
-                            getDirectFileUploadSettings={
-                              getDirectFileUploadSettings
-                            }
-                            config={runtimeConfig}
-                          >
-                            {/*
+                  {theme !== undefined && setTheme ? (
+                    <ValThemeProvider
+                      theme={theme}
+                      setTheme={setTheme}
+                      config={runtimeConfig}
+                      settingsTheme={settingsTheme}
+                    >
+                      <ValStoreProvider
+                        system={system}
+                        valModules={valModules ?? null}
+                        stat={storeStat}
+                      >
+                        <ValErrorProvider>
+                          <AutoPublishProvider>
+                            <ValPortalProvider>
+                              <ValRemoteProvider remoteFiles={remoteFiles}>
+                                <ValFieldProvider
+                                  getDirectFileUploadSettings={
+                                    getDirectFileUploadSettings
+                                  }
+                                  config={runtimeConfig}
+                                >
+                                  {/*
                           Tell the host page when a module's source moves, so the
                           customer's own components behind the Studio show the
                           edit rather than the committed value.
                         */}
-                            <ValOverlayEmitter
-                              enabled={dispatchValEvents}
-                              pageHolds={pageHolds}
-                              pageHoldsVersions={pageHoldsVersions}
-                            />
-                            <LocalModulesErrorBanner />
-                            <HeldEditsBanner />
-                            <ProjectLocalesProvider>
-                              {children}
-                            </ProjectLocalesProvider>
-                            <StudioOutOfDateGate />
-                          </ValFieldProvider>
-                        </ValRemoteProvider>
-                      </ValPortalProvider>
-                    </AutoPublishProvider>
-                  </ValErrorProvider>
-                </ValStoreProvider>
-              </ValThemeProvider>
-            ) : (
-              children
-            )}
-          </AIChatActionsProvider>
-        </TooltipProvider>
-      </ValHoldsContext.Provider>
+                                  <ValOverlayEmitter
+                                    enabled={dispatchValEvents}
+                                    pageHolds={pageHolds}
+                                    pageHoldsVersions={pageHoldsVersions}
+                                  />
+                                  <LocalModulesErrorBanner />
+                                  <HeldEditsBanner />
+                                  <ProjectLocalesProvider>
+                                    {children}
+                                  </ProjectLocalesProvider>
+                                  <StudioOutOfDateGate />
+                                </ValFieldProvider>
+                              </ValRemoteProvider>
+                            </ValPortalProvider>
+                          </AutoPublishProvider>
+                        </ValErrorProvider>
+                      </ValStoreProvider>
+                    </ValThemeProvider>
+                  ) : (
+                    children
+                  )}
+                </AIChatActionsProvider>
+              </TooltipProvider>
+            </ValHoldsContext.Provider>
+          </AccessRequestsContext.Provider>
+        </AccessAdminsContext.Provider>
+      </AccessContext.Provider>
     </ValContext.Provider>
   );
 }
@@ -2269,6 +2411,26 @@ export function useAIModelSelection(): {
     selected: selectedAiModel,
     select: selectAiModel,
   };
+}
+
+/**
+ * The person's free AI from Val on this project: a percentage of the
+ * allowance, and the two ways on when it runs low or out. Null when they do
+ * not run on it — a key of their own, or a content service without credits
+ * — and then nothing about credits is shown.
+ */
+export function useAICredits(): AICredits | null {
+  const { aiCredits } = useContext(ValContext);
+  return aiCredits;
+}
+
+/**
+ * Whether {@link useAICredits} is what the service answered, or did not
+ * answer in time. What the Studio sends by itself waits for it: refused for
+ * credits, it would have to be sent again.
+ */
+export function useAICreditsKnown(): boolean {
+  return useContext(ValContext).aiCreditsKnown;
 }
 
 export function useDeployments() {
@@ -3476,6 +3638,18 @@ export function usePublishSummary() {
               said.details,
               said.action,
             );
+          } else if (res.status === "failed" && res.problem) {
+            /*
+             * Val Build explained what is wrong. Its sentence says who can
+             * fix it; the button goes where they do. Nothing else is said
+             * about the changes because nothing is wrong with them.
+             */
+            handoff.cancel(res.problem.message);
+            val.system.status.reportError(
+              res.problem.message,
+              "Nothing was published, and your changes are kept. Publish again once that is fixed.",
+              problemAction(res.problem),
+            );
           } else if (res.status === "failed") {
             handoff.cancel("Could not publish");
             val.system.status.reportError(
@@ -4307,7 +4481,9 @@ export function useAIConnectionError(): {
 }
 
 /** See `refreshAiModels`. */
-export function useRefreshAIModels(): () => Promise<void> {
+export function useRefreshAIModels(): (what?: {
+  credits: boolean;
+}) => Promise<boolean> {
   return useContext(ValContext).refreshAiModels;
 }
 

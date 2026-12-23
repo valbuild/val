@@ -3,7 +3,8 @@ import type { ValOpsFS } from "./ValOpsFS";
 import type { ValOpsHttp } from "./ValOpsHttp";
 import type { ValOpsMemory } from "./ValOpsMemory";
 import type { ValServerConfig } from "./ValServer";
-import { createValOps } from "./valServerConfig";
+import { createValOps, DEFAULT_VAL_BUILD_URL } from "./valServerConfig";
+import { verifyValBuildToken } from "./valBuildToken";
 import { verifyJwt } from "./jwt";
 import { sessionAuth } from "./sessionAuth";
 import { isHttpOps } from "./opsKind";
@@ -34,6 +35,18 @@ export type ValRuntime = {
    * own over those routes ask this instead, and read the head.
    */
   authorize(session: string | undefined): boolean;
+  /**
+   * Whether a request carrying this token may read the draft: a token Val
+   * Build signed for this project (`val_project`), with `audience` -- the
+   * site's root, `<origin>/` -- as its audience, and `val:read`. It is what
+   * admin.val.build reads a page with for an agent (`view_draft_page`), and
+   * it reads only: the readers never save.
+   *
+   * Only in http mode, the mode with a project and a Val Build to sign for
+   * it. In fs mode there is nothing to authorize against, and memory mode's
+   * host decides who reads its drafts.
+   */
+  authorizeToken(token: string, audience: string): Promise<boolean>;
 };
 type Entry = { options: ValServerConfig; runtime: ValRuntime };
 
@@ -113,6 +126,19 @@ export function valRuntime(
       }
       return !isHttpOps(ops) || "id" in auth;
     },
+    async authorizeToken(token, audience) {
+      if (options.mode !== "http") return false;
+      const verified = await verifyValBuildToken(token, {
+        issuer: issuerOf(options),
+        audience,
+        project: options.project,
+      });
+      if (verified.status !== "ok") {
+        Internal.log.debug("a draft token was refused: ", verified.description);
+        return false;
+      }
+      return true;
+    },
   };
   entries.push({ options, runtime });
   if (entries.length > RUNTIMES_PER_MODULES) entries.shift();
@@ -146,6 +172,9 @@ function differences(a: ValServerConfig, b: ValServerConfig): string[] {
     );
   } else if (a.mode === "http" && b.mode === "http") {
     check("project", a.project === b.project);
+    // The issuer `authorizeToken` trusts: two runtimes must not share one
+    // when they were told different Val Builds.
+    check("valBuildUrl", issuerOf(a) === issuerOf(b));
     check("apiKey", a.apiKey === b.apiKey);
     check("git", sameValue(a.git, b.git));
     check("root", a.root === b.root);
@@ -160,6 +189,11 @@ function differences(a: ValServerConfig, b: ValServerConfig): string[] {
     check("contentVersion", sameValue(a.contentVersion, b.contentVersion));
   }
   return differ;
+}
+
+/** The Val Build a runtime's tokens must come from, without a trailing slash. */
+function issuerOf(options: ValServerConfig): string {
+  return (options.valBuildUrl || DEFAULT_VAL_BUILD_URL).replace(/\/+$/, "");
 }
 
 /** The same object, or equal as JSON: options are often rebuilt per caller. */

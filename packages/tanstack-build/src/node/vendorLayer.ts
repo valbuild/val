@@ -628,6 +628,7 @@ async function buildTargets(
           externaliseBase(target.baseFrom, platform),
           pinPlatformTanstack(platform),
           stubStartEntries(),
+          externaliseStartVirtuals(),
           stubServerEntries(target.name === "browser"),
           // Before anything that could resolve `@valbuild/ui/server` itself.
           ...(target.name === "worker" && platform.base.buildAssets
@@ -953,6 +954,35 @@ export default { getRouter }
 const PER_PROJECT_ENTRIES = ["#tanstack-router-entry", "#tanstack-start-entry"];
 
 /**
+ * TanStack Start's virtual modules, left external ON PURPOSE.
+ *
+ * `@tanstack/start-server-core` reads the start manifest with
+ * `await import("tanstack-start-manifest:v")`, a module Start's Vite plugin
+ * makes for the app's own build. There is nothing to resolve it to here, and
+ * nothing here should: a dependency that reaches start-server-core wants a
+ * request helper, not the manifest, and the shell -- the one handler there
+ * is -- has its own. So external is the right answer, and rolldown would
+ * reach it anyway, after printing a full `UNRESOLVED_IMPORT` diagnostic for it
+ * on every publish, twice (once per side). A project with nothing wrong then
+ * published with warnings that look like something is.
+ *
+ * Exactly these ids and no pattern: an unresolved import is otherwise worth
+ * seeing (see `onLog`), and a `*:v` rule would hide the next one.
+ */
+export const START_VIRTUAL_MODULES = ["tanstack-start-manifest:v"];
+
+function externaliseStartVirtuals(): Plugin {
+  return {
+    name: "platform:start-virtuals",
+    resolveId(source: string) {
+      return START_VIRTUAL_MODULES.includes(source)
+        ? { id: source, external: true }
+        : null;
+    },
+  };
+}
+
+/**
  * TanStack Start's server entries, for the BROWSER side of a project layer.
  *
  * Reaching these from a browser bundle is never right, and one real package
@@ -1200,17 +1230,75 @@ function pinPlatformTanstack(platform: VendorPlatform) {
   };
 }
 
-/** Externalise every base-layer specifier to its chunk in the base layer. */
+/**
+ * The resolved-id prefix for a CommonJS `require` of a base-layer specifier.
+ * See `externaliseBase`.
+ */
+const BASE_REQUIRE_PREFIX = "\0platform-base-require:";
+
+/**
+ * What a CommonJS `require` of a base chunk is handed: a module that imports
+ * the chunk as an ES module, so the require is answered inside the bundle.
+ *
+ * Every name the chunk exports, and `default` as the chunk's own default where
+ * it has one: for a CommonJS package (React) the base build makes that
+ * `module.exports`, and for an ES module (the router) there is none, so it is
+ * the namespace. rolldown's `require()` of an ES module answers its namespace
+ * with `__esModule` set, so `require("react").useState` reads the name and
+ * webpack's or Babel's interop, which unwraps `default` under that mark, gets
+ * React itself.
+ */
+const baseRequireSource = (chunk: string) =>
+  `import * as __ns from ${JSON.stringify(chunk)}\n` +
+  `export * from ${JSON.stringify(chunk)}\n` +
+  `export default __ns.default ?? __ns\n`;
+
+/**
+ * Externalise every base-layer specifier to its chunk in the base layer.
+ *
+ * An IMPORT becomes an ESM import of the chunk. A CommonJS `require` cannot:
+ * rolldown leaves a require of an external as its `__require`, and the isolate
+ * has no `require`, so the chunk loads and the isolate stops before its first
+ * page with
+ *
+ *     Calling `require` for "../vendor/react.js" in an environment that
+ *     doesn't expose the `require` function
+ *
+ * blankno-v4's Full update, 2026-12-17: `@typeform/embed-react` is a webpack
+ * UMD bundle whose CommonJS branch is `module.exports = t(require("react"))`.
+ * The same in a browser, where `/_vendor/react.js` is the external.
+ *
+ * So a require is resolved to a bundled module that imports the chunk
+ * (`baseRequireSource`), as `nodeShims` does for Node's builtins, and only
+ * that module's import of the chunk is external.
+ */
 function externaliseBase(baseFrom: string, platform: VendorPlatform) {
   const { modules } = platform.base;
   return {
     name: "platform:externalise-base",
-    resolveId(source: string) {
+    resolveId(
+      source: string,
+      importer: string | undefined,
+      extra?: { kind?: string },
+    ) {
+      // The bridge's own import of the chunk: external, as any import is.
+      if (importer?.startsWith(BASE_REQUIRE_PREFIX)) {
+        return { id: source, external: true };
+      }
       // One line, and deliberately: `resolveVendor` in the platform's own
       // externals.js says exactly this. The RULE stays with the side that owns
       // the chunks; what crosses the wire is the map it reads.
       const chunk = modules[source];
-      return chunk ? { id: `${baseFrom}${chunk}.js`, external: true } : null;
+      if (!chunk) return null;
+      const id = `${baseFrom}${chunk}.js`;
+      return extra?.kind === "require-call"
+        ? `${BASE_REQUIRE_PREFIX}${id}`
+        : { id, external: true };
+    },
+    load(id: string) {
+      return id.startsWith(BASE_REQUIRE_PREFIX)
+        ? baseRequireSource(id.slice(BASE_REQUIRE_PREFIX.length))
+        : null;
     },
   };
 }
@@ -1628,19 +1716,36 @@ export function packageOf(specifier: string) {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!;
 }
 
-/** Bare specifiers imported anywhere in the project's own source. */
+/**
+ * A build tool's own config: `vite.config.ts`, `tailwind.config.js` and the
+ * like. Read by the build in CI, never loaded by the site, so what it imports
+ * is not something the site imports. Without this, the `vite.config.ts` every
+ * TanStack Start project has imports `vite` and `@tailwindcss/vite`, and both
+ * counted as the app's own imports and were layered.
+ */
+const BUILD_CONFIG =
+  /(^|\/)(vite|vitest|tailwind|postcss|rollup|rolldown)\.config\.[cm]?[jt]sx?$/;
+
+/**
+ * Bare specifiers imported anywhere in the project's own source, except a
+ * build tool's config (`BUILD_CONFIG`).
+ */
 function importedSpecifiers(files: Record<string, string>) {
   const found = new Set<string>();
   // A regex rather than a parse: this runs over every file in the project and
   // only needs the specifier, which is unambiguous in both forms. A false
   // positive costs one unused chunk; the builder's own resolver is what
   // actually decides, and it reports anything this missed.
+  //
+  // `require("x")` too: a `.cjs` file the app imports loads its dependencies
+  // that way, and they are as much the app's as an `import` is.
   const IMPORT =
-    /(?:from|import)\s*["']([^"'.][^"']*)["']|import\s*\(\s*["']([^"'.][^"']*)["']/g;
+    /(?:from|import)\s*["']([^"'.][^"']*)["']|import\s*\(\s*["']([^"'.][^"']*)["']|\brequire\s*\(\s*["']([^"'.][^"']*)["']\s*\)/g;
   for (const [path, code] of Object.entries(files)) {
     if (!/\.(tsx?|jsx?|mjs|cjs)$/.test(path)) continue;
+    if (BUILD_CONFIG.test(path)) continue;
     for (const match of code.matchAll(IMPORT)) {
-      const specifier = match[1] ?? match[2];
+      const specifier = match[1] ?? match[2] ?? match[3];
       if (specifier && !specifier.startsWith("#")) found.add(specifier);
     }
   }
@@ -1698,13 +1803,84 @@ export function layerDepsOf(
 
   // A declared dependency nothing imports still gets an entry, so that a
   // project can add one and import it from the studio without a CI round-trip.
+  // Not a build tool: nothing at runtime imports a Vite plugin, in the Studio
+  // or anywhere else, and building one is what dragged `vite` into the layer
+  // (see `isBuildTool`).
   for (const name of declared) {
-    if (cssOnly.has(name)) continue;
+    if (cssOnly.has(name) || isBuildTool(name)) continue;
     if (![...specifiers].some((specifier) => packageOf(specifier) === name))
       specifiers.add(name);
   }
 
   return [...specifiers].sort();
+}
+
+/**
+ * Packages that run while a site is BUILT, never while it is served.
+ *
+ * The starter templates list `@tailwindcss/vite` and `tailwindcss` under
+ * `dependencies`, and every declared dependency used to get a layer entry, so
+ * every publish bundled a Vite plugin -- which pulls `vite` in, which printed
+ * `Could not resolve '@vitejs/devtools/config'`, and loads Tailwind's native
+ * scanner, which printed that `@tailwindcss/vite` is not in the dependency
+ * layer. Nothing was wrong with the site.
+ *
+ * Names, and only names this sure of: a false positive is a package the Studio
+ * cannot import until the next publish from CI, so anything that might be
+ * runtime code is not here. And only when nothing imports it -- `layerDepsOf`
+ * still carries a build tool the app really does import.
+ *
+ * Tailwind itself is here because this build compiles Tailwind with its own
+ * copy (`tailwind.ts`); the project's is never loaded at runtime.
+ */
+const BUILD_TOOLS = [
+  /^vite$/,
+  /^@vitejs\//,
+  /^vite-plugin-/,
+  /^@[^/]+\/vite(-plugin.*)?$/,
+  /^@[^/]+\/[^/]+-vite$/,
+  /^@tailwindcss\/(postcss|oxide|cli)$/,
+  /^tailwindcss$/,
+  /^(postcss|autoprefixer|esbuild|rollup|rolldown)$/,
+  /^@tanstack\/(router-plugin|router-generator)$/,
+];
+
+export const isBuildTool = (name: string) =>
+  BUILD_TOOLS.some((pattern) => pattern.test(name));
+
+/**
+ * Declared `dependencies` that nothing in the project imports, from a module
+ * or a stylesheet.
+ *
+ * For the publish's report, not for the layer: a dependency that cannot be
+ * bundled is worth a different sentence when nothing needs it at runtime --
+ * it belongs in `devDependencies` -- than when the app imports it.
+ */
+export function unimportedDependencies(
+  manifest: { dependencies?: Record<string, string> },
+  files: Record<string, string> = {},
+): Array<string> {
+  const used = new Set<string>();
+  for (const specifier of importedSpecifiers(files)) {
+    used.add(packageOf(specifier));
+  }
+  for (const specifier of cssSpecifiersOf(files))
+    used.add(packageOf(specifier));
+  return Object.keys(manifest.dependencies ?? {})
+    .filter((name) => !BASE_PROVIDED.has(name) && !used.has(name))
+    .sort();
+}
+
+/**
+ * Declared `dependencies` that `layerDepsOf` left out of the layer because
+ * they are build tools nothing imports (`isBuildTool`): what to tell a
+ * project to move to `devDependencies`.
+ */
+export function buildToolsInDependencies(
+  manifest: { dependencies?: Record<string, string> },
+  files: Record<string, string> = {},
+): Array<string> {
+  return unimportedDependencies(manifest, files).filter(isBuildTool);
 }
 
 /**

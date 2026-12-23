@@ -1,5 +1,90 @@
 # @valbuild/language-server
 
+## 0.165.2
+
+### Patch Changes
+
+- Updated dependencies [[`e29b3e8`](https://github.com/valbuild/val/commit/e29b3e81a702072dad9abca6c82140d90e660212)]:
+  - @valbuild/server@0.165.2
+
+## 0.165.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.165.1
+
+## 0.165.0
+
+### Patch Changes
+
+- Updated dependencies [[`6babce4`](https://github.com/valbuild/val/commit/6babce47d0e4e5fcdb8031ce9a78c48ce6694173), [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816)]:
+  - @valbuild/core@0.165.0
+  - @valbuild/server@0.165.0
+  - @valbuild/shared@0.165.0
+
+## 0.164.0
+
+### Patch Changes
+
+- Updated dependencies [[`415eb47`](https://github.com/valbuild/val/commit/415eb474b1fa5167c1755ca18a3a1cf725910197), [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f)]:
+  - @valbuild/server@0.164.0
+  - @valbuild/shared@0.164.0
+
+## 0.163.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.163.0
+
+## 0.162.0
+
+### Patch Changes
+
+- Updated dependencies [[`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461), [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77)]:
+  - @valbuild/shared@0.162.0
+  - @valbuild/server@0.162.0
+
+## 0.161.2
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.161.2
+
+## 0.161.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.161.1
+
+## 0.161.0
+
+### Patch Changes
+
+- Updated dependencies [[`eb882a0`](https://github.com/valbuild/val/commit/eb882a0a033ddf207395b78d35ec733553491bb7)]:
+  - @valbuild/core@0.161.0
+  - @valbuild/shared@0.161.0
+  - @valbuild/server@0.161.0
+
+## 0.160.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.160.0
+
+## 0.159.14
+
+### Patch Changes
+
+- Updated dependencies [[`4d20221`](https://github.com/valbuild/val/commit/4d202212e75479ea618da89bd487a6162a26852c), [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d), [`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb)]:
+  - @valbuild/shared@0.159.14
+  - @valbuild/server@0.159.14
+  - @valbuild/core@0.159.14
+
 ## 0.159.13
 
 ### Patch Changes

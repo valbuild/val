@@ -1,5 +1,167 @@
 # @valbuild/tanstack
 
+## 0.165.2
+
+### Patch Changes
+
+- Updated dependencies [[`7a2a2bf`](https://github.com/valbuild/val/commit/7a2a2bf8603367e0dbb30e594131879292661cbb), [`aa0f94a`](https://github.com/valbuild/val/commit/aa0f94ab3fc9d54dfd03d2da26529c298d20f0b3), [`e29b3e8`](https://github.com/valbuild/val/commit/e29b3e81a702072dad9abca6c82140d90e660212)]:
+  - @valbuild/react@0.165.2
+  - @valbuild/mcp@0.165.2
+  - @valbuild/server@0.165.2
+  - @valbuild/language-server@0.165.2
+  - @valbuild/ui@0.165.1
+
+## 0.165.1
+
+### Patch Changes
+
+- Updated dependencies [[`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae), [`7d82455`](https://github.com/valbuild/val/commit/7d8245520b4efa5a8d89c6ffdc74aa65df496006), [`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae)]:
+  - @valbuild/ui@0.165.1
+  - @valbuild/react@0.165.1
+  - @valbuild/server@0.165.1
+  - @valbuild/language-server@0.165.1
+  - @valbuild/mcp@0.165.1
+
+## 0.165.0
+
+### Patch Changes
+
+- Updated dependencies [[`6babce4`](https://github.com/valbuild/val/commit/6babce47d0e4e5fcdb8031ce9a78c48ce6694173), [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816)]:
+  - @valbuild/core@0.165.0
+  - @valbuild/mcp@0.165.0
+  - @valbuild/server@0.165.0
+  - @valbuild/shared@0.165.0
+  - @valbuild/ui@0.165.0
+  - @valbuild/language-server@0.165.0
+  - @valbuild/react@0.165.0
+
+## 0.164.0
+
+### Minor Changes
+
+- [#1217](https://github.com/valbuild/val/pull/1217) [`415eb47`](https://github.com/valbuild/val/commit/415eb474b1fa5167c1755ca18a3a1cf725910197) Thanks [@freekh](https://github.com/freekh)! - An agent can now read a page of your TanStack Start site with its drafts.
+
+  admin.val.build's MCP has a new tool, `view_draft_page`. It reads a page of your site as it will look once the pending changes are published, so an agent can check an edit it just made. Val Build fetches the page with a five-minute, read-only token signed for your project, and gives the agent only the page's text. The token never reaches the agent.
+
+  Your site shows the drafts for that token when:
+
+  - it runs this version of `@valbuild/tanstack`, in proxy mode (with an API key);
+  - it knows its own project: `project` in `val.config`, or `VAL_PROJECT`.
+
+  A page read this way answers `cache-control: private, no-store`, so no cache keeps it, and `x-val-draft: shown` once the drafts were read (`x-val-draft: failed` when they could not be, and the page fell back to the published content). A token for another project, another site or another Val Build is ignored, and the page is the published one. Nothing changes for visitors or editors.
+
+  Next.js sites are not supported yet: a server component cannot set the response header that says the drafts were shown.
+
+  `@valbuild/mcp` now checks access tokens with the same code, moved to `@valbuild/server` (`verifyValBuildToken`). Its behaviour is unchanged.
+
+### Patch Changes
+
+- Updated dependencies [[`85f8f98`](https://github.com/valbuild/val/commit/85f8f98826a50c23fec06e3e6df4cd4a2b52ef42), [`415eb47`](https://github.com/valbuild/val/commit/415eb474b1fa5167c1755ca18a3a1cf725910197), [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f)]:
+  - @valbuild/ui@0.164.0
+  - @valbuild/server@0.164.0
+  - @valbuild/mcp@0.164.0
+  - @valbuild/shared@0.164.0
+  - @valbuild/react@0.164.0
+  - @valbuild/language-server@0.164.0
+
+## 0.163.0
+
+### Minor Changes
+
+- [#1211](https://github.com/valbuild/val/pull/1211) [`f6078e2`](https://github.com/valbuild/val/commit/f6078e2d87174e82d4c06c78114801584f6c92f1) Thanks [@freekh](https://github.com/freekh)! - The MCP endpoint works on Val's hosting with no setup. Before, a site deployed there with no variables answered `POST /api/mcp` with a 500 ("this MCP endpoint has no `oauth` config") and `/.well-known/oauth-protected-resource` with a 404, until somebody set `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`.
+
+  `initValMcp` now finds its OAuth settings itself, the first of these that answers:
+
+  1. `oauth` passed to `initValMcp`;
+  2. `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`, both set;
+  3. on Val's hosting: Val's authorization server (`VAL_BUILD_URL`, else `https://admin.val.build`), and `/api/mcp` at the address the request came to, so the project's own address, its custom domains and its proposal addresses all work. Either variable still wins for its half. Pass `path` to `initValMcp` if the endpoint is mounted somewhere else.
+
+  Local development is unchanged: with none of these the endpoint serves local filesystem mode without auth.
+
+  You no longer need to read the two variables in your app and pass them as `oauth`. Code that still does keeps working.
+
+  New: `VAL_MCP=off` turns the endpoint off. `/api/mcp` and the protected-resource document then answer 404 with the header `Val-Mcp: off`, so Val Build can tell a site that turned MCP off from one that is missing the route.
+
+### Patch Changes
+
+- Updated dependencies [[`f6078e2`](https://github.com/valbuild/val/commit/f6078e2d87174e82d4c06c78114801584f6c92f1), [`aafccf6`](https://github.com/valbuild/val/commit/aafccf6326aeb2011fc452e5e8f4e7cf488bfa28)]:
+  - @valbuild/mcp@0.163.0
+  - @valbuild/ui@0.163.0
+  - @valbuild/react@0.163.0
+  - @valbuild/server@0.163.0
+  - @valbuild/language-server@0.163.0
+
+## 0.162.0
+
+### Patch Changes
+
+- Updated dependencies [[`838ba3b`](https://github.com/valbuild/val/commit/838ba3b87e6945e57fde4733c7584b79e743f485), [`f4a0d83`](https://github.com/valbuild/val/commit/f4a0d83cb994a0dc4a820bc6b79a794a7b0cadb7), [`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461), [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77)]:
+  - @valbuild/mcp@0.162.0
+  - @valbuild/shared@0.162.0
+  - @valbuild/ui@0.161.2
+  - @valbuild/language-server@0.162.0
+  - @valbuild/react@0.162.0
+  - @valbuild/server@0.162.0
+
+## 0.161.2
+
+### Patch Changes
+
+- Updated dependencies [[`73841e3`](https://github.com/valbuild/val/commit/73841e37ea4e7ad8ed38b003760fe537d491f552)]:
+  - @valbuild/ui@0.161.2
+  - @valbuild/react@0.161.2
+  - @valbuild/server@0.161.2
+  - @valbuild/language-server@0.161.2
+  - @valbuild/mcp@0.161.2
+
+## 0.161.1
+
+### Patch Changes
+
+- Updated dependencies [[`dc89327`](https://github.com/valbuild/val/commit/dc893277d81a6079917494b73801bb2f5763db9f)]:
+  - @valbuild/ui@0.161.1
+  - @valbuild/react@0.161.1
+  - @valbuild/server@0.161.1
+  - @valbuild/language-server@0.161.1
+  - @valbuild/mcp@0.161.1
+
+## 0.161.0
+
+### Patch Changes
+
+- Updated dependencies [[`eb882a0`](https://github.com/valbuild/val/commit/eb882a0a033ddf207395b78d35ec733553491bb7)]:
+  - @valbuild/core@0.161.0
+  - @valbuild/shared@0.161.0
+  - @valbuild/ui@0.161.0
+  - @valbuild/language-server@0.161.0
+  - @valbuild/mcp@0.161.0
+  - @valbuild/react@0.161.0
+  - @valbuild/server@0.161.0
+
+## 0.160.0
+
+### Patch Changes
+
+- Updated dependencies [[`b28cee0`](https://github.com/valbuild/val/commit/b28cee07dc8a07a8377755c9c9ecea97d0e5eea4), [`1bcd389`](https://github.com/valbuild/val/commit/1bcd389e3688b73f2c3b6cf033f81cdc2d8d9dda)]:
+  - @valbuild/ui@0.160.0
+  - @valbuild/react@0.160.0
+  - @valbuild/server@0.160.0
+  - @valbuild/language-server@0.160.0
+  - @valbuild/mcp@0.160.0
+
+## 0.159.14
+
+### Patch Changes
+
+- Updated dependencies [[`4d20221`](https://github.com/valbuild/val/commit/4d202212e75479ea618da89bd487a6162a26852c), [`4785b47`](https://github.com/valbuild/val/commit/4785b4709386b50a137cb9c193b704352a23954d), [`935b030`](https://github.com/valbuild/val/commit/935b03007d1015c9af8615a61014aabc41ec7eeb)]:
+  - @valbuild/shared@0.159.14
+  - @valbuild/ui@0.159.14
+  - @valbuild/server@0.159.14
+  - @valbuild/core@0.159.14
+  - @valbuild/language-server@0.159.14
+  - @valbuild/mcp@0.159.14
+  - @valbuild/react@0.159.14
+
 ## 0.159.13
 
 ### Patch Changes

@@ -4,6 +4,11 @@ import { cn } from "../designSystem/cn";
 import { AnimateHeight } from "../AnimateHeight";
 import { ExplorerItem as ExplorerItemType } from "./types";
 import { ErrorBadge } from "./ErrorBadge";
+import { CommentPin, commentTargetAttributes } from "../comments/CommentPin";
+import {
+  isModuleFilePath,
+  type CommentTarget,
+} from "../comments/assistantComments";
 import {
   ownExplorerErrorCount,
   totalExplorerErrorCount,
@@ -32,6 +37,11 @@ export function ExplorerItemNode({
   const isActiveParent =
     currentPath.startsWith(item.fullPath) && item.isDirectory;
   const isExactActive = currentPath === item.fullPath;
+  /** A module's file can take a comment for the assistant; a folder cannot. */
+  const commentTarget: CommentTarget | null =
+    !item.isDirectory && isModuleFilePath(item.fullPath)
+      ? { kind: "module", module: item.fullPath }
+      : null;
 
   // Errors that resolve directly to this file - zero for directories, whose
   // legacy `hasError` only ever means "something below me". Counting it here
@@ -83,6 +93,9 @@ export function ExplorerItemNode({
   return (
     <div className="w-full">
       <div
+        {...(commentTarget !== null
+          ? commentTargetAttributes(commentTarget)
+          : {})}
         className={cn(
           "group relative flex items-center justify-between w-full h-8 pr-1.5 rounded-md transition-colors",
           "hover:bg-bg-secondary",
@@ -134,6 +147,9 @@ export function ExplorerItemNode({
           </span>
         </button>
 
+        {commentTarget !== null && (
+          <CommentPin target={commentTarget} size="sm" />
+        )}
         {totalErrorCount > 0 && (
           <ErrorBadge
             count={totalErrorCount}

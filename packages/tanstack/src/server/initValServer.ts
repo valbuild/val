@@ -15,6 +15,7 @@ import {
 import { keptOnce } from "@valbuild/shared/internal";
 import { VERSION } from "../version";
 import { valDraftMode, type ValDraftMode } from "./valDraftMode";
+import { rememberHostedHttp } from "./hostedHttp";
 
 /**
  * What `http` mode needs, as one object.
@@ -419,6 +420,9 @@ export function initValServer<Modules extends ValModules>(
   draftMode: ValDraftMode;
 } {
   const draftMode = opts?.draftMode ?? valDraftMode();
+  // For the MCP endpoint: see `hostedHttp.ts`.
+  if (opts?.http !== undefined)
+    rememberHostedHttp(valModules, opts.http, config);
   return {
     valApiHandler: initValApiHandler(
       valModules,

@@ -137,20 +137,74 @@ export function withCodeModeParam(url: string): string {
  */
 export function withConversationOpen(url: string): string {
   const next = new URL(url);
-  if (next.searchParams.get("session") === null) return url;
+  if (
+    next.searchParams.get("session") === null &&
+    next.searchParams.get(SETUP_PARAM) === null
+  ) {
+    return url;
+  }
   next.searchParams.set("panel", "ai");
   return next.href;
 }
 
-/** Whether `url` asks for code mode. */
+/**
+ * The public way to ask for code mode: `?mode=code`, which the setup on
+ * val.build sends a new site's owner to (`docs/plans/onboarding-one-conversation.md`).
+ * It does what `</>` does. At a proposal's address that is the same as
+ * {@link CODE_MODE_PARAM}; on the site it is `useProposalsBar`'s to act on.
+ */
+export const MODE_PARAM = "mode";
+
+/** Whether `url` asks for code mode, by either parameter. */
 export function asksForCodeMode(url: string): boolean {
-  return new URL(url).searchParams.get(CODE_MODE_PARAM) === "on";
+  const params = new URL(url).searchParams;
+  return (
+    params.get(CODE_MODE_PARAM) === "on" || params.get(MODE_PARAM) === "code"
+  );
 }
 
-/** `url` without the parameter, once it has been acted on. */
+/** Whether `url` asks for code mode with the public `?mode=code`. */
+export function asksForModeCode(url: string): boolean {
+  return new URL(url).searchParams.get(MODE_PARAM) === "code";
+}
+
+/** `url` without either parameter, once it has been acted on. */
 export function withoutCodeModeParam(url: string): string {
   const next = new URL(url);
   next.searchParams.delete(CODE_MODE_PARAM);
+  if (next.searchParams.get(MODE_PARAM) === "code") {
+    next.searchParams.delete(MODE_PARAM);
+  }
+  return next.href;
+}
+
+/**
+ * The setup on val.build that made this site (`?setup=<id>`): the assistant
+ * shows its conversation, and on the site `?mode=code` opens the proposal it
+ * built. Kept in the address across to the proposal, and taken out once the
+ * conversation has a session of its own, which finds the setup by itself.
+ */
+export const SETUP_PARAM = "setup";
+
+/** The setup `url` names, or `null`. */
+export function setupIdOf(url: string): string | null {
+  const id = new URL(url).searchParams.get(SETUP_PARAM);
+  return id === null || id.trim() === "" ? null : id;
+}
+
+/** `url` naming setup `id`. */
+export function withSetupParam(url: string, id: string): string {
+  const next = new URL(url);
+  if (next.searchParams.get(SETUP_PARAM) === id) return url;
+  next.searchParams.set(SETUP_PARAM, id);
+  return next.href;
+}
+
+/** `url` without the setup parameter. */
+export function withoutSetupParam(url: string): string {
+  const next = new URL(url);
+  if (!next.searchParams.has(SETUP_PARAM)) return url;
+  next.searchParams.delete(SETUP_PARAM);
   return next.href;
 }
 
@@ -165,6 +219,12 @@ export type CodeModeState = {
    * or before it is known.
    */
   proposal: { name: string; displayName: string; on: boolean } | null;
+  /**
+   * The proposal code mode has been on in here, or could not be turned on in.
+   * Off there is off until someone turns it on; off anywhere else may be on
+   * its way, since a setup's proposal opens with it off and turns it on.
+   */
+  triedIn: string | null;
   /** Turning it on or off now. */
   busy: boolean;
   /**
@@ -182,6 +242,7 @@ export type CodeModeState = {
 
 let state: CodeModeState = {
   proposal: null,
+  triedIn: null,
   busy: false,
   menuRequests: 0,
   siteCode: false,
@@ -191,6 +252,11 @@ const listeners = new Set<() => void>();
 function set(next: Partial<CodeModeState>) {
   state = { ...state, ...next };
   for (const listener of listeners) listener();
+}
+
+/** Listen for code mode changing: for stores derived from it. */
+export function subscribeCodeMode(listener: () => void): () => void {
+  return subscribe(listener);
 }
 
 function subscribe(listener: () => void): () => void {
@@ -260,7 +326,15 @@ export function reportCodeMode(proposal: CodeModeState["proposal"]): void {
   ) {
     return;
   }
-  set({ proposal });
+  set({
+    proposal,
+    ...(proposal?.on === true ? { triedIn: proposal.name } : {}),
+  });
+}
+
+/** Content did not turn it on in the proposal `name`. */
+export function noteCodeModeRefused(name: string): void {
+  if (state.triedIn !== name) set({ triedIn: name });
 }
 
 export function setCodeModeBusy(busy: boolean): void {
@@ -302,26 +376,88 @@ export function requestCodeModeMenu(): void {
  * not, or `null` when it is on. With nothing registered (no proposals here),
  * it says so.
  */
-let turnOn: (() => Promise<string | null>) | null = null;
+type TurnOn = (signal: AbortSignal) => Promise<string | null>;
+let turnOn: TurnOn | null = null;
 
-export function registerCodeModeTurnOn(
-  impl: (() => Promise<string | null>) | null,
-): void {
+export function registerCodeModeTurnOn(impl: TurnOn | null): void {
   turnOn = impl;
 }
 
+/** The proposals it is being turned on in, each with the one request that does. */
+const turningOn = new Map<string | null, Promise<string | null>>();
+
+/**
+ * How long a request to turn it on is waited for. Well past a slow save: it
+ * is for one that is never answered, which nobody could try again otherwise.
+ */
+export const TURN_ON_LIMIT_MS = 180_000;
+
+/**
+ * One request at a time for a proposal, whoever asks: it saves every pending
+ * change first, so a second one next to it would save the same ones again.
+ */
 export function turnOnCodeMode(): Promise<string | null> {
   if (turnOn === null) {
     return Promise.resolve(
       "Code mode can only be turned on in a proposal, from its own Studio.",
     );
   }
-  return turnOn();
+  const proposal = state.proposal?.name ?? null;
+  const running = turningOn.get(proposal);
+  if (running !== undefined) return running;
+  const giveUp = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<string>((resolve) => {
+    timer = setTimeout(() => {
+      resolve("The server did not answer. Try again in a moment.");
+      giveUp.abort();
+    }, TURN_ON_LIMIT_MS);
+  });
+  const mine = Promise.race([turnOn(giveUp.signal), limit]).finally(() => {
+    clearTimeout(timer);
+    if (turningOn.get(proposal) === mine) turningOn.delete(proposal);
+  });
+  turningOn.set(proposal, mine);
+  return mine;
+}
+
+/** The proposals whose last request to turn it on got no answer. */
+const unanswered = new Set<string>();
+
+/**
+ * Turn it on in the proposal `name`. A request that got no answer may have
+ * done it all the same, so the next one asks whether it is on before it saves
+ * everything again.
+ */
+export async function requestCodeModeOn(
+  client: Pick<ProposalsClient, "get" | "setCodeMode">,
+  name: string,
+  signal: AbortSignal,
+): Promise<void> {
+  if (unanswered.has(name)) {
+    const now = await client.get(name, signal);
+    unanswered.delete(name);
+    if (now.codeMode?.on === true) return;
+  }
+  try {
+    await client.setCodeMode(name, true, signal);
+  } catch (error) {
+    if (!(error instanceof ProposalsApiError)) unanswered.add(name);
+    throw error;
+  }
 }
 
 /** For tests and stories: back to nothing known. */
 export function resetCodeMode(): void {
   turnOn = null;
+  turningOn.clear();
+  unanswered.clear();
   openSiteCode = null;
-  set({ proposal: null, busy: false, menuRequests: 0, siteCode: false });
+  set({
+    proposal: null,
+    triedIn: null,
+    busy: false,
+    menuRequests: 0,
+    siteCode: false,
+  });
 }

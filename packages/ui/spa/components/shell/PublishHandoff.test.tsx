@@ -30,3 +30,19 @@ test("one the Studio cannot help with does not", () => {
   );
   expect(screen.queryByRole("button", { name: /Open the Studio/ })).toBeNull();
 });
+
+test("a blocked publish reads as waiting: Not published yet", () => {
+  render(
+    <PublishHandoffCard
+      state={{
+        kind: "failed",
+        message:
+          "A developer changed src/content/deck.val.ts, and the site is not built from their change yet.",
+        followed: true,
+        waiting: true,
+      }}
+    />,
+  );
+  expect(screen.getByText("Not published yet")).toBeTruthy();
+  expect(screen.queryByText("Not published")).toBeNull();
+});
