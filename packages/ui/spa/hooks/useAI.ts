@@ -181,6 +181,7 @@ import {
 } from "./assistantSettings";
 import { useAISearch } from "./useAISearch";
 import { randomUUID } from "../utils/randomUUID";
+import { createAskedTurns, type AskedTurn } from "./askedTurns";
 import { retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   conversationThread,
@@ -418,7 +419,12 @@ export function useAI(
       /** The chat's running turn, which this Studio re-attached to. */
       snapshot?: TurnSnapshot,
       takeover?: SetupTakeover,
-    ): Promise<{ messages: ServerMessage[]; shown: ChatMessage[] }> => {
+    ): Promise<{
+      messages: ServerMessage[];
+      shown: ChatMessage[];
+      /** The chat's log; `null` where there is none, or it was not read. */
+      log: readonly AITranscriptEntry[] | null;
+    }> => {
       const turnsSeen = setupTurnsSeen();
       const [res, transcript] = await Promise.all([
         aiGetSessionMessages(sessionId),
@@ -438,8 +444,16 @@ export function useAI(
           }),
       ]);
       if (transcript !== null) noteJustBuild(sessionId, transcript.entries);
+      if (
+        transcript !== null &&
+        sessionIdRef.current === sessionId &&
+        inFlightPromptIdRef.current === null
+      ) {
+        askedTurnsRef.current.logRead(transcript.entries);
+      }
       return {
         messages: res.messages,
+        log: transcript?.entries ?? null,
         shown: chatMessagesOf(
           sessionId,
           transcript,
@@ -1184,6 +1198,7 @@ export function useAI(
    * since may not have reached the server's books yet.
    */
   const strandedPromptRef = useRef<string | null>(null);
+  const askedTurnsRef = useRef(createAskedTurns());
   /**
    * Whether that prompt is running, as state: from the send, not from its
    * first event, as `isStreaming` is. What says a chat must not be moved
@@ -1541,8 +1556,15 @@ export function useAI(
         const sessionId = message.sessionId;
         // The log as it is now: what it has of the turn up to `afterSeq` was
         // written after the chat was first read, perhaps.
-        resuming.log = setupTakeover(sessionId, snapshot);
-        readChat(sessionId, snapshot, resuming.log)
+        // One that comes when the turn's events went on already is drawn
+        // still, as after a reconnect; the log keeps what it has.
+        const takeover = setupTakeover(
+          sessionId,
+          snapshot,
+          resuming.held !== null,
+        );
+        resuming.log = takeover;
+        readChat(sessionId, snapshot, takeover)
           .then((res) => {
             if (sessionIdRef.current !== sessionId) return;
             chatRef.current?.loadMessages(res.shown, message.id);
@@ -1551,7 +1573,11 @@ export function useAI(
           .catch((err: unknown) => {
             Internal.log.debug("Could not draw the resumed turn:", err);
           })
-          .finally(() => playHeld(resuming));
+          .finally(() => {
+            // The messages can fail before the transcript is read.
+            takeover.goOn();
+            playHeld(resuming);
+          });
         return;
       }
       if (message.type === "ai_steer_status") {
@@ -1736,6 +1762,10 @@ export function useAI(
       ) {
         const timing = turnTimer.end(message.id);
         if (timing !== null) Internal.log.info(describeTurnTiming(timing));
+        // One refused before it began is in no log.
+        if (message.type !== "ai_error" || activeIdRef.current === message.id) {
+          askedTurnsRef.current.answered(message.id);
+        }
         // The first version's turn, if it is this one (`setupMode.ts`):
         // sent here, or taken over after a reload (`ai_watching`).
         if (ownedPromptIdsRef.current.has(message.id)) {
@@ -3995,15 +4025,26 @@ export function useAI(
       strandedPromptRef.current = null;
       noteTurnEndMissed(sessionId);
       const open = () => inFlightPromptIdRef.current === promptId;
-      const log: { read: Awaited<ReturnType<typeof readChat>> | null } = {
-        read: null,
-      };
+      const last: {
+        read: Awaited<ReturnType<typeof readChat>> | null;
+        turn: AskedTurn;
+      } = { read: null, turn: "absent" };
       retryWithBackoff(
         async () => {
           if (!open()) return;
-          log.read = await readChat(sessionId);
+          const read = await readChat(sessionId);
+          last.read = read;
+          if (read.log !== null) {
+            last.turn = askedTurnsRef.current.find(
+              promptId,
+              read.log,
+              activeIdRef.current === promptId,
+            );
+          }
           // The end may still be on its way to the log.
-          if (setupTurnOpen(sessionId)) throw new Error("No end of it yet");
+          if (last.turn !== "ended" || setupTurnOpen(sessionId)) {
+            throw new Error("No end of it yet");
+          }
         },
         { isTransient: () => true },
       )
@@ -4016,13 +4057,21 @@ export function useAI(
           settleMissedEnd(sessionId);
           retireOffers(promptId);
           turnTimer.end(promptId);
-          if (log.read !== null && activeIdRef.current === promptId) {
-            chatRef.current?.loadMessages(log.read.shown);
-            takeServerMessages(sessionId, log.read.messages);
-          } else {
-            // Nothing ever came of it, so the message may not have arrived:
-            // it stays in the chat, to be sent again.
-            if (activeIdRef.current !== promptId) {
+          const { read, turn } = last;
+          const opened = activeIdRef.current === promptId;
+          // By what the log has of it, not by what was seen of it here: the
+          // connection can go before its first word. With no log to say, a
+          // turn seen to begin is in the chat's messages.
+          const kept =
+            read !== null && (read.log === null ? opened : turn !== "absent");
+          if (kept) {
+            chatRef.current?.loadEndedTurn(read.shown);
+            takeServerMessages(sessionId, read.messages);
+          }
+          if (!kept || (read.log !== null && turn !== "ended")) {
+            // Not in the log, the message may not have arrived: it stays in
+            // the chat, to be sent again.
+            if (kept || !opened) {
               chatRef.current?.startAssistantMessage(promptId);
             }
             chatRef.current?.errorAssistantMessage(
@@ -4030,6 +4079,10 @@ export function useAI(
               "The connection to the assistant was lost before its answer came.",
             );
           }
+          // What was asked is told from what is asked next by the log as it
+          // is now.
+          if (kept && read.log !== null)
+            askedTurnsRef.current.logRead(read.log);
           activeIdRef.current = null;
           ownedPromptIdsRef.current.delete(promptId);
           setInFlightPrompt(null);
@@ -4316,6 +4369,7 @@ export function useAI(
       const sent = sendWsMessage(message);
       if (sent) {
         setInFlightPrompt(message.id);
+        askedTurnsRef.current.sent(message.id, contentBlocks);
         ownedPromptIdsRef.current.add(message.id);
         if (inCodeModeRef.current) turnTimer.start(message.id);
         rideAlong?.sent();
@@ -4887,6 +4941,7 @@ export function useAI(
     leaveRunningTurn();
     rejectPendingQuestions("User started a new session.");
     sessionIdRef.current = null;
+    askedTurnsRef.current.reset();
     setCurrentSessionId(null);
     lockModel(null);
     serverMessagesRef.current = [];
@@ -4943,6 +4998,7 @@ export function useAI(
       if (sessionIdRef.current !== sessionId) lockModel(null);
       sessionIdRef.current = sessionId;
       setCurrentSessionId(sessionId);
+      askedTurnsRef.current.reset();
       chatRef.current?.clearMessages();
       setIsLoadingSession(true);
       try {

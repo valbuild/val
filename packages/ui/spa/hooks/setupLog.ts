@@ -618,8 +618,10 @@ export type SetupTakeover = {
 export function setupTakeover(
   sessionId: string,
   snapshot: TurnSnapshot,
+  /** Its events wait for the snapshot; false for one that came too late. */
+  held: boolean,
 ): SetupTakeover {
-  let waiting = true;
+  let waiting = held;
   return {
     read: (transcript, turnsSeen) => {
       const inTime = waiting;

@@ -345,7 +345,7 @@ test("taken over, and the transcript comes after the turn went on: nothing writt
   };
   for (const late of [whole(entries), null]) {
     resetSetupLog();
-    const takeover = setupTakeover(SESSION, snapshot);
+    const takeover = setupTakeover(SESSION, snapshot, true);
     takeover.goOn();
     say("nu page");
     takeover.read(late, setupTurnsSeen());
@@ -356,11 +356,30 @@ test("taken over, and the transcript comes after the turn went on: nothing writt
   }
   // In time, it goes on from the snapshot, and only once.
   resetSetupLog();
-  const takeover = setupTakeover(SESSION, snapshot);
+  const takeover = setupTakeover(SESSION, snapshot, true);
   takeover.read(whole(entries), setupTurnsSeen());
   takeover.goOn();
   say("nu page. Then");
   expect(texts().at(-1)).toBe("said: Now I add the menu page.");
+});
+
+test("taken over, and the snapshot comes after the turn went on: nothing written since is lost", () => {
+  const entries = transcriptOfATurn().slice(0, 6);
+  const snapshot: TurnSnapshot = {
+    turnId: "turn-1",
+    afterSeq: 6,
+    entries: [],
+    streaming: { text: "Now I", thinking: "" },
+  };
+  for (const read of [whole(entries), null]) {
+    resetSetupLog();
+    say("Now I add the menu");
+    const takeover = setupTakeover(SESSION, snapshot, false);
+    takeover.read(read, setupTurnsSeen());
+    takeover.goOn();
+    say(" page. Then");
+    expect(texts().at(-1)).toBe("said: Now I add the menu page.");
+  }
 });
 
 test("two steps with the same words are two lines, live and read again", () => {
