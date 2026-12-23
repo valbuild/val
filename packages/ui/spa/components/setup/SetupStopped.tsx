@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { SetupLogLine } from "../../hooks/setupLog";
-import { useAskingToBuild } from "../../hooks/setupMode";
+import { BRIEF_NOT_SENT, useAskingToBuild } from "../../hooks/setupMode";
 import { aiCreditsOutMessage, type AICredits } from "../aiCreditsModel";
 import { cn } from "../designSystem/cn";
 import { SetupWindow } from "./SetupWindow";
@@ -206,9 +206,9 @@ function Why({ stop }: { stop: SetupStop }) {
             <p className={cn(said, "pl-[25px]")}>{stop.message}</p>
           )}
           <p className={quiet}>
-            What was built so far is kept. Try again and the assistant carries
-            on from there, or continue in the assistant: ask it for anything,
-            and edit the site yourself.
+            {stop.message === BRIEF_NOT_SENT
+              ? "Try again and it is sent, in the setup's own conversation. You can also continue in the assistant, and edit the site yourself."
+              : "What was built so far is kept. Try again and the assistant carries on from there, or continue in the assistant: ask it for anything, and edit the site yourself."}
           </p>
         </>
       );

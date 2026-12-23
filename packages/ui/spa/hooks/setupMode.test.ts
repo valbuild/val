@@ -4,14 +4,20 @@ import {
   registerSetupWriter,
   reportProposalFacts,
   resetConversationThreads,
+  returnToThreadOfTab,
   setConversationThread,
   type SetupForStudio,
   type SetupUpdate,
 } from "./conversationThread";
-import { reportCodeMode } from "../proposals/codeMode";
+import {
+  noteCodeModeRefused,
+  reportCodeMode,
+  resetCodeMode,
+} from "../proposals/codeMode";
 import { setupChromeOf } from "../components/setup/SetupMode";
 import {
   firstVersionUnfinished,
+  BRIEF_NOT_SENT,
   BUILD_FAILED,
   BUILD_INCOMPLETE,
   BUILD_STOPPED,
@@ -112,7 +118,7 @@ function input(over: Partial<SetupModeInput> = {}): SetupModeInput {
 beforeEach(() => {
   resetSetupTab();
   resetConversationThreads();
-  reportCodeMode(null);
+  resetCodeMode();
 });
 
 describe("setup mode", () => {
@@ -389,13 +395,43 @@ describe("setup mode", () => {
 
   test("follows the proposal, not the chat: New chat does not end it", () => {
     reportCodeMode({ name: "p1", displayName: "First version", on: true });
-    setConversationThread({ setup: setup(), segments: [] });
+    setConversationThread({
+      setup: setup(),
+      segments: [{ phase: "code", sessionId: S1 }],
+    });
     expect(setupModeNow().kind).toBe("on");
     // New chat, or another chat picked: the chat leaves the thread.
     setConversationThread(null);
     const after = setupModeNow();
     expect(after.kind).toBe("on");
     expect(after.kind === "on" && after.status).toBe("building");
+  });
+
+  test("New chat before the brief has gone: nothing builds it, so it stopped until the chat is back", () => {
+    reportCodeMode({ name: "p1", displayName: "First version", on: true });
+    setConversationThread({ setup: setup(), segments: [] });
+    expect(setupModeNow()).toMatchObject({ status: "building" });
+    setConversationThread(null);
+    expect(setupModeNow()).toMatchObject({
+      status: "failed",
+      failure: BRIEF_NOT_SENT,
+    });
+    returnToThreadOfTab();
+    expect(setupModeNow()).toMatchObject({ status: "building" });
+    // Nor without code mode.
+    reportCodeMode({ name: "p1", displayName: "First version", on: false });
+    expect(setupModeNow()).toMatchObject({ status: "failed" });
+  });
+
+  test("code mode off as the proposal opens is on its way on, until it is refused", () => {
+    reportCodeMode({ name: "p1", displayName: "First version", on: false });
+    setConversationThread({ setup: setup(), segments: [] });
+    expect(setupModeNow()).toMatchObject({ status: "building" });
+    noteCodeModeRefused("p1");
+    expect(setupModeNow()).toMatchObject({
+      status: "failed",
+      failure: BRIEF_NOT_SENT,
+    });
   });
 
   describe("arriving with ?setup=", () => {

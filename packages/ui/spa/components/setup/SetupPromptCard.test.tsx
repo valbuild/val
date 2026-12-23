@@ -9,6 +9,7 @@ import {
 } from "../../hooks/conversationThread";
 import {
   leaveSetup,
+  BRIEF_NOT_SENT,
   noteFirstTurnSent,
   noteSetupReady,
   noteTurnEnded,
@@ -22,6 +23,7 @@ import {
 import {
   registerCodeModeTurnOn,
   reportCodeMode,
+  resetCodeMode,
 } from "../../proposals/codeMode";
 import {
   resetTourSeen,
@@ -89,7 +91,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
-  reportCodeMode(null);
+  resetCodeMode();
 });
 
 /** The first version is ready, found by this tab, the way the driver does. */
@@ -388,6 +390,27 @@ test("stopped and closed: the pill keeps Try again, and its ✕ ends the setup w
 /** Every control that is Try again, whatever it says now. */
 const again = () =>
   screen.getAllByRole("button", { name: /^(Try again|Trying again…)$/ });
+
+test("Try again for a prompt that has not gone: the chat goes back for it, and nothing else is asked", async () => {
+  setConversationThread({ setup: setup(), segments: [] });
+  act(() => reportChatPhase("code"));
+  // New chat.
+  setConversationThread(null);
+  render(<SetupPromptCard />);
+  expect(screen.getByTestId("setup-card-failed").textContent).toContain(
+    BRIEF_NOT_SENT,
+  );
+  // Nothing was built yet.
+  expect(screen.queryByText(/What was built so far is kept/)).toBe(null);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+  });
+  expect(conversationThread()?.setup.id).toBe(setup().id);
+  await act(async () => reportChatPhase("code"));
+  // The chat sends the prompt, and says so when it has.
+  expect(setupTabState().awaitingFirstTurn).toBe(false);
+  expect(screen.queryByTestId("setup-card-failed")).toBe(null);
+});
 
 describe("Try again with code mode off", () => {
   const sent = jest.fn(() => true);

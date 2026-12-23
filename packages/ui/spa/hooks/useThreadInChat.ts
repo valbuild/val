@@ -315,6 +315,8 @@ export function useThreadInChat({
   const [briefTries, setBriefTries] = useState(0);
   const sendBriefRef = useRef(sendBrief);
   sendBriefRef.current = sendBrief;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
   useEffect(() => {
     if (thread === null || busy || phase !== "code" || !canSendBrief) return;
     const { setup } = thread;
@@ -326,7 +328,8 @@ export function useThreadInChat({
     if (setup.brief.trim() === "") return;
     briefFor.current = id;
     briefSendingRef.current = true;
-    const wanted = () => briefFor.current === id;
+    // Without code mode the assistant has no tools to build it with.
+    const wanted = () => briefFor.current === id && phaseRef.current === "code";
     void sendBriefRef
       .current(setup, wanted)
       .catch((error: unknown) => {
@@ -347,6 +350,9 @@ export function useThreadInChat({
             () => setBriefTries((tries) => tries + 1),
             backoffDelayMs(Math.min(briefTries, 4) + 2),
           );
+        } else {
+          // The chat may have come back for it while this one was on its way.
+          setBriefTries((tries) => tries + 1);
         }
       });
   }, [thread, busy, phase, canSendBrief, currentSessionId, briefTries]);
