@@ -185,6 +185,7 @@ import { refToUrl } from "../MediaPicker/refToUrl";
 import { useAllValidationErrors } from "../ValErrorProvider";
 import { AIChatSurface } from "../AIChatSurface";
 import { useAIChatActions, useInsertFieldRef } from "../AIChatActionsContext";
+import { useUndoShortcut } from "../useUndoShortcut";
 import { useValSystem } from "../../stores/react/SystemContext";
 import { useProjectLocales } from "../../hooks/useProjectLocales";
 import { useStudioSettings } from "../../hooks/useStudioSettings";
@@ -931,6 +932,7 @@ const ValShellBody = memo(function ValShellBody({
    * language.
    */
   const valSystem = useValSystem();
+  useUndoShortcut();
   const changeLocale = useCallback(
     (next: string | null) => {
       setLocale(next);

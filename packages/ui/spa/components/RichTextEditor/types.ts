@@ -261,4 +261,6 @@ export interface RichTextEditorRef {
   getDocument(): EditorDocument;
   getPatches(base: EditorDocument): Operation[];
   reset(data?: EditorDocument): void;
+  /** Show `data` in place of what is there, without reporting an edit. */
+  restore(data: EditorDocument): void;
 }

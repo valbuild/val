@@ -9,6 +9,7 @@ import { FieldSchemaMismatchError } from "../../components/FieldSchemaMismatchEr
 import { PreviewLoading, PreviewNull } from "../../components/Preview";
 import { CodeEditor } from "../CodeEditor";
 import { ReadonlyGuard } from "./ReadonlyGuard";
+import { useUndoableField } from "./useUndoableField";
 import { useDebouncedFieldWrite } from "./useDebouncedFieldWrite";
 
 export function CodeField({
@@ -36,6 +37,11 @@ export function CodeField({
    */
   const write = useDebouncedFieldWrite<string>((value) => {
     addPatch([{ op: "replace", path: patchPath, value }], type);
+  });
+  useUndoableField(path, {
+    flush: write.flush,
+    restore: (value) =>
+      setCurrentValue(typeof value === "string" ? value : null),
   });
   const maybeSourceData = "data" in sourceAtPath && sourceAtPath.data;
   const maybeClientSideOnly =

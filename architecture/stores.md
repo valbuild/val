@@ -194,6 +194,27 @@ than with source — "do I have an unsaved edit" — must therefore be read fres
 each render rather than memoised beside the source read. Memoising it froze an
 array field's drag handle permanently.
 
+## Undo: one history, for every field
+
+`UndoStack` holds the edits made in this tab, in the order they were made
+(`system.undoStack`). A field has no history of its own: the rich text editor
+runs without ProseMirror's (`ownHistory={false}`), and `useUndoShortcut` takes
+Ctrl/Cmd+Z before the browser does wherever a field's text is marked
+`UNDOABLE_TEXT`.
+
+- **`writePatch` records**, so an edit written another way (the assistant's,
+  a fix in Validate) is not a step. Nor is a patch with `file` ops.
+- **An undo writes a patch** that reverses the edit. It takes nothing out of
+  the chain, because later patches were made on top of it.
+- **It writes only over what the edit left there.** Anything else in that
+  place is somebody else's, and the step is dropped.
+- **A field with its typed value in local state has to be TOLD**
+  (`useUndoableField`). Waking it does nothing: it slept through its own edit,
+  so the value it last read is the one the undo puts back.
+
+Not in it yet: `s.code()` and a rich text edited on the page keep a history of
+their own while the caret is in them, and undoing there adds a step here.
+
 ## Writing: one writer, one linear chain
 
 The server keeps one linear patch chain and checks every `parentRef`; two writers
