@@ -13,6 +13,7 @@ import {
   fetchValFrom,
   type ExternalReaderFunctions,
   isExternalModule,
+  provideServerExternalFetch,
   isJsonValuesRecordSchema,
   resolveVal,
   resolveValEntry,
@@ -61,6 +62,7 @@ import {
   type ValPatchStore,
 } from "@valbuild/server/internal";
 import { VERSION } from "../version";
+import { requestCookies } from "./requestCookies";
 import { getValRouteUrlFromVal, initValRouteFromVal } from "../routeFromVal";
 import { valDraftMode, type ValDraftMode } from "./valDraftMode";
 import type { ValDraft } from "../ValDraft";
@@ -511,19 +513,6 @@ const requestToken: DraftToken = {
   },
 };
 
-/** The request's cookies, in the `{ name, value }` shape the readers want. */
-async function requestCookies(): Promise<{
-  get(name: string): { name: string; value: string } | undefined;
-}> {
-  const { getCookie } = await import("@tanstack/react-start/server");
-  return {
-    get(name: string) {
-      const value = getCookie(name);
-      return value === undefined ? undefined : { name, value };
-    },
-  };
-}
-
 /**
  * Val's content readers for the server side of a TanStack Start app.
  *
@@ -700,11 +689,17 @@ export function initValContent<Modules extends ValModules>(
         runtime,
         isEnabled,
         getCookies: requestCookies,
+        token: requestToken,
       }),
     ),
     token: requestToken,
   };
   const external = externalReaders(() => externalOf(deps));
+  // For `useVal` of an external record while a page renders on the server.
+  provideServerExternalFetch({
+    page: (path, cursor) => externalOf(deps).page(path, cursor),
+    keys: (path, keys) => externalOf(deps).byKey(path, keys),
+  });
   const fetchValStega = initFetchValStega(deps);
   runtimesOf.set(fetchValStega, runtime);
   return {

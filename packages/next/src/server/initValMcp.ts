@@ -1,4 +1,5 @@
 import type { ValConfig, ValModules } from "@valbuild/core";
+import type { ExternalOptionFor } from "@valbuild/server/internal";
 import {
   initValMcp as initValMcpCore,
   type ValMcp,
@@ -20,9 +21,10 @@ import { VERSION } from "../version";
  * always been. New code can import `initValMcp` from `@valbuild/mcp` directly
  * and pass `versions: { next }` itself; there is no difference in behaviour.
  */
-export function initValMcp(
-  valModules: ValModules,
-  config: ValConfig,
+export function initValMcp<Modules extends ValModules>(
+  valModules: Modules,
+  // `external` as `initValServer` takes it, so MCP shares its data layer.
+  config: ValConfig & ExternalOptionFor<Modules>,
   opts?: {
     formatter?: (code: string, filePath: string) => string | Promise<string>;
     /**

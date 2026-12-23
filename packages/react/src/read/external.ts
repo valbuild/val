@@ -1,12 +1,15 @@
 import {
-  Internal,
   type ModuleFilePath,
   type SelectorSource,
   type ValExternalModule,
   type ValModule,
 } from "@valbuild/core";
 import type { JsonEntryContentOf } from "../stega/stegaEncode";
-import { encodeExternalEntry, encodeExternalRecord } from "./jsonValues";
+import {
+  encodeExternalEntry,
+  encodeExternalRecord,
+  externalModulePath,
+} from "./jsonValues";
 
 /*
  * Reading `.external()` records from a page's server: the half of
@@ -47,19 +50,6 @@ export type ExternalSource = {
   ): Promise<{ entries: [string, unknown][]; draft: boolean }>;
   count(path: ModuleFilePath): Promise<ExternalCount>;
 };
-
-/** The file an external module is defined in: what its adapter is bound to. */
-export function externalModulePath(
-  module: ValExternalModule | ValModule<SelectorSource>,
-): ModuleFilePath {
-  const path = Internal.getValPath(module);
-  if (path === undefined) {
-    throw new Error(
-      "This is not a Val module: pass the default export of a .val.ts file.",
-    );
-  }
-  return Internal.splitModuleFilePathAndModulePath(path)[0];
-}
 
 /**
  * The external readers of one framework binding, over its source.

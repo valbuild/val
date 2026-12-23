@@ -6,6 +6,7 @@ import { config } from "../val.config";
 import valModules from "../val.modules";
 import prettier from "prettier";
 import sharp from "sharp";
+import { external } from "./external";
 
 /**
  * Val's tools, ready to mount on an MCP transport.
@@ -18,7 +19,7 @@ import sharp from "sharp";
  */
 const { valMcpAuthorize, valMcpTools, valMcpMetadata } = initValMcp(
   valModules,
-  config,
+  { ...config, external },
   {
     /**
      * The image tool, which this app opts into by installing `sharp`.

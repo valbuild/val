@@ -8,6 +8,7 @@ import {
 } from "@valbuild/tanstack/server";
 import { config } from "../../val.config";
 import valModules from "../../val.modules";
+import { external } from "./external";
 
 /**
  * The Val API and the server-side content readers.
@@ -40,7 +41,7 @@ const e2eHttp: ValHttpMode | undefined =
 
 const { valApiHandler, draftMode } = initValServer(
   valModules,
-  { ...config },
+  { ...config, external },
   {
     ...(e2eHttp !== undefined ? { http: e2eHttp } : {}),
     /**
@@ -67,7 +68,7 @@ const {
   fetchValRouteStega: fetchValRoute,
   fetchValRouteUrl,
   fetchValDraft,
-} = initValContent(config, valModules, {
+} = initValContent({ ...config, external }, valModules, {
   draftMode,
   ...(e2eHttp !== undefined ? { http: e2eHttp } : {}),
 });

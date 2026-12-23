@@ -569,6 +569,14 @@ one package, built separately, so a `WeakMap` in `externalRegistry.ts` could
 exist twice and the server would find no bindings at all. `EXTERNAL_REGISTRY`
 is shared across copies the way core's module symbols are.
 
+**A cache a suspending hook fills cannot live in React state.** `useVal` of an
+external record suspends, and when nothing above it has committed yet (a page
+hydrating with no `<Suspense>` of its own) React discards the state of the
+whole tree and starts again: a store made in `ValProvider`'s `useState` was new
+on every try, and asked the server again each time, without end. The browser's
+is a module-level one per page load (`browserExternalStore`); the server's is
+per request, where a suspended task keeps its context.
+
 **An entry key is the STORE's, so every map of keys is a `Map`.** A store can
 have a row called `constructor`, `valueOf` or `__proto__`, and a plain object
 answers `key in obj` and `obj[key]` for those with `Object.prototype`'s

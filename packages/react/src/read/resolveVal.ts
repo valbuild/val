@@ -4,6 +4,7 @@ import {
   type ResolvableModule,
   type SelectorSource,
   type SourceObject,
+  type ValExternalModule,
   type ValModule,
 } from "@valbuild/core";
 import type { ContentSource, ModuleVersion } from "@valbuild/shared/internal";
@@ -14,7 +15,15 @@ import {
   type Resolvable,
   type ResolvedVal,
 } from "../stega/stegaEncode";
-import { getJsonEntryStegaRoot, isJsonValuesRecordSchema } from "./jsonValues";
+import {
+  encodeExternalEntry,
+  encodeExternalRecord,
+  externalModulePath,
+  getJsonEntryStegaRoot,
+  isExternalModule,
+  isJsonValuesRecordSchema,
+} from "./jsonValues";
+import type { ExternalPageRead, ExternalPageStore } from "./externalPage";
 import { layered, type SchemaRule } from "./layered";
 import { bundleSource } from "./sources";
 
@@ -39,6 +48,13 @@ export type ReadEnv = {
   ) => string | null;
   readonly codeChanged?: SchemaRule["codeChanged"];
   readonly schemaChecked?: SchemaRule["schemaChecked"];
+  /**
+   * How a page's hooks read `.external()` records (`externalPage.ts`). Its
+   * `source` is in {@link sources} too, which is what wakes the hooks. Absent
+   * for the server's readers, which read them through the adapter before a
+   * read gets here.
+   */
+  readonly external?: ExternalPageStore;
 };
 
 /** Which source a module was read from, and the version of what it read. */
@@ -176,6 +192,12 @@ export function resolveVal<T extends Resolvable>(
   opts?: ResolveOptions,
 ): Resolution<ResolvedVal<T>> {
   resolves++;
+  const root: unknown = Internal.viewHandleModule(selector) ?? selector;
+  if (isExternalModule(root)) {
+    return externalResolution(root, externalOf(env).record, (entries) =>
+      encodeExternalRecord(root, entries, env.encode),
+    );
+  }
   const plan = planOf(selector);
   const view = viewOf(env, plan, opts?.settled);
   const answers = new Map<string, unknown>();
@@ -295,18 +317,65 @@ function sourceIndex(
  * the last. Loads that entry and no other. `undefined` for an entry that is
  * not there. An entry whose import failed throws, as the import did.
  */
-export function resolveValEntry<T extends ResolvableModule>(
+export function resolveValEntry<T extends ResolvableModule | ValExternalModule>(
   selector: T,
   key: string,
   env: ReadEnv,
   opts?: Pick<ResolveOptions, "settled">,
-): Resolution<JsonEntryContentOf<T> | undefined> {
+): Resolution<JsonEntryContentOf<T> | undefined>;
+/*
+ * A widened implementation signature, as `resolveViewedModule` has one: an
+ * external module is not a view and is not resolved as one, and a check on a
+ * generic `T` narrows nothing in its other branch.
+ */
+export function resolveValEntry(
+  selector: ResolvableModule | ValExternalModule,
+  key: string,
+  env: ReadEnv,
+  opts?: Pick<ResolveOptions, "settled">,
+): Resolution<unknown> {
   return resolveModuleEntry(
-    Internal.resolveViewedModule<SourceObject>(selector),
+    isExternalModule(selector)
+      ? selector
+      : Internal.resolveViewedModule<SourceObject>(selector),
     key,
     env,
     opts,
   );
+}
+
+/** The external store of this env, or why there is none, in the app's terms. */
+function externalOf(env: ReadEnv) {
+  const store = env.external;
+  if (store === undefined) {
+    throw new Error(
+      "useVal of an external record needs <ValProvider> above it: that is what reads the record from the server.",
+    );
+  }
+  return {
+    record: (path: ModuleFilePath) => store.record(path),
+    entry: (key: string) => (path: ModuleFilePath) => store.entry(path, key),
+  };
+}
+
+/** A read of an external module as a resolution: a failure is thrown. */
+function externalResolution<R, V>(
+  module: ValModule<SelectorSource>,
+  read: (path: ModuleFilePath) => ExternalPageRead<R>,
+  encode: (value: R) => V,
+): Resolution<V> {
+  const path = externalModulePath(module);
+  const answer = read(path);
+  if (answer.status === "failed") throw answer.error;
+  if (answer.status === "pending") {
+    return { status: "pending", ready: answer.ready, waits: [answer.ready] };
+  }
+  encodes++;
+  return {
+    status: "ready",
+    value: encode(answer.value),
+    reads: [{ path, from: "external", version: null }],
+  };
 }
 
 /** {@link resolveValEntry}, for a module (a view resolved). */
@@ -317,6 +386,13 @@ export function resolveModuleEntry<V>(
   opts?: Pick<ResolveOptions, "settled">,
 ): Resolution<V | undefined> {
   resolves++;
+  if (isExternalModule(module)) {
+    return externalResolution(module, externalOf(env).entry(key), (found) =>
+      found === undefined
+        ? undefined
+        : encodeExternalEntry(module, key, found.content, env.encode),
+    );
+  }
   const plan = planOf(module);
   const path = plan.own.keys().next().value;
   if (path === undefined) {

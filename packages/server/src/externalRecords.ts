@@ -149,7 +149,16 @@ export type ExternalAuthor = {
  */
 export type ExternalCtx<Tx> = {
   moduleFilePath: ModuleFilePath;
-  /** Who is editing. Anything richer is the adapter's to resolve. */
+  /**
+   * The editor this call is for. Anything richer is the adapter's to resolve.
+   *
+   * ABSENT for a visitor -- and then the answer is PUBLIC: `useVal` reads a
+   * record from the browser, so whatever `keys` and `get` return without an
+   * `author` anyone can read, entry by entry, whether or not a page shows it.
+   * A store with unlisted or scheduled rows leaves them out unless there is an
+   * `author`. The keys and the cursor of such a call are the visitor's own
+   * input too: pass them as query parameters, never as query text.
+   */
   author?: ExternalAuthor;
   /**
    * 1 on the first call, 2 on the first retry.

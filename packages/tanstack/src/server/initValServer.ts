@@ -9,10 +9,17 @@ import type {
   ValProposal,
 } from "@valbuild/server";
 import {
+  createExternalReaders,
+  createValRuntime,
+  externalReadContext,
+  externalReadResponse,
+  externalRegistryOf,
   serverCanStartLazily,
   type ValApiOptions,
 } from "@valbuild/server/internal";
 import { keptOnce } from "@valbuild/shared/internal";
+import { EXTERNAL_READ_PATH } from "@valbuild/react/internal";
+import { requestCookies } from "./requestCookies";
 import { VERSION } from "../version";
 import { valDraftMode, type ValDraftMode } from "./valDraftMode";
 import { rememberHostedHttp } from "./hostedHttp";
@@ -289,7 +296,25 @@ const initValApiHandler = (
     // request, not as an unhandled rejection at start.
     router().catch(() => {});
   }
+  /*
+   * What a page's hooks read of external records, answered before the server
+   * above is asked for: a visitor's read must not start it. The readers build
+   * the runtime themselves, for an editor's draft only.
+   */
+  const readers = createExternalReaders(
+    externalReadContext({
+      registry: externalRegistryOf(options.external),
+      runtime: keptOnce(() =>
+        createValRuntime(valModules, route, options, config),
+      ),
+      isEnabled: () => draftMode.isEnabled(),
+      getCookies: requestCookies,
+    }),
+  );
   return async (req: Request): Promise<Response> => {
+    if (new URL(req.url).pathname === EXTERNAL_READ_PATH) {
+      return externalReadResponse(readers, req);
+    }
     return (await router())(req);
   };
 };

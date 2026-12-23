@@ -1,8 +1,10 @@
 import {
   Internal,
   RecordSchema,
+  type ModuleFilePath,
   type Schema,
   type SelectorSource,
+  type ValExternalModule,
   type ValModule,
 } from "@valbuild/core";
 import { stegaEncode } from "../stega/stegaEncode";
@@ -95,6 +97,19 @@ export function isExternalModule(
     Internal.isValModule(value) &&
     Internal.isExternal(Internal.getSource(value))
   );
+}
+
+/** The file an external module is defined in: what its adapter is bound to. */
+export function externalModulePath(
+  module: ValExternalModule | ValModule<SelectorSource>,
+): ModuleFilePath {
+  const path = Internal.getValPath(module);
+  if (path === undefined) {
+    throw new Error(
+      "This is not a Val module: pass the default export of a .val.ts file.",
+    );
+  }
+  return Internal.splitModuleFilePathAndModulePath(path)[0];
 }
 
 /**

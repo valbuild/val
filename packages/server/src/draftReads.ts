@@ -97,7 +97,7 @@ function draftReport(token: DraftToken): (read: boolean) => Promise<void> {
  * ({@link DraftToken}). `null` builds no runtime unless there was something
  * to check.
  */
-async function draftAccess(opts: {
+export async function draftAccess(opts: {
   runtime: ReaderRuntime;
   enabled: boolean;
   session: () => Promise<string | undefined>;

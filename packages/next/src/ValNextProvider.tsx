@@ -13,10 +13,13 @@ import { ValOverlayProvider } from "./ValOverlayContext";
 import { SET_AUTO_TAG_JSX_ENABLED } from "@valbuild/react/stega";
 import {
   applyValEvent,
+  browserExternalStore,
+  ExternalSeedScript,
   createDraftStore,
   draftHolds,
   draftHoldsVersions,
   isDraft,
+  serverExternalStore,
   dispatchCodeChanged,
   startRefreshLoop,
   takeRenders,
@@ -188,6 +191,17 @@ export const ValNextProvider = (props: {
    */
   const [codeChanged] = React.useState(() =>
     typeof window === "undefined" ? undefined : windowCodeChangedReporter(),
+  );
+  /*
+   * What this page reads of `.external()` records (`externalPage.ts`). One
+   * per request on the server, whose reads are also written into the HTML
+   * (`ExternalSeedScript`); one per page load in the browser, which starts
+   * from those.
+   */
+  const [external] = React.useState(() =>
+    typeof window === "undefined"
+      ? serverExternalStore()
+      : browserExternalStore(),
   );
   const valStore = React.useMemo(
     () => createDraftStore(initialDraft),
@@ -362,6 +376,8 @@ export const ValNextProvider = (props: {
         startTransition(() => {
           router.refresh();
         });
+        // What the hooks read of external records is the server's too.
+        void external.refresh();
       },
     });
     refreshLoopRef.current = loop;
@@ -696,8 +712,10 @@ export const ValNextProvider = (props: {
       serverDraft={hasDraft}
       suspend={suspendActive}
       store={valStore}
+      external={external}
     >
       {props.children}
+      <ExternalSeedScript store={external} />
       {dropZone !== null &&
         !spaLoaded &&
         mountOverlay &&

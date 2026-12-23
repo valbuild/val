@@ -1035,8 +1035,52 @@ Entries are edit-tagged one by one at `<module>?p="<key>"`, as a
 record with `res[key] = ...`, where a store's `__proto__` key would set the
 prototype.
 
-Not decided yet: the client hooks (`useVal`, `useValKey`). The adapter is
-server-only, so a hook in the browser has nothing to call.
+#### The hooks: `useVal` and `useValKey`
+
+A hook asks for the entries and suspends (`ExternalPageStore`, in
+[`externalPage.ts`](../packages/react/src/read/externalPage.ts)). No loader and
+no wrapper: a component that shows an external record calls `useVal` as it
+does for any other, inside a `<Suspense>` boundary.
+
+| Where               | How it reads                                                                                             |
+| ------------------- | -------------------------------------------------------------------------------------------------------- |
+| The server render   | through the adapter, in this process: the readers leave themselves on `globalThis` for the hooks' bundle |
+| Hydration           | what the server render read, which `<ExternalSeedScript>` wrote into the HTML                            |
+| A client navigation | `GET /api/val/external-content`                                                                          |
+
+- **`useValKey` reads one entry**, and keys asked for in one tick are one
+  request. **`useVal` reads every entry**, a request per 100, and warns once past
+  1,000, as `fetchVal` does.
+- **The browser's store is the page's, not the provider's.** React throws state
+  away when a tree suspends before it is first committed, so a store in the
+  provider's state asked again on every try, forever.
+- **While the HTML is still streaming, a read waits for its seed** rather than
+  fetching: a boundary can hydrate before the script that carries what it was
+  rendered with. A seed that never comes costs a request, never a wrong page.
+- **The seed is plain React**, a script after the provider's children in a
+  boundary of its own. TanStack Router had a way into its HTML stream
+  (`router.serverSsr.injectScript`) and took it away.
+- **What was read stays for the page load.** An editor's page reads it again when
+  the server has confirmed their change (the refresh loop), keeping what is on
+  screen until the answer is in.
+
+**The endpoint is public, and the adapter is the boundary.** A visitor's browser
+has no session, so whatever `keys` and `get` answer without an `author` is
+published content, readable entry by entry whether or not a page shows it --
+as a `.val.ts` in the bundle is. A store with unlisted rows leaves them out
+unless there is an `author`. `author` is set only for an editor in draft mode
+with a session the runtime accepts; the draft-mode cookie alone reads the
+published store (`externalRead.test.ts`). A request reads at most 100 entries,
+the answer is never cached, and a failure is said without the store's own
+words. It is answered in the API handler before the server is loaded, so a
+visitor's read never starts the data layer (`servingPath.test.ts`; on Next the
+API route's own bundle loads the server anyway).
+
+Two limits. A **Next page that is prerendered** carries the entries the store
+had at build time: `export const dynamic = "force-dynamic"` (or a
+`revalidate`) is the page's to set. And **demo mode has no external records**:
+its server runs in the visitor's tab, where an adapter cannot be, so its
+service worker does not relay this path.
 
 ### Publishing it
 

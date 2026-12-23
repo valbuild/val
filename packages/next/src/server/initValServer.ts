@@ -3,6 +3,17 @@ import { createValApiRouter } from "@valbuild/server";
 import { createValServer, type ExternalOptionFor } from "@valbuild/server";
 import type { draftMode } from "next/headers";
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import { EXTERNAL_READ_PATH } from "@valbuild/react/internal";
+import { keptOnce } from "@valbuild/shared/internal";
+import {
+  createExternalReaders,
+  createValRuntime,
+  externalReadContext,
+  externalReadResponse,
+  externalRegistryOf,
+  type ValApiOptions,
+} from "@valbuild/server/internal";
 import { VERSION } from "../version";
 import { serializeCookie } from "./serializeCookie";
 
@@ -23,19 +34,32 @@ const initValNextAppRouter = (
     throw new Error("Could not get @valbuild/next package version");
   }
 
-  return createValApiRouter(
+  const options: ValApiOptions = {
+    versions: {
+      next: nextVersion,
+      core: coreVersion,
+      framework: "next",
+    },
+    ...config,
+  };
+  // What a page's hooks read of external records, with no session required:
+  // a visitor gets the store, an editor in draft mode their draft on top.
+  const readers = createExternalReaders(
+    externalReadContext({
+      registry: externalRegistryOf(options.external),
+      runtime: keptOnce(() =>
+        createValRuntime(valModules, route, options, config),
+      ),
+      isEnabled: async () => (await nextConfig.draftMode()).isEnabled,
+      getCookies: async () => await cookies(),
+    }),
+  );
+  const router = createValApiRouter(
     route,
     createValServer(
       valModules,
       route,
-      {
-        versions: {
-          next: nextVersion,
-          core: coreVersion,
-          framework: "next",
-        },
-        ...config,
-      },
+      options,
       config,
       {
         async isEnabled() {
@@ -91,6 +115,10 @@ const initValNextAppRouter = (
       });
     },
   );
+  return async (req: Request): Promise<Response> =>
+    new URL(req.url).pathname === EXTERNAL_READ_PATH
+      ? externalReadResponse(readers, req)
+      : router(req);
 };
 
 type ValServerNextConfig = {

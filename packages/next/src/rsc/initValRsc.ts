@@ -13,6 +13,7 @@ import {
   externalReaders,
   fetchValFrom,
   isExternalModule,
+  provideServerExternalFetch,
   type ExternalReaderFunctions,
   isJsonValuesRecordSchema,
   resolveVal,
@@ -389,6 +390,12 @@ export function initValRsc<Modules extends ValModules>(
     ),
   };
   const external = externalReaders(() => externalOf(deps));
+  // For `useVal` of an external record while a client component renders on
+  // the server.
+  provideServerExternalFetch({
+    page: (path, cursor) => externalOf(deps).page(path, cursor),
+    keys: (path, keys) => externalOf(deps).byKey(path, keys),
+  });
   return {
     fetchValStega: initFetchValStega(deps),
     fetchValKeyStega: initFetchValKeyStega(deps),

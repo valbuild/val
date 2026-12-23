@@ -19,3 +19,17 @@ const total = await fetchValCount(postsVal); // { count, exact } or "unavailable
 - An editor in draft mode sees their unpublished edits on top of the store, including new and removed entries; a visitor reads the store as it is, without starting Val's server.
 - `fetchVal` reads the whole store on every render. In development it warns once past 1,000 entries; `fetchValKeys` and `fetchValEntries` read a page at a time.
 - The Studio does not show external records yet, and publishing does not write to the adapter yet.
+
+`useVal` and `useValKey` read them too, in any component inside a `<Suspense>` boundary, with no loader:
+
+```tsx
+function Posts() {
+  const posts = useVal(postsVal); // every entry
+  const first = useValKey(postsVal, "hello"); // one entry
+}
+```
+
+- The server render reads through the adapter and hands what it read to the browser, so hydration fetches nothing. A client navigation reads `GET /api/val/external-content`, at most 100 entries a request.
+- **What your adapter returns without an `author` is public.** A visitor's browser has no session, so anything `keys` and `get` answer when `ctx.author` is absent can be read by anyone, whether or not a page shows it. Leave unlisted rows out unless there is an `author`, which is set only for a signed-in editor in draft mode.
+- On Next.js, a page that is prerendered carries the entries the store had at build time. Set `export const dynamic = "force-dynamic"`, or a `revalidate`.
+- `initValMcp` takes the `external` option too, and requires it as `initValServer` does.
