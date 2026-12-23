@@ -78,6 +78,18 @@ describe("a turn of this tab's, found again in the chat's log", () => {
     expect(turns.find("p2", before, true)).toBe("absent");
   });
 
+  test("the same words again, and begun: not the answered one while the log is behind", () => {
+    const turns = createAskedTurns();
+    turns.sent("p1", says("Go on"));
+    turns.answered("p1");
+    turns.sent("p2", says("Go on"));
+    const before = [asks("t1", "Go on"), ended("t1")];
+    expect(turns.find("p2", before, true)).toBe("absent");
+    const log = [...before, asks("t2", "Go on")];
+    expect(turns.find("p2", log, true)).toBe("open");
+    expect(turns.find("p2", [...log, ended("t2")], true)).toBe("ended");
+  });
+
   test("a turn taken over after a reload is the last one", () => {
     const turns = createAskedTurns();
     const log = [asks("t1", "Hello"), ended("t1"), asks("t2", "Go on")];

@@ -62,6 +62,9 @@ export function createAskedTurns(): AskedTurns {
           : [],
       );
       const unseen = turns.filter(({ turnId }) => !known.has(turnId));
+      const answered = asked
+        .slice(0, Math.max(at, 0))
+        .filter((each) => each.answered);
       // Taken over after a reload, so it did reach the server: the last one.
       const turn =
         at === -1
@@ -69,13 +72,12 @@ export function createAskedTurns(): AskedTurns {
           : (unseen
               .filter(({ words }) => words === asked[at].words)
               .slice(
-                asked
-                  .slice(0, at)
-                  .filter(
-                    (each) => each.answered && each.words === asked[at].words,
-                  ).length,
+                answered.filter((each) => each.words === asked[at].words)
+                  .length,
               )
-              .at(-1) ?? (begun ? unseen.at(-1) : undefined));
+              .at(-1) ??
+            // Each answered one is a turn of its own, before this one.
+            (begun ? unseen.slice(answered.length).at(-1) : undefined));
       if (turn === undefined) return "absent";
       return entries.some(
         (entry) => entry.kind === "turn_ended" && entry.turnId === turn.turnId,
