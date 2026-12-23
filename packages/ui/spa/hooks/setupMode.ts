@@ -23,6 +23,8 @@ import {
 } from "../proposals/codeMode";
 import type { AITool, AIWatchedMessage } from "./useAIWebSocket";
 import {
+  briefSent,
+  conversationThread,
   proposalFactsNow,
   rememberSetupLeft,
   setupKnownDone,
@@ -653,6 +655,8 @@ export const BUILD_STOPPED = "The build was stopped.";
 export const BUILD_INCOMPLETE =
   "Some of the first version is still to be made.";
 export const BUILD_FAILED = "What the assistant made could not be built.";
+export const BRIEF_NOT_SENT =
+  "Your prompt has not been sent to the assistant yet.";
 
 /** Why a turn ended early, by the reason content's log keeps. */
 function stoppedWords(reason: string): string {
@@ -991,6 +995,8 @@ export type SetupModeInput = {
   sessions?: readonly string[];
   /** The setup in the address the tab opened with (`?setup=`), if any. */
   arrivingSetupId?: string | null;
+  /** The brief has not gone, and where the chat is now it will not go. */
+  briefStuck?: boolean;
 };
 
 /**
@@ -1089,7 +1095,11 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
         ? BUILD_INCOMPLETE
         : buildError !== null
           ? BUILD_FAILED
-          : null;
+          : input.briefStuck === true &&
+              known === null &&
+              !state.awaitingFirstTurn
+            ? BRIEF_NOT_SENT
+            : null;
   const status: "building" | "ready" | "failed" =
     readyOnServer || state.readyHere || left || readySeen
       ? "ready"
@@ -1169,6 +1179,20 @@ export function whenChatInCodeMode(timeoutMs: number): Promise<boolean> {
   });
 }
 
+/**
+ * Whether the brief has not gone and is not going to: the chat, which sends
+ * it (`useThreadInChat`), left the setup's conversation, or has no code mode
+ * to build it with. Try again takes the chat back there, and the brief goes.
+ */
+function isBriefStuck(thread: ConversationThread | null): boolean {
+  if (thread === null || thread.segments.length > 0) return false;
+  const { proposal, triedIn } = codeModeState();
+  const codeModeOff =
+    proposal !== null && !proposal.on && triedIn === proposal.name;
+  if (conversationThread() !== null && !codeModeOff) return false;
+  return thread.setup.brief.trim() !== "" && !briefSent(thread.setup.id);
+}
+
 let last: {
   setup: SetupForStudio | null;
   segments: ConversationThread["segments"] | null;
@@ -1178,6 +1202,7 @@ let last: {
   built: boolean;
   updating: boolean;
   buildError: string | null;
+  briefStuck: boolean;
   mode: SetupMode;
 } | null = null;
 
@@ -1212,6 +1237,7 @@ export function setupModeNow(): SetupMode {
   const built = now?.facts != null && (now.facts.built || now.facts.published);
   const updating = now?.updating === true;
   const buildError = now?.buildError ?? null;
+  const briefStuck = isBriefStuck(thread);
   if (
     last !== null &&
     last.setup === setup &&
@@ -1221,7 +1247,8 @@ export function setupModeNow(): SetupMode {
     last.tab === tab &&
     last.built === built &&
     last.updating === updating &&
-    last.buildError === buildError
+    last.buildError === buildError &&
+    last.briefStuck === briefStuck
   ) {
     return last.mode;
   }
@@ -1236,6 +1263,7 @@ export function setupModeNow(): SetupMode {
     firstSession: segments?.[0]?.sessionId ?? null,
     sessions: segments?.map((segment) => segment.sessionId) ?? [],
     arrivingSetupId: arriving,
+    briefStuck,
   });
   const mode =
     last !== null && sameSetupMode(last.mode, next) ? last.mode : next;
@@ -1248,6 +1276,7 @@ export function setupModeNow(): SetupMode {
     built,
     updating,
     buildError,
+    briefStuck,
     mode,
   };
   return mode;

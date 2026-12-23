@@ -113,6 +113,12 @@ says nothing runs, the chat is read again for how the turn ended
 (`recoverMissedEnd` in `useAI`); with no end there after a few reads, it is
 stopped.
 
+The brief is sent by the chat, in the setup's conversation and in code mode.
+Until it has gone, a chat that is taken elsewhere (New chat, or another one) or
+code mode turned off means that nothing will send it, so that is stopped too
+(`isBriefStuck`). Try again takes the chat back and turns code mode on; the
+brief then goes by itself, and nothing else is asked.
+
 Ready is told to content and is for good, so it waits until every part of the
 conversation after the turn known has been read: any of them can have a later
 turn. A part that cannot be read is asked for again. One that still comes back

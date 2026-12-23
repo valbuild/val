@@ -1,11 +1,13 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
+  conversationThread,
   resetConversationThreads,
   setConversationThread,
   type SetupForStudio,
 } from "../../hooks/conversationThread";
 import {
+  BRIEF_NOT_SENT,
   noteFirstTurnSent,
   noteTurnEnded,
   reportChatPhase,
@@ -15,6 +17,7 @@ import {
 import {
   registerCodeModeTurnOn,
   reportCodeMode,
+  resetCodeMode,
 } from "../../proposals/codeMode";
 import { SetupPromptCard } from "./SetupMode";
 
@@ -62,7 +65,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
-  reportCodeMode(null);
+  resetCodeMode();
 });
 
 test("ready while open: the card closes by itself, for good", () => {
@@ -99,6 +102,25 @@ test("stopped while open: the card stays, with Try again", () => {
   expect(setupTabState().closedHere).toBe(false);
   expect(screen.getByTestId("setup-card-failed")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Try again/ })).toBeTruthy();
+});
+
+test("Try again for a prompt that has not gone: the chat goes back for it, and nothing else is asked", async () => {
+  setConversationThread({ setup: setup(), segments: [] });
+  act(() => reportChatPhase("code"));
+  // New chat.
+  setConversationThread(null);
+  render(<SetupPromptCard />);
+  expect(screen.getByTestId("setup-card-failed").textContent).toContain(
+    BRIEF_NOT_SENT,
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+  });
+  expect(conversationThread()?.setup.id).toBe(setup().id);
+  await act(async () => reportChatPhase("code"));
+  // The chat sends the prompt, and says so when it has.
+  expect(setupTabState().awaitingFirstTurn).toBe(false);
+  expect(screen.queryByTestId("setup-card-failed")).toBe(null);
 });
 
 describe("Try again with code mode off", () => {

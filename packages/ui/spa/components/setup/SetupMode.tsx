@@ -31,7 +31,11 @@ import { useAIChatActions } from "../AIChatActionsContext";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
 import { toast } from "../designSystem/sonner";
 import { codeModeState, turnOnCodeMode } from "../../proposals/codeMode";
-import { useSiteLinks } from "../../hooks/conversationThread";
+import {
+  conversationThread,
+  returnToThreadOfTab,
+  useSiteLinks,
+} from "../../hooks/conversationThread";
 import {
   CARRY_ON_BUILDING,
   announcesReady,
@@ -40,6 +44,8 @@ import {
   noteFirstTurnSent,
   noteSetupLeft,
   noteSetupReady,
+  reportChatPhase,
+  setupModeNow,
   setupTabState,
   useSetupMode,
   useSetupModeFact,
@@ -680,6 +686,10 @@ const CHAT_WAIT_MS = 30_000;
  * it is off, and only once the chat is in its code part, however many times
  * it is asked. The assistant has the tools for the site's code only there, so
  * asked without it, it built nothing and its answer still ended well.
+ *
+ * In the setup's own conversation: another chat that is open is left for it.
+ * Where the brief had not gone, it goes once the chat is there, and nothing
+ * else is asked.
  */
 export function useInCodeMode(): {
   run: (ask: () => void) => void;
@@ -691,6 +701,8 @@ export function useInCodeMode(): {
   const run = useCallback(
     (ask: () => void) => {
       if (askedRef.current) return;
+      // Where the chat was says nothing of the one it goes back to.
+      if (returnToThreadOfTab()) reportChatPhase(null);
       const on = codeModeState().proposal?.on;
       if (on === undefined || (on && setupTabState().chatPhase === "code")) {
         ask();
@@ -702,12 +714,21 @@ export function useInCodeMode(): {
       openAIChat();
       void (async () => {
         const refused = on ? null : await turnOnCodeMode();
+        // Nothing left to ask: the brief is on its way, or it goes on.
+        const goesOn = () => {
+          const mode = setupModeNow();
+          return (
+            refused === null && mode.kind === "on" && mode.status !== "failed"
+          );
+        };
         const there =
-          refused === null && (await whenChatInCodeMode(CHAT_WAIT_MS));
+          refused === null &&
+          (goesOn() || (await whenChatInCodeMode(CHAT_WAIT_MS))) &&
+          conversationThread() !== null;
         askedRef.current = false;
         setTurningOn(false);
         if (there) {
-          ask();
+          if (!goesOn()) ask();
           return;
         }
         toast.error(

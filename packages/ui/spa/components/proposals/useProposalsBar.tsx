@@ -108,6 +108,7 @@ import {
 } from "../../proposals/finishedProposal";
 import {
   asksForCodeMode,
+  noteCodeModeRefused,
   registerCodeModeTurnOn,
   registerSiteCodeOpen,
   reportCodeMode,
@@ -823,6 +824,7 @@ export function useProposalsBar({
         await client.setCodeMode(here.name, on);
         return null;
       } catch (error) {
+        if (on) noteCodeModeRefused(here.name);
         return error instanceof Error ? error.message : String(error);
       } finally {
         setCodeModeBusy(false);

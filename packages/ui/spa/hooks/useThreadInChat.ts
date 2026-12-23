@@ -22,6 +22,7 @@ import {
   readThread,
   setConversationThread,
   setupProposalName,
+  takeReturning,
   threadHasSession,
   threadPosition,
   useConversationThread,
@@ -146,8 +147,22 @@ export function useThreadInChat({
    * thread does not have yet.
    */
   const briefFor = useRef<string | null>(null);
+  const movingRef = useRef<string | null>(null);
+  /*
+   * Asked back into the thread it left (Try again, from another chat): that
+   * chat is left for the setup's, as when the setup came back with another
+   * open. First of the effects, so the ones below know.
+   */
+  useEffect(() => {
+    if (thread === null || !takeReturning()) return;
+    leftRef.current += 1;
+    leaveOpenChatRef.current = true;
+    movingRef.current = null;
+  }, [thread]);
   useEffect(() => {
     const now = threadRef.current;
+    // The open chat is about to be left: whose it is does not matter.
+    if (now !== null && leaveOpenChatRef.current) return;
     if (currentSessionId !== null && now !== null) {
       if (threadHasSession(now, currentSessionId)) return;
       if (briefFor.current === now.setup.id) return;
@@ -207,10 +222,8 @@ export function useThreadInChat({
 
   /*
    * Where the chat should be, for the phase it is in. A ref keeps one move
-   * from being asked for twice while the chat gets there.
-   */
-  const movingRef = useRef<string | null>(null);
-  /*
+   * (`movingRef`) from being asked for twice while the chat gets there.
+   *
    * Whether the chat got there: what Try again waits for, so its message goes
    * to the part it belongs in and not the one being left. A part that could
    * not be loaded leaves an empty chat, where a message starts a new part of
@@ -302,6 +315,8 @@ export function useThreadInChat({
   const [briefTries, setBriefTries] = useState(0);
   const sendBriefRef = useRef(sendBrief);
   sendBriefRef.current = sendBrief;
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
   useEffect(() => {
     if (thread === null || busy || phase !== "code" || !canSendBrief) return;
     const { setup } = thread;
@@ -313,7 +328,8 @@ export function useThreadInChat({
     if (setup.brief.trim() === "") return;
     briefFor.current = id;
     briefSendingRef.current = true;
-    const wanted = () => briefFor.current === id;
+    // Without code mode the assistant has no tools to build it with.
+    const wanted = () => briefFor.current === id && phaseRef.current === "code";
     void sendBriefRef
       .current(setup, wanted)
       .catch((error: unknown) => {
@@ -334,6 +350,9 @@ export function useThreadInChat({
             () => setBriefTries((tries) => tries + 1),
             backoffDelayMs(Math.min(briefTries, 4) + 2),
           );
+        } else {
+          // The chat may have come back for it while this one was on its way.
+          setBriefTries((tries) => tries + 1);
         }
       });
   }, [thread, busy, phase, canSendBrief, currentSessionId, briefTries]);

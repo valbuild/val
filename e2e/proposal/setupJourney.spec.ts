@@ -577,6 +577,84 @@ test("the connection is lost while the brief's picture is uploaded: sent once it
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
 });
 
+/** The setup, with the brief held back by its picture, still uploading. */
+async function landWithPictureUploading(page: Page): Promise<() => void> {
+  await mock.setup(setup({ card: { closed: true }, picture: PICTURE }));
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await mock.aiScript({ steps: [report(PLAN)], response: ANSWER });
+  let uploads = 0;
+  let upload: () => void = () => {};
+  const held = new Promise<void>((resolve) => (upload = resolve));
+  await page.route("**/ai/images?**", async (route) => {
+    if (route.request().method() === "POST") {
+      uploads += 1;
+      await held;
+    }
+    await route.fallback();
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expect.poll(() => uploads, { timeout: 60_000 }).toBe(1);
+  // Code mode is off as the proposal opens, and on its way on: not stopped.
+  expect(await stagesOf(page)).not.toContain("failed");
+  return upload;
+}
+
+/** Try again on the pill sends the brief, and it is built from there. */
+async function expectBriefSentByTryAgain(page: Page): Promise<void> {
+  expect((await mock.aiState()).prompts).toEqual([]);
+  await studioOf(page)
+    .getByTestId("setup-pill")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  await expectStage(page, "ready");
+  // The brief alone, in the setup's conversation: not Try again's words too.
+  const { prompts } = await mock.aiState();
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toMatchObject({ text: expect.stringContaining(BRIEF) });
+  const { segments } = (await mock.setups())[0];
+  expect(segments.map((segment) => segment.sessionId)).toEqual([
+    prompts[0].sessionId,
+  ]);
+  await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
+}
+
+test("New chat before the brief has gone: stopped, not building with nothing running, and Try again sends the brief", async ({
+  page,
+}) => {
+  const upload = await landWithPictureUploading(page);
+  await expectStage(page, "building");
+  const studio = studioOf(page);
+  await studio
+    .getByRole("button", { name: "History", exact: true })
+    .last()
+    .click();
+  await studio.getByRole("button", { name: "New chat" }).click();
+  upload();
+  await expectStage(page, "failed");
+  await page.waitForTimeout(2_000);
+  await expectStage(page, "failed");
+  await expectBriefSentByTryAgain(page);
+  expect(await reloadTo(page, "studio")).toEqual(["studio"]);
+});
+
+test("code mode turned off before the brief has gone: stopped, and Try again turns it on and sends the brief", async ({
+  page,
+}) => {
+  const upload = await landWithPictureUploading(page);
+  await expectStage(page, "building");
+  const studio = studioOf(page);
+  await studio.getByRole("button", { name: "Code mode is on" }).click();
+  await studio.getByRole("menuitem", { name: /Turn off code mode/ }).click();
+  await expect(
+    studio.getByRole("button", { name: "Code mode is on" }),
+  ).toHaveCount(0, { timeout: 60_000 });
+  upload();
+  await expectStage(page, "failed");
+  await page.waitForTimeout(2_000);
+  await expectBriefSentByTryAgain(page);
+});
+
 test("everything can be edited while it builds, and is kept", async ({
   page,
 }) => {

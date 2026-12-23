@@ -7,6 +7,7 @@ import {
   conversationThread,
   registerThreadRequester,
   reportProposalFacts,
+  returnToThreadOfTab,
   setConversationThread,
   type ConversationThread,
   type SetupForStudio,
@@ -15,13 +16,14 @@ import {
 } from "./conversationThread";
 import {
   replaySetupSession,
+  reportStudioLocated,
   resetSetupTab,
   setArrivalSetupId,
   setupModeNow,
   setupTabState,
   setupTurnsSeen,
 } from "./setupMode";
-import { reportCodeMode } from "../proposals/codeMode";
+import { reportCodeMode, resetCodeMode } from "../proposals/codeMode";
 import type { ChatMessage } from "../components/AIChat";
 
 /**
@@ -156,7 +158,7 @@ afterEach(() => {
   registerThreadRequester(null);
   setConversationThread(null);
   reportProposalFacts(new Map(), { url: null, domainsUrl: null });
-  reportCodeMode(null);
+  resetCodeMode();
   at("/val");
   resetSetupTab();
 });
@@ -273,6 +275,74 @@ test("the brief does not go into another chat opened while its picture uploads",
   sendBrief.mockClear();
   act(() => result.current.onLoadSession(OTHER));
   expect(wanted()).toBe(false);
+});
+
+describe("the chat leaves before the brief has gone", () => {
+  const building = {
+    firstVersion: { status: "building" as const, proposal: "p1" },
+  };
+  const status = () => {
+    const mode = setupModeNow();
+    return mode.kind === "on" ? mode.status : mode.kind;
+  };
+  /** Arrived in code mode, with the brief's picture on its way. */
+  async function uploading() {
+    at("/val?setup=setup-1");
+    content((query) => ("setupId" in query ? thread([], building) : null));
+    reportCodeMode({ name: "p1", displayName: "First version", on: true });
+    const hook = chat({ phase: null, currentSessionId: null, busy: false });
+    let settle: (sent: boolean) => void = () => {};
+    hook.sendBrief.mockImplementationOnce(
+      () => new Promise((resolve) => (settle = resolve)),
+    );
+    await waitFor(() => expect(hook.result.current.view).not.toBe(null));
+    hook.rerender({ phase: "code", currentSessionId: null, busy: false });
+    // The upload gives the chat its session.
+    hook.rerender({ phase: "code", currentSessionId: S1, busy: false });
+    expect(hook.sendBrief).toHaveBeenCalledTimes(1);
+    act(() => reportStudioLocated(true));
+    expect(status()).toBe("building");
+    return { ...hook, settle: (sent: boolean) => settle(sent) };
+  }
+
+  test("New chat: stopped, and it goes once the chat is back, also while the first try is on its way", async () => {
+    const { result, rerender, sendBrief, settle } = await uploading();
+    const wanted = sendBrief.mock.calls[0][1];
+    act(() => result.current.onNewSession());
+    rerender({ phase: "code", currentSessionId: null, busy: false });
+    expect(wanted()).toBe(false);
+    expect(status()).toBe("failed");
+
+    act(() => void returnToThreadOfTab());
+    expect(status()).toBe("building");
+    await act(async () => settle(false));
+    expect(sendBrief).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(storage.size).toBe(1));
+    expect(status()).toBe("building");
+    // Sent, so leaving now leaves it building.
+    act(() => result.current.onNewSession());
+    expect(status()).toBe("building");
+  });
+
+  test("code mode off: not sent without it, stopped, and it goes once it is on", async () => {
+    const { rerender, sendBrief, settle } = await uploading();
+    const wanted = sendBrief.mock.calls[0][1];
+    act(() =>
+      reportCodeMode({ name: "p1", displayName: "First version", on: false }),
+    );
+    rerender({ phase: "content", currentSessionId: S1, busy: false });
+    expect(wanted()).toBe(false);
+    await act(async () => settle(false));
+    expect(sendBrief).toHaveBeenCalledTimes(1);
+    expect(status()).toBe("failed");
+
+    act(() =>
+      reportCodeMode({ name: "p1", displayName: "First version", on: true }),
+    );
+    rerender({ phase: "code", currentSessionId: S1, busy: false });
+    expect(sendBrief).toHaveBeenCalledTimes(2);
+    expect(status()).toBe("building");
+  });
 });
 
 test("a reload does not send the brief again: before content links it, and after", async () => {
@@ -636,6 +706,47 @@ test("New chat, or another chat from the list, leaves the thread", () => {
   act(() => result.current.onNewSession());
   expect(conversationThread()).toBe(null);
   expect(newSession).toHaveBeenCalled();
+});
+
+describe("asked back into the thread it left", () => {
+  test("another chat is left for the setup's, and only then is it in place", async () => {
+    setConversationThread(thread([{ phase: "code", sessionId: S1 }]));
+    content(() => null);
+    const { result, rerender, loadSession } = chat({
+      phase: "code",
+      currentSessionId: S1,
+      busy: false,
+    });
+    act(() => result.current.onLoadSession(OTHER));
+    const there = { phase: "code" as const, busy: false };
+    rerender({ ...there, currentSessionId: OTHER });
+    await act(async () => {});
+    expect(setupTabState().chatPhase).toBe("code");
+    act(() => void returnToThreadOfTab());
+    expect(loadSession).toHaveBeenLastCalledWith(S1);
+    expect(setupTabState().chatPhase).toBe(null);
+    rerender({ ...there, currentSessionId: S1 });
+    await act(async () => {});
+    expect(setupTabState().chatPhase).toBe("code");
+    expect(conversationThread()?.setup.id).toBe("setup-1");
+  });
+
+  test("with the last part of the other phase: a new part, not the other chat", () => {
+    setConversationThread(thread([{ phase: "content", sessionId: S1 }]));
+    content(() => null);
+    const { result, rerender, newSession } = chat({
+      phase: "content",
+      currentSessionId: S1,
+      busy: false,
+    });
+    act(() => result.current.onLoadSession(OTHER));
+    rerender({ phase: "code", currentSessionId: OTHER, busy: false });
+    act(() => void returnToThreadOfTab());
+    expect(newSession).toHaveBeenCalledTimes(1);
+    expect(setupTabState().chatPhase).toBe(null);
+    rerender({ phase: "code", currentSessionId: null, busy: false });
+    expect(setupTabState().chatPhase).toBe("code");
+  });
 });
 
 test("New chat before the first message takes the setup out, and a late answer does not bring the thread back", async () => {
