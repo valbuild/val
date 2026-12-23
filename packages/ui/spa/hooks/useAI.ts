@@ -4934,6 +4934,7 @@ export function useAI(
     sendWsMessage({ type: "ai_cancel", id });
     turnTimer.end(id);
     // Not heard of again here, and it may be the one that builds the site.
+    noteSetupEvent({ type: "turn-ended", ok: false }, sessionIdRef.current);
     noteTurnEnded(
       { status: "failed", reason: BUILD_STOPPED },
       sessionIdRef.current,
