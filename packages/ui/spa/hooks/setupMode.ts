@@ -323,6 +323,13 @@ export function reportBuildSteps(
   /** The session of the turn that calls it. */
   sessionId: string | null = null,
 ): BuildStepsAnswer {
+  if (isElsewhere(sessionId)) {
+    return {
+      success: false,
+      error:
+        "This chat is not the one that builds the first version, so there are no steps to report here. Go on without this tool.",
+    };
+  }
   noteBuildWork(sessionId);
   const report = readBuildReport(args);
   if (report === null) {
@@ -616,6 +623,13 @@ function partOf(sessionId: string): number {
   );
 }
 
+/** Whether `sessionId` is another chat than the setup's conversation. */
+function isElsewhere(sessionId: string | null): boolean {
+  return (
+    sessionId !== null && threadOfTab() !== null && partOf(sessionId) === -1
+  );
+}
+
 /** Whether `a` comes after `b` in the setup's conversation. */
 function isAfter(a: TurnPosition, b: TurnPosition): boolean {
   return a.sessionId === b.sessionId
@@ -795,10 +809,11 @@ export function noteTurnEnded(
   // A chat has one turn at a time, so while the one that builds the first
   // version runs in this session, it is that one.
   const builds =
-    tab.awaitingFirstTurn ||
-    (buildingTurn !== null &&
-      (buildingTurn.sessionId ?? sessionId) === sessionId &&
-      tab.firstTurn === null);
+    !isElsewhere(sessionId) &&
+    (tab.awaitingFirstTurn ||
+      (buildingTurn !== null &&
+        (buildingTurn.sessionId ?? sessionId) === sessionId &&
+        tab.firstTurn === null));
   set({
     ...tab,
     lastEnded: { sessionId, outcome },

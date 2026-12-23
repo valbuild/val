@@ -4288,7 +4288,9 @@ export function useAI(
        */
       const threadFields = promptThreadFields(conversationThread(), sid, phase);
       /** The first version of a new site is being built: its steps are shown. */
-      const setupBuild = inCodeMode && setupBuildingNow();
+      // In the setup's own conversation: another chat builds something else.
+      const setupBuild =
+        inCodeMode && setupBuildingNow() && conversationThread() !== null;
       /** The editing tour can be shown: in the shell, where the project offers it. */
       const tourAvailable =
         shellTourRef.current !== null && valReads.isTourOffered();
@@ -4931,6 +4933,11 @@ export function useAI(
     if (id === null) return;
     sendWsMessage({ type: "ai_cancel", id });
     turnTimer.end(id);
+    // Not heard of again here, and it may be the one that builds the site.
+    noteTurnEnded(
+      { status: "failed", reason: BUILD_STOPPED },
+      sessionIdRef.current,
+    );
     ownedPromptIdsRef.current.delete(id);
     setInFlightPrompt(null);
     if (activeIdRef.current === id) activeIdRef.current = null;

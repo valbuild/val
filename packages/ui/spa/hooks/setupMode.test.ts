@@ -876,6 +876,26 @@ describe("the turn that builds it is the latest one, wherever it runs", () => {
       expect(status()).toBe("ready");
     });
 
+    test("not from another chat, whatever it reports, and however it ends", () => {
+      stopHalfway();
+      expect(reportBuildSteps({ done: "hero" }, S3)).toMatchObject({
+        success: false,
+      });
+      expect(reportBuildSteps(PLAN, S3)).toMatchObject({ success: false });
+      noteTurnEnded({ status: "ok" }, S3);
+      expect(setupModeOf(input({ built: true }))).toMatchObject({
+        status: "failed",
+        failure: "Overloaded",
+        steps: [{ state: "done" }, { state: "doing" }, { state: "todo" }],
+      });
+      // Tried again: a turn that ends in another chat is not the one asked for.
+      noteFirstTurnSent();
+      noteTurnEnded({ status: "ok" }, S3);
+      expect(status()).toBe("building");
+      noteTurnEnded({ status: "ok" }, S1);
+      expect(status()).toBe("ready");
+    });
+
     test("not when it is stopped after the last step", () => {
       stopHalfway();
       reportBuildSteps({ done: "hero" }, S1);
