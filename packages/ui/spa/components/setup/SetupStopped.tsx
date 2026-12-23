@@ -58,8 +58,8 @@ export function SetupStopped({
 }: {
   stop: SetupStop;
   /**
-   * What was made could not be built either, where something else is in the
-   * way first: the assistant, which would fix it, cannot be reached.
+   * What was made could not be built either, where something else is told of
+   * first: its last turn failed, or the assistant cannot be reached.
    */
   previewError?: string | null;
   lines: SetupLogLine[];
@@ -85,8 +85,10 @@ export function SetupStopped({
       {previewError !== null && stop.kind !== "preview-failed" && (
         <>
           <p className="m-0 text-[12.5px] leading-normal text-fg-secondary">
-            The preview could not be built either. The assistant can fix it once
-            it is back.
+            The preview could not be built either.{" "}
+            {stop.kind === "turn-failed"
+              ? "Try again and the assistant fixes that too."
+              : "The assistant can fix it once it is back."}
           </p>
           <BuildError error={previewError} />
         </>

@@ -270,6 +270,8 @@ test("a browser that does not copy: nothing says Copied, and the text is there t
   });
   expect(field.value).toContain("https://admin.val.build/mcp");
   expect(field.selectionEnd).toBe(field.value.length);
+  // By keyboard, at once.
+  expect(document.activeElement).toBe(field);
   writeText.mockImplementation(() => Promise.resolve());
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy both steps" }));

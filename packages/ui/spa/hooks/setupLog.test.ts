@@ -382,6 +382,17 @@ test("taken over, and the snapshot comes after the turn went on: nothing written
   }
 });
 
+test("another chat's work, before the setup has a chat of its own, is not the first version's", () => {
+  setConversationThread(thread([]));
+  // New chat: the tab still has the setup's conversation, without a part.
+  setConversationThread(null);
+  const before = setupBarNow();
+  call("c1", "write_files", { files: [{ path: "/src/routes/index.tsx" }] });
+  answered("c1");
+  expect(setupLogEntriesNow()).toEqual([]);
+  expect(setupBarNow()).toEqual(before);
+});
+
 test("two steps with the same words are two lines, live and read again", () => {
   const plan = {
     steps: [

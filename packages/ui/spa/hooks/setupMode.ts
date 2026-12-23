@@ -1057,6 +1057,11 @@ export type SetupMode =
        */
       buildError: string | null;
       /**
+       * The same words, whatever it stopped for: its last turn can fail too,
+       * and is then what is told of first.
+       */
+      previewError: string | null;
+      /**
        * Ready by what this tab saw, and content not told yet: the Studio
        * tells it (`noteSetupReady`).
        */
@@ -1266,6 +1271,8 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
       (state.turnRunning || state.watched?.running === true),
     previewAlone,
     buildError: status === "failed" ? buildError : null,
+    previewError:
+      status === "failed" && !working ? (input.buildError ?? null) : null,
     tellReady:
       status === "ready" && !readyOnServer && !state.readyHere && !left,
     readyHere: state.readyHere,
@@ -1326,17 +1333,16 @@ export function whenSetupChat(
   return new Promise((resolve) => {
     const done = (chat: SetupChat) => {
       clearTimeout(timer);
-      stopTab();
-      stopThread();
+      stop();
       resolve(chat);
     };
     const look = () => {
       const chat = setupChatNow(setupId);
       if (chat !== "coming") done(chat);
     };
-    const stopTab = subscribeSetupTab(look);
-    const stopThread = subscribeConversationThread(look);
-    const timer = setTimeout(() => done("coming"), timeoutMs);
+    // Everything the answer is made of: it can be over by the preview too.
+    const stop = subscribeSetupMode(look);
+    const timer = setTimeout(() => done(setupChatNow(setupId)), timeoutMs);
   });
 }
 

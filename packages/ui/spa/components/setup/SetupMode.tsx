@@ -373,15 +373,15 @@ export function SetupPromptCard({
   const startTour = tour ?? offeredTour;
   // After the card: under it there is nothing for the tour to point at.
   const takeTour = startTour === null ? null : () => closeThen(startTour);
-  const buildError = mode.kind === "on" ? mode.buildError : null;
+  const previewError = mode.kind === "on" ? mode.previewError : null;
   const tryAgain = useCallback(async (): Promise<void> => {
     if (setupId === null) return;
     // Only once it is sent: until then it is stopped, with this button.
-    await ask(carryOnMessage(buildError), () => {
+    await ask(carryOnMessage(previewError), () => {
       noteFirstTurnSent();
       closeSetupCard(setupId);
     });
-  }, [setupId, ask, buildError]);
+  }, [setupId, ask, previewError]);
   if (mode.kind === "off") return null;
   return (
     <>
@@ -528,7 +528,7 @@ function CardStatus({
     return (
       <SetupStopped
         stop={stopOf(mode, onTryAgain)}
-        previewError={mode.buildError}
+        previewError={mode.previewError}
         lines={lines}
         onClose={onClose}
       />
@@ -786,7 +786,7 @@ function TryAgainButton({
           void askForSetupAgain();
           return;
         }
-        void ask(carryOnMessage(mode.buildError), noteFirstTurnSent);
+        void ask(carryOnMessage(mode.previewError), noteFirstTurnSent);
       }}
       className={look}
     >

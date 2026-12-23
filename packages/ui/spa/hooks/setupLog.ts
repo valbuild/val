@@ -420,15 +420,13 @@ export function resetSetupLog(): void {
 
 /**
  * Whether a session is one the log is of: a part of the setup's conversation
- * -- the first one, or where Try again runs -- or one content has not linked
- * to it yet.
+ * -- the first one, or where Try again runs. The first message sent links its
+ * session before anything comes back, so before that no session is.
  */
 function buildsTheFirstVersion(sessionId: string | null): boolean {
   const parts = threadOfTab()?.segments ?? [];
   return (
-    parts.length === 0 ||
-    sessionId === null ||
-    parts.some((part) => part.sessionId === sessionId)
+    sessionId === null || parts.some((part) => part.sessionId === sessionId)
   );
 }
 

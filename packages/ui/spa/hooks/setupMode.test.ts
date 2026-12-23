@@ -35,6 +35,8 @@ import {
   resetSetupTab,
   setupModeNow,
   setupModeOf,
+  reportChatPhase,
+  whenSetupChat,
   setupTabState,
   setupSessionRead,
   setupTurnsSeen,
@@ -1297,6 +1299,19 @@ describe("what the assistant made could not be built", () => {
     expect(setupModeOf(input(failed))).toMatchObject({ status: "building" });
   });
 
+  test("a turn that failed as well: the builder's error is kept beside it", () => {
+    noteFirstTurnSent();
+    expect(setupModeOf(input(failed))).toMatchObject({ previewError: null });
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+    expect(setupModeOf(input(failed))).toMatchObject({
+      failure: "Overloaded",
+      previewError: "Unexpected token",
+    });
+    // The assistant is at work on it again.
+    noteFirstTurnSent();
+    expect(setupModeOf(input(failed))).toMatchObject({ previewError: null });
+  });
+
   test("a turn that failed is that, whatever the build says", () => {
     noteFirstTurnSent();
     noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
@@ -1305,6 +1320,29 @@ describe("what the assistant made could not be built", () => {
       failure: "Overloaded",
       buildError: null,
     });
+  });
+});
+
+describe("waiting for the setup's chat to try again", () => {
+  beforeEach(() => {
+    reportCodeMode({ name: "p1", displayName: "First version", on: true });
+    setConversationThread({
+      setup: setup(),
+      segments: [{ phase: "code", sessionId: S1 }],
+    });
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+    reportChatPhase(null);
+  });
+
+  test("is over at once when the person leaves the proposal meanwhile", async () => {
+    const waited = whenSetupChat("setup-1", 60_000);
+    reportCodeMode(null);
+    await expect(waited).resolves.toBe("over");
+  });
+
+  test("ends as not there in time, while it is still stopped", async () => {
+    await expect(whenSetupChat("setup-1", 1)).resolves.toBe("coming");
   });
 });
 

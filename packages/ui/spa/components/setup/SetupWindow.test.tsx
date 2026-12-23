@@ -457,6 +457,18 @@ test("the preview could not be built, and the assistant is gone: both are said",
   expect(screen.getByText("Price is not exported")).toBeTruthy();
 });
 
+test("the assistant failed, and so did the preview: both are said, with one Try again", () => {
+  render(<SetupPromptCard />);
+  act(() => {
+    reportProposalUpdating("p1", "Price is not exported");
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, null);
+  });
+  expect(screen.getByText("Overloaded")).toBeTruthy();
+  expect(screen.getByText("Price is not exported")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+});
+
 test("planned again with a step half done: the steps still fill their part of the bar", () => {
   render(<SetupPromptCard />);
   act(() => {

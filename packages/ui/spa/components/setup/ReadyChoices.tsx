@@ -391,7 +391,11 @@ function CopyButton({
 function CopyByHand({ text }: { text: string }) {
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => field.current?.select(), []);
+  useEffect(() => {
+    // Selected alone, the button keeps the focus, and Ctrl+C copies nothing.
+    field.current?.focus();
+    field.current?.select();
+  }, []);
   return (
     // Under what it is in, on a row of its own.
     <div className="flex min-w-0 basis-full flex-col gap-1">
