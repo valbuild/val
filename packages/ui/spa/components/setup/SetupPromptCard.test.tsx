@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import type { AICredits } from "../aiCreditsModel";
 import { useEffect, type ReactNode } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
@@ -422,7 +423,21 @@ test("a prompt that has not gone, in the chat: nothing is said to be built", () 
   const card = screen.getByTestId("setup-stopped-in-chat").textContent;
   expect(card).toContain("has not been sent to me yet");
   expect(card).not.toContain("What was built is kept");
+  expect(screen.queryByText(/I started on the first version/)).toBe(null);
 });
+
+const OUT_OF_CREDITS: AICredits = {
+  active: true,
+  available: false,
+  percentLeft: 0,
+  level: "out",
+  reason: "spent",
+  spentByPhase: { setup: 4, code: 96, content: 0 },
+  actions: {
+    upgrade: { label: "Upgrade to Pro", url: "https://admin.val.build/pro" },
+    ownKey: { label: "Use your own key", url: "https://admin.val.build/key" },
+  },
+};
 
 describe("Try again with code mode off", () => {
   const sent = jest.fn(() => true);
@@ -558,6 +573,30 @@ describe("Try again with code mode off", () => {
       awaitingFirstTurn: false,
       askingToBuild: false,
     });
+  });
+
+  test("out of credits since it was pressed: nothing is sent, and the card says what helps", async () => {
+    registerCodeModeTurnOn(() => Promise.resolve(null));
+    stopped();
+    inItsChat();
+    act(() => reportChatPhase("content"));
+    await tryAgain();
+    act(() =>
+      reportAssistantUnavailable(
+        { kind: "out-of-credits", credits: OUT_OF_CREDITS },
+        () => {},
+      ),
+    );
+    await act(async () => reportChatPhase("code"));
+    expect(sent).not.toHaveBeenCalled();
+    expect(setupTabState()).toMatchObject({
+      awaitingFirstTurn: false,
+      askingToBuild: false,
+      closedHere: false,
+    });
+    expect(screen.getByTestId("setup-card-failed").dataset.stop).toBe(
+      "out-of-credits",
+    );
   });
 
   test("pressed on the pill and in the chat: one message, and both wait for it", async () => {

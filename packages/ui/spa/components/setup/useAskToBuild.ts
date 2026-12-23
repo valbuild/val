@@ -130,6 +130,13 @@ export function useAskToBuild(): {
         );
         return;
       }
+      // Out of credits, or no model, since this was asked: a message would go,
+      // and only then be refused. The card and the chat say what helps.
+      const now = setupModeNow();
+      if (now.kind === "on" && now.unavailable !== null) {
+        noteAskingToBuild(false);
+        return;
+      }
       await new Promise<void>((resolve) => {
         askAssistant(prompt, (sent) => {
           if (sent) {

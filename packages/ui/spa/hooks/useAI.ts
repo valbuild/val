@@ -1636,6 +1636,7 @@ export function useAI(
             if (activeIdRef.current === resumed) activeIdRef.current = null;
             taken.log?.goOn();
             playHeld(taken);
+            taken.log?.played();
           }, SNAPSHOT_WAIT_MS);
         }
         // The setup's turn may have moved on while this tab did not watch:

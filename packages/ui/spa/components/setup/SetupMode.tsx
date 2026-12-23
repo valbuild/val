@@ -820,7 +820,7 @@ export function SetupBuildInChat({
   const finished = mode.steps.filter((step) => step.state === "done").length;
   return (
     <div className="flex flex-col gap-3" data-testid="setup-build">
-      {mode.status !== "ready" && (
+      {mode.status !== "ready" && mode.failure !== BRIEF_NOT_SENT && (
         <div className="min-w-0 rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm leading-relaxed text-fg-primary touch:text-base">
           {mode.status === "failed"
             ? "I started on the first version from your prompt."

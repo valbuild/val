@@ -349,3 +349,64 @@ test("stopped, and something else is asked in another chat: still stopped, with 
     timeout: 60_000,
   });
 });
+
+test("stopped between a reload's two looks at it, and the chat cannot be read: it is told all the same", async ({
+  page,
+}) => {
+  await mock.aiScript({
+    steps: [
+      { type: "tool", name: "report_build_steps", arguments: PLAN },
+      { type: "pause", ms: 90_000 },
+    ],
+  });
+  await openHttpStudio(page, "/val?setup=setup-1");
+  const studio = studioOf(page);
+  await expect(studio.getByText("Step 1 of 2", { exact: true })).toBeVisible({
+    timeout: 120_000,
+  });
+  // The chat is read as it is opened and as it is watched, before the turn's
+  // snapshot is let through, and once more after: only that last read has the
+  // end, and its messages never come.
+  let takenOver = false;
+  await page.routeWebSocket(
+    (url) => url.port !== new URL(page.url()).port,
+    (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (!String(message).includes('"ai_turn_snapshot"')) {
+          socket.send(message);
+          return;
+        }
+        setTimeout(() => {
+          takenOver = true;
+          socket.send(message);
+        }, 1_000);
+      });
+    },
+  );
+  await page.route("**/ai/messages/**", async (route) => {
+    if (!takenOver) await route.continue();
+  });
+  await page.route("**/ai/transcript/**", async (route) => {
+    const ended = takenOver;
+    const response = await route.fetch();
+    const body = await response.json();
+    if (ended) {
+      const { turnId, seq } = body.entries.at(-1);
+      body.entries.push({
+        kind: "turn_ended",
+        turnId,
+        seq: seq + 1,
+        reason: "cancelled",
+        outputTokens: null,
+        elapsedMs: null,
+      });
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(stoppedCard(page)).toContainText("The build was stopped.", {
+    timeout: 60_000,
+  });
+  expect(takenOver).toBe(true);
+});
