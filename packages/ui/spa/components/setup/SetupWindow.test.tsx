@@ -406,6 +406,17 @@ test("Try again says so when there is still no AI key", async () => {
   expect(screen.getByText("There is still no AI key.")).toBeTruthy();
 });
 
+test("no AI key: a link to where the project's keys are", () => {
+  render(<SetupPromptCard />);
+  const aiSettings = "https://admin.val.build/manage-ai/acme/site";
+  act(() =>
+    reportAssistantUnavailable({ kind: "no-model", aiSettings }, () => {}),
+  );
+  expect(
+    screen.getByRole("link", { name: "Add an AI key" }).getAttribute("href"),
+  ).toBe(aiSettings);
+});
+
 test("out of free AI: why, and the chat's ways to get more", async () => {
   render(<SetupPromptCard />);
   const spent = (credits: AICredits) =>

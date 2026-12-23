@@ -479,6 +479,24 @@ describe("Try again with code mode off", () => {
     expect(setupTabState().awaitingFirstTurn).toBe(true);
   });
 
+  test("turning it on is never answered: told so, and it can be tried again", async () => {
+    const told = jest.spyOn(toast, "error").mockReturnValue(1);
+    const turnOn = jest.fn(() => new Promise<string | null>(() => {}));
+    registerCodeModeTurnOn(turnOn);
+    stopped();
+    await tryAgain();
+    expect(setupTabState().askingToBuild).toBe(true);
+    await act(async () => {
+      jest.advanceTimersByTime(60_000);
+    });
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(setupTabState().askingToBuild).toBe(false);
+    expect(sent).not.toHaveBeenCalled();
+    await tryAgain();
+    expect(turnOn).toHaveBeenCalledTimes(2);
+    told.mockRestore();
+  });
+
   test("pressed on the pill and in the chat: one message, and both wait for it", async () => {
     registerCodeModeTurnOn(() => Promise.resolve(null));
     stopped(

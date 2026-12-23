@@ -189,24 +189,26 @@ test("the card over the preview, closed into the assistant, everything editable 
   await shot(page, "13-setup-ready");
 });
 
+const SPENT: MockCredits = {
+  active: true,
+  available: false,
+  percentLeft: 0,
+  level: "out",
+  reason: "spent",
+  spentByPhase: { setup: 4, code: 96, content: 0 },
+  actions: {
+    upgrade: { label: "Upgrade to Pro", url: "https://admin.val.build/pro" },
+    ownKey: {
+      label: "Use your own OpenAI or Anthropic key",
+      url: "https://admin.val.build/key",
+    },
+  },
+};
+
 test("out of free AI: the brief waits with the ways to get more, and goes once there is some", async ({
   page,
 }) => {
-  const credits: MockCredits = {
-    active: true,
-    available: false,
-    percentLeft: 0,
-    level: "out",
-    reason: "spent",
-    spentByPhase: { setup: 4, code: 96, content: 0 },
-    actions: {
-      upgrade: { label: "Upgrade to Pro", url: "https://admin.val.build/pro" },
-      ownKey: {
-        label: "Use your own OpenAI or Anthropic key",
-        url: "https://admin.val.build/key",
-      },
-    },
-  };
+  const credits = SPENT;
   const prompts = async () =>
     (await mock.aiState()).prompts.filter((each) => !each.hidden);
   await mock.setup(setup());
@@ -250,6 +252,28 @@ test("out of free AI: the brief waits with the ways to get more, and goes once t
     studioOf(page).getByText("Step 1 of 3", { exact: true }),
   ).toBeVisible({ timeout: 30_000 });
   expect(await prompts()).toHaveLength(1);
+});
+
+test("out of free AI, and content is slow to say so: the brief waits for the answer", async ({
+  page,
+}) => {
+  await mock.setup(setup());
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: true, built: false });
+  await mock.credits(SPENT, { delayMs: 4_000 });
+  await mock.aiScript({
+    steps: [{ type: "tool", name: "report_build_steps", arguments: PLAN }],
+    response: READY_ANSWER,
+  });
+  await arrive(page);
+  await expect(
+    studioOf(page)
+      .getByTestId("setup-card-failed")
+      .getByText("You've used your free AI."),
+  ).toBeVisible({ timeout: 60_000 });
+  // Not sent, and refused, before anybody knew.
+  expect(
+    (await mock.aiState()).prompts.filter((each) => !each.hidden),
+  ).toHaveLength(0);
 });
 
 test("a reload keeps the card closed and the steps where they were", async ({

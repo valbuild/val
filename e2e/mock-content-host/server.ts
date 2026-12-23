@@ -715,10 +715,12 @@ type State = {
    */
   setupUpdatesToLose: number;
   /**
-   * The person's free AI, as `ai_get_credits` is answered; `undefined` for a
-   * content service without it, which never answers.
+   * The person's free AI, as `ai_get_credits` is answered: `null` for someone
+   * who does not run on it.
    */
   credits: unknown;
+  /** How long that answer takes. */
+  creditsDelayMs: number;
   /**
    * Relay a chat's turns to every other Studio, as home does to those that
    * watch it (`ai_watched`), and answer a watch with whether one runs: see
@@ -854,7 +856,8 @@ function emptyState(): State {
     aiPrompts: [],
     setups: new Map(),
     setupUpdatesToLose: 0,
-    credits: undefined,
+    credits: null,
+    creditsDelayMs: 0,
     relayTurns: false,
     aiReleased: new Set(),
     tour: null,
@@ -6080,7 +6083,11 @@ const controlPlane: Handler = async (req, res, url) => {
     return;
   }
   if (action === "credits" && req.method === "POST") {
-    state.credits = (await readJsonBody<{ credits?: unknown }>(req))?.credits;
+    const body = await readJsonBody<{ credits?: unknown; delayMs?: number }>(
+      req,
+    );
+    state.credits = body?.credits ?? null;
+    state.creditsDelayMs = body?.delayMs ?? 0;
     json(res, 200, { ok: true });
     return;
   }
@@ -6723,14 +6730,12 @@ aiWss.on("connection", (socket) => {
       return;
     }
     if (message.type === "ai_get_credits" && typeof message.id === "string") {
-      if (state.credits === undefined) return;
-      socket.send(
-        JSON.stringify({
-          type: "ai_credits",
-          id: message.id,
-          credits: state.credits,
-        }),
-      );
+      const answer = JSON.stringify({
+        type: "ai_credits",
+        id: message.id,
+        credits: state.credits,
+      });
+      setTimeout(() => socket.send(answer), state.creditsDelayMs);
       return;
     }
     if (message.type === "ai_get_thread" && typeof message.id === "string") {

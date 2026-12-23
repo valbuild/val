@@ -43,7 +43,11 @@ export type SetupStop =
       onTryAgain: () => void | Promise<void>;
     }
   /** No AI model answers this project; a key can have been added since. */
-  | { kind: "no-model"; onTryAgain: () => void | Promise<void> };
+  | {
+      kind: "no-model";
+      aiSettings?: string;
+      onTryAgain: () => void | Promise<void>;
+    };
 
 /**
  * The card where the first version stopped: what happened, in the person's
@@ -154,8 +158,11 @@ function Again({ stop }: { stop: SetupStop }) {
   return (
     <>
       <CardButton
-        // On spent credits, the ways to get more come first.
-        primary={stop.kind !== "out-of-credits"}
+        // Where something has to be done on val.build, that comes first.
+        primary={
+          stop.kind !== "out-of-credits" &&
+          !(stop.kind === "no-model" && stop.aiSettings !== undefined)
+        }
         disabled={trying}
         onClick={() => void tryAgain()}
       >
@@ -256,10 +263,24 @@ function Why({ stop }: { stop: SetupStop }) {
       );
     case "no-model":
       return (
-        <p className={cn(said, "pl-[25px]")}>
-          Your prompt is kept. Continue in the assistant to add a key, or try
-          again if someone has added one: it then starts on your prompt.
-        </p>
+        <>
+          <p className={cn(said, "pl-[25px]")}>
+            Your prompt and what was built are kept.{" "}
+            {stop.aiSettings !== undefined
+              ? "Add a key in the project's AI settings, come back here and try again: the assistant can then go on."
+              : "Try again once a key is added to the project: the assistant can then go on."}
+          </p>
+          {stop.aiSettings !== undefined && (
+            <a
+              href={stop.aiSettings}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={cn(cardButtonClass(true), "self-start")}
+            >
+              <KeyRound size={13} aria-hidden="true" /> Add an AI key
+            </a>
+          )}
+        </>
       );
   }
 }

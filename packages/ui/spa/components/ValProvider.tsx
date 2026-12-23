@@ -392,6 +392,8 @@ type ValContextValue = {
   selectAiModel: (model: AIModel) => void;
   /** Free AI from Val, or null without it: see `useAICredits`. */
   aiCredits: AICredits | null;
+  /** Whether the service has said: see `useAICreditsKnown`. */
+  aiCreditsKnown: boolean;
   aiSessionImagesToPatchFile: (args: {
     patchId: PatchId;
     parentRef: ParentRef;
@@ -590,6 +592,7 @@ export function ValProvider({
     selectedModel: selectedAiModel,
     selectModel: selectAiModel,
     credits: aiCredits,
+    creditsKnown: aiCreditsKnown,
   } = useAIWebSocket(wsEnabled, client);
 
   const aiGetSessions = useCallback(
@@ -1728,6 +1731,7 @@ export function ValProvider({
       selectedAiModel,
       selectAiModel,
       aiCredits,
+      aiCreditsKnown,
       aiSessionImagesToPatchFile,
     }),
     [
@@ -1774,6 +1778,7 @@ export function ValProvider({
       selectedAiModel,
       selectAiModel,
       aiCredits,
+      aiCreditsKnown,
       aiSessionImagesToPatchFile,
     ],
   );
@@ -2417,6 +2422,15 @@ export function useAIModelSelection(): {
 export function useAICredits(): AICredits | null {
   const { aiCredits } = useContext(ValContext);
   return aiCredits;
+}
+
+/**
+ * Whether {@link useAICredits} is what the service answered, or did not
+ * answer in time. What the Studio sends by itself waits for it: refused for
+ * credits, it would have to be sent again.
+ */
+export function useAICreditsKnown(): boolean {
+  return useContext(ValContext).aiCreditsKnown;
 }
 
 export function useDeployments() {

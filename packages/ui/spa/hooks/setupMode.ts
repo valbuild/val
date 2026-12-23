@@ -87,7 +87,8 @@ export type AssistantUnavailable =
   | { kind: "assistant-unreachable"; message: string }
   | { kind: "signed-out" }
   | { kind: "out-of-credits"; credits: AICredits }
-  | { kind: "no-model" };
+  /** `aiSettings`: where the project's AI keys are, on val.build. */
+  | { kind: "no-model"; aiSettings?: string };
 
 /** How a turn ended. */
 export type TurnOutcome =

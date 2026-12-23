@@ -805,8 +805,14 @@ function mockOf(target: HttpTarget) {
     },
 
     /** The person's free AI, from the next time the Studio asks. */
-    async credits(credits: MockCredits | null): Promise<void> {
-      await control(target, "credits", { method: "POST", body: { credits } });
+    async credits(
+      credits: MockCredits | null,
+      { delayMs = 0 }: { delayMs?: number } = {},
+    ): Promise<void> {
+      await control(target, "credits", {
+        method: "POST",
+        body: { credits, delayMs },
+      });
     },
 
     /** Other Studios on a chat are sent its turns, as home does. */

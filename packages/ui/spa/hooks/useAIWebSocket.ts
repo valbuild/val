@@ -908,6 +908,11 @@ const RECONNECT_DELAY = 3000;
  * working gets the full allowance again rather than inheriting an old count.
  */
 const MAX_CONNECT_ATTEMPTS = 5;
+/**
+ * How long the person's free AI is waited for (`creditsKnown`): a content
+ * service that does not know the question may never answer it.
+ */
+export const CREDITS_WAIT_MS = 8_000;
 
 export function useAIWebSocket(
   enabled: boolean,
@@ -955,6 +960,12 @@ export function useAIWebSocket(
    * run on it: a key of their own, or a content service without credits.
    */
   credits: AICredits | null;
+  /**
+   * Whether `credits` is what the service said: false from the question to
+   * its answer, or until it has had {@link CREDITS_WAIT_MS}. A prompt sent
+   * before that can be refused for credits this Studio had not heard of.
+   */
+  creditsKnown: boolean;
 } {
   const wsRef = useRef<WebSocket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
@@ -968,6 +979,18 @@ export function useAIWebSocket(
   }, []);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [credits, setCredits] = useState<AICredits | null>(null);
+  const [creditsKnown, setCreditsKnown] = useState(false);
+  /** The question about them that is not answered yet. */
+  const creditsAskedRef = useRef<{
+    id: string;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const creditsAnswered = useCallback(() => {
+    if (creditsAskedRef.current === null) return;
+    clearTimeout(creditsAskedRef.current.timer);
+    creditsAskedRef.current = null;
+    setCreditsKnown(true);
+  }, []);
   const handlersRef = useRef<Set<AIMessageHandler>>(new Set());
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attemptsRef = useRef(0);
@@ -1024,14 +1047,25 @@ export function useAIWebSocket(
    * not know the message answers with a generic error, which is ignored:
    * `credits` stays null, as for someone with a key of their own.
    */
-  const askForCredits = useCallback((ws: WebSocket | null = wsRef.current) => {
-    if (ws?.readyState !== WebSocket.OPEN) return;
-    const message: AIGetCreditsMessage = {
-      type: "ai_get_credits",
-      id: `credits-${Date.now()}`,
-    };
-    ws.send(JSON.stringify(message));
-  }, []);
+  const askForCredits = useCallback(
+    (ws: WebSocket | null = wsRef.current) => {
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      const message: AIGetCreditsMessage = {
+        type: "ai_get_credits",
+        id: `credits-${Date.now()}`,
+      };
+      if (creditsAskedRef.current !== null) {
+        clearTimeout(creditsAskedRef.current.timer);
+      }
+      creditsAskedRef.current = {
+        id: message.id,
+        timer: setTimeout(creditsAnswered, CREDITS_WAIT_MS),
+      };
+      setCreditsKnown(false);
+      ws.send(JSON.stringify(message));
+    },
+    [creditsAnswered],
+  );
   const askForCreditsRef = useRef(askForCredits);
   askForCreditsRef.current = askForCredits;
 
@@ -1170,11 +1204,15 @@ export function useAIWebSocket(
           }
           if (parsed.data.type === "ai_credits") {
             setCredits(parsed.data.credits);
-          } else if (
-            parsed.data.type === "ai_error" &&
-            parsed.data.credits !== undefined
-          ) {
-            setCredits(parsed.data.credits);
+            creditsAnswered();
+          } else if (parsed.data.type === "ai_error") {
+            if (parsed.data.credits !== undefined) {
+              setCredits(parsed.data.credits);
+              creditsAnswered();
+            } else if (parsed.data.id === creditsAskedRef.current?.id) {
+              // It does not know the question: there are none.
+              creditsAnswered();
+            }
           }
           // Before the handlers: one of them may answer a tool call at once.
           studioAITurnTrace.received(parsed.data);
@@ -1208,7 +1246,15 @@ export function useAIWebSocket(
     } catch (e) {
       failed(e instanceof Error ? e.message : "Could not reach the assistant");
     }
-  }, [failed, requestThread, writeSetupOnSocket, tourOnSocket, threadRequests]);
+  }, [
+    failed,
+    askForCredits,
+    creditsAnswered,
+    requestThread,
+    writeSetupOnSocket,
+    tourOnSocket,
+    threadRequests,
+  ]);
 
   const scheduleReconnect = useCallback(() => {
     if (reconnectTimerRef.current) return;
@@ -1244,6 +1290,10 @@ export function useAIWebSocket(
       if (reconnectTimerRef.current) {
         clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
+      }
+      if (creditsAskedRef.current !== null) {
+        clearTimeout(creditsAskedRef.current.timer);
+        creditsAskedRef.current = null;
       }
       if (wsRef.current) {
         wsRef.current.close();
@@ -1289,5 +1339,6 @@ export function useAIWebSocket(
     selectedModel,
     selectModel,
     credits,
+    creditsKnown,
   };
 }

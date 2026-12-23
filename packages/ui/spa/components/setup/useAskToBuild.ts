@@ -16,6 +16,24 @@ import { returnToThreadOfTab } from "../../hooks/conversationThread";
 
 /** How long the chat gets to be in code mode's part once it is on. */
 const CHAT_WAIT_MS = 30_000;
+/** How long code mode gets to turn on: it saves every pending change first. */
+const CODE_MODE_WAIT_MS = 60_000;
+
+/** Turns it on; answers why not, also when nothing answers in time. */
+async function turnOnInTime(): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<string>((resolve) => {
+    timer = setTimeout(
+      () => resolve("It took too long. Nothing was sent."),
+      CODE_MODE_WAIT_MS,
+    );
+  });
+  try {
+    return await Promise.race([turnOnCodeMode(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Back into the setup's own conversation, where another chat is open: what
@@ -77,7 +95,7 @@ export function useAskToBuild(): {
       // The chat is what the message is sent from.
       if (setupChatNow(setupId) !== "there") openAIChat();
       if (codeModeState().proposal?.on === false) {
-        const refused = await turnOnCodeMode();
+        const refused = await turnOnInTime();
         if (refused !== null && setupChatNow(setupId) !== "over") {
           refuse("Code mode could not be turned on", refused);
           return;
