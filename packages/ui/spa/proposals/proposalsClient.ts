@@ -671,7 +671,7 @@ export type ProposalsClient = {
     siteUrl: string | null;
     siteCodeMode: boolean;
   }>;
-  get(name: string): Promise<ProposalJson>;
+  get(name: string, signal?: AbortSignal): Promise<ProposalJson>;
   create(input: {
     displayName: string;
     description?: string;
@@ -941,7 +941,7 @@ export function createProposalsClient(options: {
         siteCodeMode: answer.siteCodeMode ?? false,
       };
     },
-    get: (name) => one(at(name), "GET"),
+    get: (name, signal) => one(at(name), "GET", undefined, signal),
     create: (input) => one("", "POST", input),
     openSiteCode: (input) => one("", "POST", { ...input, kind: "site-code" }),
     rename: (name, displayName) => one(at(name), "PATCH", { displayName }),

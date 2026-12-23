@@ -435,7 +435,7 @@ export async function requestCodeModeOn(
   signal: AbortSignal,
 ): Promise<void> {
   if (unanswered.has(name)) {
-    const now = await client.get(name);
+    const now = await client.get(name, signal);
     unanswered.delete(name);
     if (now.codeMode?.on === true) return;
   }

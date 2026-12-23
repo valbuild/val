@@ -123,6 +123,38 @@ describe("turning it on", () => {
       jest.useRealTimers();
     }
   });
+
+  test("nothing answers, not whether it is on either: that is given up on too", async () => {
+    jest.useFakeTimers();
+    try {
+      const running = new Set<string | undefined>();
+      const fetchImpl = jest.fn(
+        (_url: unknown, init?: RequestInit) =>
+          new Promise<Response>((_, reject) => {
+            running.add(init?.method);
+            init?.signal?.addEventListener("abort", () => {
+              running.delete(init.method);
+              reject(new Error("aborted"));
+            });
+          }),
+      );
+      const client = createProposalsClient({ api: "/api/val", fetchImpl });
+      inProposal("p1");
+      registerCodeModeTurnOn((signal) =>
+        requestCodeModeOn(client, "p1", signal).then(() => null, String),
+      );
+      for (const asked of ["POST", "GET"]) {
+        const answer = turnOnCodeMode();
+        await jest.advanceTimersByTimeAsync(0);
+        expect([...running]).toEqual([asked]);
+        await jest.advanceTimersByTimeAsync(TURN_ON_LIMIT_MS);
+        expect(await answer).toMatch(/did not answer/);
+        expect([...running]).toEqual([]);
+      }
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe("codeModeNow", () => {
