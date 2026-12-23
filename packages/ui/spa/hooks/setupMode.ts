@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react";
 import {
   NO_PROGRESS,
+  applyAction,
   applyReport,
   doneCount,
   replayed,
   shownFraction,
   stepShares,
+  type BuildEvent,
   type BuildProgress,
   type BuildReport,
   type BuildStep,
@@ -22,6 +24,7 @@ import {
   subscribeCodeMode,
 } from "../proposals/codeMode";
 import type { AITool, AIWatchedMessage } from "./useAIWebSocket";
+import type { AICredits } from "../components/aiCreditsModel";
 import {
   briefSent,
   conversationThread,
@@ -74,6 +77,19 @@ export type BuildStepView = BuildStep & {
   share: number;
 };
 
+/**
+ * Why the assistant cannot start, or carry on, as the Studio's connection
+ * to it says: given up on, signed out, with the free AI from Val used up (or
+ * not to be had now), or with no AI key to answer with.
+ * Not while it connects or comes back by itself.
+ */
+export type AssistantUnavailable =
+  | { kind: "assistant-unreachable"; message: string }
+  | { kind: "signed-out" }
+  | { kind: "out-of-credits"; credits: AICredits }
+  /** `aiSettings`: where the project's AI keys are, on val.build. */
+  | { kind: "no-model"; aiSettings?: string };
+
 /** How a turn ended. */
 export type TurnOutcome =
   | { status: "ok" }
@@ -121,6 +137,11 @@ export type SetupTabState = {
   /** The setup the person left here, unfinished (`leaveSetup`). */
   left: string | null;
   /**
+   * The card said so, with what to go on with: the chat does not offer the
+   * same again.
+   */
+  readyOnCard: boolean;
+  /**
    * The brief went out from this tab (or Try again did), and its turn has
    * not ended: the next turn of this tab's to end is the first one.
    */
@@ -134,6 +155,8 @@ export type SetupTabState = {
    * first version, how it ends is how the first turn ended.
    */
   lastEnded: { sessionId: string | null; outcome: TurnOutcome } | null;
+  /** Why the assistant cannot build now; `null` while it can. */
+  unavailable: AssistantUnavailable | null;
   /**
    * Whether a turn runs in the open chat, as content says to a tab that
    * watches it: also one from another tab, which this one sees no other sign
@@ -152,6 +175,8 @@ export type SetupTabState = {
    * or a new one. `null` while it is on its way there, or not open.
    */
   chatPhase: "content" | "code" | null;
+  /** Try again was pressed, and its message is not sent yet. */
+  askingToBuild: boolean;
   /*
    * Arriving with `?setup=<id>` (`SetupMode`'s `arriving`): nothing but the
    * setup's frame is drawn until both of these are known, so the Studio
@@ -175,13 +200,16 @@ const EMPTY: SetupTabState = {
   buildingTurn: null,
   closedHere: false,
   readyHere: false,
+  readyOnCard: false,
   left: null,
   awaitingFirstTurn: false,
   turnRunning: false,
   lastEnded: null,
+  unavailable: null,
   watched: null,
   partsRead: new Map(),
   chatPhase: null,
+  askingToBuild: false,
   setupAnswered: false,
   located: false,
   arrivalTimedOut: false,
@@ -196,7 +224,8 @@ function set(next: SetupTabState): void {
   for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void): () => void {
+/** Told when anything this tab knows of the setup moves. */
+export function subscribeSetupTab(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -213,7 +242,7 @@ export function setupTabState(): SetupTabState {
 }
 
 export function useSetupTab(): SetupTabState {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
+  return useSyncExternalStore(subscribeSetupTab, snapshot, snapshot);
 }
 
 /** For tests and stories: forget everything this tab knew. */
@@ -277,6 +306,12 @@ const ReportJson = z.union([
   z.object({ done: z.string().min(1), detail: z.string().nullish() }),
 ]);
 
+/** A `report_build_steps` call's arguments; `null` for ones it refuses. */
+export function readBuildReport(args: unknown): BuildReport | null {
+  const parsed = ReportJson.safeParse(args);
+  return parsed.success ? reportOf(parsed.data) : null;
+}
+
 /**
  * A `report_build_steps` call: the plan, which replaces any plan before it,
  * or a step done. Called live by the tool, and again for each call in the
@@ -296,15 +331,15 @@ export function reportBuildSteps(
     };
   }
   noteBuildWork(sessionId);
-  const parsed = ReportJson.safeParse(args);
-  if (!parsed.success) {
+  const report = readBuildReport(args);
+  if (report === null) {
     return {
       success: false,
       error:
         'Call it with the plan, { "steps": [{ "id", "doing", "done", "detail"? }] } (one to twelve steps), or with one step done, { "done": "<id>", "detail"? }.',
     };
   }
-  const { progress, answer } = applyReport(tab.build, reportOf(parsed.data));
+  const { progress, answer } = applyReport(tab.build, report);
   if (progress !== tab.build) set({ ...tab, build: progress });
   return answer;
 }
@@ -370,25 +405,49 @@ function leavesSteps(
 export function replayBuildSteps(
   entries: readonly { kind: string; name?: string; arguments?: unknown }[],
 ): void {
-  const reports: BuildReport[] = [];
+  const reports: BuildEvent[] = [];
   for (const entry of entries) {
+    // What it did besides reporting moves the bar between two steps.
+    if (
+      entry.kind === "tool_result" &&
+      entry.name !== REPORT_BUILD_STEPS_TOOL.name
+    ) {
+      reports.push({ acted: true });
+      continue;
+    }
     if (
       entry.kind !== "tool_call" ||
       entry.name !== REPORT_BUILD_STEPS_TOOL.name
     ) {
       continue;
     }
-    const parsed = ReportJson.safeParse(entry.arguments);
-    if (parsed.success) reports.push(reportOf(parsed.data));
+    const report = readBuildReport(entry.arguments);
+    if (report !== null) reports.push(report);
   }
   // Forward only: a transcript behind what this tab saw adds, never takes.
   const build = replayed(tab.build, reports);
   if (build !== tab.build) set({ ...tab, build });
 }
 
+/** One of the assistant's calls ended while it builds: the bar moves on. */
+export function noteBuildAction(): void {
+  const build = applyAction(tab.build);
+  if (build !== tab.build) set({ ...tab, build });
+}
+
 /** What Try again sends: the brief is in the chat already. */
 export const CARRY_ON_BUILDING =
   "Carry on building the first version from my prompt.";
+
+/**
+ * Try again's message to the assistant, from the card, the pill or the chat.
+ * Where what it made could not be built, it is told why: building the same
+ * code again would only fail the same way.
+ */
+export function carryOnMessage(buildError: string | null): string {
+  if (buildError === null) return CARRY_ON_BUILDING;
+  return `${CARRY_ON_BUILDING} The preview could not be built. This is the error:\n\n${buildError}\n\nFind what causes it and fix it.`;
+}
 
 /**
  * The setup's sessions as far as this tab has read them. A transcript only
@@ -415,6 +474,13 @@ function lastSeq(entries: readonly AITranscriptEntry[]): number {
   return entries.reduce((last, entry) => Math.max(last, entry.seq), 0);
 }
 
+/** What this tab has read of the setup's conversation, in order. */
+export function setupEntriesRead(): AITranscriptEntry[] {
+  return (threadOfTab()?.segments ?? []).flatMap(
+    (segment) => transcripts.get(segment.sessionId)?.entries ?? [],
+  );
+}
+
 /** Whether this tab has read `sessionId`, as a part of the setup. */
 export function setupSessionRead(sessionId: string): boolean {
   return tab.partsRead.has(sessionId);
@@ -438,7 +504,6 @@ export function replaySetupSession(
   transcript: SetupTranscript | null,
   turnsSeen: number,
 ): AITranscriptEntry[] | null {
-  const segments = threadOfTab()?.segments ?? [];
   if (partOf(sessionId) === -1) return null;
   const before = transcripts.get(sessionId);
   if (
@@ -448,9 +513,7 @@ export function replaySetupSession(
   ) {
     transcripts.set(sessionId, transcript);
   }
-  const all = segments.flatMap(
-    (segment) => transcripts.get(segment.sessionId)?.entries ?? [],
-  );
+  const all = setupEntriesRead();
   replayBuildSteps(all);
   replayBuildingTurn(turnsSeen);
   // Last, so the part is never read without what it says.
@@ -768,6 +831,32 @@ export function noteTurnEnded(
   });
 }
 
+/** Asks for the assistant again; `reportAssistantUnavailable`'s. */
+let retryAssistant: () => void | Promise<boolean | void> = () => {};
+
+/**
+ * Whether the assistant can build, and what asks for it again: the chat,
+ * which holds the connection, as it changes.
+ */
+export function reportAssistantUnavailable(
+  unavailable: AssistantUnavailable | null,
+  /** Resolves to whether it was answered, where that can be told. */
+  retry: () => void | Promise<boolean | void>,
+): void {
+  retryAssistant = retry;
+  if (JSON.stringify(tab.unavailable) !== JSON.stringify(unavailable)) {
+    set({ ...tab, unavailable });
+  }
+}
+
+/**
+ * Try again, where the assistant could not start. Resolves to whether it was
+ * answered: when not, whatever stopped it may be gone all the same.
+ */
+export async function askForAssistantAgain(): Promise<boolean> {
+  return (await retryAssistant()) !== false;
+}
+
 /**
  * The connection was lost while a turn of this tab's ran in `sessionId`, and
  * content says none runs there now: its end went by unseen. It is in the
@@ -875,9 +964,22 @@ export function reportWatched(watched: SetupTabState["watched"]): void {
   }
 }
 
-/** Whether a turn runs in the chat: `useAI`, as it changes. */
-export function reportSetupTurnRunning(running: boolean): void {
-  if (tab.turnRunning !== running) set({ ...tab, turnRunning: running });
+/**
+ * Whether a turn runs in the open chat, `sessionId`: `useAI`, as either
+ * changes. Another chat than the setup's works on something else, and holds
+ * nothing back here.
+ */
+export function reportSetupTurnRunning(
+  running: boolean,
+  sessionId: string | null = null,
+): void {
+  // A new chat has no session yet: whether the setup's was left says it.
+  const elsewhere =
+    sessionId === null
+      ? threadOfTab() !== null && conversationThread() === null
+      : isElsewhere(sessionId);
+  const turnRunning = running && !elsewhere;
+  if (tab.turnRunning !== turnRunning) set({ ...tab, turnRunning });
 }
 
 /** The prompt card was closed: here at once, and on every tab after. */
@@ -897,6 +999,11 @@ export function closeSetupCard(setupId: string): void {
 export function leaveSetup(setupId: string): void {
   rememberSetupLeft(setupId);
   if (tab.left !== setupId) set({ ...tab, left: setupId });
+}
+
+/** Whether the person went on without setup `id` (`leaveSetup`), now or before. */
+export function setupDismissed(id: string): boolean {
+  return tab.left === id || setupWasLeft(id);
 }
 
 /** Content is told that a setup the person left is over: `SetupModeDriver`. */
@@ -932,6 +1039,11 @@ function tellContent(setupId: string, update: SetupUpdate): void {
   });
 }
 
+/** The card is open where the site got ready, with what to go on with. */
+export function noteReadyOnCard(): void {
+  if (!tab.readyOnCard) set({ ...tab, readyOnCard: true });
+}
+
 /** What the Studio shows, in setup mode or not. */
 export type SetupMode =
   | { kind: "off" }
@@ -951,8 +1063,10 @@ export type SetupMode =
       /** The prompt card is over the preview. */
       cardOpen: boolean;
       /**
-       * `failed`: the first turn ended with an error. The person can try
-       * again; nothing of it is the server's.
+       * `failed`: the first turn ended with an error, or the assistant
+       * cannot start (`unavailable`). The person can try again, or go on by
+       * themselves: nothing is held back any more (`firstVersionBuilding`).
+       * Nothing of it is the server's.
        */
       status: "building" | "ready" | "failed";
       steps: BuildStepView[];
@@ -968,11 +1082,26 @@ export type SetupMode =
       current: { index: number; total: number; doing: string } | null;
       /** Why the first turn failed, in the assistant's words. */
       failure: string | null;
+      /** `failed` because the assistant cannot build: why. */
+      unavailable: AssistantUnavailable | null;
+      /** `failed`, and a turn runs again: the person asked for something. */
+      carryingOn: boolean;
+      /**
+       * The assistant has done its part, and only the preview's build is
+       * waited for, which does not need it: whether it can be reached says
+       * nothing of the first version.
+       */
+      previewAlone: boolean;
       /**
        * `failed` because what the assistant made could not be built: the
        * builder's own words, for "Details" and for the assistant.
        */
       buildError: string | null;
+      /**
+       * The same words, whatever it stopped for: its last turn can fail too,
+       * and is then what is told of first.
+       */
+      previewError: string | null;
       /**
        * Ready by what this tab saw, and content not told yet: the Studio
        * tells it (`noteSetupReady`).
@@ -980,6 +1109,8 @@ export type SetupMode =
       tellReady: boolean;
       /** Found ready by this tab, which told content. */
       readyHere: boolean;
+      /** Ready was said on the card, with what to go on with. */
+      readyOnCard: boolean;
       /** Left by the person, and content not told yet (`noteSetupLeft`). */
       tellOver: boolean;
     };
@@ -1050,11 +1181,12 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     state.lastEnded.sessionId === input.firstSession
       ? state.lastEnded.outcome
       : null);
+  /** Another tab's turn is at work, in a part of this conversation. */
+  const watchedRuns =
+    state.watched?.running === true &&
+    (input.sessions?.includes(state.watched.sessionId) ?? true);
   /** A turn is at work, in this tab or another. */
-  const working =
-    state.awaitingFirstTurn ||
-    state.turnRunning ||
-    state.watched?.running === true;
+  const working = state.awaitingFirstTurn || state.turnRunning || watchedRuns;
   const allDone =
     plan.length > 0 && plan.every((step) => finishedSteps.has(step.id));
   const landed = input.built && !input.updating;
@@ -1095,8 +1227,27 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     firstTurn !== null
       ? firstTurn.status === "ok" && !incomplete
       : known === null && allDone && !working;
-  const readySeen =
-    finished && landed && allRead && state.watched?.running !== true;
+  const readySeen = finished && landed && allRead && !watchedRuns;
+  const ready = readyOnServer || state.readyHere || left || readySeen;
+  /*
+   * The assistant has more to do, and cannot. With its part over, and all of
+   * the conversation read, only the preview's build is waited for, which does
+   * not need it, unless that failed: then the assistant has to fix it. A turn
+   * that runs has a model and is paid for, so neither is a reason while one
+   * does.
+   */
+  const previewAlone =
+    finished && allRead && (input.buildError ?? null) === null;
+  const unavailable =
+    !ready &&
+    !previewAlone &&
+    !(
+      state.turnRunning &&
+      (state.unavailable?.kind === "no-model" ||
+        state.unavailable?.kind === "out-of-credits")
+    )
+      ? state.unavailable
+      : null;
   /*
    * The assistant is done and what it made could not be built: waiting is
    * not going to make it ready, so it stopped here, with Try again. Not
@@ -1115,12 +1266,11 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
               !state.awaitingFirstTurn
             ? BRIEF_NOT_SENT
             : null;
-  const status: "building" | "ready" | "failed" =
-    readyOnServer || state.readyHere || left || readySeen
-      ? "ready"
-      : failure !== null
-        ? "failed"
-        : "building";
+  const status: "building" | "ready" | "failed" = ready
+    ? "ready"
+    : failure !== null || unavailable !== null
+      ? "failed"
+      : "building";
   const doingIndex =
     status === "ready"
       ? -1
@@ -1161,12 +1311,33 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
           },
     progress: status === "ready" ? 1 : shownFraction(state.build),
     failure: status === "failed" ? failure : null,
+    unavailable,
+    carryingOn:
+      status === "failed" &&
+      unavailable === null &&
+      (state.turnRunning || watchedRuns),
+    previewAlone,
     buildError: status === "failed" ? buildError : null,
+    previewError:
+      status === "failed" && !working ? (input.buildError ?? null) : null,
     tellReady:
       status === "ready" && !readyOnServer && !state.readyHere && !left,
     readyHere: state.readyHere,
+    readyOnCard: state.readyOnCard,
     tellOver: left && !readyOnServer && !state.readyHere,
   };
+}
+
+/** Try again is on its way to the assistant, or it is not any more. */
+export function noteAskingToBuild(asking: boolean): void {
+  if (tab.askingToBuild !== asking) set({ ...tab, askingToBuild: asking });
+}
+
+const askingNow = () => tab.askingToBuild;
+
+/** Whether it is: for every button that is Try again. */
+export function useAskingToBuild(): boolean {
+  return useSyncExternalStore(subscribeSetupTab, askingNow, askingNow);
 }
 
 /** Where the open chat is: `useThreadInChat`, as it moves. */
@@ -1175,22 +1346,51 @@ export function reportChatPhase(phase: SetupTabState["chatPhase"]): void {
 }
 
 /**
- * Whether the open chat is in place for code mode, waiting for it to get
- * there: a prompt sent before would go to the content part it is leaving.
- * `false` after `timeoutMs` without.
+ * Whether a message for setup `setupId`'s first version, which stopped, can
+ * go out in the open chat:
+ *
+ * - `there`: it is the setup's, in its code part.
+ * - `coming`: it is the setup's, and not in that part yet. A message sent now
+ *   would go to the content part it is leaving.
+ * - `left`: it is another chat. The person opened one.
+ * - `over`: there is nothing to ask. The person dismissed it, or it goes on.
  */
-export function whenChatInCodeMode(timeoutMs: number): Promise<boolean> {
-  if (tab.chatPhase === "code") return Promise.resolve(true);
+export type SetupChat = "there" | "coming" | "left" | "over";
+
+export function setupChatNow(setupId: string): SetupChat {
+  const mode = setupModeNow();
+  if (
+    mode.kind !== "on" ||
+    mode.setupId !== setupId ||
+    mode.status !== "failed" ||
+    mode.carryingOn
+  ) {
+    return "over";
+  }
+  if (conversationThread()?.setup.id !== setupId) return "left";
+  return tab.chatPhase === "code" ? "there" : "coming";
+}
+
+/** It, once it is not `coming` any more; `coming` after `timeoutMs`. */
+export function whenSetupChat(
+  setupId: string,
+  timeoutMs: number,
+): Promise<SetupChat> {
+  const now = setupChatNow(setupId);
+  if (now !== "coming") return Promise.resolve(now);
   return new Promise((resolve) => {
-    const done = (there: boolean) => {
+    const done = (chat: SetupChat) => {
       clearTimeout(timer);
-      unsubscribe();
-      resolve(there);
+      stop();
+      resolve(chat);
     };
-    const unsubscribe = subscribe(() => {
-      if (tab.chatPhase === "code") done(true);
-    });
-    const timer = setTimeout(() => done(false), timeoutMs);
+    const look = () => {
+      const chat = setupChatNow(setupId);
+      if (chat !== "coming") done(chat);
+    };
+    // Everything the answer is made of: it can be over by the preview too.
+    const stop = subscribeSetupMode(look);
+    const timer = setTimeout(() => done(setupChatNow(setupId)), timeoutMs);
   });
 }
 
@@ -1305,7 +1505,7 @@ function subscribeSetupMode(listener: () => void): () => void {
     }, ARRIVAL_TIMEOUT_MS);
   }
   const stops = [
-    subscribe(listener),
+    subscribeSetupTab(listener),
     subscribeConversationThread(listener),
     subscribeProposalFacts(listener),
     subscribeCodeMode(listener),

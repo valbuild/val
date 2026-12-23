@@ -308,7 +308,10 @@ test("ready while the card is open, and reloaded: an ordinary proposal, not the 
   await openHttpStudio(page, "/val?setup=setup-1");
   await expectStage(page, "ready");
   expect(await stagesOf(page)).toContain("card");
-  // It goes into the assistant by itself.
+  // It waits for the person, and goes into the assistant.
+  await studioOf(page)
+    .getByRole("button", { name: "Continue in the assistant" })
+    .click();
   await expect(studioOf(page).getByTestId("setup-ready")).toBeVisible();
   await expect(studioOf(page).getByTestId("setup-prompt-card")).toHaveCount(0);
   await expect.poll(firstVersion, { timeout: 30_000 }).toBe("ready");
@@ -748,7 +751,9 @@ async function stopAndContinue(page: Page): Promise<void> {
   await openHttpStudio(page, "/val?setup=setup-1");
   const failed = studioOf(page).getByTestId("setup-card-failed");
   await expect(failed).toBeVisible({ timeout: 120_000 });
-  await failed.getByRole("button", { name: "Close" }).click();
+  await failed
+    .getByRole("button", { name: "Continue in the assistant" })
+    .click();
   await expectStage(page, "failed");
   await expect
     .poll(() => new URL(page.url()).searchParams.get("panel"))

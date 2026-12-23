@@ -6,6 +6,7 @@ import {
   resetConversationThreads,
   returnToThreadOfTab,
   setConversationThread,
+  type ConversationThread,
   type SetupForStudio,
   type SetupUpdate,
 } from "./conversationThread";
@@ -16,6 +17,7 @@ import {
 } from "../proposals/codeMode";
 import { setupChromeOf } from "../components/setup/SetupMode";
 import {
+  firstVersionUnfinished,
   BRIEF_NOT_SENT,
   BUILD_FAILED,
   BUILD_INCOMPLETE,
@@ -28,6 +30,7 @@ import {
   noteSetupReady,
   noteBuildCall,
   noteTurnEnded,
+  reportAssistantUnavailable,
   noteTurnEndMissed,
   settleMissedEnd,
   setupTurnOpen,
@@ -39,9 +42,12 @@ import {
   resetSetupTab,
   setupModeNow,
   setupModeOf,
+  reportChatPhase,
+  whenSetupChat,
   setupTabState,
   setupSessionRead,
   setupTurnsSeen,
+  type AssistantUnavailable,
   type SetupModeInput,
   type SetupTabState,
 } from "./setupMode";
@@ -204,6 +210,121 @@ describe("setup mode", () => {
       status: "failed",
       failure: "The model is overloaded",
     });
+  });
+
+  test("a failure is made good by a later turn that does the steps left", () => {
+    reportBuildSteps(PLAN);
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "The model is overloaded" }, S1);
+    // Asked in the person's own words, not with Try again.
+    reportSetupTurnRunning(true);
+    expect(setupModeOf(input({ firstSession: S1 }))).toMatchObject({
+      status: "failed",
+      carryingOn: true,
+    });
+    // A turn that only answered a question finished nothing.
+    reportSetupTurnRunning(false);
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(setupModeOf(input({ firstSession: S1, built: true }))).toMatchObject(
+      { status: "failed", carryingOn: false },
+    );
+    // The one that does the steps has to end well, too.
+    for (const step of PLAN.steps) reportBuildSteps({ done: step.id }, S1);
+    expect(setupModeOf(input({ firstSession: S1, built: true }))).toMatchObject(
+      { status: "building" },
+    );
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(setupModeOf(input({ firstSession: S1, built: true }))).toMatchObject(
+      { status: "ready", tellReady: true },
+    );
+  });
+
+  test("every step done and then a failure is not ready, until a turn that works on it ends well", () => {
+    const status = () => {
+      const mode = setupModeOf(input({ firstSession: S1, built: true }));
+      return mode.kind === "on" ? mode.status : mode.kind;
+    };
+    reportBuildSteps(PLAN);
+    noteFirstTurnSent();
+    for (const step of PLAN.steps) reportBuildSteps({ done: step.id }, S1);
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+    expect(status()).toBe("failed");
+    // In their own words: a turn that reports nothing is not work on it.
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(status()).toBe("failed");
+    // Work on it that is stopped again is not done either.
+    reportBuildSteps({ done: PLAN.steps[1].id }, S1);
+    expect(status()).toBe("building");
+    noteTurnEnded({ status: "failed", reason: "Stopped" }, S1);
+    expect(status()).toBe("failed");
+    reportBuildSteps({ done: PLAN.steps[1].id }, S1);
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(status()).toBe("ready");
+  });
+
+  test("stopped holds nothing back, building does", () => {
+    noteFirstTurnSent();
+    expect(firstVersionBuilding(setupModeOf(input()))).toBe(true);
+    noteTurnEnded({ status: "failed", reason: "The model is overloaded" }, S1);
+    expect(firstVersionBuilding(setupModeOf(input()))).toBe(false);
+    expect(firstVersionUnfinished(setupModeOf(input()))).toBe(true);
+  });
+
+  test("an assistant that cannot start stops it, until it can or its part is done", () => {
+    const status = () => {
+      const mode = setupModeOf(input());
+      return mode.kind === "on" ? mode.status : mode.kind;
+    };
+    const noCredits: AssistantUnavailable = {
+      kind: "out-of-credits",
+      credits: {
+        active: true,
+        available: false,
+        percentLeft: 0,
+        level: "out",
+        spentByPhase: { setup: 0, code: 100, content: 0 },
+        actions: { upgrade: null, ownKey: { label: "Use your key", url: "/" } },
+      },
+    };
+    for (const why of [{ kind: "no-model" as const }, noCredits]) {
+      reportAssistantUnavailable(why, () => {});
+      expect(status()).toBe("failed");
+      // A turn that runs has a model, and is paid for.
+      reportSetupTurnRunning(true);
+      expect(status()).toBe("building");
+      reportSetupTurnRunning(false);
+    }
+    reportAssistantUnavailable(null, () => {});
+    expect(status()).toBe("building");
+    reportBuildSteps(PLAN);
+    for (const step of PLAN.steps) reportBuildSteps({ done: step.id });
+    reportAssistantUnavailable({ kind: "signed-out" }, () => {});
+    expect(status()).toBe("building");
+  });
+
+  test("every step done, but the assistant is not: one that is gone is told of", () => {
+    reportBuildSteps(PLAN);
+    noteFirstTurnSent();
+    for (const step of PLAN.steps) reportBuildSteps({ done: step.id });
+    const gone: AssistantUnavailable = {
+      kind: "assistant-unreachable",
+      message: "No answer",
+    };
+    reportAssistantUnavailable(gone, () => {});
+    expect(setupModeOf(input({ built: true }))).toMatchObject({
+      status: "failed",
+      unavailable: gone,
+    });
+    // Its turn over, the preview is built without it.
+    noteTurnEnded({ status: "ok" }, S1);
+    expect(setupModeOf(input())).toMatchObject({
+      status: "building",
+      unavailable: null,
+    });
+    // What could not be built needs it again.
+    expect(
+      setupModeOf(input({ updating: true, buildError: "Unexpected token" })),
+    ).toMatchObject({ status: "failed", unavailable: gone });
   });
 
   test("after a reload, ready when every step is done, the build landed and nothing runs", () => {
@@ -1146,6 +1267,49 @@ describe("the turn that builds it is the latest one, wherever it runs", () => {
       expect(status()).toBe("failed");
     });
 
+    test("one asked for in the person's own words that finishes the steps is it, once it ends well", () => {
+      const asked = (reason: "done" | "error"): AITranscriptEntry[] => [
+        ...later,
+        says("t6", "Please finish the site"),
+        {
+          kind: "tool_call",
+          seq: 0,
+          turnId: "t6",
+          iteration: 1,
+          toolCallId: "c6",
+          name: "report_build_steps",
+          arguments: { done: PLAN.steps.at(-1)?.id },
+        },
+        ended("t6", reason),
+      ];
+      const planned: AITranscriptEntry[] = [
+        says("t1", "A bakery"),
+        ...[
+          PLAN,
+          ...PLAN.steps.slice(0, -1).map(({ id }) => ({ done: id })),
+        ].map(
+          (args, i): AITranscriptEntry => ({
+            kind: "tool_call",
+            seq: 0,
+            turnId: "t1",
+            iteration: 1,
+            toolCallId: `p${i}`,
+            name: "report_build_steps",
+            arguments: args,
+          }),
+        ),
+        ended("t1", "error"),
+      ];
+      replay(planned, S1);
+      replay(asked("error"), S3);
+      expect(status()).toBe("failed");
+      resetSetupTab();
+      replay(planned, S1);
+      expect(status()).toBe("failed");
+      replay(asked("done"), S3);
+      expect(status()).toBe("ready");
+    });
+
     test("the steps it did are the build's too", () => {
       resetSetupTab();
       const call = (args: unknown): AITranscriptEntry => ({
@@ -1192,6 +1356,19 @@ describe("what the assistant made could not be built", () => {
     expect(setupModeOf(input(failed))).toMatchObject({ status: "building" });
   });
 
+  test("a turn that failed as well: the builder's error is kept beside it", () => {
+    noteFirstTurnSent();
+    expect(setupModeOf(input(failed))).toMatchObject({ previewError: null });
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+    expect(setupModeOf(input(failed))).toMatchObject({
+      failure: "Overloaded",
+      previewError: "Unexpected token",
+    });
+    // The assistant is at work on it again.
+    noteFirstTurnSent();
+    expect(setupModeOf(input(failed))).toMatchObject({ previewError: null });
+  });
+
   test("a turn that failed is that, whatever the build says", () => {
     noteFirstTurnSent();
     noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
@@ -1200,6 +1377,29 @@ describe("what the assistant made could not be built", () => {
       failure: "Overloaded",
       buildError: null,
     });
+  });
+});
+
+describe("waiting for the setup's chat to try again", () => {
+  beforeEach(() => {
+    reportCodeMode({ name: "p1", displayName: "First version", on: true });
+    setConversationThread({
+      setup: setup(),
+      segments: [{ phase: "code", sessionId: S1 }],
+    });
+    noteFirstTurnSent();
+    noteTurnEnded({ status: "failed", reason: "Overloaded" }, S1);
+    reportChatPhase(null);
+  });
+
+  test("is over at once when the person leaves the proposal meanwhile", async () => {
+    const waited = whenSetupChat("setup-1", 60_000);
+    reportCodeMode(null);
+    await expect(waited).resolves.toBe("over");
+  });
+
+  test("ends as not there in time, while it is still stopped", async () => {
+    await expect(whenSetupChat("setup-1", 1)).resolves.toBe("coming");
   });
 });
 
@@ -1257,4 +1457,34 @@ describe("going on without the setup, where it stopped", () => {
       cardOpen: true,
     });
   });
+});
+
+test("a turn in another chat is not the assistant working on it", () => {
+  reportCodeMode({ name: "p1", displayName: "First version", on: true });
+  const thread: ConversationThread = {
+    setup: setup(),
+    segments: [{ phase: "code", sessionId: S1 }],
+  };
+  setConversationThread(thread);
+  noteFirstTurnSent();
+  noteTurnEnded({ status: "failed", reason: "The model is overloaded" }, S1);
+  const carryingOn = () => {
+    const mode = setupModeNow();
+    return mode.kind === "on" && mode.carryingOn;
+  };
+  reportSetupTurnRunning(true, S1);
+  expect(carryingOn()).toBe(true);
+  reportSetupTurnRunning(true, S2);
+  expect(carryingOn()).toBe(false);
+  // New chat, which has no session until its first message is sent.
+  setConversationThread(null);
+  reportSetupTurnRunning(true, null);
+  expect(carryingOn()).toBe(false);
+  reportSetupTurnRunning(false, null);
+  // The same for one that another tab runs.
+  reportWatched({ sessionId: S2, running: true });
+  expect(carryingOn()).toBe(false);
+  setConversationThread(thread);
+  reportWatched({ sessionId: S1, running: true });
+  expect(carryingOn()).toBe(true);
 });

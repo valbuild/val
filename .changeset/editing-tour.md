@@ -2,7 +2,7 @@
 "@valbuild/ui": patch
 ---
 
-The Studio's assistant can now show a one-minute tour of how editing works. When a new site's first version is ready, the chat offers it ("Want a 1-minute tour of how editing works?" with **Show me** / **Not now**), and when someone asks how the Studio works or how to publish, the assistant opens it, at the one step that answers them where that is enough. Six short steps, each pointing at the real thing on screen: clicking the page's own heading to edit it, the same content as fields, the proposal your changes are kept in, the assistant, Publish, and writing a page together. Next, Back, End tour and Esc all work, and you can ask the assistant something mid-tour and carry on.
+The Studio's assistant can now show a one-minute tour of how editing works. When a new site's first version is ready, "Your site is ready" has a **Take a tour** button, and when someone asks how the Studio works or how to publish, the assistant opens it, at the one step that answers them where that is enough. Six short steps, each pointing at the real thing on screen: clicking the page's own heading to edit it, the same content as fields, the proposal your changes are kept in, the assistant, Publish, and writing a page together. Next, Back, End tour and Esc all work, and you can ask the assistant something mid-tour and carry on.
 
 Whether you finished the tour or said Not now is remembered on your account, so it is not offered again in every proposal. A project that turned the Studio tour off (`studio.tour` in settings) is not offered this one either.
 

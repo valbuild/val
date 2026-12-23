@@ -442,6 +442,20 @@ export type MockAiState = {
   queuedHiddenScripts: number;
 };
 
+/** The person's free AI from Val (`aiCreditsModel.ts`). */
+export type MockCredits = {
+  active: true;
+  available: boolean;
+  percentLeft: number;
+  level: "plenty" | "low" | "out";
+  spentByPhase: { setup: number; code: number; content: number };
+  reason?: string;
+  actions: {
+    upgrade: { label: string; url: string } | null;
+    ownKey: { label: string; url: string };
+  };
+};
+
 /** A setup on val.build, for `mock.setup`. */
 export type MockSetupInput = {
   id: string;
@@ -787,6 +801,17 @@ function mockOf(target: HttpTarget) {
       await control(target, "setup-updates-lost", {
         method: "POST",
         body: { count },
+      });
+    },
+
+    /** The person's free AI, from the next time the Studio asks. */
+    async credits(
+      credits: MockCredits | null,
+      { delayMs = 0 }: { delayMs?: number } = {},
+    ): Promise<void> {
+      await control(target, "credits", {
+        method: "POST",
+        body: { credits, delayMs },
       });
     },
 

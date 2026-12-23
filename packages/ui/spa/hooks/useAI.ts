@@ -185,6 +185,7 @@ import { createAskedTurns, type AskedTurn } from "./askedTurns";
 import { retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   conversationThread,
+  useConversationThread,
   noteThreadSessionBorn,
   promptThreadFields,
   proposalFactsNow,
@@ -197,7 +198,6 @@ import {
   setupTurnOpen,
   BUILD_STOPPED,
   noteWatchedTurn,
-  replaySetupSession,
   reportWatched,
   reportBuildSteps,
   reportSetupTurnRunning,
@@ -205,6 +205,14 @@ import {
   setupTabState,
   setupTurnsSeen,
 } from "./setupMode";
+import {
+  noteSetupEvent,
+  noteSetupMessage,
+  replaySetup,
+  setupTakeover,
+  type SetupTakeover,
+  reportAssistantConnected,
+} from "./setupLog";
 import { toast } from "../components/designSystem/sonner";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAIValidation } from "./useAIValidation";
@@ -411,6 +419,7 @@ export function useAI(
       sessionId: string,
       /** The chat's running turn, which this Studio re-attached to. */
       snapshot?: TurnSnapshot,
+      takeover?: SetupTakeover,
     ): Promise<{
       messages: ServerMessage[];
       shown: ChatMessage[];
@@ -422,13 +431,16 @@ export function useAI(
         aiGetSessionMessages(sessionId),
         aiGetSessionTranscript(sessionId)
           .then((res) => {
-            // The first version's steps, and how the turn that builds it
-            // ended, when this is a part of its conversation.
-            replaySetupSession(sessionId, res, turnsSeen);
+            // The first version's steps, what was done of them, and how the
+            // turn that builds it ended, when this is a part of its
+            // conversation.
+            if (takeover === undefined) replaySetup(sessionId, res, turnsSeen);
+            else takeover.read(res, turnsSeen);
             return res;
           })
           .catch((err: unknown) => {
             Internal.log.debug("Could not read the chat's transcript:", err);
+            takeover?.read(null, turnsSeen);
             return null;
           }),
       ]);
@@ -1294,6 +1306,8 @@ export function useAI(
     promptId: string;
     sessionId: string;
     held: AIServerMessage[] | null;
+    /** The setup's log of it, once its snapshot came. */
+    log: SetupTakeover | null;
   } | null>(null);
   // Pending ask_user_question tool calls, as toolCallId -> the id of the
   // assistant message that opened the card. Needed to reject them on session
@@ -1412,6 +1426,14 @@ export function useAI(
       if (error !== undefined) {
         chatRef.current?.noteToolError(toolResult.toolCallId, error);
       }
+      noteSetupEvent(
+        {
+          type: "call-ended",
+          id: toolResult.toolCallId,
+          ok: toolResult.isError !== true,
+        },
+        sessionIdRef.current,
+      );
       // A write's answer is kept, so a reload before it reaches the content
       // service sends it again rather than run the write again.
       rememberAnswer(
@@ -1535,7 +1557,15 @@ export function useAI(
         const sessionId = message.sessionId;
         // The log as it is now: what it has of the turn up to `afterSeq` was
         // written after the chat was first read, perhaps.
-        readChat(sessionId, snapshot)
+        // One that comes when the turn's events went on already is drawn
+        // still, as after a reconnect; the log keeps what it has.
+        const takeover = setupTakeover(
+          sessionId,
+          snapshot,
+          resuming.held !== null,
+        );
+        resuming.log = takeover;
+        readChat(sessionId, snapshot, takeover)
           .then((res) => {
             if (sessionIdRef.current !== sessionId) return;
             chatRef.current?.loadMessages(res.shown, message.id);
@@ -1544,7 +1574,12 @@ export function useAI(
           .catch((err: unknown) => {
             Internal.log.debug("Could not draw the resumed turn:", err);
           })
-          .finally(() => playHeld(resuming));
+          .finally(() => {
+            // The messages can fail before the transcript is read.
+            takeover.goOn();
+            playHeld(resuming);
+            takeover.played();
+          });
         return;
       }
       if (message.type === "ai_steer_status") {
@@ -1587,10 +1622,11 @@ export function useAI(
           setInFlightPrompt(resumed);
           activeIdRef.current = resumed;
           setIsStreaming(true);
-          const taken = {
+          const taken: NonNullable<typeof resumeRef.current> = {
             promptId: resumed,
             sessionId: message.sessionId,
             held: [],
+            log: null,
           };
           resumeRef.current = taken;
           // A content service that sends no snapshot (before #450): the
@@ -1598,7 +1634,9 @@ export function useAI(
           setTimeout(() => {
             if (taken.held === null) return;
             if (activeIdRef.current === resumed) activeIdRef.current = null;
+            taken.log?.goOn();
             playHeld(taken);
+            taken.log?.played();
           }, SNAPSHOT_WAIT_MS);
         }
         // The setup's turn may have moved on while this tab did not watch:
@@ -1638,6 +1676,8 @@ export function useAI(
       if (message.type === "ai_watched") {
         if (message.sessionId !== sessionIdRef.current) return;
         const sessionId = message.sessionId;
+        // The first version, built from another tab: this one tells of it too.
+        noteSetupMessage(message.event, sessionId);
         noteWatchedTurn(message.event, sessionId);
         // Still this tab's lost connection's, for the server, so its end
         // comes as another's.
@@ -1688,6 +1728,7 @@ export function useAI(
       if ("id" in message && !ownedPromptIdsRef.current.has(message.id)) {
         return;
       }
+      noteSetupMessage(message, sessionIdRef.current);
       if (message.type === "ai_tool_activity") {
         // A tool of this turn the server ran itself, as this Studio let it
         // (`SERVER_TOOLS`): a row to draw, never a call to answer.
@@ -4896,6 +4937,7 @@ export function useAI(
     sendWsMessage({ type: "ai_cancel", id });
     turnTimer.end(id);
     // Not heard of again here, and it may be the one that builds the site.
+    noteSetupEvent({ type: "turn-ended", ok: false }, sessionIdRef.current);
     noteTurnEnded(
       { status: "failed", reason: BUILD_STOPPED },
       sessionIdRef.current,
@@ -5197,9 +5239,18 @@ export function useAI(
 
   // Whether the first version's turn may still run (`setupMode.ts`).
   const anyTurnRunning = promptInFlight || turnBy !== null || isStreaming;
+  // Asked again as the thread moves: it says whose chat this is.
+  const chatThread = useConversationThread();
   useEffect(() => {
-    reportSetupTurnRunning(anyTurnRunning);
-  }, [anyTurnRunning]);
+    reportSetupTurnRunning(anyTurnRunning, currentSessionId);
+  }, [anyTurnRunning, currentSessionId, chatThread]);
+  // Lost, and coming back by itself: the setup's window says so. Not before
+  // it was ever up, which is the Studio opening.
+  const everConnectedRef = useRef(false);
+  useEffect(() => {
+    if (isWsConnected) everConnectedRef.current = true;
+    reportAssistantConnected(isWsConnected || !everConnectedRef.current);
+  }, [isWsConnected]);
 
   return {
     sendMessage,

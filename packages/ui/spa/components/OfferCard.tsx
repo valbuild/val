@@ -20,7 +20,6 @@ export type OfferRequest = {
 /** The words of each kind of offer: its question and its two answers. */
 export const OFFER_COPY = {
   tour: {
-    ready: "Your site is ready. Want a 1-minute tour of how editing works?",
     asked: "Want a 1-minute tour of how editing works?",
     yes: "Show me",
     no: "Not now",

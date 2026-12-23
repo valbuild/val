@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useRef } from "react";
 import {
   firstVersionBuilding as isFirstVersionBuilding,
+  reportAssistantUnavailable,
   useSetupModeFact,
 } from "../hooks/setupMode";
-import { aiCreditsState } from "./aiCreditsModel";
 import { ASK_WHILE_BUILDING } from "./setup/SetupMode";
 import { useComments } from "./comments/CommentsContext";
 import { NEW_CHAT } from "./comments/commentStore";
 import type { CommentTarget } from "./comments/assistantComments";
-import { useGetNavPath } from "./ValFieldProvider";
+import { useGetNavPath, useValConfig } from "./ValFieldProvider";
 import { VAL_AI_SESSION_STORAGE_KEY } from "@valbuild/shared/internal";
 import { AIChat, type AIChatHandle } from "./AIChat";
 import { useAI } from "../hooks/useAI";
+import { aiCreditsState } from "./aiCreditsModel";
 import { useAIChatActions } from "./AIChatActionsContext";
 import {
   useAICredits,
+  useAICreditsKnown,
   useAIConnectionError,
+  useRefreshAIModels,
   useAIModelSelection,
   useAvailableAIModel,
   useCurrentProposal,
@@ -37,6 +40,7 @@ import { useCodeModeState } from "../proposals/codeMode";
 import { useAssistantAvailability } from "../hooks/useAssistantAvailability";
 import { EnableAssistantPrompt } from "./EnableAssistantPrompt";
 import { AiSetup } from "./shell/AiSetup";
+import { toAdminLinks } from "./shell/shellDataMapping";
 import { ShareChatLink } from "./proposals/ShareChatLink";
 import { useAssistantPage } from "./shell/canvas/AssistantPage";
 import { ChecksBar, FIX_IT_MESSAGE } from "./ChecksBar";
@@ -99,6 +103,8 @@ function ConnectedChat({ className }: { className?: string }) {
     useAIChatActions();
   const aiModels = useAIModelSelection();
   const credits = useAICredits();
+  const creditsKnown = useAICreditsKnown();
+  const aiSettings = toAdminLinks(useValConfig())?.ai;
   const availableModel = useAvailableAIModel();
   const { sessionParam, setSessionParam } = useSessionParam();
   /** The page in the Studio's preview, when there is one. */
@@ -200,6 +206,41 @@ function ConnectedChat({ className }: { className?: string }) {
     },
     [uploadAiImage],
   );
+  /*
+   * Setup mode says why the first version cannot be built, beside what
+   * helps. Read as the composer is: connected and still no model is no key,
+   * and spent credits send nothing. The brief waits for either, unsent, and
+   * goes by itself once it can. Until the credits are known, it waits too.
+   */
+  const refreshModels = useRefreshAIModels();
+  const unreachable = unavailable?.message ?? null;
+  const retryConnection = unavailable?.retry;
+  const noModel = isConnected && availableModel === null;
+  const spent = aiCreditsState(credits) === "out" ? credits : null;
+  useEffect(() => {
+    reportAssistantUnavailable(
+      authError
+        ? { kind: "signed-out" }
+        : unreachable !== null
+          ? { kind: "assistant-unreachable", message: unreachable }
+          : spent !== null
+            ? { kind: "out-of-credits", credits: spent }
+            : noModel
+              ? { kind: "no-model", aiSettings }
+              : null,
+      retryConnection ??
+        // Out of free AI, it is the balance that is asked for again.
+        (() => refreshModels({ credits: spent !== null })),
+    );
+  }, [
+    authError,
+    unreachable,
+    spent,
+    noModel,
+    aiSettings,
+    retryConnection,
+    refreshModels,
+  ]);
   /** While the first version is built, what is asked waits for it. */
   const firstVersionBuilding = useSetupModeFact(isFirstVersionBuilding);
   const thread = useThreadInChat({
@@ -213,7 +254,8 @@ function ConnectedChat({ className }: { className?: string }) {
       isConnected &&
       !authError &&
       availableModel !== null &&
-      aiCreditsState(credits) !== "out",
+      creditsKnown &&
+      spent === null,
     sendBrief,
   });
 
