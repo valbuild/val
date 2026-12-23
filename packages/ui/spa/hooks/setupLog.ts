@@ -521,12 +521,17 @@ export function noteSetupMessage(
       return;
     case "ai_web_search": {
       // The provider ran it: there is no call, and it is done.
+      // A line, and no part of the bar: the transcript does not have it, so
+      // after a reload the bar would be further back than it was.
+      if (!noteSetupHeard(sessionId)) return;
       const id = `web_search:${randomUUID()}`;
-      noteSetupEvent(
+      const now = Date.now();
+      const begun = logged(
+        log,
         { type: "call", id, name: "web_search", arguments: undefined },
-        sessionId,
+        now,
       );
-      noteSetupEvent({ type: "call-ended", id, ok: true }, sessionId);
+      set(logged(begun, { type: "call-ended", id, ok: true }, now));
       return;
     }
     default:
@@ -951,6 +956,9 @@ export type SetupWindowInput = {
   packages: { title: string; since: number } | null;
 };
 
+/** The line while the assistant is not connected. */
+export const RECONNECTING = "reconnecting";
+
 /**
  * Every line of the window, oldest first. While it builds the last one is
  * always what happens now: a person who looks at it is never told nothing.
@@ -986,7 +994,11 @@ export function windowLines(input: SetupWindowInput): SetupLogLine[] {
   const now = (text: string, since: number | null) =>
     line("now", "running", text, since);
   if (!input.connected) {
-    return [...lines, now("Reconnecting to the assistant", changedAt)];
+    // Timed from when it is shown: what came before was not reconnecting.
+    return [
+      ...lines,
+      line(RECONNECTING, "running", "Reconnecting to the assistant", null),
+    ];
   }
   if (running !== undefined) return [...lines, running];
   if (input.packages !== null) {

@@ -215,6 +215,38 @@ test("a long silence is said to be normal, until something arrives", () => {
   expect(screen.queryByTestId("setup-quiet")).toBeNull();
 });
 
+test("it is there for a screen reader before it is said", () => {
+  render(<SetupPromptCard />);
+  call("1", "write_files", { files: [{ path: "/src/routes/index.tsx" }] });
+  const live = document.querySelector("[aria-live=polite]");
+  expect(live?.textContent).toBe("");
+  pass(31);
+  expect(live?.textContent).toMatch(/^Still working/);
+});
+
+test("reconnecting after a silence: timed from when it was lost, and not said to work", () => {
+  render(<SetupPromptCard />);
+  pass(120);
+  expect(screen.getByTestId("setup-quiet")).toBeTruthy();
+  act(() => reportAssistantConnected(false));
+  expect(screen.queryByTestId("setup-seconds")).toBeNull();
+  expect(screen.queryByTestId("setup-quiet")).toBeNull();
+  pass(40);
+  expect(screen.getByTestId("setup-seconds").textContent).toBe("40 s");
+  expect(screen.queryByTestId("setup-quiet")).toBeNull();
+});
+
+test("a web search has its line, and does not move the bar: a reload does not know of it", () => {
+  render(<SetupPromptCard />);
+  call("1", "report_build_steps", PLAN);
+  const before = barNow();
+  act(() =>
+    noteSetupMessage({ type: "ai_web_search", id: "t", query: "Bergen" }, null),
+  );
+  expect(lines()).toContain("Searched the web");
+  expect(barNow()).toBe(before);
+});
+
 test("the bar moves when something happened, not with time", () => {
   render(<SetupPromptCard />);
   call("1", "report_build_steps", PLAN);

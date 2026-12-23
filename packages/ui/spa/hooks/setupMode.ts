@@ -1001,6 +1001,11 @@ export function leaveSetup(setupId: string): void {
   if (tab.left !== setupId) set({ ...tab, left: setupId });
 }
 
+/** Whether the person went on without setup `id` (`leaveSetup`), now or before. */
+export function setupDismissed(id: string): boolean {
+  return tab.left === id || setupWasLeft(id);
+}
+
 /** Content is told that a setup the person left is over: `SetupModeDriver`. */
 export function noteSetupLeft(setupId: string): void {
   tellContent(setupId, { closed: true, firstVersion: "ready" });

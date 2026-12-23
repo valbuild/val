@@ -115,6 +115,7 @@ import {
   reportCodeMode,
   reportSiteCode,
   requestCodeModeMenu,
+  requestCodeModeOn,
   setCodeModeBusy,
   useCodeModeState,
   withCodeModeParam,
@@ -818,14 +819,17 @@ export function useProposalsBar({
    * reason it did not, or `null` when it did.
    */
   const setCodeMode = useCallback(
-    async (on: boolean): Promise<string | null> => {
+    /** `turnOn`: on, until the signal gives up on it; off without one. */
+    async (turnOn: AbortSignal | null): Promise<string | null> => {
       if (here === null) return "Code mode is turned on in a proposal.";
       setCodeModeBusy(true);
       try {
-        await client.setCodeMode(here.name, on);
+        await (turnOn === null
+          ? client.setCodeMode(here.name, false)
+          : requestCodeModeOn(client, here.name, turnOn));
         return null;
       } catch (error) {
-        if (on) noteCodeModeRefused(here.name);
+        if (turnOn !== null) noteCodeModeRefused(here.name);
         return error instanceof Error ? error.message : String(error);
       } finally {
         setCodeModeBusy(false);
@@ -837,7 +841,7 @@ export function useProposalsBar({
   const toggleCodeMode = useCallback(
     async (on: boolean) => {
       // On, through the one request that everybody who asks for it shares.
-      const failed = await (on ? turnOnCodeMode() : setCodeMode(false));
+      const failed = await (on ? turnOnCodeMode() : setCodeMode(null));
       if (failed === null) return;
       toast.error(
         on
@@ -859,7 +863,7 @@ export function useProposalsBar({
   // The assistant's `request_code_mode` card turns it on the same way.
   useEffect(() => {
     if (here === null) return;
-    registerCodeModeTurnOn(() => setCodeMode(true));
+    registerCodeModeTurnOn(setCodeMode);
     return () => registerCodeModeTurnOn(null);
   }, [here, setCodeMode]);
   /*

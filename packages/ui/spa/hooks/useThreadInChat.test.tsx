@@ -15,6 +15,7 @@ import {
   type ThreadQuery,
 } from "./conversationThread";
 import {
+  leaveSetup,
   replaySetupSession,
   reportStudioLocated,
   resetSetupTab,
@@ -161,6 +162,8 @@ afterEach(() => {
   resetCodeMode();
   at("/val");
   resetSetupTab();
+  // What was dismissed is remembered there.
+  window.localStorage.clear();
 });
 
 test("arriving from the setup: the brief, its progress, and the brief sent once for the person", async () => {
@@ -274,6 +277,38 @@ test("the brief does not go into another chat opened while its picture uploads",
   const wanted = sendBrief.mock.calls[0][1];
   sendBrief.mockClear();
   act(() => result.current.onLoadSession(OTHER));
+  expect(wanted()).toBe(false);
+});
+
+test("dismissed before the brief went: it does not go once the assistant can take it, nor after its picture", async () => {
+  at("/val?setup=setup-1");
+  content(() => thread());
+  const props = { phase: "code" as const, currentSessionId: null, busy: false };
+  const { result, sendBrief, rerender } = chat({
+    ...props,
+    canSendBrief: false,
+  });
+  await waitFor(() => expect(result.current.view).not.toBe(null));
+  act(() => leaveSetup("setup-1"));
+  rerender({ ...props, canSendBrief: true });
+  expect(sendBrief).not.toHaveBeenCalled();
+});
+
+test("dismissed while the brief's picture uploads: not wanted any more", async () => {
+  at("/val?setup=setup-1");
+  content(() => thread());
+  const props = { phase: "code" as const, currentSessionId: null, busy: false };
+  const { result, sendBrief, rerender } = chat({
+    ...props,
+    canSendBrief: false,
+  });
+  await waitFor(() => expect(result.current.view).not.toBe(null));
+  sendBrief.mockImplementationOnce(() => new Promise(() => {}));
+  rerender({ ...props, canSendBrief: true });
+  expect(sendBrief).toHaveBeenCalledTimes(1);
+  const wanted = sendBrief.mock.calls[0][1];
+  expect(wanted()).toBe(true);
+  act(() => leaveSetup("setup-1"));
   expect(wanted()).toBe(false);
 });
 

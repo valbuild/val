@@ -16,6 +16,7 @@ import { doingStep } from "../../hooks/buildProgress";
 import { useSetupTab, type SetupMode } from "../../hooks/setupMode";
 import {
   lastHeardAt,
+  RECONNECTING,
   setupLogChangedAt,
   useAssistantConnected,
   usePreviewBuild,
@@ -140,7 +141,9 @@ export function SetupWindow({ lines }: { lines: SetupLogLine[] }) {
           />
         ))}
       </ol>
-      {last.state === "running" && <Quiet key={last.id} />}
+      {last.state === "running" && last.id !== RECONNECTING && (
+        <Quiet key={last.id} />
+      )}
       {more && (
         <button
           type="button"
@@ -284,13 +287,18 @@ function Quiet() {
   const [seen] = useState(() => Date.now());
   const now = useNow();
   const heard = Math.max(seen, lastHeardAt() ?? 0, setupLogChangedAt() ?? 0);
-  if (now - heard < QUIET_MS) return null;
+  const quiet = now - heard >= QUIET_MS;
   return (
-    <p
-      data-testid="setup-quiet"
-      className="m-0 text-xs leading-normal text-fg-secondary-alt"
-    >
-      Still working. Some steps take a few minutes.
-    </p>
+    // There from the start, or a screen reader does not say what comes in it.
+    <div aria-live="polite" className={quiet ? undefined : "sr-only"}>
+      {quiet && (
+        <p
+          data-testid="setup-quiet"
+          className="m-0 text-xs leading-normal text-fg-secondary-alt"
+        >
+          Still working. Some steps take a few minutes.
+        </p>
+      )}
+    </div>
   );
 }

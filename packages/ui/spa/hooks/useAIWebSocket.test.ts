@@ -2,7 +2,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { createValClient } from "@valbuild/shared/internal";
 import type { AICredits } from "../components/aiCreditsModel";
-import { CREDITS_WAIT_MS, useAIWebSocket } from "./useAIWebSocket";
+import {
+  CONNECT_WAIT_MS,
+  CREDITS_WAIT_MS,
+  useAIWebSocket,
+} from "./useAIWebSocket";
 
 /** The content service's socket, answered by the test. */
 class FakeSocket {
@@ -77,14 +81,16 @@ afterEach(() => {
   setGlobals(real);
 });
 
+const started = () =>
+  new Response(
+    JSON.stringify({ nonce: "n", wsUrl: "wss://content.example/ws" }),
+    { status: 200 },
+  );
+
 /** Connected, with the question about free AI on its way. */
-async function connected() {
+async function connected(initialize: () => Response = started) {
   const client = createValClient("/api/val", null, {
-    fetch: async () =>
-      new Response(
-        JSON.stringify({ nonce: "n", wsUrl: "wss://content.example/ws" }),
-        { status: 200 },
-      ),
+    fetch: async () => initialize(),
   });
   const hook = renderHook(() => useAIWebSocket(true, client));
   await act(async () => {
@@ -199,5 +205,62 @@ describe("whether the person's free AI is known", () => {
       jest.advanceTimersByTime(1);
     });
     expect(hook.result.current.creditsKnown).toBe(true);
+  });
+});
+
+test("the models are asked for again, signed out meanwhile: said as such", async () => {
+  let answer = started;
+  const { hook } = await connected(() => answer());
+  expect(hook.result.current.authError).toBe(false);
+  answer = () =>
+    new Response(JSON.stringify({ message: "Unauthorized" }), { status: 401 });
+  await act(async () => {
+    expect(await hook.result.current.refreshModels()).toBe(false);
+  });
+  expect(hook.result.current.authError).toBe(true);
+});
+
+describe("an attempt to connect that is never answered", () => {
+  /** Until every attempt has had its time, and the wait before the next. */
+  const outOfTries = () =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(6 * (CONNECT_WAIT_MS + 3_000));
+    });
+
+  test.each([
+    ["the question for the socket", () => new Promise<Response>(() => {})],
+    ["the socket", async () => started()],
+  ])(
+    "%s: given up on, also when it was tried again by hand",
+    async (_, fetch) => {
+      const client = createValClient("/api/val", null, { fetch });
+      const hook = renderHook(() => useAIWebSocket(true, client));
+      await outOfTries();
+      expect(hook.result.current.connectionError).not.toBe(null);
+      act(() => hook.result.current.retryConnection());
+      expect(hook.result.current.connectionError).toBe(null);
+      await outOfTries();
+      expect(hook.result.current.connectionError).not.toBe(null);
+    },
+  );
+
+  test("the socket of an attempt given up on closes late: the open one is kept", async () => {
+    const { hook } = await connected();
+    const old = FakeSocket.last;
+    // Its close is heard of only later, as a browser tells of it.
+    const closed = old?.onclose;
+    act(() => hook.result.current.retryConnection());
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    const socket = FakeSocket.last;
+    expect(socket).not.toBe(old);
+    act(() => {
+      if (socket !== null) socket.readyState = FakeSocket.OPEN;
+      socket?.onopen?.();
+    });
+    act(() => closed?.());
+    expect(hook.result.current.isConnected).toBe(true);
+    expect(hook.result.current.connectionError).toBe(null);
   });
 });

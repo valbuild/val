@@ -913,6 +913,13 @@ const MAX_CONNECT_ATTEMPTS = 5;
  * service that does not know the question may never answer it.
  */
 export const CREDITS_WAIT_MS = 8_000;
+
+/**
+ * How long one attempt to connect gets, from asking for the socket to it being
+ * open. One that is never answered would otherwise be waited for for ever, with
+ * nothing on screen to try again with.
+ */
+export const CONNECT_WAIT_MS = 15_000;
 /** Of the ids of the questions about it; an answer has its question's. */
 const CREDITS_ASK = "credits-";
 /** Makes each of those ids another one, also within a millisecond. */
@@ -1061,7 +1068,13 @@ export function useAIWebSocket(
       if (!enabledRef.current) return false;
       try {
         const res = await clientRef.current("/ai/initialize", "POST", {});
+        if (res.status === 401) {
+          // Signed out meanwhile: said as such, with a way to sign in.
+          setAuthError(true);
+          return false;
+        }
         if (res.status === 200) {
+          if (wsRef.current?.readyState === WebSocket.OPEN) setAuthError(false);
           applyModelsRef.current(res.json);
         }
         // A key added or removed changes whether free AI is in play at all.
@@ -1183,21 +1196,57 @@ export function useAIWebSocket(
     return () => clearTimeout(timer);
   }, [pausedToday]);
 
+  /** There is no connection from here: what is asked on it goes unanswered. */
+  const disconnected = useCallback(() => {
+    wsRef.current = null;
+    studioAITurnTrace.disconnected();
+    setIsConnected(false);
+    registerThreadRequester(null);
+    registerSetupWriter(null);
+    registerTourRequester(null);
+    threadRequests.settleAll();
+  }, [threadRequests]);
+
+  /** The deadline of the latest attempt to connect: which one it is, too. */
+  const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Give up on the connection, open or on its way, without it counting. */
+  const dropConnection = useCallback(() => {
+    if (connectTimerRef.current !== null) {
+      clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
+    const ws = wsRef.current;
+    if (ws === null) return;
+    disconnected();
+    ws.close();
+  }, [disconnected]);
+
   const connect = useCallback(async () => {
     if (!enabledRef.current) return;
     attemptsRef.current += 1;
+    // One connection at a time: what is left of an earlier one is not heard.
+    dropConnection();
+    const timer = setTimeout(() => {
+      dropConnection();
+      failed("The assistant did not answer in time");
+    }, CONNECT_WAIT_MS);
+    connectTimerRef.current = timer;
+    const dropped = () => connectTimerRef.current !== timer;
 
     try {
       const res = await clientRef.current("/ai/initialize", "POST", {});
+      if (dropped()) return;
 
       if (res.status === 401) {
         // Terminal on its own: another attempt with the same credentials gets
         // the same answer, and `authError` is what the UI shows for it.
+        clearTimeout(timer);
         setAuthError(true);
         return;
       }
 
       if (res.status !== 200) {
+        clearTimeout(timer);
         failed(
           typeof res.json.message === "string"
             ? res.json.message
@@ -1213,8 +1262,10 @@ export function useAIWebSocket(
       );
 
       ws.onopen = () => {
+        if (wsRef.current !== ws) return;
         // A working connection resets the allowance: a drop after an hour of
         // use is not the fifth failure of a connection that never worked.
+        clearTimeout(timer);
         attemptsRef.current = 0;
         setConnectionError(null);
         setIsConnected(true);
@@ -1225,6 +1276,7 @@ export function useAIWebSocket(
       };
 
       ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return;
         try {
           const json = JSON.parse(event.data);
           // An answer to `ai_get_thread`, or an older content service's
@@ -1257,16 +1309,12 @@ export function useAIWebSocket(
       };
 
       ws.onclose = () => {
-        studioAITurnTrace.disconnected();
-        setIsConnected(false);
-        registerThreadRequester(null);
-        registerSetupWriter(null);
-        registerTourRequester(null);
-        threadRequests.settleAll();
-        if (wsRef.current === ws) {
-          wsRef.current = null;
-          failed("Lost the connection to the assistant");
-        }
+        // One that was dropped (`dropConnection`) was seen to there, and a
+        // newer one may be open by now.
+        if (wsRef.current !== ws) return;
+        disconnected();
+        clearTimeout(timer);
+        failed("Lost the connection to the assistant");
       };
 
       ws.onerror = () => {
@@ -1276,10 +1324,14 @@ export function useAIWebSocket(
 
       wsRef.current = ws;
     } catch (e) {
+      if (dropped()) return;
+      clearTimeout(timer);
       failed(e instanceof Error ? e.message : "Could not reach the assistant");
     }
   }, [
     failed,
+    disconnected,
+    dropConnection,
     askForCredits,
     creditsHeard,
     requestThread,
@@ -1328,12 +1380,9 @@ export function useAIWebSocket(
         creditsAskedRef.current = null;
         creditsSettled(false);
       }
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
+      dropConnection();
     };
-  }, [enabled, connect]);
+  }, [enabled, connect, dropConnection]);
 
   const subscribeToMessages = useCallback(
     (handler: AIMessageHandler): (() => void) => {

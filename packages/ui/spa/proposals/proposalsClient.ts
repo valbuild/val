@@ -711,7 +711,11 @@ export type ProposalsClient = {
    * proposal's own address, Val's server saves every pending change first
    * when it is turned on. Nothing is discarded when it is turned off.
    */
-  setCodeMode(name: string, on: boolean): Promise<ProposalJson>;
+  setCodeMode(
+    name: string,
+    on: boolean,
+    signal?: AbortSignal,
+  ): Promise<ProposalJson>;
   /**
    * Commit the proposal as it was last saved to its git branch, as one
    * commit, in a connected project. `save`: the last save the person saw
@@ -895,11 +899,13 @@ export function createProposalsClient(options: {
     path: string,
     method: "GET" | "POST" | "PATCH",
     body?: unknown,
+    signal?: AbortSignal,
   ): Promise<unknown> => {
     const res = await fetchImpl(`${base}${path}`, {
       method,
       // The session cookie is the whole credential this end has.
       credentials: "same-origin",
+      ...(signal === undefined ? {} : { signal }),
       ...(body === undefined
         ? {}
         : {
@@ -923,7 +929,8 @@ export function createProposalsClient(options: {
     path: string,
     method: "GET" | "POST" | "PATCH",
     body?: unknown,
-  ) => OneAnswer.parse(await call(path, method, body)).proposal;
+    signal?: AbortSignal,
+  ) => OneAnswer.parse(await call(path, method, body, signal)).proposal;
   const at = (name: string) => `/${encodeURIComponent(name)}`;
   return {
     list: async () => {
@@ -938,7 +945,8 @@ export function createProposalsClient(options: {
     create: (input) => one("", "POST", input),
     openSiteCode: (input) => one("", "POST", { ...input, kind: "site-code" }),
     rename: (name, displayName) => one(at(name), "PATCH", { displayName }),
-    setCodeMode: (name, on) => one(`${at(name)}/code-mode`, "POST", { on }),
+    setCodeMode: (name, on, signal) =>
+      one(`${at(name)}/code-mode`, "POST", { on }, signal),
     commit: async (name, input) =>
       CommitAnswer.parse(await call(`${at(name)}/commit`, "POST", input)),
     takePush: async (name, sha) =>

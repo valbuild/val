@@ -40,6 +40,7 @@ import {
   noteFirstTurnSent,
   noteSetupAnswered,
   reportChatPhase,
+  setupDismissed,
   setupSessionRead,
   setupTabState,
   useSetupMode,
@@ -326,10 +327,15 @@ export function useThreadInChat({
     if (briefSendingRef.current) return;
     if (briefSentRef.current === id || briefSent(id)) return;
     if (setup.brief.trim() === "") return;
+    // Dismissed before it went: building it now would be against their word.
+    if (setupDismissed(id)) return;
     briefFor.current = id;
     briefSendingRef.current = true;
     // Without code mode the assistant has no tools to build it with.
-    const wanted = () => briefFor.current === id && phaseRef.current === "code";
+    const wanted = () =>
+      briefFor.current === id &&
+      phaseRef.current === "code" &&
+      !setupDismissed(id);
     void sendBriefRef
       .current(setup, wanted)
       .catch((error: unknown) => {
