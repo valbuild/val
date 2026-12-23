@@ -163,6 +163,32 @@ describe("whether the person's free AI is known", () => {
     });
   });
 
+  test("asked for again: told once it is answered, or that it was not", async () => {
+    const { hook, asked, answer } = await connected();
+    const again = async () => {
+      const told = jest.fn();
+      await act(async () => {
+        void hook.result.current.refreshModels({ credits: true }).then(told);
+      });
+      return told;
+    };
+    const answered = await again();
+    expect(answered).not.toHaveBeenCalled();
+    answer({ type: "ai_credits", id: asked(), credits: SPENT });
+    await act(async () => {});
+    expect(answered).toHaveBeenCalledWith(true);
+
+    const late = await again();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(CREDITS_WAIT_MS);
+    });
+    expect(late).toHaveBeenCalledWith(false);
+
+    if (FakeSocket.last !== null) FakeSocket.last.readyState = 3;
+    // Nothing to ask it on.
+    expect(await again()).toHaveBeenCalledWith(false);
+  });
+
   test("a service that never answers is not waited for for ever", async () => {
     const { hook } = await connected();
     act(() => {

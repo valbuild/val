@@ -18,6 +18,8 @@ import { returnToThreadOfTab } from "../../hooks/conversationThread";
 const CHAT_WAIT_MS = 30_000;
 /** How long code mode gets to turn on: it saves every pending change first. */
 const CODE_MODE_WAIT_MS = 60_000;
+const CODE_MODE_SLOW =
+  "It is taking longer than usual, and nothing was sent yet. Try again in a moment.";
 /** How long the assistant gets to be asked for again. */
 const ASSISTANT_WAIT_MS = 30_000;
 
@@ -81,6 +83,8 @@ export function useAskToBuild(): {
       // Asked already, or it has gone on since this was offered.
       if (setupTabState().askingToBuild) return;
       if (mode.kind !== "on" || mode.status !== "failed") return;
+      // A turn is at work on it, here or in another tab.
+      if (mode.carryingOn) return;
       const { setupId } = mode;
       noteAskingToBuild(true);
       const refuse = (title: string, description: string) => {
@@ -100,10 +104,15 @@ export function useAskToBuild(): {
         const refused = await inTime(
           turnOnCodeMode(),
           CODE_MODE_WAIT_MS,
-          "It is taking longer than usual, and nothing was sent yet. Try again in a moment.",
+          CODE_MODE_SLOW,
         );
         if (refused !== null && setupChatNow(setupId) !== "over") {
-          refuse("Code mode could not be turned on", refused);
+          refuse(
+            refused === CODE_MODE_SLOW
+              ? "Code mode is not on yet"
+              : "Code mode could not be turned on",
+            refused,
+          );
           return;
         }
       }

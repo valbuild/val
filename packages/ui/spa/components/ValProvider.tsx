@@ -362,7 +362,7 @@ type ValContextValue = {
    * Ask again which models the project's keys reach — after the AI setup
    * (`<val-ai-setup>`) saves or removes a key — without reconnecting.
    */
-  refreshAiModels: () => Promise<boolean>;
+  refreshAiModels: (what?: { credits: boolean }) => Promise<boolean>;
   aiGetSessions: (opts?: {
     limit?: number;
     cursor?: { updatedAt: string; id: string };
@@ -4481,7 +4481,9 @@ export function useAIConnectionError(): {
 }
 
 /** See `refreshAiModels`. */
-export function useRefreshAIModels(): () => Promise<boolean> {
+export function useRefreshAIModels(): (what?: {
+  credits: boolean;
+}) => Promise<boolean> {
   return useContext(ValContext).refreshAiModels;
 }
 

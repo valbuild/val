@@ -794,3 +794,39 @@ test("a turn that still runs after a reload is not stopped", () => {
   );
   expect(setupTabState().firstTurn).toBeNull();
 });
+
+test("taken over, and the turn ended before its transcript was read: the end counts", () => {
+  const entries = transcriptOfATurn().slice(0, 6);
+  const ended = whole([
+    ...entries,
+    {
+      kind: "turn_ended",
+      seq: 99,
+      turnId: "turn-1",
+      reason: "cancelled",
+      outputTokens: null,
+      elapsedMs: null,
+    },
+  ]);
+  const takeover = setupTakeover(
+    SESSION,
+    {
+      turnId: "turn-1",
+      afterSeq: 6,
+      entries: [],
+      streaming: { text: "Now I add the me", thinking: "" },
+    },
+    true,
+  );
+  takeover.read(ended, setupTurnsSeen());
+  takeover.goOn();
+  // The events that waited come first: they say how far it had come.
+  expect(setupTabState().firstTurn).toBeNull();
+  say("nu page. Then");
+  takeover.played();
+  expect(texts().at(-1)).toBe("said: Now I add the menu page.");
+  expect(setupTabState().firstTurn).toEqual({
+    status: "failed",
+    reason: "The build was stopped.",
+  });
+});

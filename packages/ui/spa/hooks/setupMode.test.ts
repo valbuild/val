@@ -6,6 +6,7 @@ import {
   resetConversationThreads,
   returnToThreadOfTab,
   setConversationThread,
+  type ConversationThread,
   type SetupForStudio,
   type SetupUpdate,
 } from "./conversationThread";
@@ -1456,4 +1457,34 @@ describe("going on without the setup, where it stopped", () => {
       cardOpen: true,
     });
   });
+});
+
+test("a turn in another chat is not the assistant working on it", () => {
+  reportCodeMode({ name: "p1", displayName: "First version", on: true });
+  const thread: ConversationThread = {
+    setup: setup(),
+    segments: [{ phase: "code", sessionId: S1 }],
+  };
+  setConversationThread(thread);
+  noteFirstTurnSent();
+  noteTurnEnded({ status: "failed", reason: "The model is overloaded" }, S1);
+  const carryingOn = () => {
+    const mode = setupModeNow();
+    return mode.kind === "on" && mode.carryingOn;
+  };
+  reportSetupTurnRunning(true, S1);
+  expect(carryingOn()).toBe(true);
+  reportSetupTurnRunning(true, S2);
+  expect(carryingOn()).toBe(false);
+  // New chat, which has no session until its first message is sent.
+  setConversationThread(null);
+  reportSetupTurnRunning(true, null);
+  expect(carryingOn()).toBe(false);
+  reportSetupTurnRunning(false, null);
+  // The same for one that another tab runs.
+  reportWatched({ sessionId: S2, running: true });
+  expect(carryingOn()).toBe(false);
+  setConversationThread(thread);
+  reportWatched({ sessionId: S1, running: true });
+  expect(carryingOn()).toBe(true);
 });

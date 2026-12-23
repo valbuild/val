@@ -964,9 +964,22 @@ export function reportWatched(watched: SetupTabState["watched"]): void {
   }
 }
 
-/** Whether a turn runs in the chat: `useAI`, as it changes. */
-export function reportSetupTurnRunning(running: boolean): void {
-  if (tab.turnRunning !== running) set({ ...tab, turnRunning: running });
+/**
+ * Whether a turn runs in the open chat, `sessionId`: `useAI`, as either
+ * changes. Another chat than the setup's works on something else, and holds
+ * nothing back here.
+ */
+export function reportSetupTurnRunning(
+  running: boolean,
+  sessionId: string | null = null,
+): void {
+  // A new chat has no session yet: whether the setup's was left says it.
+  const elsewhere =
+    sessionId === null
+      ? threadOfTab() !== null && conversationThread() === null
+      : isElsewhere(sessionId);
+  const turnRunning = running && !elsewhere;
+  if (tab.turnRunning !== turnRunning) set({ ...tab, turnRunning });
 }
 
 /** The prompt card was closed: here at once, and on every tab after. */
@@ -1163,11 +1176,12 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     state.lastEnded.sessionId === input.firstSession
       ? state.lastEnded.outcome
       : null);
+  /** Another tab's turn is at work, in a part of this conversation. */
+  const watchedRuns =
+    state.watched?.running === true &&
+    (input.sessions?.includes(state.watched.sessionId) ?? true);
   /** A turn is at work, in this tab or another. */
-  const working =
-    state.awaitingFirstTurn ||
-    state.turnRunning ||
-    state.watched?.running === true;
+  const working = state.awaitingFirstTurn || state.turnRunning || watchedRuns;
   const allDone =
     plan.length > 0 && plan.every((step) => finishedSteps.has(step.id));
   const landed = input.built && !input.updating;
@@ -1208,8 +1222,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     firstTurn !== null
       ? firstTurn.status === "ok" && !incomplete
       : known === null && allDone && !working;
-  const readySeen =
-    finished && landed && allRead && state.watched?.running !== true;
+  const readySeen = finished && landed && allRead && !watchedRuns;
   const ready = readyOnServer || state.readyHere || left || readySeen;
   /*
    * The assistant has more to do, and cannot. With its part over, and all of
@@ -1297,7 +1310,7 @@ export function setupModeOf(input: SetupModeInput): SetupMode {
     carryingOn:
       status === "failed" &&
       unavailable === null &&
-      (state.turnRunning || state.watched?.running === true),
+      (state.turnRunning || watchedRuns),
     previewAlone,
     buildError: status === "failed" ? buildError : null,
     previewError:
@@ -1344,7 +1357,8 @@ export function setupChatNow(setupId: string): SetupChat {
   if (
     mode.kind !== "on" ||
     mode.setupId !== setupId ||
-    mode.status !== "failed"
+    mode.status !== "failed" ||
+    mode.carryingOn
   ) {
     return "over";
   }

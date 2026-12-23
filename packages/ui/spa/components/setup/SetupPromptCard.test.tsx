@@ -10,6 +10,7 @@ import {
 import {
   leaveSetup,
   BRIEF_NOT_SENT,
+  reportWatched,
   noteFirstTurnSent,
   noteSetupReady,
   noteTurnEnded,
@@ -412,6 +413,17 @@ test("Try again for a prompt that has not gone: the chat goes back for it, and n
   expect(screen.queryByTestId("setup-card-failed")).toBe(null);
 });
 
+test("a prompt that has not gone, in the chat: nothing is said to be built", () => {
+  setConversationThread({ setup: setup(), segments: [] });
+  act(() => reportChatPhase("code"));
+  // New chat.
+  setConversationThread(null);
+  render(<Chat />);
+  const card = screen.getByTestId("setup-stopped-in-chat").textContent;
+  expect(card).toContain("has not been sent to me yet");
+  expect(card).not.toContain("What was built is kept");
+});
+
 describe("Try again with code mode off", () => {
   const sent = jest.fn(() => true);
   /** The chat, which sends what is asked. */
@@ -496,6 +508,8 @@ describe("Try again with code mode off", () => {
       jest.advanceTimersByTime(60_000);
     });
     expect(told).toHaveBeenCalledTimes(1);
+    // It was not refused, and may still come on.
+    expect(told.mock.calls[0]?.[0]).toBe("Code mode is not on yet");
     expect(setupTabState().askingToBuild).toBe(false);
     expect(sent).not.toHaveBeenCalled();
     await tryAgain();
@@ -505,6 +519,45 @@ describe("Try again with code mode off", () => {
     await act(async () => answer(null));
     expect(sent).toHaveBeenCalledTimes(1);
     told.mockRestore();
+  });
+
+  const SESSION = "11111111-1111-4111-8111-111111111111";
+  const inItsChat = () =>
+    act(() =>
+      setConversationThread({
+        setup: setup(),
+        segments: [{ phase: "code", sessionId: SESSION }],
+      }),
+    );
+
+  test("another tab has the assistant working on it: nothing to press", () => {
+    stopped();
+    inItsChat();
+    const button = () =>
+      screen.getByRole<HTMLButtonElement>("button", { name: "Try again" });
+    expect(button().disabled).toBe(false);
+    act(() => reportWatched({ sessionId: SESSION, running: true }));
+    expect(button().disabled).toBe(true);
+    expect(screen.getByTestId("setup-card-failed").textContent).toContain(
+      "The assistant is working on it.",
+    );
+    act(() => reportWatched({ sessionId: SESSION, running: false }));
+    expect(button().disabled).toBe(false);
+  });
+
+  test("another tab got there first, while this one waited: nothing is sent", async () => {
+    registerCodeModeTurnOn(() => Promise.resolve(null));
+    stopped();
+    inItsChat();
+    act(() => reportChatPhase("content"));
+    await tryAgain();
+    act(() => reportWatched({ sessionId: SESSION, running: true }));
+    await act(async () => reportChatPhase("code"));
+    expect(sent).not.toHaveBeenCalled();
+    expect(setupTabState()).toMatchObject({
+      awaitingFirstTurn: false,
+      askingToBuild: false,
+    });
   });
 
   test("pressed on the pill and in the chat: one message, and both wait for it", async () => {

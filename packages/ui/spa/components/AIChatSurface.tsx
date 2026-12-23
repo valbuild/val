@@ -228,7 +228,9 @@ function ConnectedChat({ className }: { className?: string }) {
             : noModel
               ? { kind: "no-model", aiSettings }
               : null,
-      retryConnection ?? refreshModels,
+      retryConnection ??
+        // Out of free AI, it is the balance that is asked for again.
+        (() => refreshModels({ credits: spent !== null })),
     );
   }, [
     authError,

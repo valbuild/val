@@ -310,3 +310,42 @@ test("on a phone, the stopped pill has a row of its own, with both its buttons o
   expect(label?.y).toBeGreaterThan((route?.y ?? 0) + (route?.height ?? 0));
   await shot(page, "stopped-on-a-phone");
 });
+
+test("stopped, and something else is asked in another chat: still stopped, with Try again", async ({
+  page,
+}) => {
+  await mock.aiScript(STOPS_HALFWAY);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  const studio = studioOf(page);
+  await expect(stoppedCard(page)).toBeVisible({ timeout: 120_000 });
+  await stoppedCard(page)
+    .getByRole("button", { name: "Continue in the assistant" })
+    .click();
+  await studio
+    .getByRole("button", { name: "History", exact: true })
+    .last()
+    .click();
+  await studio.getByRole("button", { name: "New chat" }).last().click();
+  await mock.aiScript({
+    steps: [{ type: "pause", ms: 8_000 }],
+    response: "It has three tags.",
+  });
+  await composer(page);
+  await send(page, "How many tags are there?");
+  await expect
+    .poll(async () => (await mock.aiState()).prompts.length, {
+      timeout: 30_000,
+    })
+    .toBe(2);
+  // While that one is answered.
+  const pill = studio.getByTestId("setup-pill");
+  await page.waitForTimeout(2_000);
+  // Read once: waited for, it would be right again as that turn ends.
+  expect(await pill.textContent()).not.toContain("working on it");
+  await expect(studio.getByText("It has three tags.")).toHaveCount(0);
+  await expect(pill.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(pill.getByRole("button", { name: "Dismiss" })).toBeVisible();
+  await expect(studio.getByText("It has three tags.")).toBeVisible({
+    timeout: 60_000,
+  });
+});

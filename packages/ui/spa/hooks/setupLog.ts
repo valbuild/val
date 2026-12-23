@@ -605,6 +605,12 @@ export type SetupTakeover = {
   read: (transcript: SetupTranscript | null, turnsSeen: number) => void;
   /** The turn's events go on now, whether it came or not. */
   goOn: () => void;
+  /**
+   * The events that waited have been told of. The transcript can have more
+   * than they do: how the turn ended, when that was between the snapshot and
+   * the transcript, and nothing came of it here.
+   */
+  played: () => void;
 };
 
 /**
@@ -620,11 +626,14 @@ export function setupTakeover(
   held: boolean,
 ): SetupTakeover {
   let waiting = held;
+  /** What was read in time: only its part up to the snapshot is counted. */
+  let cut: { transcript: SetupTranscript; turnsSeen: number } | null = null;
   return {
     read: (transcript, turnsSeen) => {
       const inTime = waiting;
       waiting = false;
       if (transcript !== null) {
+        if (inTime) cut = { transcript, turnsSeen };
         replaySetup(
           sessionId,
           transcript,
@@ -638,6 +647,11 @@ export function setupTakeover(
     goOn: () => {
       if (waiting) replaySetupSnapshot(sessionId, snapshot);
       waiting = false;
+    },
+    played: () => {
+      if (cut === null) return;
+      replaySetupSession(sessionId, cut.transcript, cut.turnsSeen);
+      cut = null;
     },
   };
 }

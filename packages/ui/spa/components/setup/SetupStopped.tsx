@@ -60,6 +60,7 @@ type AskAgain = () => void | Promise<boolean | void>;
 export function SetupStopped({
   stop,
   previewError = null,
+  carryingOn = false,
   lines,
   onClose,
 }: {
@@ -69,6 +70,8 @@ export function SetupStopped({
    * first: its last turn failed, or the assistant cannot be reached.
    */
   previewError?: string | null;
+  /** The assistant is at work on it already, here or in another tab. */
+  carryingOn?: boolean;
   lines: SetupLogLine[];
   /** The card goes into the assistant. */
   onClose: () => void;
@@ -102,7 +105,7 @@ export function SetupStopped({
       )}
       <SetupWindow lines={lines} />
       <div className="mt-0.5 flex flex-wrap items-center gap-2">
-        <Again stop={stop} />
+        <Again stop={stop} carryingOn={carryingOn} />
         <CardButton onClick={onClose}>Continue in the assistant</CardButton>
       </div>
     </div>
@@ -133,7 +136,7 @@ const STILL: Partial<Record<SetupStop["kind"], string>> = {
  * Trying again. The card stays while it is asked, and when it is still
  * stopped after, it says so rather than looking as if nothing was pressed.
  */
-function Again({ stop }: { stop: SetupStop }) {
+function Again({ stop, carryingOn }: { stop: SetupStop; carryingOn: boolean }) {
   const [asked, setAsked] = useState<"no" | "asking" | "still" | "unanswered">(
     "no",
   );
@@ -154,8 +157,9 @@ function Again({ stop }: { stop: SetupStop }) {
       </a>
     );
   }
-  const still =
-    asked === "still"
+  const still = carryingOn
+    ? "The assistant is working on it."
+    : asked === "still"
       ? STILL[stop.kind]
       : asked === "unanswered"
         ? "That could not be checked just now. Try again in a moment."
@@ -173,7 +177,7 @@ function Again({ stop }: { stop: SetupStop }) {
           stop.kind !== "out-of-credits" &&
           !(stop.kind === "no-model" && stop.aiSettings !== undefined)
         }
-        disabled={trying}
+        disabled={trying || carryingOn}
         onClick={() => void tryAgain()}
       >
         <RotateCcw size={13} aria-hidden="true" />{" "}

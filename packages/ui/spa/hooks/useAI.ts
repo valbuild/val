@@ -185,6 +185,7 @@ import { createAskedTurns, type AskedTurn } from "./askedTurns";
 import { retryWithBackoff } from "../utils/retryWithBackoff";
 import {
   conversationThread,
+  useConversationThread,
   noteThreadSessionBorn,
   promptThreadFields,
   proposalFactsNow,
@@ -1577,6 +1578,7 @@ export function useAI(
             // The messages can fail before the transcript is read.
             takeover.goOn();
             playHeld(resuming);
+            takeover.played();
           });
         return;
       }
@@ -5236,9 +5238,11 @@ export function useAI(
 
   // Whether the first version's turn may still run (`setupMode.ts`).
   const anyTurnRunning = promptInFlight || turnBy !== null || isStreaming;
+  // Asked again as the thread moves: it says whose chat this is.
+  const chatThread = useConversationThread();
   useEffect(() => {
-    reportSetupTurnRunning(anyTurnRunning);
-  }, [anyTurnRunning]);
+    reportSetupTurnRunning(anyTurnRunning, currentSessionId);
+  }, [anyTurnRunning, currentSessionId, chatThread]);
   // Lost, and coming back by itself: the setup's window says so. Not before
   // it was ever up, which is the Studio opening.
   const everConnectedRef = useRef(false);

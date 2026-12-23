@@ -28,6 +28,7 @@ import {
   carryOnMessage,
   closeSetupCard,
   leaveSetup,
+  BRIEF_NOT_SENT,
   noteFirstTurnSent,
   noteReadyOnCard,
   noteSetupLeft,
@@ -529,6 +530,7 @@ function CardStatus({
       <SetupStopped
         stop={stopOf(mode, onTryAgain)}
         previewError={mode.previewError}
+        carryingOn={mode.carryingOn}
         lines={lines}
         onClose={onClose}
       />
@@ -875,8 +877,9 @@ export function SetupBuildInChat({
                 : "The first version stopped before it was finished"}
             </span>
             <span className="text-fg-secondary">
-              What was built is kept. Ask me to fix it or to change anything, or
-              let me carry on from here.
+              {mode.failure === BRIEF_NOT_SENT
+                ? "Your prompt has not been sent to me yet. Try again and I start on it."
+                : "What was built is kept. Ask me to fix it or to change anything, or let me carry on from here."}
             </span>
             <TryAgainButton mode={mode} />
           </div>
