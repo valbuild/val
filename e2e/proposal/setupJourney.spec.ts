@@ -638,6 +638,50 @@ test("New chat before the brief has gone: stopped, not building with nothing run
   expect(await reloadTo(page, "studio")).toEqual(["studio"]);
 });
 
+test("New chat while it builds: stopped, and nothing that other chat does makes it ready", async ({
+  page,
+}) => {
+  await mock.setup(setup({ card: { closed: true } }));
+  await mock.proposalBuild(MOCK_PROPOSAL, { pending: false, built: true });
+  await mock.aiScript({
+    steps: [
+      report(PLAN),
+      ...PLAN.steps.map(({ id }) => report({ done: id })),
+      hold("last"),
+    ],
+    response: ANSWER,
+  });
+  await recordStages(page);
+  await openHttpStudio(page, "/val?setup=setup-1");
+  await expect
+    .poll(async () => (await mock.aiState()).toolCalls.length, {
+      timeout: 60_000,
+    })
+    .toBe(4);
+  await expectStage(page, "building");
+  const studio = studioOf(page);
+  await studio
+    .getByRole("button", { name: "History", exact: true })
+    .last()
+    .click();
+  await studio.getByRole("button", { name: "New chat" }).last().click();
+  await expectStage(page, "failed");
+
+  await mock.aiScript({
+    steps: [report({ done: "hours" })],
+    response: "It has three tags.",
+  });
+  await send(page, "How many tags are there?");
+  await expect(studio.getByText("It has three tags.")).toBeVisible({
+    timeout: 60_000,
+  });
+  await page.waitForTimeout(2_000);
+  await expectStage(page, "failed");
+  expect(await firstVersion()).toBe("building");
+  const asked = (await mock.aiState()).prompts.at(-1);
+  expect(asked?.tools).not.toContain("report_build_steps");
+});
+
 test("code mode turned off before the brief has gone: stopped, and Try again turns it on and sends the brief", async ({
   page,
 }) => {
