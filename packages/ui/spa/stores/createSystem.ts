@@ -12,7 +12,11 @@ import type {
   ValidationErrors,
 } from "@valbuild/core";
 import { SchemaValidator } from "../validation/validateModule";
-import { filterBlockingValidationErrors } from "@valbuild/shared/internal";
+import {
+  filterBlockingValidationErrors,
+  type AskExternalKeys,
+} from "@valbuild/shared/internal";
+import { ExternalKeys } from "./ExternalKeys";
 import { describeStuckSave } from "../utils/describeStuckSave";
 import { SchemaStore } from "./SchemaStore";
 import { SourceStore, type FetchJsonEntry } from "./SourceStore";
@@ -357,6 +361,12 @@ export type SystemOptions = {
    */
   fetchJsonEntries?: FetchJsonEntries;
   /**
+   * Which entries an external record's STORE has (`GET /external/entries`).
+   *
+   * Omitting it means references into external records are not checked.
+   */
+  askExternalKeys?: AskExternalKeys;
+  /**
    * Where a local patch is written back to (`PUT /patches`).
    *
    * Omitting it means this system never writes: edits stay local, and
@@ -554,6 +564,11 @@ export function createSystem(options: SystemOptions): System {
     options.schemaValidation ?? new InProcessSchemaValidation(),
     hostBridge,
     activity,
+    options.askExternalKeys === undefined
+      ? null
+      : new ExternalKeys(options.askExternalKeys, (moduleFilePath) =>
+          sourceStore.contentOf(moduleFilePath),
+        ),
   );
 
   // --- worker realm ---------------------------------------------------------
@@ -1641,6 +1656,9 @@ export function createSystem(options: SystemOptions): System {
          * if it moved.
          */
         const chainAt = patchStore.chainVersion();
+        // A store changes without telling anybody: what is published is
+        // checked against what it holds now.
+        validationStore.recheckExternalReferences(affected);
         const invalid: ModuleFilePath[] = [];
         // A save that may be invalid checks nothing: see `invalidAllowed`.
         for (const moduleFilePath of publishOptions?.invalidAllowed === true

@@ -21,6 +21,7 @@ import {
 } from "@valbuild/core";
 import {
   isRepairedOnSave,
+  externalReferenceOf,
   resolveSchemaSourceFixes,
   type SchemaSourceSnapshot,
 } from "@valbuild/shared/internal";
@@ -199,6 +200,18 @@ export async function* runValidation({
           // against the snapshot before per-error dispatch. Resolved errors
           // are dropped; invalid references come back with rewritten messages
           // and fixes cleared, so they fall through the "no fixes" branch.
+          const unchecked = Object.values(valModule.errors.validation)
+            .flat()
+            .flatMap((e) => externalReferenceOf(e, snapshot.schemas) ?? []);
+          if (unchecked.length > 0) {
+            const labels = [...new Set(unchecked.map((ref) => ref.label))];
+            yield {
+              type: "validation-warning",
+              sourcePath: moduleFilePath,
+              message: `${unchecked.length === 1 ? "1 reference" : `${unchecked.length} references`} into ${labels.join(", ")} not checked: only the running app can ask that store. The Studio checks them before it publishes.`,
+              files: [],
+            };
+          }
           const resolvedValidationErrors = resolveSchemaSourceFixes(
             valModule.errors.validation,
             snapshot,

@@ -896,7 +896,11 @@ export class SourceStore {
     if (before === undefined || after === undefined) return before !== after;
     return (
       before.source !== after.source ||
-      before.entryErrors.size !== after.entryErrors.size
+      before.entryErrors.size !== after.entryErrors.size ||
+      // An external record's Source is a marker that no edit moves: what its
+      // edits move is the state of its entries.
+      (Internal.isExternal(after.source) &&
+        before.at.content.entries !== after.at.content.entries)
     );
   }
 
@@ -909,6 +913,15 @@ export class SourceStore {
    */
   versionOf(moduleFilePath: ModuleFilePath): ModuleVersion | undefined {
     return this.views.get(moduleFilePath)?.view.at.version;
+  }
+
+  /**
+   * The module with its chain applied, its edited entries' states included:
+   * all that is known here of an `.external()` record, whose Source is a
+   * marker and whose entries are the store's.
+   */
+  contentOf(moduleFilePath: ModuleFilePath): ModuleContent | undefined {
+    return this.views.get(moduleFilePath)?.view.at.content;
   }
 
   /**

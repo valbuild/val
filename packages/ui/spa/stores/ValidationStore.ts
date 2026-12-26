@@ -15,6 +15,9 @@ import {
   filterBlockingValidationErrors,
   getKeyOfRecordAt,
   keyOfRecordPath,
+  externalReferenceOf,
+  settleExternalReferences,
+  type ModuleContent,
   type SchemaSourceSnapshot,
 } from "@valbuild/shared/internal";
 import { collectCustomValidateTargets } from "../validation/customValidate";
@@ -22,6 +25,7 @@ import { StoreBus } from "./StoreBus";
 import type { SystemEvent } from "./types";
 import type { SchemaStore } from "./SchemaStore";
 import type { SourceStore } from "./SourceStore";
+import type { ExternalKeys } from "./ExternalKeys";
 import type { HostBridge, SchemaValidationBridge } from "./bridges";
 import { noopActivity, type ActivitySink } from "./activity";
 
@@ -101,6 +105,8 @@ type ResolvedRecord =
       keys: string | null;
     }
   | { kind: "router"; module: ModuleFilePath; keys: string | null }
+  /** An `.external()` record: its keys as the pending edits leave them. */
+  | { kind: "external"; module: ModuleFilePath; keys: string | null }
   | { kind: "locales"; module: ModuleFilePath; keys: string | null };
 
 type CrossModuleInputs = {
@@ -131,6 +137,20 @@ function keysOf(source: unknown): string | null {
   return JSON.stringify(Object.keys(source).sort());
 }
 
+/**
+ * What the pending edits do to an external record's keys, as one comparable
+ * value: which entries they add, remove or rename. An edit INSIDE an entry
+ * moves nothing here, as with {@link keysOf}.
+ */
+function editedKeysOf(content: ModuleContent | undefined): string {
+  const edited: string[] = [];
+  for (const [key, state] of content?.entries ?? []) {
+    if (state.kind === "waiting" && state.from === key) continue;
+    edited.push(`${state.kind === "deleted" ? "-" : "+"}${key}`);
+  }
+  return JSON.stringify(edited.sort());
+}
+
 function isRouterRecord(schema: SerializedSchema | undefined): boolean {
   return schema !== undefined && schema.type === "record" && !!schema.router;
 }
@@ -148,7 +168,11 @@ function localesNow(snapshot: SchemaSourceSnapshot): string {
 function recordKeysNow(
   record: ResolvedRecord,
   snapshot: SchemaSourceSnapshot,
+  contentOf: (moduleFilePath: ModuleFilePath) => ModuleContent | undefined,
 ): string | null {
+  if (record.kind === "external") {
+    return editedKeysOf(contentOf(record.module));
+  }
   if (record.kind === "router") {
     return keysOf(snapshot.sources[record.module]);
   }
@@ -254,6 +278,11 @@ export class ValidationStore {
     private readonly schemaValidation: SchemaValidationBridge,
     private readonly host: HostBridge,
     private readonly activity: ActivitySink = noopActivity,
+    /**
+     * Who to ask about references into external records. Without one they are
+     * not checked: a system with no server has nobody to ask.
+     */
+    private readonly externalKeys: ExternalKeys | null = null,
   ) {}
 
   /**
@@ -402,10 +431,15 @@ export class ValidationStore {
     // Read once per record, not once per dependent that names it.
     const keysNow = new Map<string, string | null>();
     const currentKeys = (record: ResolvedRecord): string | null => {
-      const at = record.kind === "keyOf" ? record.path : record.module;
+      const at =
+        record.kind === "keyOf"
+          ? record.path
+          : `${record.kind}:${record.module}`;
       let keys = keysNow.get(at);
       if (keys === undefined) {
-        keys = recordKeysNow(record, snapshot);
+        keys = recordKeysNow(record, snapshot, (path) =>
+          this.sourceStore.contentOf(path),
+        );
         keysNow.set(at, keys);
       }
       return keys;
@@ -452,6 +486,7 @@ export class ValidationStore {
     // with errors have none, and reading source for them would put a
     // cross-module pass on every ordinary validation.
     const paths = new Set<SourcePath>();
+    const external = new Set<ModuleFilePath>();
     let routes = false;
     let locales = false;
     for (const list of Object.values(errors)) {
@@ -467,13 +502,18 @@ export class ValidationStore {
         ) {
           locales = true;
         }
+        const reference = externalReferenceOf(error, this.schemaStore.all());
+        if (reference !== null) {
+          external.add(reference.moduleFilePath);
+          continue;
+        }
         const path = keyOfRecordPath(error);
         if (path !== null) {
           paths.add(path);
         }
       }
     }
-    if (paths.size === 0 && !routes && !locales) {
+    if (paths.size === 0 && external.size === 0 && !routes && !locales) {
       return null;
     }
     const keyOfModules = [...paths].map(
@@ -500,6 +540,13 @@ export class ValidationStore {
       ...(settingsModule !== null ? [settingsModule] : []),
     ]);
     const records: ResolvedRecord[] = [];
+    for (const module of external) {
+      records.push({
+        kind: "external",
+        module,
+        keys: editedKeysOf(this.sourceStore.contentOf(module)),
+      });
+    }
     for (const path of paths) {
       const [module] = Internal.splitModuleFilePathAndModulePath(path);
       records.push({
@@ -886,6 +933,10 @@ export class ValidationStore {
       }
     }
 
+    // What was raised, for `resolvedAgainst`: settling takes the markers away.
+    const raised = errors;
+    errors = await this.settle(errors);
+
     // Asked AFTER both halves have run: the custom half can trigger entry loads,
     // so asking first could report a module incomplete that is complete by the
     // time the result is handed back.
@@ -898,7 +949,7 @@ export class ValidationStore {
     };
     this.results.set(moduleFilePath, result);
     this.previous.delete(moduleFilePath);
-    const inputs = this.crossModuleInputs(errors);
+    const inputs = this.crossModuleInputs(raised);
     if (inputs === null) {
       this.resolvedAgainst.delete(moduleFilePath);
     } else {
@@ -937,6 +988,42 @@ export class ValidationStore {
       customValidateStatus,
     });
     return result;
+  }
+
+  /**
+   * References into external records, answered by their stores
+   * (`settleExternalReferences`). For errors raised anywhere else than in
+   * here too: a change being tried out before it is made.
+   */
+  async settle(errors: ValidationErrors): Promise<ValidationErrors> {
+    if (errors === false || this.externalKeys === null) return errors;
+    const settled = await settleExternalReferences(
+      errors,
+      this.schemaStore.all(),
+      this.externalKeys.ask,
+    );
+    return Object.keys(settled).length === 0 ? false : settled;
+  }
+
+  /**
+   * Ask the stores again about every reference checked so far, among
+   * `modules` when given: the kept answers are forgotten and the modules that
+   * depend on one are stale. A store changes without telling anybody, so a
+   * publish does this first, and it is what Try again does.
+   */
+  recheckExternalReferences(modules?: ReadonlySet<ModuleFilePath>): void {
+    if (this.externalKeys === null) return;
+    this.externalKeys.forget();
+    const dependents: ModuleFilePath[] = [];
+    for (const [moduleFilePath, inputs] of this.resolvedAgainst) {
+      if (
+        (modules === undefined || modules.has(moduleFilePath)) &&
+        inputs.records.some((record) => record.kind === "external")
+      ) {
+        dependents.push(moduleFilePath);
+      }
+    }
+    this.invalidate(dependents);
   }
 
   /**

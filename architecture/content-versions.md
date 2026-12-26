@@ -1042,6 +1042,29 @@ Entries are edit-tagged one by one at `<module>?p="<key>"`, as a
 record with `res[key] = ...`, where a store's `__proto__` key would set the
 prototype.
 
+#### Pointing at it: `s.keyOf()`
+
+A `keyOf` is checked against the target's Source everywhere else
+(`resolveSchemaSourceFixes`). An external record's is a marker, so its
+references are settled BEFORE that, by whoever can ask the store
+(`settleExternalReferences` in `@valbuild/shared`): `ValOps.validateSources`
+through the adapter, the Studio's `ValidationStore` through `/external/entries`.
+
+- **Missing, and not asked, are two answers.** A store that fails, or takes more
+  than ten seconds, is "could not check", with Try again only where the adapter
+  said `retryable`. It is never "does not exist".
+- **Both block a publish.** So a row deleted elsewhere stops the publish of the
+  page that points at it. `missingEntry` is the one place that decides it, for
+  when it becomes a warning.
+- **The Studio keeps an answer for 30 seconds**, so typing beside a reference does
+  not ask per pause. A publish forgets them all first: the store changes without
+  telling anybody.
+- **Pending edits count**, by the rule the key list uses (`isExternalKeyPresent`).
+  An external record announces `source:change` when its entries' states move:
+  its Source, the marker, never does.
+- **Where nobody can ask** (the CLI, the language server, a site's self-check) the
+  reference is passed over. `val validate` says how many it did not check.
+
 #### Who may read it: `"public"` or `"server-only"`
 
 `.external(label, access)` has to say, and there is no default: the hooks read

@@ -39,6 +39,7 @@ export * from "./parseRoutePattern";
 export * from "./getNextAppRouterSourceFolder";
 export * from "./routeValidation";
 export * from "./resolveSchemaSourceFixes";
+export * from "./externalReferences";
 export * from "./localeAt";
 export * from "./localeRelocation";
 export * from "./getErrorMessageFromUnknownJson";

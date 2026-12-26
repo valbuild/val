@@ -8,6 +8,11 @@ export type ValidationError = {
   schemaError?: boolean;
   fixes?: ValidationFix[];
   keyError?: boolean;
+  /**
+   * The check could not be made, and making it again can help (a store that
+   * did not answer): the Studio offers Try again beside the message.
+   */
+  retryable?: boolean;
 };
 
 /**

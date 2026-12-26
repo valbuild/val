@@ -91,6 +91,7 @@ const ValidationError = z.object({
   value: z.unknown().optional(),
   fatal: z.boolean().optional(),
   fixes: z.array(ValidationFixZ).optional(),
+  retryable: z.boolean().optional(),
 });
 
 const unauthorizedResponse = z.object({

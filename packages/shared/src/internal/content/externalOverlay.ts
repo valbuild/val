@@ -1,4 +1,4 @@
-import type { ModuleContent } from "./applyChain";
+import type { EntryState, ModuleContent } from "./applyChain";
 
 /**
  * What a reader of an external record sees: the STORE's answer with the
@@ -33,17 +33,31 @@ export type ExternalOverlayKeys = {
 };
 
 /**
+ * Is this entry there, with the edits? `stored` is whether the store has it;
+ * `state` is `undefined` for a key no edit touched.
+ *
+ * A touched key is there unless the chain removed it, with one exception: a
+ * key that is only being EDITED (`waiting` on itself) is there exactly when
+ * the store has it -- an edit does not create an entry, and one to a missing
+ * entry is an error when it is read.
+ */
+export function isExternalKeyPresent(
+  key: string,
+  state: EntryState | undefined,
+  stored: boolean,
+): boolean {
+  if (state === undefined || state.kind === "error") return stored;
+  if (state.kind === "deleted") return false;
+  return state.kind === "waiting" && state.from === key ? stored : true;
+}
+
+/**
  * Classify the touched keys against the store.
  *
  * `inStore` answers for every key {@link touchedExternalKeys} returned
  * (`get` of those keys, `null` meaning absent). A key it does not answer for is
  * taken to be absent, which can only make a remove disappear, never invent an
- * entry.
- *
- * A touched key is present with the edits unless the chain removed it, with
- * one exception: a key that is only being EDITED (`waiting` on itself) is
- * present exactly when the store has it -- an edit does not create an entry,
- * and one to a missing entry is an error when it is read.
+ * entry. Whether a key is there with the edits is {@link isExternalKeyPresent}.
  */
 export function classifyExternalOverlay(
   module: ModuleContent,
@@ -53,14 +67,7 @@ export function classifyExternalOverlay(
   const removes = new Set<string>();
   for (const [key, state] of module.entries) {
     const stored = inStore.get(key) === true;
-    const present =
-      state.kind === "deleted"
-        ? false
-        : state.kind === "waiting" && state.from === key
-          ? stored
-          : state.kind === "error"
-            ? stored
-            : true;
+    const present = isExternalKeyPresent(key, state, stored);
     if (present && !stored) {
       adds.push(key);
     } else if (!present && stored) {
