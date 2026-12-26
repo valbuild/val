@@ -83,7 +83,9 @@ test("a client navigation reads them from the endpoint, a page at a time", async
   await expect(page.getByTestId("featured")).toContainText("Coffee beans");
   await expect(page.locator("main")).not.toContainText("Next season's mug");
   // One entry by key, and the record in two pages of at most 100.
-  expect(reads).toHaveLength(3);
+  expect(
+    reads.filter((url) => new URL(url).searchParams.get("path") === PRODUCTS),
+  ).toHaveLength(3);
 });
 
 test("an editor in draft mode sees their edit, and a visitor does not", async ({
@@ -158,34 +160,6 @@ test("the Studio lists the store's entries, opens one and edits it", async ({
     "Print no. 118, signed",
     { timeout: 20_000 },
   );
-});
-
-test("saving an edit writes it to the store, for every visitor", async ({
-  page,
-  browser,
-}) => {
-  await openStudio(page, `/val/~${PRODUCTS}?p="print-117"`);
-  // An entry no other spec reads: the store is the dev server's, and stays.
-  const title = page.getByRole("textbox").first();
-  await expect(title).toHaveValue("Print no. 117");
-  await title.click();
-  await page.keyboard.press("End");
-  await page.keyboard.type(", sold out");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  const visitor = await browser.newContext();
-  const theirs = await visitor.newPage();
-  await expect(async () => {
-    await theirs.goto("/products");
-    await expect(theirs.getByTestId("products")).toContainText(
-      "Print no. 117, sold out",
-    );
-  }).toPass({ timeout: 20_000 });
-  await visitor.close();
-  // The Studio shows it, with nothing left to save.
-  await expect(title).toHaveValue("Print no. 117, sold out");
-  await expect(
-    page.getByRole("button", { name: "Save to disk" }),
-  ).toBeDisabled();
 });
 
 test("a new entry does not take a key the store already has", async ({

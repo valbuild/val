@@ -222,6 +222,29 @@ describe.each(["memory", "fs", "http"] as const)(
       expect([...rows.keys()]).toEqual(["coffee", "mug", "tea"]);
     });
 
+    test("another editor is not told that a published entry is missing", async () => {
+      const { world, studio } = await start();
+      const other = await world.studio("other");
+      const { validationStore } = other.system;
+      const shown = async () => {
+        await validationStore.validate(moduleFilePathOf(shopVal));
+        return validationStore.surfacedErrors();
+      };
+      await addTea(studio);
+      await world.settle();
+      await feature(other, "tea");
+      await world.settle();
+      // Not in the store yet, and there all the same: it is a pending change.
+      expect(await shown()).toEqual({});
+      const tea = studio.system.patchStore
+        .allRecords()
+        .filter((record) => record.moduleFilePath === PRODUCTS)
+        .map((record) => record.patchId);
+      await studio.system.publish(tea, undefined, { exact: true });
+      await world.settle();
+      expect(await shown()).toEqual({});
+    });
+
     test("an entry nothing features is removed, after the rest", async () => {
       const { world, studio, rows, log } = await start();
       await addTea(studio);

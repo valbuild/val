@@ -67,6 +67,8 @@ const {
   fetchValKeyStega: fetchValKey,
   fetchValRouteStega: fetchValRoute,
   fetchValRouteUrl,
+  fetchValEntries,
+  fetchValCount,
   fetchValDraft,
 } = initValContent({ ...config, external }, valModules, {
   draftMode,
@@ -107,6 +109,8 @@ export {
   fetchValKey,
   fetchValRoute,
   fetchValRouteUrl,
+  fetchValEntries,
+  fetchValCount,
   fetchValDraft,
   fetchValAnalytics,
 };
