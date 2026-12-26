@@ -1097,6 +1097,13 @@ does for any other, inside a `<Suspense>` boundary.
 - **The seed is plain React**, a script after the provider's children in a
   boundary of its own. TanStack Router had a way into its HTML stream
   (`router.serverSsr.injectScript`) and took it away.
+- **It costs what `fetchVal` does, and the entries are in the HTML twice**: as the
+  markup and as the seed. Every server render calls the adapter, with nothing
+  cached for a visitor. The 1,000-entry warning is the guard for both.
+- **The seed is an inline script, so a strict Content-Security-Policy needs a
+  nonce on it.** TanStack Router has one (`router.options.ssr.nonce`); Next gives
+  a component no way to ask, so the app passes `<ValProvider nonce>`. Blocked,
+  the browser fetches the entries.
 - **What was read stays for the page load.** An editor's page reads it again when
   the server has confirmed their change (the refresh loop), keeping what is on
   screen until the answer is in.

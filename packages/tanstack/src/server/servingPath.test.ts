@@ -108,14 +108,14 @@ test("a visitor's page evaluates none of the Studio, the compiler, prettier or M
     projectRoot: process.cwd(),
   });
   const { entry, modules } = server.defineExternal();
-  const external = modules({
-    products: entry(productsVal, {
+  const external = modules([
+    entry(productsVal, {
       keys: async () => ({ keys: ["a"], cursor: null }),
       get: async () => ({ a: { title: "Product A" } }),
       put: async () => {},
       delete: async () => {},
     }),
-  });
+  ]);
   const withExternal = { ...config, external };
   const { draftMode, valApiHandler } = server.initValServer(
     valModules,

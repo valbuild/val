@@ -75,7 +75,7 @@ export function externalReadContext(deps: {
         status: "not-external",
         message:
           deps.registry === null
-            ? `'${path}' is read as an external record, but the content readers were not given an \`external\` option. Pass the same modules({ ... }) initValServer gets.`
+            ? `'${path}' is read as an external record, but the content readers were not given an \`external\` option. Pass the same modules([ ... ]) initValServer gets.`
             : `'${path}' has no adapter in the \`external\` option the content readers were given.`,
       };
     }

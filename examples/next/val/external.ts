@@ -12,8 +12,8 @@ const rows = new Map(
 const { entry, modules } = defineExternal();
 
 /** In memory, so `pnpm dev` needs no database. */
-export const external = modules({
-  products: entry(productsVal, {
+export const external = modules([
+  entry(productsVal, {
     keys: async ({ cursor, limit }) => {
       const after = [...rows.keys()]
         .filter((key) => cursor === null || key > cursor)
@@ -39,4 +39,4 @@ export const external = modules({
       for (const key of keys) rows.delete(key);
     },
   }),
-});
+]);

@@ -28,8 +28,8 @@ const rows = new Map<string, Row>([
 
 const { entry, modules } = defineExternal();
 
-export const external = modules({
-  products: entry(productsVal, {
+export const external = modules([
+  entry(productsVal, {
     keys: async ({ cursor, limit }, { author }) => {
       const after = [...rows]
         .filter(([, row]) => author !== undefined || !row.draft)
@@ -61,4 +61,4 @@ export const external = modules({
       for (const key of keys) rows.delete(key);
     },
   }),
-});
+]);

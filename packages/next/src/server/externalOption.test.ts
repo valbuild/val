@@ -70,11 +70,11 @@ import { defineExternal } from "../../index";
 import postsVal from "../content/posts.val";
 import documentsVal from "../content/documents.val";
 const { entry, modules } = defineExternal();
-export const both = modules({
-  posts: entry(postsVal, ${adapter}),
-  documents: entry(documentsVal, ${adapter}),
-});
-export const onlyPosts = modules({ posts: entry(postsVal, ${adapter}) });
+export const both = modules([
+  entry(postsVal, ${adapter}),
+  entry(documentsVal, ${adapter}),
+]);
+export const onlyPosts = modules([ entry(postsVal, ${adapter}) ]);
 `,
 };
 
@@ -188,6 +188,37 @@ initValRsc({ ...config, external: onlyPosts }, valModules, { draftMode, headers,
     for (const error of errors) {
       expect(error).toContain("Property 'documents' is missing");
     }
+  });
+
+  test("an empty registry binds nothing", () => {
+    const errors = errorsIn({
+      "val/server.ts": serverFile(`
+import { defineExternal } from "../../index";
+initValServer(valModules, { ...config, external: defineExternal().modules([]) }, { draftMode });
+`),
+    });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(
+      /missing the following properties.*posts.*documents/,
+    );
+  });
+
+  test("an adapter bound conditionally counts as bound", () => {
+    expect(
+      errorsIn({
+        "val/external.ts": `${project["val/external.ts"]}
+declare const withDocuments: boolean;
+export const conditionally = modules([
+  entry(postsVal, ${adapter}),
+  ...(withDocuments ? [entry(documentsVal, ${adapter})] : []),
+]);
+`,
+        "val/server.ts": serverFile(`
+import { conditionally } from "./external";
+initValServer(valModules, { ...config, external: conditionally }, { draftMode });
+`),
+      }),
+    ).toEqual([]);
   });
 
   test("a module registered conditionally still needs its adapter", () => {

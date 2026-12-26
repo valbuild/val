@@ -822,7 +822,7 @@ export type WorldOptions = {
   config: ValConfig;
   modules: AnyModule[];
   /**
-   * The app's external-record adapters (`modules({ ... })` from
+   * The app's external-record adapters (`modules([ ... ])` from
    * `defineExternal`), passed to `initValServer` and `initValContent` in the
    * config, as an app passes them.
    */

@@ -92,6 +92,21 @@ export const ValNextProvider = (props: {
   config: ValConfig;
   disableRefresh?: boolean;
   /**
+   * The nonce of this request's Content-Security-Policy, for a site whose
+   * policy allows inline scripts by nonce. The server render writes one inline
+   * script when a page reads an `.external()` record with `useVal`: what it
+   * read, for the browser to start from. A policy that blocks it costs a
+   * second request for the entries, never a wrong page.
+   *
+   * Next does not hand the nonce to components, so it is passed here from
+   * wherever the policy was made -- in the pattern Next documents, a header:
+   *
+   * @example
+   * const nonce = (await headers()).get("x-nonce") ?? undefined;
+   * return <ValProvider config={config} nonce={nonce}>{children}</ValProvider>;
+   */
+  nonce?: string;
+  /**
    * Opt in to Suspense gating for `useValStega` / `useValRouteStega`:
    * `<ValProvider config={config} suspend>`. Requires React 19 (`React.use`).
    *
@@ -715,7 +730,7 @@ export const ValNextProvider = (props: {
       external={external}
     >
       {props.children}
-      <ExternalSeedScript store={external} />
+      <ExternalSeedScript store={external} nonce={props.nonce} />
       {dropZone !== null &&
         !spaLoaded &&
         mountOverlay &&

@@ -1,6 +1,7 @@
-import { initVal, modules } from "@valbuild/core";
+import { Internal, initVal, modules } from "@valbuild/core";
 import { defineExternal, type ExternalRecords } from "./externalRecords";
 import { createValOps, initHandlerOptions } from "./valServerConfig";
+import { findExternalSetupErrors } from "./externalSetup";
 
 /**
  * An `.external()` module with no adapter is a module error, at startup,
@@ -59,23 +60,43 @@ describe("an .external() module needs an adapter", () => {
 
   test("an option that binds only some labels names the missing one", async () => {
     const { entry, modules: collect } = defineExternal();
-    const errors = await moduleErrorsWith(
-      collect({ posts: entry(postsVal, adapter) }),
-    );
+    const errors = await moduleErrorsWith(collect([entry(postsVal, adapter)]));
     expect(errors).toHaveLength(1);
     expect(errors[0].path).toBe("/content/documents.val.ts");
-    expect(errors[0].message).toMatch(/"documents"/);
+    expect(errors[0].message).toMatch(
+      /\/content\/documents\.val\.ts.*"documents".*Add entry\(/,
+    );
   });
 
   test("every label bound: no errors", async () => {
     const { entry, modules: collect } = defineExternal();
     expect(
       await moduleErrorsWith(
-        collect({
-          posts: entry(postsVal, adapter),
-          documents: entry(documentsVal, adapter),
-        }),
+        collect([entry(postsVal, adapter), entry(documentsVal, adapter)]),
       ),
     ).toEqual([]);
+  });
+
+  test("two modules with one label are an error naming both, bound or not", () => {
+    const schema = s
+      .record(s.string())
+      .external("posts", "public")
+      ["executeSerialize"]();
+    const [first, second] = ["/content/a.val.ts", "/content/b.val.ts"].map(
+      (path) =>
+        Internal.splitModuleFilePathAndModulePath(
+          Internal.getValPath(c.define(path, s.string(), ""))!,
+        )[0],
+    );
+    const errors = findExternalSetupErrors(
+      new Map([
+        [first, schema],
+        [second, schema],
+      ]),
+      null,
+    );
+    expect(errors.map((e) => e.path)).toEqual([first, second]);
+    expect(errors[1].message).toContain(first);
+    expect(errors[1].message).toContain(second);
   });
 });

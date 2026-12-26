@@ -50,8 +50,8 @@ const rows = new Map([
   ["c", { title: "C" }],
 ]);
 const { entry, modules: collect } = defineExternal();
-const external = collect({
-  posts: entry(postsVal, {
+const external = collect([
+  entry(postsVal, {
     keys: async ({ cursor, limit }) => {
       const all = [...rows.keys()].filter(
         (key) => cursor === null || key > cursor,
@@ -74,7 +74,7 @@ const external = collect({
     delete: async () => {},
     count: async () => rows.size,
   }),
-});
+]);
 
 /**
  * A memory-mode server, so the draft reads need no working tree: options

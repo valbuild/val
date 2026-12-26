@@ -1295,6 +1295,8 @@ export class RecordSchema<
    *
    * - `"public"`: `useVal` and `useValKey` read it, from an endpoint anyone
    *   can call. Whatever the adapter answers without an `author` is published.
+   *   Each server render of such a component calls the adapter, uncached, and
+   *   sends the entries twice: as HTML and as what the browser starts from.
    * - `"server-only"`: only the app's server reads it (`fetchVal` and the other
    *   server readers). The hooks do not accept it.
    *

@@ -162,7 +162,7 @@ export function externalRegistryOf(external: unknown): ExternalRegistry | null {
     }
   }
   throw new Error(
-    "The `external` option is not a registry. Pass the value `modules({ ... })` returns, from the `defineExternal` in your server-only adapters file.",
+    "The `external` option is not a registry. Pass the value `modules([ ... ])` returns, from the `defineExternal` in your server-only adapters file.",
   );
 }
 
@@ -753,30 +753,41 @@ function withTx(base: CtxBase, tx: unknown): ExternalCtx<unknown> {
   return { ...base, tx };
 }
 
+/** What is wrong with two modules having one label. */
+export function sharedLabelMessage(
+  label: string,
+  first: ModuleFilePath,
+  second: ModuleFilePath,
+): string {
+  return `'${first}' and '${second}' are both .external("${label}"). A label names one record: give one of them another.`;
+}
+
 /**
- * Collect bindings into a registry, refusing what a type check would have
- * refused for a TypeScript project (a JavaScript one gets the same answer,
- * at startup instead of in the editor).
+ * Collect bindings into a registry. A module bound twice, and two modules
+ * with one label, are refused: the compiler sees neither in a list, and the
+ * type of a registry is its labels, so binding one of the two would pass for
+ * having bound both.
  */
 export function createExternalRegistry(
-  entries: Iterable<[label: string, binding: ExternalBinding]>,
+  bindings: Iterable<ExternalBinding>,
 ): ExternalRegistry {
   const byLabel = new Map<string, ExternalBinding>();
   const byModule = new Map<ModuleFilePath, ExternalBinding>();
-  for (const [label, binding] of entries) {
-    if (label !== binding.label) {
+  for (const binding of bindings) {
+    const { label, moduleFilePath } = binding;
+    if (byModule.has(moduleFilePath)) {
       throw new Error(
-        `modules() binds '${binding.moduleFilePath}' as '${label}', but its schema says .external("${binding.label}"). Use the schema's label as the key.`,
+        `'${moduleFilePath}' ("${label}") is bound twice. A module has exactly one adapter: remove one of its entry(...) from modules([ ... ]).`,
       );
     }
-    const existing = byModule.get(binding.moduleFilePath);
-    if (existing !== undefined) {
+    const sharing = byLabel.get(label);
+    if (sharing !== undefined) {
       throw new Error(
-        `'${binding.moduleFilePath}' is bound twice, as '${existing.label}' and '${label}'. A module has exactly one adapter.`,
+        sharedLabelMessage(label, sharing.moduleFilePath, moduleFilePath),
       );
     }
     byLabel.set(label, binding);
-    byModule.set(binding.moduleFilePath, binding);
+    byModule.set(moduleFilePath, binding);
   }
   return { byLabel, byModule };
 }

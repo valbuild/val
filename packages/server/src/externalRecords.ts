@@ -12,13 +12,11 @@ import type {
   ExternalLabelOf,
   ExternalLabelsOfModules,
   ExternalReadonlyOf,
-  ExternalRecordSrc,
   InferValModuleType,
   Json,
   JsonOf,
   ModuleFilePath,
   ValExternalModule,
-  ValModule,
   ValModules,
 } from "@valbuild/core";
 
@@ -403,7 +401,7 @@ export type BoundExternalRecord<M> = {
 
 declare const BoundLabels: unique symbol;
 /**
- * What `modules({ ... })` returns: the project's adapters, by label.
+ * What `modules([ ... ])` returns: the project's adapters, by label.
  *
  * `Label` is the union of the labels it binds, so an entry point that knows
  * which labels a project's modules declare can require exactly those - see
@@ -465,22 +463,21 @@ export type ExternalBuilder<Tx> = {
   ): BoundExternalRecord<M>;
 
   /**
-   * Collect the bindings. The key must equal the schema's own `.external(label, access)`.
+   * Collect the bindings. What each is called is in its module's schema
+   * (`.external(label, access)`), so it is not said again here.
    */
-  modules<E extends Record<string, BoundExternalRecord<AnyExternalModule>>>(
-    entries: E & {
-      [K in keyof E]: E[K] extends BoundExternalRecord<
-        infer M extends AnyExternalModule
-      >
-        ? ExternalLabelOf<InferValModuleType<M>> extends K
-          ? E[K]
-          : BoundExternalRecord<
-              ValModule<ExternalRecordSrc<unknown, K & string>>
-            >
-        : never;
-    },
-  ): ExternalRecords<keyof E & string>;
+  modules<E extends readonly BoundExternalRecord<AnyExternalModule>[]>(
+    entries: E,
+  ): ExternalRecords<BoundLabelOf<E[number]>>;
 };
+
+/** The label of a binding, or of each in a union of them. */
+type BoundLabelOf<B> =
+  B extends BoundExternalRecord<infer M>
+    ? M extends AnyExternalModule
+      ? ExternalLabelOf<InferValModuleType<M>>
+      : never
+    : never;
 
 export type ExternalDefinition<Tx> = {
   /**
@@ -534,9 +531,9 @@ export type ExternalDefinition<Tx> = {
  *   around: (run) => sql.begin(run),
  * });
  *
- * export default modules({
- *   posts: entry(postsVal, { keys, get, put, delete: del, search: false }),
- * });
+ * export default modules([
+ *   entry(postsVal, { keys, get, put, delete: del, search: false }),
+ * ]);
  *
  * @example a store with no transaction
  * const { entry, modules } = defineExternal();
@@ -565,11 +562,18 @@ export function defineExternal<Tx = never>(
         }),
       };
     },
-    modules: (entries) => ({
-      __brand: "ExternalRecords",
-      [EXTERNAL_REGISTRY]: createExternalRegistry(
-        Object.entries(entries).map(([label, bound]) => [label, bound.binding]),
-      ),
-    }),
+    modules: (entries) => {
+      if (!Array.isArray(entries)) {
+        throw new Error(
+          "modules() takes a list: modules([entry(postsVal, { ... })]). The label is read from each module's schema.",
+        );
+      }
+      return {
+        __brand: "ExternalRecords",
+        [EXTERNAL_REGISTRY]: createExternalRegistry(
+          entries.map((bound) => bound.binding),
+        ),
+      };
+    },
   };
 }

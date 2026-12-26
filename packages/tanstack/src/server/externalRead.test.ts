@@ -63,8 +63,8 @@ function app() {
   const limits: number[] = [];
   let down = false;
   const { entry, modules: collect } = defineExternal();
-  const external = collect({
-    secret: entry(secretVal, {
+  const external = collect([
+    entry(secretVal, {
       keys: async (_args, { author }) => {
         authors.push(author?.id);
         return { keys: ["s"], cursor: null };
@@ -76,7 +76,7 @@ function app() {
       put: async () => {},
       delete: async () => {},
     }),
-    posts: entry(postsVal, {
+    entry(postsVal, {
       keys: async ({ cursor, limit }, { author }) => {
         if (down) throw new Error("password=hunter2 refused");
         authors.push(author?.id);
@@ -103,7 +103,7 @@ function app() {
       put: async () => {},
       delete: async () => {},
     }),
-  });
+  ]);
   const patchStore = new InMemoryPatchStore();
   const options = { sourceFiles: {}, patchStore, external };
   const { valApiHandler } = initValServer(

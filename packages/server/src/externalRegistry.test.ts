@@ -7,7 +7,6 @@ import {
 } from "./externalRecords";
 import {
   createExternalBinding,
-  createExternalRegistry,
   externalRegistryOf,
   serializedSchemaOf,
   type ExternalBinding,
@@ -100,7 +99,7 @@ describe("defineExternal", () => {
     const store = memoryStore({});
     const { entry, modules } = defineExternal();
     const registry = externalRegistryOf(
-      modules({ posts: entry(postsVal, store.adapter) }),
+      modules([entry(postsVal, store.adapter)]),
     );
     expect(registry?.byLabel.get("posts")?.moduleFilePath).toBe(
       "/content/posts.val.ts",
@@ -168,7 +167,7 @@ describe("defineExternal", () => {
     const { keys, get } = memoryStore({}).adapter;
     const { entry, modules } = defineExternal();
     const binding = externalRegistryOf(
-      modules({ frozen: entry(readonlyVal, { keys, get }) }),
+      modules([entry(readonlyVal, { keys, get })]),
     )?.byLabel.get("frozen");
     expect(binding?.readonly).toBe(true);
     const put = await binding?.put(new Map([["a", { title: "A" }]]));
@@ -177,25 +176,35 @@ describe("defineExternal", () => {
     expect(del?.status).toBe("error");
   });
 
-  test("the key a binding is registered under must be the schema's label", () => {
-    const store = memoryStore({});
-    const { entry } = defineExternal();
-    const { binding } = entry(postsVal, store.adapter);
-    expect(() => createExternalRegistry([["articles", binding]])).toThrow(
-      /\.external\("posts"\)/,
+  test("two modules with one label are refused, naming both", () => {
+    const alsoPostsVal = c.define(
+      "/content/articles.val.ts",
+      s.record(s.object({ title: s.string() })).external("posts", "public"),
+      c.external(),
+    );
+    const { entry, modules } = defineExternal();
+    const { adapter } = memoryStore({});
+    expect(() =>
+      modules([entry(postsVal, adapter), entry(alsoPostsVal, adapter)]),
+    ).toThrow(
+      /'\/content\/posts\.val\.ts' and '\/content\/articles\.val\.ts' are both \.external\("posts"\)/,
     );
   });
 
   test("a module bound twice is refused", () => {
-    const { entry } = defineExternal();
-    const one = entry(postsVal, memoryStore({}).adapter).binding;
-    const two = entry(postsVal, memoryStore({}).adapter).binding;
+    const { entry, modules } = defineExternal();
+    const { adapter } = memoryStore({});
     expect(() =>
-      createExternalRegistry([
-        ["posts", one],
-        ["posts", two],
-      ]),
+      modules([entry(postsVal, adapter), entry(postsVal, adapter)]),
     ).toThrow(/bound twice/);
+  });
+
+  test("JavaScript that passes an object is told to pass a list", () => {
+    const { entry, modules } = defineExternal();
+    const posts = entry(postsVal, memoryStore({}).adapter);
+    expect(() => Reflect.apply(modules, null, [{ posts }])).toThrow(
+      "modules() takes a list",
+    );
   });
 });
 
@@ -208,9 +217,7 @@ describe("keys", () => {
     const store = memoryStore(rows);
     const { entry, modules } = defineExternal();
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, { ...store.adapter, maxPageSize: 10 }),
-      }),
+      modules([entry(postsVal, { ...store.adapter, maxPageSize: 10 })]),
     );
     const page = await binding.keys({ cursor: null, limit: 50 });
     expect(page.status === "success" && page.value.keys.length).toBe(50);
@@ -228,12 +235,12 @@ describe("keys", () => {
     };
     const { entry, modules } = defineExternal();
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, {
+      modules([
+        entry(postsVal, {
           ...memoryStore({}).adapter,
           keys: async ({ cursor }) => pages[cursor ?? "start"],
         }),
-      }),
+      ]),
     );
     const page = await binding.keys({ cursor: null, limit: 10 });
     expect(page).toMatchObject({
@@ -245,12 +252,12 @@ describe("keys", () => {
   test("a store that answers with the same cursor and no keys is an error, not a hang", async () => {
     const { entry, modules } = defineExternal();
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, {
+      modules([
+        entry(postsVal, {
           ...memoryStore({}).adapter,
           keys: async ({ cursor }) => ({ keys: [], cursor: cursor ?? "x" }),
         }),
-      }),
+      ]),
     );
     const page = await binding.keys({ cursor: null, limit: 10 });
     expect(page.status).toBe("error");
@@ -262,14 +269,14 @@ describe("keys", () => {
   test("what keys() returns is checked, and the message names the label", async () => {
     const { entry, modules } = defineExternal();
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, {
+      modules([
+        entry(postsVal, {
           ...memoryStore({}).adapter,
           // What a JavaScript adapter, or one behind a loosely typed driver,
           // can hand back: the compiler never sees it.
           keys: async () => JSON.parse('{ "keys": [1, 2], "cursor": null }'),
         }),
-      }),
+      ]),
     );
     const page = await binding.keys({ cursor: null, limit: 10 });
     expect(page.status === "error" && page.error.message).toMatch(
@@ -284,9 +291,7 @@ describe("get", () => {
   test("keys named like Object.prototype members are absent unless the store has them", async () => {
     const store = memoryStore({});
     const { entry, modules } = defineExternal();
-    const binding = postsBinding(
-      modules({ posts: entry(postsVal, store.adapter) }),
-    );
+    const binding = postsBinding(modules([entry(postsVal, store.adapter)]));
     const got = await binding.get(prototypeKeys);
     expect(got.status).toBe("success");
     if (got.status !== "success") return;
@@ -298,8 +303,8 @@ describe("get", () => {
   test("and present when it does", async () => {
     const { entry, modules } = defineExternal();
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, {
+      modules([
+        entry(postsVal, {
           ...memoryStore({}).adapter,
           get: async (keys) => {
             const out: Record<string, Post | null> = Object.create(null);
@@ -312,7 +317,7 @@ describe("get", () => {
             return out;
           },
         }),
-      }),
+      ]),
     );
     const got = await binding.get(prototypeKeys);
     expect(got.status === "success" && [...got.value.entries()]).toEqual(
@@ -324,9 +329,7 @@ describe("get", () => {
     const store = memoryStore({ a: { title: "A" }, b: { title: "B" } });
     const { entry, modules } = defineExternal();
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, { ...store.adapter, maxBatchSize: 1 }),
-      }),
+      modules([entry(postsVal, { ...store.adapter, maxBatchSize: 1 })]),
     );
     const got = await binding.get(["a", "b", "c"]);
     expect(got.status === "success" && [...got.value.entries()]).toEqual([
@@ -343,14 +346,14 @@ describe("put and delete", () => {
     let received: Record<string, Post> | undefined;
     const { entry, modules } = defineExternal();
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, {
+      modules([
+        entry(postsVal, {
           ...memoryStore({}).adapter,
           put: async (entries) => {
             received = entries;
           },
         }),
-      }),
+      ]),
     );
     const res = await binding.put(new Map([["__proto__", { title: "proto" }]]));
     expect(res.status).toBe("success");
@@ -362,9 +365,7 @@ describe("count", () => {
   test("declined is its own answer, not zero", async () => {
     const { entry, modules } = defineExternal();
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, { ...memoryStore({}).adapter, count: false }),
-      }),
+      modules([entry(postsVal, { ...memoryStore({}).adapter, count: false })]),
     );
     expect(await binding.count()).toMatchObject({
       status: "success",
@@ -375,12 +376,12 @@ describe("count", () => {
   test("delegated", async () => {
     const { entry, modules } = defineExternal();
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, {
+      modules([
+        entry(postsVal, {
           ...memoryStore({}).adapter,
           count: async () => 42,
         }),
-      }),
+      ]),
     );
     expect(await binding.count()).toMatchObject({
       value: { status: "counted", count: 42, exact: true },
@@ -393,19 +394,19 @@ describe("count", () => {
       rows[`k${String(i).padStart(2, "0")}`] = { title: "" };
     const { entry, modules } = defineExternal({ countPageLimit: 2 });
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, {
+      modules([
+        entry(postsVal, {
           ...memoryStore(rows).adapter,
           maxPageSize: 10,
         }),
-      }),
+      ]),
     );
     expect(await binding.count()).toMatchObject({
       value: { status: "counted", count: 20, exact: false },
     });
     const all = defineExternal();
     const exact = postsBinding(
-      all.modules({ posts: all.entry(postsVal, memoryStore(rows).adapter) }),
+      all.modules([all.entry(postsVal, memoryStore(rows).adapter)]),
     );
     expect(await exact.count()).toMatchObject({
       value: { status: "counted", count: 30, exact: true },
@@ -420,8 +421,8 @@ describe("retry", () => {
       retry: { attempts: 3, backoff: () => 0 },
     });
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, {
+      modules([
+        entry(postsVal, {
           ...memoryStore({}).adapter,
           keys: async (_args, ctx) => {
             attempts++;
@@ -431,7 +432,7 @@ describe("retry", () => {
               : ok({ keys: ["a"], cursor: null });
           },
         }),
-      }),
+      ]),
     );
     expect(await binding.keys({ cursor: null, limit: 10 })).toMatchObject({
       status: "success",
@@ -446,15 +447,15 @@ describe("retry", () => {
       retry: { attempts: 3, backoff: () => 0 },
     });
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, {
+      modules([
+        entry(postsVal, {
           ...memoryStore({}).adapter,
           keys: async () => {
             attempts++;
             throw new TypeError("a bug");
           },
         }),
-      }),
+      ]),
     );
     const page = await binding.keys({ cursor: null, limit: 10 });
     expect(page.status === "error" && page.error.message).toBe("a bug");
@@ -472,8 +473,8 @@ describe("retry", () => {
       retry: { attempts: 2, backoff: () => 0 },
     });
     const binding = postsBinding(
-      modules({
-        posts: entry(postsVal, {
+      modules([
+        entry(postsVal, {
           ...memoryStore({}).adapter,
           get: async (keys, { tx }) => {
             calls++;
@@ -484,7 +485,7 @@ describe("retry", () => {
                 );
           },
         }),
-      }),
+      ]),
     );
     const got = await binding.get(["a"]);
     expect(got.status).toBe("success");

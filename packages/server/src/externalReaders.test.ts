@@ -28,14 +28,14 @@ const valModules = modules(config, [
 ]);
 
 const { entry, modules: collect } = defineExternal();
-const external = collect({
-  posts: entry(postsVal, {
+const external = collect([
+  entry(postsVal, {
     keys: async () => ({ keys: [], cursor: null }),
     get: async () => ({}),
     put: async () => {},
     delete: async () => {},
   }),
-});
+]);
 
 function pathOf(module: unknown) {
   const found = serializedSchemaOf(module);
@@ -101,6 +101,16 @@ test("a module with no adapter says which option is missing", async () => {
     getCookies: noCookies,
   })(pathOf(pagesVal));
   expect(plain.status).toBe("not-external");
+  // And a page that reads it gets that, never a record with nothing in it.
+  const readers = createExternalReaders(
+    externalReadContext({
+      registry: externalRegistryOf(collect([])),
+      runtime,
+      isEnabled: async () => false,
+      getCookies: noCookies,
+    }),
+  );
+  await expect(readers.all(pathOf(postsVal))).rejects.toThrow("has no adapter");
 });
 
 test("a server-only record is read by the server's readers and refused to a page's hooks", async () => {
@@ -114,8 +124,8 @@ test("a server-only record is read by the server's readers and refused to a page
   const readers = createExternalReaders(
     externalReadContext({
       registry: externalRegistryOf(
-        collect({
-          secret: entry(secretVal, {
+        collect([
+          entry(secretVal, {
             keys: async () => {
               asked++;
               return { keys: ["a"], cursor: null };
@@ -128,7 +138,7 @@ test("a server-only record is read by the server's readers and refused to a page
             delete: async () => {},
             count: async () => 1,
           }),
-        }),
+        ]),
       ),
       runtime,
       isEnabled: async () => false,

@@ -143,13 +143,13 @@ function memoryStore(
 function registry(posts: ReturnType<typeof memoryStore>) {
   const frozen = memoryStore({ a: { title: "A" } });
   const { entry, modules } = defineExternal();
-  return modules({
-    posts: entry(postsVal, posts.adapter),
-    frozen: entry(frozenVal, {
+  return modules([
+    entry(postsVal, posts.adapter),
+    entry(frozenVal, {
       keys: frozen.adapter.keys,
       get: frozen.adapter.get,
     }),
-  });
+  ]);
 }
 
 describe.each(["memory", "fs"] as const)("external records (%s)", (server) => {

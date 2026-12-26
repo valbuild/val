@@ -92,7 +92,7 @@ type ValServerOverrides = Partial<{
    */
   sourceFiles: Record<string, string>;
   /**
-   * The project's external-record adapters: what `modules({ ... })` from
+   * The project's external-record adapters: what `modules([ ... ])` from
    * `defineExternal` returns. Required by the framework entry points' types
    * when `val.modules.ts` registers an `.external(label, access)` module
    * (`ExternalOptionFor`); checked again at startup for a project the
