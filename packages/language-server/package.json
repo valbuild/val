@@ -11,7 +11,7 @@
     "lsp",
     "language-server"
   ],
-  "version": "0.165.4",
+  "version": "0.165.5",
   "bin": {
     "val-language-server": "./bin.js"
   },

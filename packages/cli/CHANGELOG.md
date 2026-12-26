@@ -1,5 +1,27 @@
 # @valbuild/cli
 
+## 0.165.5
+
+### Patch Changes
+
+- [#1188](https://github.com/valbuild/val/pull/1188) [`f00c9a1`](https://github.com/valbuild/val/commit/f00c9a1be869f7bf81f3a4ec4cfb8e15a4303687) Thanks [@freekh](https://github.com/freekh)! - `s.keyOf(...)` can point into an `.external()` record:
+
+  ```ts
+  s.object({ featured: s.keyOf(productsVal) }); // productsVal is .external(...)
+  ```
+
+  - The reference is checked against your store, through the adapter's `get`, with the editor's unpublished edits counted. A reference to an entry that is not there is an error at the field, and it blocks publishing. The check is made again at every publish, so a row deleted elsewhere is found before a page that points at it goes out.
+  - A store that does not answer is reported as that, not as a missing entry, with **Try again** when the adapter says trying again can help.
+  - `val validate` cannot reach your store, so it says how many such references it did not check.
+  - The picker in the Studio reads the entries from your store, a page at a time, and shows what the item schema's `.preview()` calls them. It searches with the adapter's `search`. Without one it searches the entries it has loaded, and says so. An entry whose key you type is found even if your store never lists it.
+  - The entry it points at opens from the reference. A new one is made from the record itself.
+
+- Updated dependencies [[`b800f49`](https://github.com/valbuild/val/commit/b800f49011f0db7c63aa343cf254ef9d0802e96e), [`b557f81`](https://github.com/valbuild/val/commit/b557f81d6c46863beaae9365bc26cc3e73f70f46), [`72c3191`](https://github.com/valbuild/val/commit/72c319197dea3c6273ffc0d8c454aeaddd717395), [`eba2365`](https://github.com/valbuild/val/commit/eba2365ce785f39355077ec47598c3ebbe51d1c7), [`f00c9a1`](https://github.com/valbuild/val/commit/f00c9a1be869f7bf81f3a4ec4cfb8e15a4303687)]:
+  - @valbuild/core@0.165.5
+  - @valbuild/server@0.165.5
+  - @valbuild/shared@0.165.5
+  - @valbuild/language-server@0.165.5
+
 ## 0.165.4
 
 ### Patch Changes
