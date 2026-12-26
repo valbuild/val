@@ -17,7 +17,7 @@ const { s, c } = initVal();
 
 const postsVal = c.define(
   "/content/posts.val.ts",
-  s.record(s.object({ title: s.string() })).external("posts"),
+  s.record(s.object({ title: s.string() })).external("posts", "public"),
   c.external(),
 );
 const readonlyVal = c.define(
@@ -25,7 +25,7 @@ const readonlyVal = c.define(
   s
     .record(s.object({ title: s.string() }))
     .readonly()
-    .external("frozen"),
+    .external("frozen", "public"),
   c.external(),
 );
 

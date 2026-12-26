@@ -152,8 +152,9 @@ export type ExternalCtx<Tx> = {
   /**
    * The editor this call is for. Anything richer is the adapter's to resolve.
    *
-   * ABSENT for a visitor -- and then the answer is PUBLIC: `useVal` reads a
-   * record from the browser, so whatever `keys` and `get` return without an
+   * ABSENT for a visitor -- and then, for a record its schema calls
+   * `"public"`, the answer is PUBLIC: `useVal` reads it from the browser, so
+   * whatever `keys` and `get` return without an
    * `author` anyone can read, entry by entry, whether or not a page shows it.
    * A store with unlisted or scheduled rows leaves them out unless there is an
    * `author`. The keys and the cursor of such a call are the visitor's own
@@ -429,7 +430,7 @@ export type ExternalRecords<Label extends string = string> = {
  * The `external` option of an entry point that was given `Modules`.
  *
  * Required, and required to bind every label, when the project registers a
- * `.external(label)` module; optional when it registers none, so a project
+ * `.external(label, access)` module; optional when it registers none, so a project
  * that does not use external records is asked for nothing.
  *
  * It is read off the TYPE of `val.modules.ts`, so it only sees what the
@@ -437,7 +438,7 @@ export type ExternalRecords<Label extends string = string> = {
  * `ValModules`, is not checked here at all.
  *
  * @example
- * // val.modules.ts registers a module that is .external("posts")
+ * // val.modules.ts registers a module that is .external("posts", "public")
  * initValServer(valModules, { ...config });           // error: 'external' is missing
  * initValServer(valModules, { ...config, external }); // ok, if it binds "posts"
  */
@@ -464,7 +465,7 @@ export type ExternalBuilder<Tx> = {
   ): BoundExternalRecord<M>;
 
   /**
-   * Collect the bindings. The key must equal the schema's own `.external(label)`.
+   * Collect the bindings. The key must equal the schema's own `.external(label, access)`.
    */
   modules<E extends Record<string, BoundExternalRecord<AnyExternalModule>>>(
     entries: E & {

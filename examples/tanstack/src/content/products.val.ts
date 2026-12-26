@@ -1,7 +1,7 @@
 import { c, s } from "../../val.config";
 
 /**
- * A record whose entries are in the app's own store: `.external("products")`.
+ * A record whose entries are in the app's own store: `.external("products", "public")`.
  *
  * Nothing here knows which store. The adapter that serves the label is in
  * `src/val/external.ts`, and `src/routes/_site.products.tsx` reads it with
@@ -15,6 +15,6 @@ export default c.define(
   s
     .record(s.object({ title: s.string(), price: s.int() }))
     .hidden()
-    .external("products"),
+    .external("products", "public"),
   c.external(),
 );

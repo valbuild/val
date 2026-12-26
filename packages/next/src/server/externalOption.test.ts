@@ -3,7 +3,7 @@ import ts from "typescript";
 import path from "path";
 
 /**
- * A project that registers an `.external(label)` module has to hand the server
+ * A project that registers an `.external(label, access)` module has to hand the server
  * entry points an adapter for that label, and the compiler is what says so.
  *
  * These are the negative cases: `initValServer(valModules, config)` with no
@@ -32,7 +32,7 @@ const externalModule = (file: string, label: string) => `
 import { s, c } from "../val.config";
 export default c.define(
   "/content/${file}",
-  s.record(s.object({ title: s.string() })).external("${label}"),
+  s.record(s.object({ title: s.string() })).external("${label}", "public"),
   c.external(),
 );
 `;

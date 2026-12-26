@@ -10,6 +10,6 @@ export default c.define(
   s
     .record(s.object({ title: s.string() }))
     .hidden()
-    .external("products"),
+    .external("products", "public"),
   c.external(),
 );

@@ -2,7 +2,7 @@ import type { ModuleFilePath, SerializedSchema } from "@valbuild/core";
 import type { ExternalRegistry } from "./externalRegistry";
 
 /**
- * Is every `.external(label)` module actually bound to an adapter?
+ * Is every `.external(label, access)` module actually bound to an adapter?
  *
  * The compiler asks the same question at the entry points
  * (`ExternalOptionFor`), but only of what it can see: a JavaScript project, a

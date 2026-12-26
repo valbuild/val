@@ -12,12 +12,12 @@ const { s, c, config } = initVal();
 
 const postsVal = c.define(
   "/content/posts.val.ts",
-  s.record(s.object({ title: s.string() })).external("posts"),
+  s.record(s.object({ title: s.string() })).external("posts", "public"),
   c.external(),
 );
 const documentsVal = c.define(
   "/content/documents.val.ts",
-  s.record(s.object({ title: s.string() })).external("documents"),
+  s.record(s.object({ title: s.string() })).external("documents", "public"),
   c.external(),
 );
 

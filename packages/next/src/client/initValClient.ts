@@ -8,6 +8,7 @@ import {
 } from "@valbuild/core";
 import {
   type JsonEntryContentOf,
+  type ReadableInBrowser,
   type Resolvable,
   type ResolvedVal,
   type RouteValueOf,
@@ -154,7 +155,12 @@ function useReadEnv(): ReadEnv {
 /** What `useVal` gives back — see `ResolvedVal` in `@valbuild/react/stega`. */
 export type UseValType<T extends SelectorSource> = ResolvedVal<T>;
 
-function useValStega<T extends Resolvable>(selector: T): UseValType<T> {
+function useValStega<T extends Resolvable>(
+  selector: ReadableInBrowser<T>,
+): UseValType<T>;
+// Widened, as `fetchValKey`'s is: `ReadableInBrowser<T>` is not known to be a
+// module while `T` is not known.
+function useValStega(selector: Resolvable): unknown {
   return useResolvedVal(selector, useReadEnv());
 }
 
@@ -168,9 +174,13 @@ function useValStega<T extends Resolvable>(selector: T): UseValType<T> {
  * overlay; an entry the draft deleted is `undefined`, never the bundled one.
  */
 function useValKeyStega<T extends ResolvableModule | ValExternalModule>(
-  selector: T,
+  selector: ReadableInBrowser<T>,
   key: string,
-): JsonEntryContentOf<T> | undefined {
+): JsonEntryContentOf<T> | undefined;
+function useValKeyStega(
+  selector: ResolvableModule | ValExternalModule,
+  key: string,
+): unknown {
   return useResolvedEntry(selector, key, useReadEnv());
 }
 

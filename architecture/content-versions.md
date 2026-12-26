@@ -910,7 +910,7 @@ the heap it retains from about 1.8 times the content to what was edited.
 
 ## External records
 
-An external record (`s.record(item).external("label")`, source `c.external()`)
+An external record (`s.record(item).external("label", access)`, source `c.external()`)
 keeps its entries behind an adapter the app registers (`defineExternal`,
 `externalRegistry.ts`). It goes through the same model as everything else,
 with one difference that everything below follows from: **the base of its
@@ -1042,6 +1042,36 @@ Entries are edit-tagged one by one at `<module>?p="<key>"`, as a
 record with `res[key] = ...`, where a store's `__proto__` key would set the
 prototype.
 
+#### Who may read it: `"public"` or `"server-only"`
+
+`.external(label, access)` has to say, and there is no default: the hooks read
+from an endpoint anyone can call, and a schema that did not say so would
+publish a table by accident.
+
+| Access          | `useVal`, `useValKey`                    | `fetchVal` and the other server readers | `GET /api/val/external-content` |
+| --------------- | ---------------------------------------- | --------------------------------------- | ------------------------------- |
+| `"public"`      | read it                                  | read it                                 | answers anyone                  |
+| `"server-only"` | a type error that says to use `fetchVal` | read it                                 | 404, for an editor too          |
+
+- **Not "private".** A page can render what `fetchVal` reads to anyone. It means
+  that nobody reads the record except through a page the app wrote.
+- **The 404 is the guard; the type is the explanation.** A JavaScript project has
+  no type error, so the endpoint refuses by the schema the adapter is bound to
+  (`readyForHooks` in `externalReaders.ts`), before the adapter is asked, with
+  the words it has for a module that is not external. The hook throws what the
+  type says (`refuseServerOnly`), which also covers a view of such a record.
+- **It breaks "content reads the same wherever it is", on purpose.** Moving a
+  record from code or JSON to a server-only store makes every `useVal` of it a
+  compile error, because the browser had that content and no longer may.
+  Moving it to a public one changes nothing.
+- **`ReadableInBrowser<T>` is the hooks' parameter type.** It is conditional, so
+  an app's own hook over any `T` has to take that type too.
+- **Taking a record back out of its store will need another way in.** The plan
+  is that removing `.external()` lets `val validate` download the entries
+  through the public endpoint. A server-only record is not there. Not built,
+  and not decided.
+- **The Studio is not affected:** its endpoints need a session either way.
+
 #### The hooks: `useVal` and `useValKey`
 
 A hook asks for the entries and suspends (`ExternalPageStore`, in
@@ -1071,7 +1101,8 @@ does for any other, inside a `<Suspense>` boundary.
   the server has confirmed their change (the refresh loop), keeping what is on
   screen until the answer is in.
 
-**The endpoint is public, and the adapter is the boundary.** A visitor's browser
+**The endpoint is public, and for a `"public"` record the adapter is the
+boundary.** A visitor's browser
 has no session, so whatever `keys` and `get` answer without an `author` is
 published content, readable entry by entry whether or not a page shows it --
 as a `.val.ts` in the bundle is. A store with unlisted rows leaves them out

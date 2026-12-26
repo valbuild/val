@@ -11,7 +11,7 @@ import productsVal from "../content/products.val";
  * LIMIT $limit`, `get` is `WHERE key IN (...)`, `put` an upsert, `delete` a
  * delete.
  *
- * PUBLIC: `useVal` reads a record from the browser, so whatever `keys` and
+ * The schema says `"public"`: `useVal` reads it in the browser, so whatever `keys` and
  * `get` answer without an `author` is published content. A row that is not
  * meant to be is left out unless there is one, as `draft` rows are here.
  */

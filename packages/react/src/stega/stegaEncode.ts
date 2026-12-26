@@ -128,6 +128,31 @@ export type RecordEntryOf<T> = [JsonEntryContentOf<T>] extends [never]
     : never
   : JsonEntryContentOf<T>;
 
+/**
+ * What a page's hooks ask of a module `.external(label, "server-only")` is: named so the
+ * compiler prints the reason, as `ReadonlyRecordHasNoWrites` is.
+ */
+export type ServerOnlyRecordHasNoHooks = {
+  readonly __val_error: "this record is .external(label, 'server-only'), so the browser cannot read it: read it on the server with fetchVal, or make it .external(label, 'public') if anyone may read it";
+};
+
+/**
+ * What a page's hooks accept: any module, except an external record only the
+ * server may read. `T` itself for everything else, so it changes neither what
+ * is inferred nor what the hook gives back.
+ *
+ * A component that takes a module and passes it to `useVal` types its
+ * parameter with this too: the compiler cannot tell whether a `T` it has not
+ * seen is one of those.
+ */
+export type ReadableInBrowser<T> = [SourceOfResolvable<T>] extends [never]
+  ? T
+  : SourceOfResolvable<T> extends infer S
+    ? S extends ExternalRecordSrc<unknown, string, boolean, "server-only">
+      ? ServerOnlyRecordHasNoHooks
+      : T
+    : never;
+
 /** What a route reader gives back for the entry the params matched. */
 export type RouteValueOf<T> =
   SourceOfResolvable<T> extends SourceObject

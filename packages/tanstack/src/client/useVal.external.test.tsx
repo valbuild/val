@@ -25,7 +25,7 @@ const { useValStega: useVal, useValKeyStega: useValKey } =
   initValClient(config);
 const postsVal = c.define(
   "/content/posts.val.ts",
-  s.record(s.object({ title: s.string() })).external("posts"),
+  s.record(s.object({ title: s.string() })).external("posts", "public"),
   c.external(),
 );
 const PATH = externalModulePath(postsVal);
@@ -245,4 +245,37 @@ test("a refresh during the first read does not strand the hook waiting on it", a
   expect(await first).toMatchObject({ status: "ready" });
   await refreshed;
   expect(store.waiting()).toBeNull();
+});
+
+test("a server-only record tells an unchecked project what to use instead, and asks for nothing", async () => {
+  const secretVal = c.define(
+    "/content/secret.val.ts",
+    s.record(s.object({ title: s.string() })).external("secret", "server-only"),
+    c.external(),
+  );
+  const { fetch, calls } = fetcher({ a: "A" });
+  const store = new ExternalPageStore(fetch);
+  const messages: string[] = [];
+  // As a JavaScript component calls them: nothing checks what they are given.
+  const Whole = () => String(Reflect.apply(useVal, null, [secretVal]));
+  const One = () => String(Reflect.apply(useValKey, null, [secretVal, "a"]));
+  for (const Shows of [Whole, One]) {
+    const stream = await renderToReadableStream(
+      <ValOverlayProvider draftMode={false} suspend={false} external={store}>
+        <React.Suspense fallback={<i>loading</i>}>
+          <Shows />
+        </React.Suspense>
+      </ValOverlayProvider>,
+      {
+        onError: (error) =>
+          void messages.push(error instanceof Error ? error.message : ""),
+      },
+    );
+    await new Response(stream).text();
+  }
+  expect(messages).toHaveLength(2);
+  for (const message of messages) {
+    expect(message).toContain("read it on the server with fetchVal");
+  }
+  expect(calls).toEqual([]);
 });

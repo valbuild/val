@@ -72,7 +72,7 @@ const postsVal = c.define(
 );
 const productsVal = c.define(
   "/content/products.val.ts",
-  s.record(s.object({ title: s.string() })).external("products"),
+  s.record(s.object({ title: s.string() })).external("products", "public"),
   c.external(),
 );
 const valModules: ValModules = {

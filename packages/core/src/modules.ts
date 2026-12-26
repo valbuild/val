@@ -1,7 +1,11 @@
 import { ValConfig } from "./initVal";
 import { InferValModuleType, ValModule } from "./module";
 import { SelectorSource } from "./selector";
-import { ExternalLabelOf, ExternalRecordSrc } from "./source/external";
+import {
+  ExternalAccess,
+  ExternalLabelOf,
+  ExternalRecordSrc,
+} from "./source/external";
 
 /**
  * One entry of `val.modules.ts`: a function that imports a module.
@@ -28,7 +32,7 @@ export type ValModuleDef<
  *
  * `Def` is what `modules()` was given, kept rather than widened, so that what a
  * project registers can be read back off the TYPE of its `val.modules.ts` -
- * which is how `initValServer` knows that a project with an `.external("posts")`
+ * which is how `initValServer` knows that a project with an `.external("posts", "public")`
  * module must be handed an adapter for `posts` (see
  * {@link ExternalLabelsOfModules}).
  *
@@ -66,25 +70,27 @@ export function modules<Def extends ValModuleDef>(
 
 /**
  * A module whose entries live behind an adapter: what `c.define` returns for a
- * `s.record(...).external("label")` schema.
+ * `s.record(...).external("label", "public")` schema.
  *
- * It carries the three things an adapter is typed from - the item type, the
- * label it was declared with, and whether the schema said `.readonly()`:
+ * It carries the things an adapter is typed from - the item type, the
+ * label it was declared with, and whether the schema said `.readonly()` -
+ * and who may read it, which is what a page's hooks are typed from:
  *
  * @example
  * // content/posts.val.ts
  * export default c.define(
  *   "/content/posts.val.ts",
- *   s.record(s.object({ title: s.string() })).external("posts"),
+ *   s.record(s.object({ title: s.string() })).external("posts", "public"),
  *   c.external(),
  * );
- * // ...is a ValExternalModule<{ title: string }, "posts", false>
+ * // ...is a ValExternalModule<{ title: string }, "posts", false, "public">
  */
 export type ValExternalModule<
   Item = unknown,
   Label extends string = string,
   Readonly extends boolean = boolean,
-> = ValModule<ExternalRecordSrc<Item, Label, Readonly>>;
+  Access extends ExternalAccess = ExternalAccess,
+> = ValModule<ExternalRecordSrc<Item, Label, Readonly, Access>>;
 
 /** The module a `val.modules.ts` entry imports. */
 type ModuleOfDef<Def> = Def extends {
@@ -96,7 +102,7 @@ type ModuleOfDef<Def> = Def extends {
   : never;
 
 /**
- * The label of every `.external(label)` module a project registers, as a union.
+ * The label of every `.external(label, access)` module a project registers, as a union.
  *
  * `never` for a project that has none - and also when the module types are not
  * there to read: a JavaScript project, or a `val.modules.ts` whose export was
@@ -107,7 +113,7 @@ type ModuleOfDef<Def> = Def extends {
  * is what covers it.
  *
  * @example
- * // val.modules.ts registers posts.val.ts (.external("posts")) and page.val.ts
+ * // val.modules.ts registers posts.val.ts (.external("posts", "public")) and page.val.ts
  * type Labels = ExternalLabelsOfModules<typeof valModules>; // "posts"
  */
 export type ExternalLabelsOfModules<Modules extends ValModules> =

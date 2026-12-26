@@ -138,7 +138,7 @@ export function externalReadContext(deps: {
  */
 export class ExternalReadError extends Error {
   readonly retryable: boolean;
-  /** No adapter serves the module: nothing was asked of a store. */
+  /** No adapter serves the module, or not to this reader: nothing was asked of a store. */
   readonly notExternal: boolean;
   constructor(message: string, issue?: ExternalIssue) {
     super(
@@ -209,6 +209,20 @@ export function createExternalReaders(
       throw new ExternalReadError(
         `Could not read the draft of '${path}'.`,
         read.error,
+      );
+    }
+    return read;
+  };
+
+  /**
+   * For a page's HOOKS, whose reads a public endpoint answers: only a record
+   * whose schema says `"public"`. To anyone else it is as good as not there.
+   */
+  const readyForHooks = async (path: ModuleFilePath) => {
+    const read = await ready(path);
+    if (read.binding.access !== "public") {
+      throw new ExternalReadError(
+        `'${path}' is .external("${read.binding.label}", "${read.binding.access}"), so useVal and useValKey cannot read it: read it on the server with fetchVal, or make it .external("${read.binding.label}", "public") if anyone may read it.`,
       );
     }
     return read;
@@ -338,7 +352,7 @@ export function createExternalReaders(
       path: ModuleFilePath,
       cursor: string | null,
     ): Promise<ExternalPage> {
-      const read = await ready(path);
+      const read = await readyForHooks(path);
       const listed = await page(read, cursor, PAGE_READ_MAX);
       const entries = await entriesOf(read, listed.keys);
       return {
@@ -352,7 +366,7 @@ export function createExternalReaders(
       path: ModuleFilePath,
       keys: readonly string[],
     ): Promise<ExternalPage> {
-      const read = await ready(path);
+      const read = await readyForHooks(path);
       return {
         entries: contentOf(
           read.binding.label,
@@ -389,7 +403,8 @@ export function createExternalReaders(
  * gets the store as the adapter answers a read with no `author`; an editor
  * in draft mode with an accepted session gets their draft on top. The
  * adapter is the boundary, so `cursor` and `key` reach it as anyone typed
- * them.
+ * them. A `"server-only"` record is a 404, as a module that is not external
+ * is: the types stop a hook from asking for one, and this stops anyone else.
  *
  * Answered from the readers alone, before the API's server is loaded: a
  * visitor's read never starts Val's data layer.
@@ -433,7 +448,9 @@ export async function externalReadResponse(
     // The store's own words are for the app's developer, not its visitors.
     Internal.log.error(`could not answer a page's read of '${path}'`, error);
     if (error instanceof ExternalReadError && error.notExternal) {
-      return answer(404, { message: `'${path}' is not an external record.` });
+      return answer(404, {
+        message: `'${path}' is not an external record a page can read.`,
+      });
     }
     return answer(502, {
       message: "This content could not be loaded right now.",

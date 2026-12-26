@@ -515,8 +515,8 @@ fixture and asserts the hops. What it is guarding:
   infers `unknown`, and fails at the use rather than at the call.
 - **The `Selector<T>` arm for `ExternalRecordSrc` must be `GenericSelector<T>`,
   not `GenericSelector<ExternalRecordSrc>`.** The marker carries the item type,
-  the label and the readonly flag as phantom parameters; widening the arm throws
-  all three away, and the adapter contract silently becomes untypeable from the
+  the label, the readonly flag and who may read it as phantom parameters;
+  widening the arm throws them all away, and the adapter contract silently becomes untypeable from the
   schema.
 
 **The source marker cannot be a `SourceObject`.** `SourceObject` reserves
@@ -538,7 +538,7 @@ writes to a live store.
 **`modules()` in `val.modules.ts` keeps each module's type, and the server entry
 points read the external labels back off it.** `ValModules<Def>` is what makes
 `initValServer(valModules, config)` a type error when a registered module is
-`.external("posts")` and `config.external` does not bind `posts`
+`.external("posts", "public")` and `config.external` does not bind `posts`
 (`ExternalOptionFor` in `externalRecords.ts`, `ExternalLabelsOfModules` in core's
 `modules.ts`). Three things about it are easy to break without noticing:
 
@@ -551,7 +551,7 @@ points read the external labels back off it.** `ValModules<Def>` is what makes
 - **It only sees what the compiler saw.** A JavaScript project and `val validate`
   get nothing from it. The server's startup check stands behind it:
   `findExternalSetupErrors` (`externalSetup.ts`) makes every unbound
-  `.external(label)` module a module error naming the label, through
+  `.external(label, access)` module a module error naming the label, through
   `ValOps.getModuleErrors`, so the two opt-out annotations above fail at
   startup instead of reading as an empty record.
 - **The entry points must stay generic over `Modules`.** Typing the parameter as

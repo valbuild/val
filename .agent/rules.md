@@ -665,8 +665,8 @@ inside a component and a single linked object, all rendered by
 Studio's canvas (`e2e/tanstack/componentEditor.spec.ts`), with a preview
 route of their own in `src/routes/val-preview.tsx`, which the Studio's
 Components view (`/val/components`, `e2e/tanstack/componentsView.spec.ts`)
-renders them through, one of them named with `.component(load, { name })`. And `.external()` on a
-record (`src/content/products.val.ts`), with an in-memory adapter in
+renders them through, one of them named with `.component(load, { name })`. And
+`.external(label, "public")` on a record (`src/content/products.val.ts`), with an in-memory adapter in
 `src/val/external.ts`, read by `/products` with `useVal` and `useValKey`
 (`e2e/tanstack/externalRecords.spec.ts`); hidden in the Studio, which does not
 show external records yet. What it does NOT cover, and why: `.remote()` on media (and

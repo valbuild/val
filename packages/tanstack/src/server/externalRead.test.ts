@@ -32,7 +32,13 @@ const SECRET = "a-secret";
 const { s, c, config } = initVal();
 const postsVal = c.define(
   "/content/posts.val.ts",
-  s.record(s.object({ title: s.string() })).external("posts"),
+  s.record(s.object({ title: s.string() })).external("posts", "public"),
+  c.external(),
+);
+/** Bound to the same store as the posts, and not for a browser to read. */
+const secretVal = c.define(
+  "/content/secret.val.ts",
+  s.record(s.object({ title: s.string() })).external("secret", "server-only"),
   c.external(),
 );
 const plainVal = c.define(
@@ -43,6 +49,7 @@ const plainVal = c.define(
 const PATH = externalModulePath(postsVal);
 const valModules = modules(config, [
   { def: async () => ({ default: postsVal }) },
+  { def: async () => ({ default: secretVal }) },
   { def: async () => ({ default: plainVal }) },
 ]);
 
@@ -57,6 +64,18 @@ function app() {
   let down = false;
   const { entry, modules: collect } = defineExternal();
   const external = collect({
+    secret: entry(secretVal, {
+      keys: async (_args, { author }) => {
+        authors.push(author?.id);
+        return { keys: ["s"], cursor: null };
+      },
+      get: async (_keys, { author }) => {
+        authors.push(author?.id);
+        return { s: { title: "server-only words" } };
+      },
+      put: async () => {},
+      delete: async () => {},
+    }),
     posts: entry(postsVal, {
       keys: async ({ cursor, limit }, { author }) => {
         if (down) throw new Error("password=hunter2 refused");
@@ -241,6 +260,28 @@ test("a module that is not external is not readable here", async () => {
   expect(res.status).toBe(404);
   expect((await get([])).status).toBe(400);
 });
+
+test.each([["a visitor"], ["an editor in draft mode"]])(
+  "a server-only record is as good as not there, for %s",
+  async (who) => {
+    const { get, authors } = app();
+    if (who !== "a visitor") {
+      request.draftMode = true;
+      request.cookies = { val_session: session() };
+    }
+    const path = externalModulePath(secretVal);
+    const plain = await get([["path", "/content/plain.val.ts"]]);
+    for (const query of [[], [["key", "s"]]] as [string, string][][]) {
+      const res = await get([["path", path], ...query]);
+      expect(res.status).toBe(404);
+      // Word for word what a module that is not external gets.
+      expect(res.json.message.replace(path, "")).toBe(
+        plain.json.message.replace("/content/plain.val.ts", ""),
+      );
+    }
+    expect(authors).toEqual([]);
+  },
+);
 
 test("a visitor is not told the store's own words when it fails", async () => {
   const { get, fail } = app();

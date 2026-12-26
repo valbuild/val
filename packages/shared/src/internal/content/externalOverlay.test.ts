@@ -19,7 +19,7 @@ const { s, c } = initVal();
 
 const schema = s
   .record(s.object({ title: s.string(), tags: s.array(s.string()) }))
-  .external("posts")
+  .external("posts", "public")
   ["executeSerialize"]();
 const marker = c.external();
 

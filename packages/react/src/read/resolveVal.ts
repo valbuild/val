@@ -1,5 +1,6 @@
 import {
   Internal,
+  RecordSchema,
   type ModuleFilePath,
   type ResolvableModule,
   type SelectorSource,
@@ -194,6 +195,7 @@ export function resolveVal<T extends Resolvable>(
   resolves++;
   const root: unknown = Internal.viewHandleModule(selector) ?? selector;
   if (isExternalModule(root)) {
+    refuseServerOnly(root);
     return externalResolution(root, externalOf(env).record, (entries) =>
       encodeExternalRecord(root, entries, env.encode),
     );
@@ -344,6 +346,22 @@ export function resolveValEntry(
   );
 }
 
+/**
+ * What the type of the hooks says (`ReadableInBrowser`), for a project the
+ * compiler did not check, and for a view of such a record.
+ */
+function refuseServerOnly(module: ValModule<SelectorSource>): void {
+  const schema = Internal.getSchema(module);
+  if (
+    schema instanceof RecordSchema &&
+    schema["externalStore"]?.access === "server-only"
+  ) {
+    throw new Error(
+      `'${externalModulePath(module)}' is .external(label, "server-only"), so the browser cannot read it: read it on the server with fetchVal, or make it .external(label, "public") if anyone may read it.`,
+    );
+  }
+}
+
 /** The external store of this env, or why there is none, in the app's terms. */
 function externalOf(env: ReadEnv) {
   const store = env.external;
@@ -387,6 +405,7 @@ export function resolveModuleEntry<V>(
 ): Resolution<V | undefined> {
   resolves++;
   if (isExternalModule(module)) {
+    refuseServerOnly(module);
     return externalResolution(module, externalOf(env).entry(key), (found) =>
       found === undefined
         ? undefined

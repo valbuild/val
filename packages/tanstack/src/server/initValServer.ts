@@ -321,7 +321,7 @@ const initValApiHandler = (
 
 /**
  * `external` is required here when `val.modules.ts` registers a
- * `.external(label)` module, and has to bind every such label: see
+ * `.external(label, access)` module, and has to bind every such label: see
  * `ExternalOptionFor`. A project with none is asked for nothing.
  */
 export function initValServer<Modules extends ValModules>(

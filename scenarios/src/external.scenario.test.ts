@@ -25,7 +25,7 @@ const { s, c, config } = initVal({});
 
 const postsVal = c.define(
   "/content/posts.val.ts",
-  s.record(s.object({ title: s.string() })).external("posts"),
+  s.record(s.object({ title: s.string() })).external("posts", "public"),
   c.external(),
 );
 const frozenVal = c.define(
@@ -33,7 +33,7 @@ const frozenVal = c.define(
   s
     .record(s.object({ title: s.string() }))
     .readonly()
-    .external("frozen"),
+    .external("frozen", "public"),
   c.external(),
 );
 

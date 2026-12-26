@@ -534,7 +534,7 @@ const requestToken: DraftToken = {
  *   fetchValRouteStega: fetchValRoute,
  * } = initValContent(config, valModules);
  *
- * `external` is required when `val.modules.ts` registers a `.external(label)`
+ * `external` is required when `val.modules.ts` registers a `.external(label, access)`
  * module, and has to bind every such label: see `ExternalOptionFor`. A project
  * with none is asked for nothing. Pass the SAME value `initValServer` got.
  */

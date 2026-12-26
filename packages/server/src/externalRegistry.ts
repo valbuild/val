@@ -1,6 +1,7 @@
 import {
   Internal,
   hasMediaSchema,
+  type ExternalAccess,
   type ModuleFilePath,
   type SerializedSchema,
 } from "@valbuild/core";
@@ -96,6 +97,8 @@ export type ExternalBinding = {
   readonly moduleFilePath: ModuleFilePath;
   /** The schema said `.readonly()`: no writes, and none are accepted. */
   readonly readonly: boolean;
+  /** Who the schema says may read it: see `ExternalAccess` in core. */
+  readonly access: ExternalAccess;
   readonly capabilities: ExternalCapabilities;
   /**
    * A page of keys. `limit` is what the CALLER wants: a store that lists fewer
@@ -389,11 +392,12 @@ export function createExternalBinding<Tx>(args: {
   const { moduleFilePath, schema, adapter, definition } = args;
   if (schema.type !== "record" || schema.external === undefined) {
     throw new Error(
-      `entry() was given '${moduleFilePath}', which is not an external record. Its schema needs .external("label") on the module's root record.`,
+      `entry() was given '${moduleFilePath}', which is not an external record. Its schema needs .external("label", access) on the module's root record.`,
     );
   }
   const label = schema.external;
   const readonly = schema.readonly === true;
+  const access = schema.externalAccess ?? "server-only";
   const put = adapter.put;
   const del = adapter.delete;
   if (readonly) {
@@ -535,6 +539,7 @@ export function createExternalBinding<Tx>(args: {
     label,
     moduleFilePath,
     readonly,
+    access,
     capabilities: {
       count:
         adapter.count === false
