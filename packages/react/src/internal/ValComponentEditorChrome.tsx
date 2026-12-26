@@ -26,6 +26,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import {
+  CONTROL_FONT,
+  Icon,
+  ItemControls,
+  type Bounds,
+  type ItemRect,
+} from "./ValComponentItemControls";
 
 /**
  * On the element around each component `ValComponentEditor` renders. It has
@@ -33,6 +40,8 @@ import {
  * an edit to a list is made of.
  */
 export { VAL_COMPONENT_ATTRIBUTE };
+
+export { borderStrips, outlineRect } from "./ValComponentItemControls";
 
 /** On the element around a list, with the list's path once there is one. */
 export const VAL_COMPONENT_LIST_ATTRIBUTE = "data-val-component-list";
@@ -46,14 +55,6 @@ export const VAL_COMPONENT_LIST_ATTRIBUTE = "data-val-component-list";
  */
 export const ValComponentControlsOff = createContext(false);
 
-/** A rectangle in the viewport: what `getBoundingClientRect` gives. */
-export type ItemRect = {
-  top: number;
-  left: number;
-  width: number;
-  height: number;
-};
-
 /**
  * Whether a list runs across rather than down: its first two items sit side
  * by side. A list of one has no direction, and down is the answer that costs
@@ -65,120 +66,6 @@ export function isHorizontal(rects: readonly ItemRect[]): boolean {
     return false;
   }
   return second.left >= first.left + first.width / 2;
-}
-
-/** How wide the outline around an item is. */
-const OUTLINE_WIDTH = 2;
-
-/**
- * The room between an item and its outline. The boxes around the fields in it
- * are drawn OUTSIDE the fields - up to 3px, when one is hovered or is the one
- * the Studio is on (`ValCanvasBridge`) - so a field that fills its component
- * reaches this far past the component's edge, and the outline goes around
- * that rather than through it.
- */
-const OUTLINE_GAP = 3;
-
-/** The sides of the window, in the same coordinates as the items. */
-type Bounds = { top: number; left: number; right: number; bottom: number };
-
-/**
- * The box of an item's outline, its outer edge: around the item and the boxes
- * of the fields in it.
- *
- * A side that would be drawn outside the window is pulled back to the
- * window's edge, or a section as wide as the page would have no sides. Never
- * further in than the item's own edge: a section that is scrolled partly out
- * of view does not end where the window does.
- */
-export function outlineRect(rect: ItemRect, bounds: Bounds): ItemRect {
-  const grow = OUTLINE_GAP + OUTLINE_WIDTH;
-  const right = rect.left + rect.width;
-  const bottom = rect.top + rect.height;
-  const outer = {
-    top: Math.max(rect.top - grow, Math.min(rect.top, bounds.top)),
-    left: Math.max(rect.left - grow, Math.min(rect.left, bounds.left)),
-    right: Math.min(right + grow, Math.max(right, bounds.right)),
-    bottom: Math.min(bottom + grow, Math.max(bottom, bounds.bottom)),
-  };
-  return {
-    top: outer.top,
-    left: outer.left,
-    width: outer.right - outer.left,
-    height: outer.bottom - outer.top,
-  };
-}
-
-/**
- * How far in from an item's edge its outline can be grabbed to drag it. Wider
- * than the outline that is drawn, so it can be hit, and narrow enough to
- * leave what the component has near its edge clickable.
- */
-const BORDER_GRAB = 8;
-
-/** Marks the strips along an item's outline that start a drag. */
-const VAL_COMPONENT_BORDER_ATTRIBUTE = "data-val-component-border";
-
-/**
- * The four strips along an item's outline: from the outline's outer edge
- * (`outline`, see {@link outlineRect}) to {@link BORDER_GRAB} inside the item,
- * with no gap between them for the pointer to fall through. A side shorter
- * than twice the grab width is all strip.
- */
-export function borderStrips(
-  rect: ItemRect,
-  outline: ItemRect,
-): { edge: "top" | "right" | "bottom" | "left"; style: CSSProperties }[] {
-  const grabX = Math.min(BORDER_GRAB, rect.width / 2);
-  const grabY = Math.min(BORDER_GRAB, rect.height / 2);
-  const right = outline.left + outline.width;
-  const bottom = outline.top + outline.height;
-  // What is left in the middle, inside all four strips
-  const inner = {
-    top: rect.top + grabY,
-    left: rect.left + grabX,
-    right: rect.left + rect.width - grabX,
-    bottom: rect.top + rect.height - grabY,
-  };
-  const innerHeight = inner.bottom - inner.top;
-  return [
-    {
-      edge: "top",
-      style: {
-        top: outline.top,
-        left: outline.left,
-        width: outline.width,
-        height: inner.top - outline.top,
-      },
-    },
-    {
-      edge: "bottom",
-      style: {
-        top: inner.bottom,
-        left: outline.left,
-        width: outline.width,
-        height: bottom - inner.bottom,
-      },
-    },
-    {
-      edge: "left",
-      style: {
-        top: inner.top,
-        left: outline.left,
-        width: inner.left - outline.left,
-        height: innerHeight,
-      },
-    },
-    {
-      edge: "right",
-      style: {
-        top: inner.top,
-        left: inner.right,
-        width: right - inner.right,
-        height: innerHeight,
-      },
-    },
-  ];
 }
 
 /**
@@ -356,12 +243,6 @@ function EmptyList({ path }: { path: SourcePath }) {
   );
 }
 
-const CONTROL_FONT =
-  '500 13px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
-
-/** The toolbar's height: its buttons, and the padding around them. */
-const TOOLBAR_HEIGHT = 32;
-
 /** Above the page, below nothing: the controls must not be covered. */
 const CONTROL_Z_INDEX = 2147483000;
 
@@ -455,8 +336,6 @@ function ListControls({
   // The item being dragged, and the place it would land in if let go now
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragSlot, setDragSlot] = useState(0);
-  // The item whose removal is waiting for a second click
-  const [confirming, setConfirming] = useState<number | null>(null);
   // Where the items are, in the window. Measured when something could have
   // moved them - the pointer reaching another item, a scroll, a resize, a
   // drag - and never while rendering.
@@ -480,8 +359,6 @@ function ListControls({
       if (hovered.current === next) return;
       hovered.current = next;
       setHover(next);
-      // A confirmation is for the item it was asked on, and no other
-      setConfirming(null);
       if (next !== null) {
         measure();
       }
@@ -679,7 +556,6 @@ function ListControls({
     );
   } else if (hover !== null && rect !== undefined) {
     const count = rects.length;
-    const outline = outlineRect(rect, bounds);
     const startDrag = (event: ReactPointerEvent<HTMLElement>) => {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -687,157 +563,38 @@ function ListControls({
       setDragFrom(hover);
     };
     controls = (
-      <>
-        <div
-          data-val-component-outline=""
-          style={{
-            position: "absolute",
-            ...outline,
-            boxSizing: "border-box",
-            border: `${OUTLINE_WIDTH}px solid ${color}`,
-            pointerEvents: "none",
-          }}
-        />
-        {/* The outline is a handle too: a strip along each edge that
-            starts the same drag as the toolbar's grip. Before the
-            add buttons and the toolbar, so those stay on top of it. */}
-        {borderStrips(rect, outline).map((strip) => (
-          <div
-            key={strip.edge}
-            {...{ [VAL_COMPONENT_BORDER_ATTRIBUTE]: strip.edge }}
-            onPointerDown={startDrag}
-            style={{
-              position: "absolute",
-              ...strip.style,
-              cursor: "grab",
-              touchAction: "none",
-            }}
-          />
-        ))}
-        <AddButton
-          title="Add a section before this one"
-          color={color}
-          style={
-            horizontal
-              ? {
-                  top: outline.top + outline.height / 2 - 12,
-                  left: outline.left - 12,
-                }
-              : {
-                  top: outline.top - 12,
-                  left: outline.left + outline.width / 2 - 12,
-                }
+      <ItemControls
+        // Another item is another set of controls: a removal waiting to be
+        // confirmed is for the item it was asked on, and no other
+        key={hover}
+        rect={rect}
+        bounds={bounds}
+        index={hover}
+        count={count}
+        horizontal={horizontal}
+        color={color}
+        onStartDrag={startDrag}
+        onInsert={(index) => sendEdit({ op: "insert", list: path, index })}
+        onMove={(to) => {
+          sendEdit({ op: "move", list: path, from: hover, to });
+          hoverOn(null);
+        }}
+        onOpen={() => open(hover)}
+        onOpenComponent={() => {
+          const itemPath = Internal.createValPathOfItem(path, hover);
+          if (itemPath !== undefined) {
+            send({
+              val: VAL_CANVAS_MESSAGE,
+              type: "openComponent",
+              path: itemPath,
+            });
           }
-          onClick={() => sendEdit({ op: "insert", list: path, index: hover })}
-        />
-        <AddButton
-          title="Add a section after this one"
-          color={color}
-          style={
-            horizontal
-              ? {
-                  top: outline.top + outline.height / 2 - 12,
-                  left: outline.left + outline.width - 12,
-                }
-              : {
-                  top: outline.top + outline.height - 12,
-                  left: outline.left + outline.width / 2 - 12,
-                }
-          }
-          onClick={() =>
-            sendEdit({ op: "insert", list: path, index: hover + 1 })
-          }
-        />
-        <div
-          data-val-component-toolbar=""
-          style={{
-            position: "absolute",
-            // On top of the item's corner rather than in it, so a small
-            // component is not covered by its own controls - and touching
-            // it, so the pointer reaches them without crossing anything
-            // else. Never off the top of the window: a section that starts
-            // above it keeps its controls in reach, inside its corner.
-            top: Math.max(outline.top - TOOLBAR_HEIGHT, 8),
-            left: Math.max(outline.left + outline.width, TOOLBAR_HEIGHT * 6),
-            transform: "translateX(-100%)",
-            display: "flex",
-            alignItems: "center",
-            gap: 2,
-            padding: 3,
-            borderRadius: 8,
-            background: "#18181b",
-            color: "#fafafa",
-            boxShadow: "0 4px 14px rgba(0, 0, 0, 0.28)",
-            font: CONTROL_FONT,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <ToolbarButton
-            title="Drag to move"
-            style={{ cursor: "grab", touchAction: "none" }}
-            onPointerDown={startDrag}
-          >
-            <Icon name="grip" />
-          </ToolbarButton>
-          <ToolbarButton
-            title="Move up"
-            disabled={hover === 0}
-            onClick={() => {
-              sendEdit({ op: "move", list: path, from: hover, to: hover - 1 });
-              hoverOn(null);
-            }}
-          >
-            <Icon name={horizontal ? "left" : "up"} />
-          </ToolbarButton>
-          <ToolbarButton
-            title="Move down"
-            disabled={hover === count - 1}
-            onClick={() => {
-              sendEdit({ op: "move", list: path, from: hover, to: hover + 1 });
-              hoverOn(null);
-            }}
-          >
-            <Icon name={horizontal ? "right" : "down"} />
-          </ToolbarButton>
-          <ToolbarButton title="Edit the content" onClick={() => open(hover)}>
-            <Icon name="pencil" />
-          </ToolbarButton>
-          <ToolbarButton
-            title="Open in Components"
-            onClick={() => {
-              const itemPath = Internal.createValPathOfItem(path, hover);
-              if (itemPath !== undefined) {
-                send({
-                  val: VAL_CANVAS_MESSAGE,
-                  type: "openComponent",
-                  path: itemPath,
-                });
-              }
-            }}
-          >
-            <Icon name="blocks" />
-          </ToolbarButton>
-          {confirming === hover ? (
-            <ToolbarButton
-              title="Remove this section"
-              style={{ background: "#dc2626", padding: "0 8px" }}
-              onClick={() => {
-                sendEdit({ op: "remove", list: path, index: hover });
-                hoverOn(null);
-              }}
-            >
-              Remove?
-            </ToolbarButton>
-          ) : (
-            <ToolbarButton
-              title="Remove this section"
-              onClick={() => setConfirming(hover)}
-            >
-              <Icon name="trash" />
-            </ToolbarButton>
-          )}
-        </div>
-      </>
+        }}
+        onRemove={() => {
+          sendEdit({ op: "remove", list: path, index: hover });
+          hoverOn(null);
+        }}
+      />
     );
   }
 
@@ -849,48 +606,6 @@ function ListControls({
     >
       {controls}
     </div>
-  );
-}
-
-function ToolbarButton({
-  title,
-  disabled,
-  style,
-  onClick,
-  onPointerDown,
-  children,
-}: {
-  title: string;
-  disabled?: boolean;
-  style?: CSSProperties;
-  onClick?: () => void;
-  onPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      disabled={disabled}
-      onClick={onClick}
-      onPointerDown={onPointerDown}
-      style={{
-        all: "unset",
-        boxSizing: "border-box",
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        minWidth: 26,
-        height: 26,
-        borderRadius: 5,
-        cursor: disabled ? "default" : "pointer",
-        opacity: disabled ? 0.35 : 1,
-        ...style,
-      }}
-    >
-      {children}
-    </button>
   );
 }
 
@@ -951,121 +666,5 @@ function DropMarker({
         pointerEvents: "none",
       }}
     />
-  );
-}
-
-function AddButton({
-  title,
-  color,
-  style,
-  onClick,
-}: {
-  title: string;
-  color: string;
-  style: CSSProperties;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      data-val-component-add=""
-      onClick={onClick}
-      style={{
-        all: "unset",
-        boxSizing: "border-box",
-        position: "absolute",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        width: 24,
-        height: 24,
-        borderRadius: 12,
-        background: color,
-        color: "#ffffff",
-        boxShadow: "0 2px 8px rgba(0, 0, 0, 0.25)",
-        cursor: "pointer",
-        ...style,
-      }}
-    >
-      <Icon name="plus" />
-    </button>
-  );
-}
-
-type IconName =
-  | "grip"
-  | "up"
-  | "down"
-  | "left"
-  | "right"
-  | "pencil"
-  | "trash"
-  | "plus"
-  | "blocks";
-
-/**
- * A function, and not a table of elements: a table is built when this file
- * is imported, and this file is imported wherever `val.config.ts` is - the
- * CLI and the language server included, which evaluate it with no React to
- * build an element with. Nothing here may run before a component renders.
- */
-function iconPaths(name: IconName): ReactNode {
-  switch (name) {
-    case "grip":
-      return (
-        <>
-          <circle cx="9" cy="6" r="1" />
-          <circle cx="9" cy="12" r="1" />
-          <circle cx="9" cy="18" r="1" />
-          <circle cx="15" cy="6" r="1" />
-          <circle cx="15" cy="12" r="1" />
-          <circle cx="15" cy="18" r="1" />
-        </>
-      );
-    case "up":
-      return <path d="M12 19V5M5 12l7-7 7 7" />;
-    case "down":
-      return <path d="M12 5v14M19 12l-7 7-7-7" />;
-    case "left":
-      return <path d="M19 12H5M12 19l-7-7 7-7" />;
-    case "right":
-      return <path d="M5 12h14M12 5l7 7-7 7" />;
-    case "pencil":
-      return (
-        <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5ZM15 5l4 4" />
-      );
-    case "trash":
-      return (
-        <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6" />
-      );
-    case "plus":
-      return <path d="M5 12h14M12 5v14" />;
-    case "blocks":
-      return (
-        <>
-          <rect width="7" height="7" x="14" y="3" rx="1" />
-          <path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3" />
-        </>
-      );
-  }
-}
-
-function Icon({ name }: { name: IconName }) {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {iconPaths(name)}
-    </svg>
   );
 }

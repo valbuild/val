@@ -17,6 +17,11 @@
  *   behind what this tab saw live. A replay can add, never take away
  *   (`replayed`).
  *
+ * Between two finished steps the bar moves too, by what the assistant
+ * really did: each of its tool calls that ends fills part of what is left
+ * of the step's segment (`within`). It never fills it: only the step
+ * reported done does. Nothing here moves with time.
+ *
  * Pure, so each of those is a unit test.
  */
 
@@ -42,6 +47,11 @@ export type BuildProgress = {
   base: number;
   /** The steps that were done then: they share `base`. */
   baseIds: ReadonlySet<string>;
+  /**
+   * How much of the segment being filled is full, 0 to 1 and never 1: the
+   * step being worked on, or, before there is a plan, the bar's start.
+   */
+  within: number;
 };
 
 export const NO_PROGRESS: BuildProgress = {
@@ -50,12 +60,19 @@ export const NO_PROGRESS: BuildProgress = {
   plans: 0,
   base: 0,
   baseIds: new Set(),
+  within: 0,
 };
 
 /** A `report_build_steps` call, read. */
 export type BuildReport =
   | { steps: BuildStep[] }
   | { done: string; detail: string | null };
+
+/** One of the assistant's other calls ended: it did something. */
+export type BuildAction = { acted: true };
+
+/** Everything that moves the bar, live and from a transcript alike. */
+export type BuildEvent = BuildReport | BuildAction;
 
 /** What the call answers the model. */
 export type BuildStepsAnswer =
@@ -68,9 +85,55 @@ export function doneCount(progress: BuildProgress): number {
     .length;
 }
 
+/** How much of what is left of a segment one action fills. */
+const ACTION_FILLS = 0.12;
+/** The fullest a segment gets before its step is reported done. */
+const FULLEST_WITHIN = 0.9;
+
+/** The assistant did something: the segment being filled moves on. */
+export function applyAction(progress: BuildProgress): BuildProgress {
+  // Every step is done: what is left is the preview, which has its own part.
+  if (progress.plan !== null && doingStep(progress) === null) return progress;
+  return {
+    ...progress,
+    within: progress.within + (FULLEST_WITHIN - progress.within) * ACTION_FILLS,
+  };
+}
+
+/** One event, applied. */
+export function applyEvent(
+  progress: BuildProgress,
+  event: BuildEvent,
+): BuildProgress {
+  return "acted" in event
+    ? applyAction(progress)
+    : applyReport(progress, event).progress;
+}
+
+/** The step being worked on: the first not done, or `null`. */
+export function doingStep(progress: BuildProgress): string | null {
+  return (
+    (progress.plan ?? []).find((step) => !progress.finished.has(step.id))?.id ??
+    null
+  );
+}
+
 /**
- * How much of the bar is full, 0 to 1: what was full when the plan last
- * changed, and the steps done since, each an equal share of the rest.
+ * How much of the steps' bar is full, 0 to 1, with what the assistant has
+ * done of the step it is on: what the bar shows.
+ */
+export function filledFraction(progress: BuildProgress): number {
+  const doing = doingStep(progress);
+  if (doing === null) return shownFraction(progress);
+  const index = (progress.plan ?? []).findIndex((step) => step.id === doing);
+  const share = stepShares(progress)[index] ?? 0;
+  return Math.min(1, shownFraction(progress) + progress.within * share);
+}
+
+/**
+ * How much of the bar is full, 0 to 1, by the steps that are done: what was
+ * full when the plan last changed, and the steps done since, each an equal
+ * share of the rest.
  */
 export function shownFraction(progress: BuildProgress): number {
   const plan = progress.plan ?? [];
@@ -84,9 +147,11 @@ export function shownFraction(progress: BuildProgress): number {
 }
 
 /**
- * Each step's share of the bar, in the plan's order, adding up to 1: the
- * steps done before the plan last changed share what was full then, and
- * every other step an equal part of the rest.
+ * Each step's share of the bar, in the plan's order: the steps done before
+ * the plan last changed share what was full then, and every other step an
+ * equal part of the rest. They add up to 1, except when the plan changed
+ * before any step was done: what was full then is no step's, and is drawn
+ * ahead of them ({@link leadShare}).
  */
 export function stepShares(progress: BuildProgress): number[] {
   const plan = progress.plan ?? [];
@@ -104,13 +169,21 @@ export function stepShares(progress: BuildProgress): number[] {
   );
 }
 
+/** What was full that no step in the plan has: 0 but for a new first plan. */
+export function leadShare(progress: BuildProgress): number {
+  if ((progress.plan ?? []).length === 0) return 0;
+  const steps = stepShares(progress).reduce((sum, share) => sum + share, 0);
+  return Math.max(0, 1 - steps);
+}
+
 /** One call, applied: the next state, and what the model is told. */
 export function applyReport(
   progress: BuildProgress,
   report: BuildReport,
 ): { progress: BuildProgress; answer: BuildStepsAnswer } {
   if ("steps" in report) {
-    const shown = shownFraction(progress);
+    // With what was done of the step it was on: the bar does not go back.
+    const shown = filledFraction(progress);
     const ids = new Set(report.steps.map((step) => step.id));
     // Done stays done: a done step the new plan leaves out is kept ahead.
     const kept = (progress.plan ?? []).filter(
@@ -129,6 +202,7 @@ export function applyReport(
         plans: progress.plans + 1,
         base: shown,
         baseIds: new Set(finished.keys()),
+        within: 0,
       },
       answer: {
         success: true,
@@ -159,7 +233,13 @@ export function applyReport(
   const finished = new Map(progress.finished);
   // Reported twice: still one step, with the latest words for it.
   finished.set(report.done, report.detail ?? finished.get(report.done) ?? null);
-  const next = { ...progress, finished };
+  const next = {
+    ...progress,
+    finished,
+    // The next step starts empty. One done out of order leaves the step
+    // being worked on where it was.
+    within: doingStep(progress) === report.done ? 0 : progress.within,
+  };
   const left = plan.length - doneCount(next);
   return {
     progress: next,
@@ -183,12 +263,9 @@ export function applyReport(
  */
 export function replayed(
   current: BuildProgress,
-  reports: readonly BuildReport[],
+  events: readonly BuildEvent[],
 ): BuildProgress {
-  const fromTranscript = reports.reduce(
-    (state, report) => applyReport(state, report).progress,
-    NO_PROGRESS,
-  );
+  const fromTranscript = events.reduce(applyEvent, NO_PROGRESS);
   if (fromTranscript.plans > current.plans) {
     const transcriptPlan = fromTranscript.plan ?? [];
     const inTranscript = new Set(transcriptPlan.map((step) => step.id));
@@ -205,12 +282,20 @@ export function replayed(
         finished.set(id, detail);
       }
     }
-    const merged = { ...fromTranscript, plan, finished };
+    const merged = withWithin(
+      { ...fromTranscript, plan, finished },
+      fromTranscript,
+    );
     // Never less than what was shown before the replay.
-    const shown = shownFraction(current);
-    return shownFraction(merged) >= shown
+    const shown = filledFraction(current);
+    return filledFraction(merged) >= shown
       ? merged
-      : { ...merged, base: shown, baseIds: new Set(finished.keys()) };
+      : {
+          ...merged,
+          base: shown,
+          baseIds: new Set(finished.keys()),
+          within: 0,
+        };
   }
   const plan = current.plan ?? [];
   let finished: Map<string, string | null> | null = null;
@@ -221,5 +306,20 @@ export function replayed(
     finished ??= new Map(current.finished);
     finished.set(id, detail);
   }
-  return finished === null ? current : { ...current, finished };
+  const next =
+    finished === null ? current : withWithin({ ...current, finished }, current);
+  // The same plan, and the same step being worked on: the further of the two.
+  return fromTranscript.plans === next.plans &&
+    fromTranscript.within > next.within &&
+    doingStep(fromTranscript) === doingStep(next)
+    ? { ...next, within: fromTranscript.within }
+    : next;
+}
+
+/** `within` as it was in `from`, if both are on the same step; else none. */
+function withWithin(next: BuildProgress, from: BuildProgress): BuildProgress {
+  return {
+    ...next,
+    within: doingStep(next) === doingStep(from) ? from.within : 0,
+  };
 }

@@ -1,6 +1,6 @@
 {
   "name": "@valbuild/react",
-  "version": "0.165.1",
+  "version": "0.165.3",
   "private": false,
   "description": "Val - React internal helpers",
   "repository": {
@@ -20,11 +20,14 @@
     "base64-arraybuffer": "^1.0.2"
   },
   "devDependencies": {
+    "@storybook/react": "^10.5.10",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.2.18",
     "jest-environment-jsdom": "^30.5.0",
+    "prettier": "~3.8.5",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "storybook": "^10.5.10",
     "typescript": "^6.0.3"
   },
   "peerDependencies": {

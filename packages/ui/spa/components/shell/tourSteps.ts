@@ -256,4 +256,28 @@ export type TourRun = {
    * taken the Studio's own tour.
    */
   from?: "assistant";
+  /**
+   * The step to start at, by index: the assistant's `start_tour` can open
+   * the editing tour at the one step that answers a question.
+   */
+  startAt?: number;
+  /**
+   * An "End tour" button beside Back and Next, as well as the X and Escape.
+   * The editing tour has one (`editingTour.ts`).
+   */
+  endButton?: boolean;
+  /**
+   * Steps that follow what is on screen, in place of `steps` while the run
+   * is up: the editing tour names the page's heading once the preview has
+   * reported it, which can be after the tour opened the preview. Same
+   * number of steps throughout, so the one shown stays the one shown.
+   * `get` returns the same array until the steps change.
+   */
+  liveSteps?: TourStepsSource;
+};
+
+/** Steps that can change while a tour is up. See `TourRun.liveSteps`. */
+export type TourStepsSource = {
+  subscribe: (listener: () => void) => () => void;
+  get: () => TourStep[];
 };

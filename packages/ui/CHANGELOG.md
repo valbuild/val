@@ -1,5 +1,43 @@
 # @valbuild/ui
 
+## 0.165.3
+
+### Patch Changes
+
+- [#1225](https://github.com/valbuild/val/pull/1225) [`23b598f`](https://github.com/valbuild/val/commit/23b598fdeef4201517ff834cd4849c0433559deb) Thanks [@freekh](https://github.com/freekh)! - The Studio's assistant can now show a one-minute tour of how editing works. When a new site's first version is ready, "Your site is ready" has a **Take a tour** button, and when someone asks how the Studio works or how to publish, the assistant opens it, at the one step that answers them where that is enough. Six short steps, each pointing at the real thing on screen: clicking the page's own heading to edit it, the same content as fields, the proposal your changes are kept in, the assistant, Publish, and writing a page together. Next, Back, End tour and Esc all work, and you can ask the assistant something mid-tour and carry on.
+
+  Whether you finished the tour or said Not now is remembered on your account, so it is not offered again in every proposal. A project that turned the Studio tour off (`studio.tour` in settings) is not offered this one either.
+
+  When you ask the assistant to write something with you, like a new page or a big section, it now asks first whether to sketch it together in the Sketchpad: it writes a first draft, highlights the parts it wants your input on, and builds it when you press Build. Say **Just build it** and it builds straight away, and stops asking in that chat.
+
+- [#1230](https://github.com/valbuild/val/pull/1230) [`ea052fd`](https://github.com/valbuild/val/commit/ea052fd85b44374b5916eeb59d90dd52c0816833) Thanks [@freekh](https://github.com/freekh)! - **A new site says "Your site is ready" once.** Reloading the Studio after your first version was done announced it again every time. Now you hear it in the visit where the site got ready, and after that the Studio opens as an ordinary proposal. If the connection drops at the moment it gets ready, the Studio keeps trying until that is saved.
+
+  **Setup no longer gets stuck on "building".** If the assistant finished, or was stopped, while the Studio was closed, the next visit now shows that: the site is ready, or it stopped and you can press **Try again**. If what the assistant made could not be built, you also get **Try again** instead of a Studio that waits for ever.
+
+  **An answer that finishes while your connection is down shows up when you are back.** The assistant used to look busy until you reloaded. This goes for every chat, not only the setup.
+
+  **Your prompt from val.build is no longer lost.** If the connection dropped, or free AI ran out, just as the Studio was sending it, the site waited for ever. Now it is sent as soon as the assistant can take it, once. If you open another chat or turn off code mode before it has gone, the Studio says that it stopped, and **Try again** sends it.
+
+  **You can edit while your first version is being built.** The Studio used to be read-only until it was done. Now only the card over the preview tells you it is being built: close it, and every field works, and Publish follows its usual checks.
+
+  **A first version that stopped no longer holds you back.** Close the card and carry on in the assistant. **Try again** stays over the preview, also after a reload, until it works or you dismiss it. If you finish it from another tab, every tab knows. If code mode was turned off in the meantime, **Try again** turns it on first.
+
+  **The "Your site is ready" label over the preview is gone.** The assistant tells you instead.
+
+  **Opening the proposal from the list shows its setup too.** While the first version is being built, it no longer matters whether you came by the link from val.build or picked the proposal yourself.
+
+  **Reloading while your first version is being built keeps the Studio in setup** from the first moment, instead of briefly showing the full Studio.
+
+- [#1231](https://github.com/valbuild/val/pull/1231) [`9762a82`](https://github.com/valbuild/val/commit/9762a82ced8d7d7a3078acf91d6728ab1b29427c) Thanks [@freekh](https://github.com/freekh)! - **You can now see what is going on while the first version of a new site is built.**
+
+  - **Your prompt card has a small window with what the assistant is doing**, one line at a time: what it read, which page it is writing and for how long, and what it says itself. "Show all" opens the whole list, and it is still there after a reload.
+  - **The progress bar shows real progress.** It moves each time the assistant has done something, and it is full only when your site can be seen: the last part is the preview being built. It used to be full while the preview was still on its way.
+  - **A long wait is explained.** If nothing has arrived for half a minute, the card says that it is still working, and if the connection to the assistant is lost, it says that it is reconnecting.
+  - **If something goes wrong, you are never stuck.** The card says what happened, with "Try again" and "Continue in the assistant", where you have the conversation and what was built. "Try again" stays there after a reload too.
+  - **Out of free AI? The card says so, with the ways to get more**: upgrade, or use a key of your own. Your prompt waits, and the build starts by itself once you have.
+  - **When your site is ready, the card says what you can do next**: continue in the assistant, take a one-minute tour, or use a coding agent of your own. "Use your own coding agent" has the steps for Claude Code, Codex, Cursor and any other agent, ready to copy. The card used to close by itself.
+  - **The page says "Opening your site…"** under the spinner while the Studio loads.
+
 ## 0.165.1
 
 ### Patch Changes

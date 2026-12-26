@@ -217,14 +217,7 @@ export type PageWorkspaceProps = {
    * the preview -- the page alone, the whole screen under a minimal top bar
    * -- and `pill` while the first version is built, in the preview's header.
    */
-  setup?:
-    | { kind: "bare" }
-    | {
-        kind: "pill";
-        pill: ReactNode;
-        /** Still building: the frame is not yet in the proposal's colour. */
-        neutral: boolean;
-      };
+  setup?: { kind: "bare" } | { kind: "pill"; pill: ReactNode };
   /** Close Content's sheet, handing the room back to the pane beside it. */
   onFoldContent?: () => void;
   /**
@@ -1051,12 +1044,7 @@ export function PageWorkspace({
       reloadable={renderCanvas !== undefined}
       onReload={onPreviewReload}
       onPageClick={() => setSelectedFieldId(null)}
-      tone={
-        codeMode &&
-        (setup === undefined || (setup.kind === "pill" && !setup.neutral))
-          ? "proposal"
-          : undefined
-      }
+      tone={codeMode && setup?.kind !== "bare" ? "proposal" : undefined}
       bare={setup?.kind === "bare"}
       headerCenter={setup?.kind === "pill" ? setup.pill : undefined}
       renderPage={(viewport) =>

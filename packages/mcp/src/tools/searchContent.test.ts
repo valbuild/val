@@ -285,6 +285,44 @@ describe("narrowing", () => {
     expect(globbed.searched.of).toBe(all.searched.of);
   });
 
+  // The glob dialect a caller can rely on. Pinned so that a bump of the
+  // matcher (minimatch 10 -> 11 was one) cannot quietly change which modules a
+  // search covers: each row is a pattern and how many modules it admits.
+  test.each<[pattern: string, admits: "one" | "two" | "all" | "allButOne"]>([
+    ["/test/*.val.ts", "all"],
+    ["/test/**/*.val.ts", "all"],
+    ["**/items.val.ts", "one"],
+    ["/test/?tems.val.ts", "one"],
+    ["/test/{items,pages}.val.ts", "two"],
+    ["/test/!(items).val.ts", "allButOne"],
+  ])("include %s admits %s", async (pattern, admits) => {
+    const { tools } = setup();
+
+    const all = (await search(tools, { queries: "First" })).searched.of;
+    const res = await search(tools, { queries: "First", include: [pattern] });
+
+    const expected = {
+      one: 1,
+      two: 2,
+      all,
+      allButOne: all - 1,
+    }[admits];
+    expect(res.searched.of).toBe(expected);
+  });
+
+  test("a glob without a directory does not match by basename", async () => {
+    // Matched against the whole module file path, so `*.val.ts` admits
+    // nothing: every module path has a directory.
+    const { tools } = setup();
+
+    const err = await callErr(tools, "search_content", {
+      queries: "First",
+      include: ["*.val.ts"],
+    });
+
+    expect(err.code).toBe("not-found");
+  });
+
   test("exclude drops matching modules", async () => {
     const { tools } = setup();
 
