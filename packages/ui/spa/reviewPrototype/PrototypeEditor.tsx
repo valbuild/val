@@ -150,9 +150,21 @@ export function PrototypeEditor({
                 </span>
               </button>
             ) : (
-              <span className="text-xs text-fg-secondary-alt">
-                Published, no changes
-              </span>
+              /*
+               * The same button, with nothing to go to: there, faintly, so
+               * the heading does not change shape between pages, and saying
+               * why on hover. `aria-disabled` rather than `disabled`, as on
+               * the top bar's Review, so the hint still shows.
+               */
+              <button
+                type="button"
+                aria-disabled
+                aria-label="Published, no changes"
+                title="Published, no changes"
+                className="grid h-7 w-7 cursor-default place-items-center rounded-md text-fg-secondary-alt opacity-35"
+              >
+                <GitCompareArrows size={13} aria-hidden />
+              </button>
             )}
           </span>
         </div>
