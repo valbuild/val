@@ -11,12 +11,21 @@
  * the whole reason to keep it as the fallback. The textarea goes on
  * `document.body` rather than into the Studio's shadow root because the
  * selection APIs `execCommand` reads are the document's.
+ *
+ * Answers whether it was copied: a browser can refuse either way, and a
+ * "Copied" said then is not true.
  */
-export function copyText(text: string): void {
+export function copyText(text: string): Promise<boolean> {
   if (typeof navigator !== "undefined" && navigator.clipboard) {
-    navigator.clipboard.writeText(text);
-    return;
+    return Promise.resolve(navigator.clipboard.writeText(text)).then(
+      () => true,
+      () => false,
+    );
   }
+  return Promise.resolve(copyBySelecting(text));
+}
+
+function copyBySelecting(text: string): boolean {
   const textarea = document.createElement("textarea");
   textarea.value = text;
   // Off-screen rather than hidden: `execCommand` will not copy from an element
@@ -28,7 +37,7 @@ export function copyText(text: string): void {
   document.body.appendChild(textarea);
   try {
     textarea.select();
-    document.execCommand("copy");
+    return document.execCommand("copy");
   } finally {
     document.body.removeChild(textarea);
   }

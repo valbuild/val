@@ -2,7 +2,6 @@ import {
   Check,
   ChevronRight,
   Circle,
-  Lock,
   RotateCcw,
   TextQuote,
   TriangleAlert,
@@ -16,24 +15,42 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { urlOf } from "@valbuild/shared/internal";
+import { useAIChatActions } from "../AIChatActionsContext";
 import { cn } from "../designSystem/cn";
 import { Avatar } from "../Avatar";
 import { StudioMark } from "../shell/ValLogo";
 import type { ShellLogo } from "../shell/types";
-import { PendingWriteHoldProvider } from "../PendingWriteHold";
-import { useAIChatActions } from "../AIChatActionsContext";
 import { usePrefersReducedMotion } from "../shell/canvas/usePrefersReducedMotion";
 import { useSiteLinks } from "../../hooks/conversationThread";
 import {
-  FIRST_VERSION_WRITES_HELD,
+  announcesReady,
+  carryOnMessage,
   closeSetupCard,
+  leaveSetup,
+  BRIEF_NOT_SENT,
   noteFirstTurnSent,
+  noteReadyOnCard,
+  noteSetupLeft,
   noteSetupReady,
   useSetupMode,
   useSetupModeFact,
   type BuildStepView,
   type SetupMode,
 } from "../../hooks/setupMode";
+import {
+  BAR_PREVIEW,
+  BAR_START,
+  BAR_STEPS,
+  READ_PROMPT,
+  useSetupBar,
+  type SetupLogLine,
+} from "../../hooks/setupLog";
+import { ReadyCard, ReadyChoicesInChat } from "./ReadyChoices";
+import { CardButton, SetupStopped, type SetupStop } from "./SetupStopped";
+import { useSetupTour } from "./setupTour";
+import { askForSetupAgain, useAskToBuild } from "./useAskToBuild";
+import { SetupWindow, useSetupWindowLines } from "./SetupWindow";
 
 /**
  * Setup mode's pieces (`hooks/setupMode.ts`), drawn where the shell puts
@@ -54,15 +71,29 @@ export type SetupChrome =
   | "card"
   /** The Studio around the preview, nothing editable, Publish locked. */
   | "building"
-  /** Built while this tab watched: the green pill stays for the visit. */
+  /**
+   * It stopped, and the card is closed: the same Studio, and the pill that
+   * says so, with Try again and a way to be done with it.
+   */
+  | "stopped"
+  /** Built while this tab watched: said in the chat, for the visit. */
   | "ready"
+  /**
+   * The address names a setup, and whether it puts the Studio in setup
+   * mode is not known yet: the setup's frame, with the card waiting. Never
+   * the Studio's own chrome, which would flash before the card.
+   */
+  | "arriving"
   | "off";
 
 export function setupChromeOf(mode: SetupMode): SetupChrome {
   if (mode.kind === "off") return "off";
+  if (mode.kind === "arriving") return "arriving";
+  // Over, whether or not content heard the card was closed.
+  if (mode.status === "ready" && !announcesReady(mode)) return "off";
   if (mode.cardOpen) return "card";
-  if (mode.status !== "ready") return "building";
-  return mode.tellReady || mode.readyHere ? "ready" : "off";
+  if (mode.status === "failed") return "stopped";
+  return mode.status === "ready" ? "ready" : "building";
 }
 
 /**
@@ -76,19 +107,19 @@ export function SetupModeDriver() {
   useEffect(() => {
     if (tell !== null) noteSetupReady(tell);
   }, [tell]);
+  // Left on this open, or on one that could not tell content.
+  const over = useSetupModeFact((mode) =>
+    mode.kind === "on" && mode.tellOver ? mode.setupId : null,
+  );
+  useEffect(() => {
+    if (over !== null) noteSetupLeft(over);
+  }, [over]);
   return null;
 }
-
-/** The words the person reads while nothing can be edited. */
-export const BEING_BUILT_NOTE = FIRST_VERSION_WRITES_HELD;
 
 /** What the composer says while the first version is built. */
 export const ASK_WHILE_BUILDING =
   "Ask now if you like: I'll make the change once the first version is done.";
-
-/** What Try again sends: the brief is in the chat already. */
-export const CARRY_ON_BUILDING =
-  "Carry on building the first version from my prompt.";
 
 /**
  * The top bar while the card is over the preview: the mark, the site's
@@ -239,14 +270,18 @@ export function PromptCard({
           <span className="ml-auto flex items-center gap-1">{right}</span>
         )}
       </div>
-      <div
-        className={cn(
-          "[overflow-wrap:anywhere]",
-          pad,
-          small ? "pt-2 text-sm leading-normal" : "pt-2.5 text-base leading-6",
-        )}
-      >
-        {brief}
+      <div className={cn(pad, small ? "pt-2" : "pt-2.5")}>
+        <div
+          className={cn(
+            "[overflow-wrap:anywhere]",
+            small
+              ? "text-sm leading-normal"
+              : // Two lines on a phone: what is going on fits under them.
+                "text-base leading-6 line-clamp-2 sm:line-clamp-none",
+          )}
+        >
+          {brief}
+        </div>
       </div>
       {picture !== null && (
         <div className={cn("flex", pad, small ? "pt-2.5" : "pt-3")}>
@@ -275,42 +310,79 @@ export function Pulse({ className }: { className?: string }) {
  * prompt as its first message; closed is the setup's, so a reload does not
  * open it again.
  */
-export function SetupPromptCard() {
+export function SetupPromptCard({
+  tour,
+}: {
+  /** For stories, which have no shell to draw the tour on. */
+  tour?: () => void;
+} = {}) {
   const mode = useSetupMode();
-  const { askAssistant } = useAIChatActions();
+  const { ask } = useAskToBuild();
   const reducedMotion = usePrefersReducedMotion();
   const [closing, setClosing] = useState(false);
+  /** What was chosen on the card, once the Studio is there in its place. */
+  const thenRef = useRef<(() => void) | null>(null);
   const setupId = mode.kind === "on" ? mode.setupId : null;
-  const close = useCallback(() => {
-    if (setupId === null || closing) return;
-    if (reducedMotion) {
-      closeSetupCard(setupId);
-      return;
-    }
-    setClosing(true);
-  }, [setupId, closing, reducedMotion]);
+  const closeThen = useCallback(
+    (then: (() => void) | null) => {
+      if (setupId === null || closing) return;
+      if (reducedMotion) {
+        closeSetupCard(setupId);
+        then?.();
+        return;
+      }
+      thenRef.current = then;
+      setClosing(true);
+    },
+    [setupId, closing, reducedMotion],
+  );
+  const close = useCallback(() => closeThen(null), [closeThen]);
   useEffect(() => {
     if (!closing || setupId === null) return;
-    const timer = setTimeout(() => closeSetupCard(setupId), CLOSE_MS);
+    const timer = setTimeout(() => {
+      closeSetupCard(setupId);
+      thenRef.current?.();
+    }, CLOSE_MS);
     return () => clearTimeout(timer);
   }, [closing, setupId]);
   const closeRef = useRef(close);
   closeRef.current = close;
+  // The coding agents, in the ready card: Esc goes back from them first.
+  const [agentsOpen, setAgentsOpen] = useState(false);
+  const agentsOpenRef = useRef(agentsOpen);
+  agentsOpenRef.current = agentsOpen;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
-      closeRef.current();
+      if (agentsOpenRef.current) setAgentsOpen(false);
+      else closeRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-  const tryAgain = useCallback(() => {
+  /*
+   * Built while the card is open: it stays, and says so, with what to go on
+   * with. Any of it closes the card for good, as Close does.
+   */
+  const readyWhileOpen = mode.kind === "on" && mode.status === "ready";
+  useEffect(() => {
+    // One on its way out offers nothing: the chat does.
+    if (readyWhileOpen && !closing) noteReadyOnCard();
+  }, [readyWhileOpen, closing]);
+  const offeredTour = useSetupTour();
+  const startTour = tour ?? offeredTour;
+  // After the card: under it there is nothing for the tour to point at.
+  const takeTour = startTour === null ? null : () => closeThen(startTour);
+  const previewError = mode.kind === "on" ? mode.previewError : null;
+  const tryAgain = useCallback(async (): Promise<void> => {
     if (setupId === null) return;
-    noteFirstTurnSent();
-    closeSetupCard(setupId);
-    askAssistant(CARRY_ON_BUILDING);
-  }, [setupId, askAssistant]);
+    // Only once it is sent: until then it is stopped, with this button.
+    await ask(carryOnMessage(previewError), () => {
+      noteFirstTurnSent();
+      closeSetupCard(setupId);
+    });
+  }, [setupId, ask, previewError]);
   if (mode.kind === "off") return null;
   return (
     <>
@@ -341,26 +413,43 @@ export function SetupPromptCard() {
               : {}),
           }}
         >
-          <PromptCard
-            size="lg"
-            brief={mode.brief}
-            picture={mode.picture}
-            meta="from val.build"
-            right={
-              <button
-                type="button"
-                aria-label="Close"
-                title="Close"
-                onClick={close}
-                className="grid h-7 w-7 place-items-center rounded-lg text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
-              >
-                <X size={15} />
-              </button>
-            }
-            footer={
-              <CardStatus mode={mode} onClose={close} onTryAgain={tryAgain} />
-            }
-          />
+          {mode.kind === "arriving" ? (
+            <ArrivingCard />
+          ) : (
+            <PromptCard
+              size="lg"
+              brief={mode.brief}
+              picture={mode.picture}
+              meta="from val.build"
+              right={
+                <button
+                  type="button"
+                  aria-label="Close"
+                  title="Close"
+                  onClick={close}
+                  className="grid h-7 w-7 place-items-center rounded-lg text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+                >
+                  <X size={15} />
+                </button>
+              }
+              footer={
+                mode.status === "ready" ? (
+                  <ReadyCard
+                    onContinue={close}
+                    onTakeTour={takeTour}
+                    agentsOpen={agentsOpen}
+                    onAgentsOpen={setAgentsOpen}
+                  />
+                ) : (
+                  <CardStatus
+                    mode={mode}
+                    onClose={close}
+                    onTryAgain={tryAgain}
+                  />
+                )
+              }
+            />
+          )}
         </div>
       </div>
     </>
@@ -368,13 +457,50 @@ export function SetupPromptCard() {
 }
 
 /**
- * What is happening when no step is: the prompt being read, before the
- * plan, or the preview being updated, after the last step.
+ * The card while the setup is read: the same card, in the same place, with
+ * its words still on their way -- so what follows fills it in rather than
+ * replacing the screen.
  */
-function waitingWords(mode: Extract<SetupMode, { kind: "on" }>): string {
-  return mode.steps.length === 0
-    ? "Reading your prompt"
-    : "Updating the preview";
+function ArrivingCard() {
+  const line = "h-3 rounded-full bg-bg-float-raised";
+  return (
+    <div
+      data-testid="setup-arriving-card"
+      aria-busy="true"
+      className="flex min-w-0 flex-col rounded-[18px] border border-border-float bg-bg-float px-[18px] pb-[18px] pt-[18px] text-left text-fg-primary shadow-2xl"
+    >
+      <div className="flex items-center gap-2 whitespace-nowrap text-xs font-medium text-fg-secondary">
+        <PromptGlyph />
+        Your prompt
+        <span className="font-normal text-fg-secondary-alt">
+          · from val.build
+        </span>
+      </div>
+      <div className="flex flex-col gap-2 pt-4" aria-hidden="true">
+        <span className={cn(line, "w-11/12")} />
+        <span className={cn(line, "w-7/12")} />
+      </div>
+      <div className="-mx-[18px] mb-1 mt-5 h-px bg-border-float" />
+      <div className="flex items-center gap-2.5 pt-2.5 text-sm">
+        <Pulse />
+        <b className="font-semibold">Opening your site</b>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What is happening when no step is: the prompt being read, before the
+ * plan, or the preview being built, after the last step.
+ */
+function waitingWords(
+  mode: Extract<SetupMode, { kind: "on" }>,
+  lines: readonly SetupLogLine[],
+): string {
+  if (mode.steps.length > 0) return "Building the preview";
+  return lines.some((line) => line.id === READ_PROMPT)
+    ? "Planning the pages"
+    : "Reading your prompt";
 }
 
 /** How long the card takes to go into the assistant. */
@@ -387,88 +513,27 @@ function CardStatus({
 }: {
   mode: Extract<SetupMode, { kind: "on" }>;
   onClose: () => void;
-  onTryAgain: () => void;
+  onTryAgain: () => Promise<void>;
 }) {
+  const lines = useSetupWindowLines(mode);
   const rule = <div className="-mx-[18px] mb-1 h-px bg-border-float" />;
-  const closeRow = (label: string, primary = false) => (
+  const closeRow = (
     <div className="mt-0.5 flex items-center gap-2">
-      <button
-        type="button"
-        onClick={onClose}
-        className={cn(
-          "inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-[13px] font-medium",
-          primary
-            ? "border-transparent bg-[#38cd98] font-semibold text-[#08130e] hover:bg-[#4fd8a7]"
-            : "border-border-float bg-bg-float-raised text-fg-primary hover:brightness-110",
-        )}
-      >
-        {label}
-      </button>
+      <CardButton onClick={onClose}>Close</CardButton>
       <kbd className="inline-grid h-[18px] min-w-5 place-items-center rounded-[5px] border border-border-float px-1 font-sans text-[10.5px] text-fg-secondary-alt">
         Esc
       </kbd>
     </div>
   );
-  if (mode.status === "ready") {
-    return (
-      <div className="flex flex-col gap-2.5" data-testid="setup-card-ready">
-        {rule}
-        <div className="flex items-center gap-2.5 text-sm">
-          <span className="grid h-5 w-5 place-items-center rounded-full bg-[#38cd98] text-[#08130e]">
-            <Check size={12} strokeWidth={3} />
-          </span>
-          <b className="font-semibold">Your site is ready</b>
-        </div>
-        <p className="m-0 text-[12.5px] leading-normal text-fg-secondary">
-          {mode.steps.length > 0
-            ? `Built the first version in ${mode.steps.length} steps. `
-            : ""}
-          Everything is editable now: click any text in the preview, or ask the
-          assistant for changes. Nothing is live until you press Publish.
-        </p>
-        {closeRow("Start editing", true)}
-      </div>
-    );
-  }
   if (mode.status === "failed") {
     return (
-      <div className="flex flex-col gap-2.5" data-testid="setup-card-failed">
-        {rule}
-        <div className="flex items-center gap-2.5 text-sm">
-          <TriangleAlert
-            size={15}
-            className="shrink-0 text-fg-warning-primary-alt"
-          />
-          <b className="font-semibold">
-            The first version could not be finished
-          </b>
-        </div>
-        {mode.failure !== null && (
-          <p className="m-0 pl-[25px] text-[12.5px] leading-normal text-fg-secondary">
-            {mode.failure}
-          </p>
-        )}
-        <p className="m-0 text-[12.5px] leading-normal text-fg-secondary-alt">
-          What was built so far is kept. Try again to let the assistant carry on
-          from there.
-        </p>
-        <div className="mt-0.5 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onTryAgain}
-            className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-full border border-transparent bg-[#38cd98] px-3.5 text-[13px] font-semibold text-[#08130e] hover:bg-[#4fd8a7]"
-          >
-            <RotateCcw size={13} /> Try again
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-9 items-center whitespace-nowrap rounded-full border border-border-float bg-bg-float-raised px-3.5 text-[13px] font-medium text-fg-primary hover:brightness-110"
-          >
-            Close
-          </button>
-        </div>
-      </div>
+      <SetupStopped
+        stop={stopOf(mode, onTryAgain)}
+        previewError={mode.previewError}
+        carryingOn={mode.carryingOn}
+        lines={lines}
+        onClose={onClose}
+      />
     );
   }
   const current = mode.current;
@@ -484,16 +549,18 @@ function CardStatus({
             Step {current.index + 1} of {current.total}
           </span>
         )}
+        {current === null && total > 0 && (
+          <span className="ml-auto text-xs text-fg-secondary-alt">
+            Almost done
+          </span>
+        )}
       </div>
       <div className="-mt-1 pl-[18px] text-[13.5px] text-fg-secondary">
-        {`${current?.doing ?? waitingWords(mode)}…`}
+        {`${current?.doing ?? waitingWords(mode, lines)}…`}
       </div>
       <BuildProgress steps={mode.steps} />
-      <p className="m-0 text-[12.5px] leading-normal text-fg-secondary-alt">
-        It is coming together behind this card. Close it to follow along with
-        the AI assistant; you can edit as soon as the first version is done.
-      </p>
-      {closeRow("Close")}
+      <SetupWindow lines={lines} />
+      {closeRow}
       <span className="sr-only" aria-live="polite">
         {current !== null
           ? `Step ${current.index + 1} of ${total}: ${current.doing}`
@@ -503,49 +570,139 @@ function CardStatus({
   );
 }
 
-/** A segment per step: done, being done, still to do. */
+/** Why it stopped, with what helps: what the card draws. */
+function stopOf(
+  mode: Extract<SetupMode, { kind: "on" }>,
+  onTryAgain: () => Promise<void>,
+): SetupStop {
+  const { unavailable } = mode;
+  switch (unavailable?.kind) {
+    case "assistant-unreachable":
+      return { ...unavailable, onTryAgain: askForSetupAgain };
+    case "no-model":
+      return { ...unavailable, onTryAgain: askForSetupAgain };
+    case "out-of-credits":
+      return { ...unavailable, onTryAgain: askForSetupAgain };
+    case "signed-out":
+      return { ...unavailable, signInHref: signInHref() };
+    case undefined:
+      return mode.buildError !== null
+        ? { kind: "preview-failed", error: mode.buildError, onTryAgain }
+        : { kind: "turn-failed", message: mode.failure, onTryAgain };
+  }
+}
+
+/** Signing in, and back to this page, which then tries again by itself. */
+function signInHref(): string {
+  return urlOf("/api/val/authorize", { redirect_to: window.location.href });
+}
+
+/**
+ * A segment per step: done, being done, still to do. Each as wide as its
+ * share, so a plan that grows gives its new steps what is left of the bar
+ * and nothing already full gets narrower (`buildProgress.ts`). Before them
+ * a short one for the time until the plan, and after them the preview's
+ * build, so the bar is full when the site can be seen and not before.
+ *
+ * It moves when something happened and not by itself: the segment being
+ * worked on is as full as the assistant's work makes it (`useSetupBar`).
+ *
+ * The space between segments is inside each column (its padding), not a
+ * grid gap: a gap is taken off the width before the shares divide it, so
+ * more segments made every full one narrower.
+ */
 function BuildProgress({ steps }: { steps: BuildStepView[] }) {
-  const segments: BuildStepView["state"][] =
-    steps.length > 0 ? steps.map((step) => step.state) : ["doing"];
+  const bar = useSetupBar();
+  const planned = steps.length > 0;
+  const allDone = planned && steps.every((step) => step.state === "done");
+  const percent = (share: number) => `${share * 100}%`;
+  // What was full before any step is drawn ahead of them (`bar.lead`), so
+  // theirs add up to less than 1: tracks that do leave the rest empty.
+  const all = steps.reduce((sum, step) => sum + step.share, 0) || 1;
   return (
     <div
-      className="grid gap-1"
-      style={{ gridTemplateColumns: `repeat(${segments.length}, 1fr)` }}
-      aria-hidden="true"
+      className="-mx-0.5 flex"
+      role="progressbar"
+      aria-label="The first version"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(bar.all * 100)}
     >
-      {segments.map((state, index) => (
-        <span key={index} className="val-build-seg" data-state={state} />
-      ))}
+      <Segment
+        width={percent(BAR_START + BAR_STEPS * bar.lead)}
+        state={planned ? "done" : "doing"}
+        fill={bar.start}
+      />
+      <div
+        className="grid min-w-0"
+        data-testid="setup-progress"
+        style={{
+          width: percent(BAR_STEPS * (1 - bar.lead)),
+          gridTemplateColumns: planned
+            ? steps.map((step) => `minmax(0, ${step.share / all}fr)`).join(" ")
+            : "minmax(0, 1fr)",
+        }}
+      >
+        {planned ? (
+          steps.map((step) => (
+            <Segment key={step.id} state={step.state} fill={bar.within} />
+          ))
+        ) : (
+          <Segment state="todo" fill={0} />
+        )}
+      </div>
+      <Segment
+        width={percent(BAR_PREVIEW)}
+        // Built before, and then more steps planned: what was full stays.
+        state={allDone || bar.preview > 0 ? "doing" : "todo"}
+        fill={bar.preview}
+      />
     </div>
   );
 }
 
+/** One segment of the bar; `fill` is how much of it is full while `doing`. */
+function Segment({
+  state,
+  fill,
+  width,
+}: {
+  state: BuildStepView["state"];
+  fill: number;
+  width?: string;
+}) {
+  return (
+    <span
+      className="flex min-w-0 px-0.5"
+      data-state={state}
+      style={width !== undefined ? { width } : undefined}
+    >
+      <span className="val-build-seg w-full" data-state={state}>
+        {state === "doing" && (
+          <span
+            className="val-build-fill"
+            style={{ width: `${Math.min(1, fill) * 100}%` }}
+          />
+        )}
+      </span>
+    </span>
+  );
+}
+
 /**
- * In the preview's header while the first version is built, and once,
- * green, when it is done.
+ * In the preview's header, once the card is closed, for as long as there is
+ * no first version: that it is built, or that it stopped, with Try again.
  */
 export function SetupBuildPill() {
   const mode = useSetupMode();
-  if (mode.kind === "off") return null;
-  if (mode.status === "ready") {
-    return (
-      <span
-        data-testid="setup-pill"
-        data-state="ready"
-        className="inline-flex h-8 items-center gap-2 rounded-full border border-[#38cd98]/40 bg-[#38cd98]/10 px-3.5 text-[0.8125rem] font-medium text-fg-primary"
-      >
-        <Check size={14} strokeWidth={2.6} className="text-[#38cd98]" />
-        Your site is ready
-      </span>
-    );
-  }
+  if (mode.kind !== "on" || mode.status === "ready") return null;
   return (
     <span
       data-testid="setup-pill"
       data-state={mode.status}
       className="inline-flex h-8 min-w-0 items-center gap-2.5 rounded-full border border-border-float bg-bg-float px-3.5 text-[0.8125rem]"
     >
-      {mode.status === "failed" ? (
+      {mode.status === "failed" && !mode.carryingOn ? (
         <TriangleAlert
           size={13}
           className="shrink-0 text-fg-warning-primary-alt"
@@ -553,14 +710,22 @@ export function SetupBuildPill() {
       ) : (
         <Pulse />
       )}
-      <span className="shrink-0 font-medium">
-        {mode.status === "failed"
-          ? "The first version stopped"
-          : "Building your site"}
+      <span className="min-w-0 truncate font-medium">
+        {mode.status !== "failed"
+          ? "Building your site"
+          : mode.carryingOn
+            ? "The assistant is working on it"
+            : mode.unavailable !== null
+              ? mode.unavailable.kind === "out-of-credits"
+                ? "Free AI is not available"
+                : "The assistant is not available"
+              : mode.buildError !== null
+                ? "The preview could not be built"
+                : "The first version stopped"}
       </span>
       {mode.status === "building" && (
-        <span className="min-w-[4.5rem] truncate text-fg-secondary">
-          {mode.current?.doing ?? waitingWords(mode)}
+        <span className="min-w-0 shrink-[99] truncate text-fg-secondary">
+          {mode.current?.doing ?? <PillDoing mode={mode} />}
         </span>
       )}
       {mode.status === "building" && mode.current !== null && (
@@ -568,103 +733,100 @@ export function SetupBuildPill() {
           {mode.current.index + 1}/{mode.current.total}
         </span>
       )}
-      {mode.status === "failed" && <TryAgainButton />}
+      {mode.status === "failed" && !mode.carryingOn && (
+        <>
+          <TryAgainButton mode={mode} />
+          <button
+            type="button"
+            aria-label="Dismiss"
+            title="Dismiss. What was built is kept."
+            onClick={() => leaveSetup(mode.setupId)}
+            className="-mr-1.5 inline-grid h-6 w-6 shrink-0 place-items-center rounded-full text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </>
+      )}
     </span>
   );
 }
 
+/** What happens now, in the pill, while no step says it. */
+function PillDoing({ mode }: { mode: Extract<SetupMode, { kind: "on" }> }) {
+  const lines = useSetupWindowLines(mode);
+  const last = lines.at(-1);
+  return (
+    <>{last?.state === "running" ? last.text : waitingWords(mode, lines)}</>
+  );
+}
+
 /** Try again, where the first version stopped: the assistant carries on. */
-function TryAgainButton() {
-  const { askAssistant } = useAIChatActions();
+function TryAgainButton({
+  mode,
+}: {
+  mode: Extract<SetupMode, { kind: "on" }>;
+}) {
+  const { ask, asking } = useAskToBuild();
+  const { openAIChat } = useAIChatActions();
+  const look =
+    "inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised disabled:opacity-60";
+  if (mode.unavailable?.kind === "signed-out") {
+    return (
+      <a href={signInHref()} className={look}>
+        Sign in
+      </a>
+    );
+  }
   return (
     <button
       type="button"
+      disabled={asking}
       onClick={() => {
-        noteFirstTurnSent();
-        askAssistant(CARRY_ON_BUILDING);
+        if (mode.unavailable !== null) {
+          // Still spent: the assistant says so, with the ways to get more.
+          if (mode.unavailable.kind === "out-of-credits") openAIChat();
+          void askForSetupAgain();
+          return;
+        }
+        void ask(carryOnMessage(mode.previewError), noteFirstTurnSent);
       }}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border-float px-2 py-0.5 text-xs font-medium text-fg-primary hover:bg-bg-float-raised"
+      className={look}
     >
       <RotateCcw size={12} /> Try again
     </button>
   );
 }
 
-/** The status bar's words while the first version is built. */
-export function SetupStatusNotice() {
-  const mode = useSetupMode();
-  if (mode.kind === "off" || mode.status === "ready") return null;
-  const done = mode.steps.filter((step) => step.state === "done").length;
-  const share = mode.steps.length === 0 ? 0 : done / mode.steps.length;
-  return (
-    <span
-      data-testid="setup-status"
-      className="flex items-center gap-3 whitespace-nowrap text-[0.8125rem] text-fg-secondary"
-    >
-      <span className="flex items-center gap-2">
-        <Pulse />
-        Building the first version
-        <span className="relative h-1 w-20 overflow-hidden rounded-full bg-bg-float-raised">
-          <span
-            className="absolute inset-y-0 left-0 rounded-full bg-[#38cd98] transition-[width] duration-700"
-            style={{ width: `${Math.max(6, share * 100)}%` }}
-          />
-        </span>
-      </span>
-      <span className="h-4 w-px bg-border-float" />
-      <span className="flex items-center gap-2">
-        <Lock size={12} aria-hidden="true" />
-        Read-only while it builds
-      </span>
-    </span>
-  );
-}
-
-/**
- * Nothing in here can be written while the first version is built: every
- * field in the Studio reads it (`AnyField`), wherever it is drawn -- the
- * editor, On this page, Settings, an override of the editor. Adds to a hold
- * from further up rather than lifting it (`PendingWriteHoldProvider`).
- */
-export function SetupHold({
-  held,
-  children,
-}: {
-  held: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <PendingWriteHoldProvider held={held}>{children}</PendingWriteHoldProvider>
-  );
-}
-
-/** Over the fields while they cannot be changed, saying why and until when. */
-export function BeingBuiltNote() {
-  return (
-    <div
-      data-testid="setup-being-built"
-      className="mb-4 flex items-start gap-2 rounded-md border border-border-float bg-bg-float-raised/60 px-2.5 py-2 text-xs leading-snug text-fg-secondary"
-    >
-      <Lock size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
-      {BEING_BUILT_NOTE}
-    </div>
-  );
-}
-
 /**
  * The build in the chat, under the prompt: what the assistant says it is
  * doing, its steps as it works through them, and once done, the steps
- * folded into one row and the site ready.
+ * folded into one row and the site ready. In an ordinary proposal later on,
+ * the folded row is all that is left of it: what was built, not that it is.
  */
-export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
+export function SetupBuildInChat({
+  mode,
+  tour,
+}: {
+  mode: SetupMode;
+  /** For stories, which have no shell to draw the tour on. */
+  tour?: () => void;
+}) {
   const [open, setOpen] = useState(false);
-  if (mode.kind === "off") return null;
+  const offeredTour = useSetupTour();
+  if (mode.kind !== "on") return null;
+  const announcing = announcesReady(mode);
+  const over = mode.status === "ready" && !announcing;
+  if (over && mode.steps.length === 0) return null;
+  const finished = mode.steps.filter((step) => step.state === "done").length;
   return (
     <div className="flex flex-col gap-3" data-testid="setup-build">
-      <div className="min-w-0 rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm leading-relaxed text-fg-primary touch:text-base">
-        Building the first version from your prompt. Look around while I work;
-        you can edit as soon as it is done.
-      </div>
+      {mode.status !== "ready" && mode.failure !== BRIEF_NOT_SENT && (
+        <div className="min-w-0 rounded-lg bg-bg-tertiary px-4 py-2.5 text-sm leading-relaxed text-fg-primary touch:text-base">
+          {mode.status === "failed"
+            ? "I started on the first version from your prompt."
+            : "Building the first version from your prompt. Look around while I work."}
+        </div>
+      )}
       {mode.status === "ready" && mode.steps.length > 0 ? (
         <div className="flex flex-col gap-1.5">
           <button
@@ -678,15 +840,51 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
               size={12}
               className={cn("transition-transform", open && "rotate-90")}
             />
-            <Check size={12} className="text-[#38cd98]" />
-            Built the first version · {mode.steps.length} steps
+            {finished === mode.steps.length ? (
+              <>
+                <Check size={12} className="text-[#38cd98]" />
+                Built the first version · {finished} steps
+              </>
+            ) : (
+              `The first version · ${finished} of ${mode.steps.length} steps`
+            )}
           </button>
           {open && <BuildSteps steps={mode.steps} />}
         </div>
       ) : (
-        mode.steps.length > 0 && <BuildSteps steps={mode.steps} />
+        mode.steps.length > 0 && (
+          <BuildSteps
+            steps={mode.steps}
+            stopped={mode.status === "failed" && !mode.carryingOn}
+          />
+        )
       )}
-      {mode.status === "ready" && (
+      {mode.status === "failed" &&
+        mode.unavailable === null &&
+        !mode.carryingOn && (
+          <div
+            data-testid="setup-stopped-in-chat"
+            className="flex flex-col items-start gap-2 rounded-lg border border-border-primary px-3.5 py-2.5 text-sm leading-relaxed"
+          >
+            <span className="flex items-center gap-2 font-semibold">
+              <TriangleAlert
+                size={14}
+                aria-hidden="true"
+                className="shrink-0 text-fg-warning-primary-alt"
+              />
+              {mode.buildError !== null
+                ? "The preview could not be built"
+                : "The first version stopped before it was finished"}
+            </span>
+            <span className="text-fg-secondary">
+              {mode.failure === BRIEF_NOT_SENT
+                ? "Your prompt has not been sent to me yet. Try again and I start on it."
+                : "What was built is kept. Ask me to fix it or to change anything, or let me carry on from here."}
+            </span>
+            <TryAgainButton mode={mode} />
+          </div>
+        )}
+      {announcing && (
         <div
           data-testid="setup-ready"
           className="flex items-center gap-2 rounded-lg border border-[#38cd98]/35 bg-[#38cd98]/[0.07] px-3.5 py-2.5 text-sm font-semibold"
@@ -697,12 +895,22 @@ export function SetupBuildInChat({ mode }: { mode: SetupMode }) {
           Your site is ready
         </div>
       )}
+      {announcing && !mode.readyOnCard && (
+        <ReadyChoicesInChat onTakeTour={tour ?? offeredTour} />
+      )}
     </div>
   );
 }
 
 /** The steps, as the assistant's tool rows are drawn. */
-export function BuildSteps({ steps }: { steps: BuildStepView[] }) {
+export function BuildSteps({
+  steps,
+  stopped = false,
+}: {
+  steps: BuildStepView[];
+  /** Nothing works on the step that was being done. */
+  stopped?: boolean;
+}) {
   return (
     <ol
       aria-label="Building the first version"
@@ -718,6 +926,8 @@ export function BuildSteps({ steps }: { steps: BuildStepView[] }) {
           <span className="grid h-4 w-3.5 shrink-0 place-items-center">
             {step.state === "done" ? (
               <Check size={13} strokeWidth={2.6} className="text-[#38cd98]" />
+            ) : step.state === "doing" && stopped ? (
+              <X size={13} className="text-fg-warning-primary-alt" />
             ) : step.state === "doing" ? (
               <Pulse className="scale-[0.8]" />
             ) : (
@@ -733,7 +943,7 @@ export function BuildSteps({ steps }: { steps: BuildStepView[] }) {
                 step.state === "todo" && "text-fg-secondary-alt",
               )}
             >
-              {step.state === "doing"
+              {step.state === "doing" && !stopped
                 ? `${step.doing}…`
                 : step.state === "done"
                   ? step.done

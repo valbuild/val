@@ -1,4 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLockAlong } from "../../../hooks/useLockAlong";
+import { useLocaleAccessAt } from "../../access/useLocaleAccessAt";
 import { Internal, SourcePath } from "@valbuild/core";
 import { replayKeysIntoField, type HeldKey } from "@valbuild/shared/internal";
 import { Search } from "lucide-react";
@@ -512,6 +514,22 @@ const CanvasFieldRow = memo(function CanvasFieldRow({
     schemaAtPath.status === "error" || schemaAtPath.status === "not-found",
     MISSING_GRACE_MS,
   );
+  /*
+   * Drawn on its own, so what its containers say has to be asked: a field
+   * under a `.readonly()` list is read-only here as it is in the list, and
+   * one outside this person's languages is read-only too (`Module` does the
+   * same for a page). A hidden one is not listed at all (`isListedPath`).
+   */
+  const lockAbove = useLockAlong(path);
+  const localeAccess = useLocaleAccessAt(path);
+  const readonly = lockAbove.readonly || localeAccess.level !== "write";
+  if (
+    lockAbove.hidden !== null ||
+    (schemaAtPath.status === "success" && schemaAtPath.data.hidden === true) ||
+    localeAccess.level === null
+  ) {
+    return null;
+  }
   return (
     <div
       // Read by the scroll-into-view effect above, which finds the row by path
@@ -569,7 +587,12 @@ const CanvasFieldRow = memo(function CanvasFieldRow({
       {schemaAtPath.status === "success" ? (
         // `compact`, because this column is a third of the workspace at most:
         // the field has to be the editor, not the editor's full layout.
-        <AnyField path={path} schema={schemaAtPath.data} compact />
+        <AnyField
+          path={path}
+          schema={schemaAtPath.data}
+          compact
+          readonly={readonly}
+        />
       ) : schemaAtPath.status === "loading" || !missingIsSettled ? (
         <FieldLoading path={path} type="module" />
       ) : schemaAtPath.status === "error" ? (

@@ -373,12 +373,16 @@ export type AiScriptStep =
    */
   | { type: "usage"; outputTokens: number; estimated?: boolean }
   /** The model thinking between two steps: nothing is sent for `ms`. */
-  | { type: "pause"; ms: number };
+  | { type: "pause"; ms: number }
+  /** The model still working until `mock.aiRelease(name)`. */
+  | { type: "hold"; name: string };
 
 export type AiScript = {
   steps: AiScriptStep[];
   /** The assistant's closing message. */
   response?: string;
+  /** The turn ends with this error (`ai_error`) in place of an answer. */
+  fail?: string;
   /** The turn's exact output tokens, sent with `ai_response`. */
   outputTokens?: number;
 };
@@ -438,6 +442,20 @@ export type MockAiState = {
     waitingOn: { name: string; onPerson: boolean } | null;
   }[];
   queuedHiddenScripts: number;
+};
+
+/** The person's free AI from Val (`aiCreditsModel.ts`). */
+export type MockCredits = {
+  active: true;
+  available: boolean;
+  percentLeft: number;
+  level: "plenty" | "low" | "out";
+  spentByPhase: { setup: number; code: number; content: number };
+  reason?: string;
+  actions: {
+    upgrade: { label: string; url: string } | null;
+    ownKey: { label: string; url: string };
+  };
 };
 
 /** A setup on val.build, for `mock.setup`. */
@@ -772,6 +790,66 @@ function mockOf(target: HttpTarget) {
       await control(target, "setup", { method: "POST", body: setup });
     },
 
+    /** Let a scripted turn go on past its `hold` named `name`. */
+    async aiRelease(name: string): Promise<void> {
+      await control(target, "ai-release", { method: "POST", body: { name } });
+    },
+
+    /**
+     * The next `count` things the Studio tells content about a setup are
+     * lost on the way: not kept, and not answered.
+     */
+    async loseSetupUpdates(count: number): Promise<void> {
+      await control(target, "setup-updates-lost", {
+        method: "POST",
+        body: { count },
+      });
+    },
+
+    /** The person's free AI, from the next time the Studio asks. */
+    async credits(
+      credits: MockCredits | null,
+      { delayMs = 0 }: { delayMs?: number } = {},
+    ): Promise<void> {
+      await control(target, "credits", {
+        method: "POST",
+        body: { credits, delayMs },
+      });
+    },
+
+    /** Other Studios on a chat are sent its turns, as home does. */
+    async relayTurns(): Promise<void> {
+      await control(target, "relay-turns", { method: "POST" });
+    },
+
+    /** The id the next sketchpad made gets, for a scripted assistant. */
+    async nextSketchpadId(id: string): Promise<void> {
+      await control(target, "sketchpad-next-id", {
+        method: "POST",
+        body: { id },
+      });
+    },
+
+    /**
+     * The person's editing tour, as content keeps it: `false` for content
+     * that does not know the messages.
+     */
+    async tour(
+      tour: { state: "completed" | "dismissed"; at: string } | null | false,
+    ): Promise<void> {
+      await control(target, "tour", { method: "POST", body: { tour } });
+    },
+
+    async tourState(): Promise<
+      { state: "completed" | "dismissed"; at: string } | null | false
+    > {
+      return (
+        await control<{
+          tour: { state: "completed" | "dismissed"; at: string } | null | false;
+        }>(target, "tour")
+      ).tour;
+    },
+
     /** The setups, with the sessions linked to each so far. */
     async setups(): Promise<
       (MockSetupInput & {
@@ -823,10 +901,14 @@ function mockOf(target: HttpTarget) {
      * assistant is unavailable, and no editor action can produce that — so a test
      * that wants to see the studio out of options has to say so here.
      */
-    async aiOffline(offline: boolean): Promise<void> {
+    async aiOffline(
+      offline: boolean,
+      /** `drop`: the connections there are, are lost as well. */
+      options: { drop?: boolean } = {},
+    ): Promise<void> {
       await control(target, "ai-offline", {
         method: "POST",
-        body: { offline },
+        body: { offline, ...options },
       });
     },
 

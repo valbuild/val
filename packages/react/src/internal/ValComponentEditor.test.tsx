@@ -17,6 +17,8 @@ import { ValComponentEditor } from "./ValComponentEditor";
 import {
   isHorizontal,
   moveTarget,
+  borderStrips,
+  outlineRect,
   relativeTo,
   slotAt,
   VAL_COMPONENT_ATTRIBUTE,
@@ -399,5 +401,38 @@ describe("arranging a list on the page", () => {
         { x: 30, y: 100 },
       ),
     ).toEqual({ top: 20, left: 50, width: 10, height: 20 });
+  });
+});
+
+describe("the outline around a component", () => {
+  const bounds = { top: 0, left: 0, right: 1000, bottom: 800 };
+
+  test("goes around the component, with room for its fields' boxes", () => {
+    expect(
+      outlineRect({ top: 100, left: 50, width: 200, height: 60 }, bounds),
+    ).toEqual({ top: 95, left: 45, width: 210, height: 70 });
+  });
+
+  test("stays in the window for a component as wide as the page", () => {
+    expect(
+      outlineRect({ top: 100, left: 0, width: 1000, height: 60 }, bounds),
+    ).toEqual({ top: 95, left: 0, width: 1000, height: 70 });
+  });
+
+  test("is not drawn at the window's edge for one scrolled past it", () => {
+    expect(
+      outlineRect({ top: -300, left: 50, width: 200, height: 1500 }, bounds),
+    ).toEqual({ top: -300, left: 45, width: 210, height: 1500 });
+  });
+
+  test("can be grabbed from its outer edge to inside the component", () => {
+    const rect = { top: 100, left: 50, width: 200, height: 60 };
+    const strips = borderStrips(rect, outlineRect(rect, bounds));
+    expect(strips).toEqual([
+      { edge: "top", style: { top: 95, left: 45, width: 210, height: 13 } },
+      { edge: "bottom", style: { top: 152, left: 45, width: 210, height: 13 } },
+      { edge: "left", style: { top: 108, left: 45, width: 13, height: 44 } },
+      { edge: "right", style: { top: 108, left: 242, width: 13, height: 44 } },
+    ]);
   });
 });

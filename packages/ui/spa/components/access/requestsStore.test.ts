@@ -10,8 +10,14 @@ const listed: ListedRequest = {
   kind: "access",
   title: "Access: Have pricing:edit",
   message: "m",
-  link: { label: "Open Access", path: "/val?panel=settings&val_access=u" },
+  link: {
+    label: "Open Access",
+    path: "/val?panel=settings&val_access=u",
+    url: null,
+  },
   want: { permissions: ["pricing:edit"] },
+  proposal: null,
+  about: null,
   status: "open",
   createdAt: "2026-12-07T10:00:00.000Z",
   resolvedAt: null,
@@ -68,7 +74,59 @@ describe("wantIsGiven", () => {
   });
 });
 
+describe("parseListedRequests, for a request about a proposal", () => {
+  test("keeps where its button goes, the proposal and what it is about", () => {
+    const [read] = parseListedRequests({
+      requests: [
+        {
+          ...listed,
+          link: { ...listed.link, url: "https://p--x.valstart.dev/val/checks" },
+          proposal: "0123456789abcdef0123",
+          about: { kind: "apply-fix", key: "r1" },
+        },
+      ],
+    });
+    expect(read).toMatchObject({
+      link: { url: "https://p--x.valstart.dev/val/checks" },
+      proposal: "0123456789abcdef0123",
+      about: { kind: "apply-fix", key: "r1" },
+    });
+  });
+});
+
 describe("createRequestsStore", () => {
+  test("a list asked for before a decline does not bring the declined request back", async () => {
+    let lists = 0;
+    let release: (requests: ListedRequest[]) => void = () => {};
+    const store = createRequestsStore({
+      list: () => {
+        lists++;
+        if (lists === 1) return Promise.resolve([listed]);
+        if (lists === 2) {
+          // The tab came back into view: this read is slow, and says what
+          // was true before the decline.
+          return new Promise((resolve) => {
+            release = resolve;
+          });
+        }
+        return Promise.resolve([{ ...listed, status: "declined" as const }]);
+      },
+      answer: async () => ({ ok: true }),
+    });
+    await store.refresh();
+    const slow = store.refresh();
+    await store.answer("r1", "declined");
+    release([listed]);
+    await slow;
+    // Asked again rather than believed.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(lists).toBe(3);
+    const state = store.get();
+    expect(state.status !== "loading" && state.requests[0]?.status).toBe(
+      "declined",
+    );
+  });
+
   test("asks once for two refreshes at the same moment", async () => {
     let asked = 0;
     const store = createRequestsStore({
