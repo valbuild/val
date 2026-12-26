@@ -44,7 +44,7 @@ describe("the content editor's prompt", () => {
     // the content editor's prompt in passing: if this fails and you meant
     // to change what a content editor's assistant is told, update the hash.
     expect(createHash("sha256").update(prompt).digest("hex")).toBe(
-      "b0a58e32bbcec46b5f04bcb80e52334dbbe55e622dea1213aa32980db88ad485",
+      "d981f13d161911b731a4f984f698252b541a066187fe7d0d7380ae7437854e45",
     );
   });
 
@@ -56,6 +56,11 @@ describe("the content editor's prompt", () => {
     expect(prompt).toContain("so a mailto: link IS possible");
     expect(prompt).toContain(
       "first add it as a new entry in the external-url-router record (the URL is the key), then link to it",
+    );
+    // A field can refuse the URL wherever it is listed; listing it then only
+    // leaves an entry behind that nothing uses.
+    expect(prompt).toContain(
+      'if they refuse the URL, adding it under "External Sites" does not help, so do not add it',
     );
   });
 

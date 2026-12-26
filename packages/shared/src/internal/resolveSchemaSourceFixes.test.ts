@@ -309,10 +309,12 @@ describe("resolveSchemaSourceFixes", () => {
     function linkMessage(
       href: string,
       routers: ValModule<Source>[],
+      // `a: true` validates with a plain `s.route()`: the same schema.
+      link: ReturnType<typeof s.route> = s.route(),
     ): string | null {
       const contact = c.define(
         "/content/contact.val.ts",
-        s.object({ text: s.richtext({ a: true }) }),
+        s.object({ text: s.richtext({ a: link }) }),
         {
           text: [
             {
@@ -406,6 +408,22 @@ describe("resolveSchemaSourceFixes", () => {
       expect(message).toContain(
         'None of the modules that list external URLs allow "mailto:" (/externalPages.val.ts allows https).',
       );
+      expect(message).not.toContain("add 'mailto:post@example.com'");
+    });
+
+    test("a page route without its slash still gets the page it meant", () => {
+      const message = linkMessage("om-oss", [pages, externalPages]) ?? "";
+      expect(message).toContain("Closest match: '/om-oss'");
+    });
+
+    test("a field whose include refuses the URL is not told to list it", () => {
+      const message =
+        linkMessage(
+          "mailto:post@example.com",
+          [pages, externalPages],
+          s.route().include(/^\//),
+        ) ?? "";
+      expect(message).toContain("This field does not accept it either");
       expect(message).not.toContain("add 'mailto:post@example.com'");
     });
 

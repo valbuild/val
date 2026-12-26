@@ -259,9 +259,13 @@ function checkRouteIsValid(
     // A URL with a scheme is an external link, and the closest PAGE route to
     // `mailto:post@example.com` is a different thing altogether: suggesting it
     // sends whoever reads this (an editor, or the assistant) to link the wrong
-    // page. Compare like with like.
-    if (isMeantAsExternalUrl(route)) {
-      allRoutes = allRoutes.filter(isMeantAsExternalUrl);
+    // page. Compare like with like. Only on a scheme, though: `om-oss` is far
+    // more likely `/om-oss` with its slash forgotten than a URL elsewhere, so
+    // a scheme-less route keeps its page suggestions.
+    if (Internal.schemeOf(route) !== null) {
+      allRoutes = allRoutes.filter(
+        (candidate) => Internal.schemeOf(candidate) !== null,
+      );
     }
     const alternatives = findSimilar(route, allRoutes);
     return {
