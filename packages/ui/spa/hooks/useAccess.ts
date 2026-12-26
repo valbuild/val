@@ -10,6 +10,7 @@ import {
   type AccessSettingsSource,
   type ResolvedAccess,
   type SerializedSchema,
+  type ValEditorUser,
 } from "@valbuild/core";
 
 /**
@@ -168,4 +169,20 @@ export const AccessRequestsContext = createContext<AccessRequests | null>(null);
 
 export function useAccessRequests(): AccessRequests | null {
   return useContext(AccessRequestsContext);
+}
+
+/**
+ * The person at the keyboard, as a component for editors is told of them
+ * (`ValEditorProps.user`). Worked out once by `ValProvider`, which has the
+ * profiles.
+ */
+export const EditorUserContext = createContext<ValEditorUser>({
+  id: null,
+  email: null,
+  name: null,
+  roles: [],
+});
+
+export function useEditorUser(): ValEditorUser {
+  return useContext(EditorUserContext);
 }

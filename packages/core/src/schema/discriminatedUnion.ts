@@ -18,7 +18,7 @@ import { SourceObject } from "../source";
 import { ModuleFilePath, SourcePath } from "../val";
 import { LiteralSchema } from "./literal";
 import { ObjectSchema, SerializedObjectSchema } from "./object";
-import { ComponentRender } from "../render";
+import { ComponentRender, EditorRender } from "../render";
 import {
   ValidationError,
   ValidationErrors,
@@ -596,6 +596,11 @@ export class DiscriminatedUnionSchema<
   ): ComponentRender<unknown> | null {
     const matched = this.matchedVariant(src);
     return matched ? matched["executeComponentRender"](src) : null;
+  }
+
+  protected override executeEditorRender(src: unknown): EditorRender | null {
+    const matched = this.matchedVariant(src);
+    return matched ? matched["executeEditorRender"](src) : null;
   }
 
   protected override declaresItemPreview(): boolean {

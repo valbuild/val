@@ -70,6 +70,7 @@ const {
   fetchValEntries,
   fetchValCount,
   fetchValDraft,
+  requireValEditor,
 } = initValContent({ ...config, external }, valModules, {
   draftMode,
   ...(e2eHttp !== undefined ? { http: e2eHttp } : {}),
@@ -113,4 +114,7 @@ export {
   fetchValCount,
   fetchValDraft,
   fetchValAnalytics,
+  // EXPERIMENTAL: who is signed in to Val, for the server functions behind the
+  // components in src/integrations
+  requireValEditor,
 };

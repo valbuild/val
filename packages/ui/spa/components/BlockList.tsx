@@ -63,6 +63,7 @@ import {
 } from "./ValFieldProvider";
 import { useValidationErrors } from "./ValErrorProvider";
 import { AnyField } from "./AnyField";
+import { ObjectWithComponent } from "./fields/ObjectWithComponent";
 import {
   DiscriminatedUnionTagSelect,
   useDiscriminatedUnion,
@@ -1450,7 +1451,7 @@ export function InlineObjectBody({
   if (itemSchema.type !== "object") {
     return null;
   }
-  return (
+  const fields = (
     <div className="flex flex-col gap-2.5">
       {Object.entries(itemSchema.items).map(([key, fieldSchema]) => {
         if (omitKeys?.includes(key)) {
@@ -1538,6 +1539,16 @@ export function InlineObjectBody({
           </div>
         );
       })}
+    </div>
+  );
+  if (itemSchema.editor === undefined) {
+    return fields;
+  }
+  return (
+    <div className="pl-2">
+      <ObjectWithComponent path={path} schema={itemSchema} readonly={readonly}>
+        <div className="-ml-2">{fields}</div>
+      </ObjectWithComponent>
     </div>
   );
 }

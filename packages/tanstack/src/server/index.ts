@@ -27,6 +27,12 @@ export {
 // but not from here, so the option could be passed and never annotated.
 export type { ValHttpMode } from "./initValServer";
 export { initValContent } from "./initValContent";
+// EXPERIMENTAL: who is editing, for an editor component's server functions
+export {
+  ValEditorError,
+  type ValEditor,
+  type ValEditorRequirement,
+} from "@valbuild/server/internal";
 export type { ValDraft } from "../ValDraft";
 export type { ValAnalytics } from "../ValAnalytics";
 export {

@@ -1,3 +1,4 @@
+import { valEditorOf } from "../valEditor";
 import {
   DEFAULT_CONTENT_HOST,
   type ValConfig,
@@ -107,6 +108,8 @@ export function createInTabVal(
     ops,
     authorize: () => true,
     authorizeToken: async () => false,
+    // Nobody signs in to a demo: its one visitor may do everything.
+    editorOf: () => valEditorOf({ ops, id: null, profiles: async () => null }),
   };
   const handle = createValRequestHandler(
     route,

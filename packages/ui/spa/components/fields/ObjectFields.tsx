@@ -11,6 +11,7 @@ import { Preview } from "../../components/Preview";
 import { FieldSourceError } from "../../components/FieldSourceError";
 import { fixCapitalization } from "../../utils/fixCapitalization";
 import { FieldNull } from "../../components/FieldNull";
+import { ObjectWithComponent } from "./ObjectWithComponent";
 import { InlineObjectPreview } from "./InlineObjectPreview";
 
 export function ObjectFields({
@@ -72,8 +73,8 @@ export function ObjectFields({
     return <FieldNull path={path} schema={schema} readonly={readonly} />;
   }
   return (
-    <div id={path}>
-      <div className={`flex flex-col ${compact ? "gap-3" : "gap-6"}`}>
+    <ObjectWithComponent path={path} schema={schema} readonly={readonly}>
+      <div id={path} className={`flex flex-col ${compact ? "gap-3" : "gap-6"}`}>
         {Object.entries(schema.items).map(([key, itemSchema]) => {
           if (itemSchema.hidden) {
             // Hidden from this person by a permission: drawn only while an
@@ -108,7 +109,7 @@ export function ObjectFields({
           );
         })}
       </div>
-    </div>
+    </ObjectWithComponent>
   );
 }
 

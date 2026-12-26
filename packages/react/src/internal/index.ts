@@ -11,6 +11,7 @@ export {
   type ValComponentPreviewResolution,
 } from "./componentPreview";
 export { ValPreviewBridgeCore } from "./ValPreviewBridgeCore";
+export { ValEditorHost } from "./ValEditorHost";
 export {
   ValComponentEditor,
   type ValComponentEditorProps,

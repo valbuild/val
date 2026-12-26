@@ -46,6 +46,9 @@ export default modules(config, [
   // EXPERIMENTAL: a page of sections linked to components with `.component()`,
   // previewed in the Studio through src/routes/val-preview.tsx.
   { def: () => import("./src/routes/_site.landing.val") },
+  // EXPERIMENTAL: sections from outside services, each chosen with a component
+  // for editors, which src/routes/val-editor.tsx renders in the Studio.
+  { def: () => import("./src/routes/_site.integrations.val") },
   // Ordinary content modules live wherever you like.
   { def: () => import("./src/content/authors.val") },
   { def: () => import("./src/content/site.val") },

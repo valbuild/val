@@ -86,6 +86,32 @@ export function resolveAccess(
   };
 }
 
+/**
+ * The names of the roles one person has: every one listed for them, by id or
+ * by email, and the ones everyone has (`default`), each once.
+ *
+ * Empty where the project has said nothing about access. That is not "no
+ * access": {@link resolveAccess} then answers `unrestricted`, so ask it what
+ * a person MAY do, and this only what they are called.
+ */
+export function rolesOf(
+  settings: SettingsSource | undefined,
+  identity: AccessIdentity,
+): string[] {
+  const access = settings?.access;
+  if (identity.kind === "local" || !access || !isAccessInEffect(access)) {
+    return [];
+  }
+  return [
+    ...new Set([
+      ...matchingMembers(access, identity).flatMap(
+        (entry) => entry.roles ?? [],
+      ),
+      ...(access.default ?? []),
+    ]),
+  ];
+}
+
 /** Whether one person holds one permission. */
 export function hasPermission(
   access: ResolvedAccess,

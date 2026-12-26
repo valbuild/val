@@ -30,7 +30,7 @@ import {
 import { FileSource } from "../source/media";
 import { GenericRichTextSourceNode, RichTextSource } from "../source/richtext";
 import { ReifiedPreview, PreviewScope, PreviewItem } from "../preview";
-import { ComponentRender } from "../render";
+import { ComponentRender, EditorRender } from "../render";
 import type { AccessFlagInput } from "../access/accessFlag";
 // import { SerializedI18nSchema } from "./future/i18n";
 // import { SerializedOneOfSchema } from "./future/oneOf";
@@ -587,6 +587,15 @@ export abstract class Schema<Src extends SelectorSource> {
   protected executeComponentRender(
     src: unknown,
   ): ComponentRender<unknown> | null {
+    void src;
+    return null;
+  }
+  /**
+   * EXPERIMENTAL: how this value is shown where it is edited
+   * (`s.object(...).render({ as: "component", ... })`), for a value whose
+   * source is `src`. A discriminated union answers for its variant.
+   */
+  protected executeEditorRender(src: unknown): EditorRender | null {
     void src;
     return null;
   }

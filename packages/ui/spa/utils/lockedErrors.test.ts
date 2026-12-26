@@ -241,3 +241,50 @@ describe("isAtOrBelow", () => {
     );
   });
 });
+
+describe("a field that a component for editors writes", () => {
+  const load = () => Promise.resolve({ default: () => null });
+  const fields = {
+    title: s.string(),
+    videoId: s.string().hidden(),
+    file: s.object({ url: s.string().readonly() }).hidden(),
+    owner: s.string().hidden({ unless: "video:owner" }),
+  };
+  const value = { title: "", videoId: "", file: { url: "" }, owner: "" };
+  const module = c.define(
+    "/video.val.ts",
+    s.object({
+      edited: s.object(fields).render({ as: "component", editor: load }),
+      shown: s.object(fields).component(load).render({ as: "component" }),
+      locked: s
+        .object(fields)
+        .render({ as: "component", editor: load })
+        .readonly(),
+    }),
+    { edited: value, shown: value, locked: value },
+  );
+  const file = "/video.val.ts" as ModuleFilePath;
+  const schema = Internal.getSchema(module)?.["executeSerialize"]();
+  const reasonAt = (at: string) => {
+    if (schema === undefined) throw new Error("no schema");
+    const seen = restricted([]).asSeenAll({ [file]: schema });
+    return lockedReasonAt(`${file}?p=${at}` as SourcePath, seen, {
+      [file]: Internal.getSource(module),
+    });
+  };
+
+  test("is not locked by a plain hidden or readonly", () => {
+    expect(reasonAt('"edited"."videoId"')).toBeNull();
+    expect(reasonAt('"edited"."file"."url"')).toBeNull();
+  });
+  test("is locked by a permission, which the component cannot pass", () => {
+    expect(reasonAt('"edited"."owner"')).toEqual({
+      kind: "permission",
+      permissions: ["video:owner"],
+    });
+  });
+  test("is locked where the component only shows, or may not write", () => {
+    expect(reasonAt('"shown"."videoId"')).toEqual({ kind: "schema" });
+    expect(reasonAt('"locked"."videoId"')).toEqual({ kind: "schema" });
+  });
+});

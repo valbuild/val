@@ -519,6 +519,142 @@ export const Route = createFileRoute("/val-preview")({
 
 `examples/tanstack/src/routes/val-preview.tsx` is a working copy.
 
+## Components for editors
+
+**Experimental.** Some content is chosen, not typed: a product in a shop, a
+place on a map, a video that has to be uploaded somewhere first. Give the
+object a component of your own for that, and Val Studio shows it where the
+object is edited:
+
+```ts
+export const productFields = s.object({
+  heading: s.string(),
+  // `.raw()`: no edit tags in a string another service is given
+  // `.hidden()`: the component writes it, and a person has no use for it
+  productId: s
+    .string()
+    .raw()
+    .validate((id) => (id ? false : "Choose a product"))
+    .hidden(),
+});
+export const product = productFields
+  .component(() => import("../components/Product")) // what a visitor gets
+  .render({
+    as: "component",
+    editor: () => import("../components/ProductPicker"), // what an editor gets
+    fields: "below", // or "above", or "tabs"
+  });
+```
+
+Leave `editor` out to show the object's own component, as a visitor gets it.
+
+```tsx
+export default function ProductPicker({
+  value,
+  onChange,
+  readonly,
+  user,
+}: ValEditorProps<t.inferSource<typeof productFields>>) {
+  // ...
+  return (
+    <button onClick={() => onChange({ ...value, productId: found.id })}>
+      {found.title}
+    </button>
+  );
+}
+```
+
+| Prop                             | What it is                                                                                           |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `value`                          | The object now, with unpublished changes in it                                                       |
+| `onChange(next)`                 | Saves it as an ordinary unpublished change. Resolves to `{ status: "ok" }`, or an error saying why   |
+| `readonly`                       | This person may not change it                                                                        |
+| `user`                           | `{ id, email, name, roles }`, to **show**. It comes from the browser, so never decide anything on it |
+| `mode`                           | `"light"` or `"dark"`, as the Studio is                                                              |
+| `expanded`, `setExpanded`        | Fill the Studio, for a service's own dialog. The component stays mounted                             |
+| `setBusy(text)`, `setBusy(null)` | Something is under way: the Studio shows it, and asks before the page is left                        |
+
+What is wrong with a hidden field is said under the component, so write the
+message for the person looking at the component. Use `.hidden()` or
+`.readonly()` for what the component writes, **not** with `{ unless }`: that
+is a permission, and the component then cannot write the field for someone who
+lacks it.
+
+### Looking like the Studio
+
+The page your component is in has the Studio's look as CSS variables. They
+follow light and dark, and the accent and corners of the project's settings:
+
+```css
+.picker button {
+  font: inherit;
+  color: var(--val-accent-foreground);
+  background: var(--val-accent);
+  border-radius: var(--val-radius);
+}
+```
+
+| Variable                                      | What it is                           |
+| --------------------------------------------- | ------------------------------------ |
+| `--val-background`, `--val-background-raised` | The page, and a card or a chosen row |
+| `--val-foreground`, `--val-foreground-muted`  | Text, and quieter text               |
+| `--val-border`                                | Lines and outlines                   |
+| `--val-accent`, `--val-accent-foreground`     | The main button, and the text on it  |
+| `--val-focus`                                 | The outline of what has focus        |
+| `--val-error`                                 | An error's text or outline           |
+| `--val-radius`                                | The roundness of corners             |
+| `--val-font`                                  | The Studio's `font-family`, loaded   |
+
+### What the service has, Val does not
+
+An unpublished change in Val can be discarded; a video uploaded to a service
+is there at once, and stays. So let the component **add and choose, never
+change or delete**, and link to where the service's things are managed: what
+is deleted there may be on a published page. For the same reason, let the
+component a visitor gets cope with something that is gone.
+
+### The route
+
+The component runs in your app, on one route the Studio loads in a frame. Add
+it outside the layout that holds `ValProvider`:
+
+```tsx
+// src/routes/val-editor.tsx
+export const Route = createFileRoute("/val-editor")({
+  ssr: false,
+  component: () => <ValEditorHost valModules={valModules} />,
+});
+```
+
+### Who is asking
+
+A server function is a public address: anyone can call it, signed in or not.
+So start every one that uses a service's key with `requireValEditor`, from
+`initValContent`:
+
+```ts
+const searchProducts = createServerFn()
+  .validator((query: string) => query)
+  .handler(async ({ data }) => {
+    const editor = await requireValEditor(); // or ({ role: "marketing" }), ({ permission: "prices:edit" })
+    editor.id; // who made the change, in Val
+    editor.email;
+    editor.roles; // from the project's access settings
+    return shop.search(data);
+  });
+```
+
+It throws a `ValEditorError` for someone who is not signed in, or has none of
+what was asked for. `getValEditor()` answers `null` instead. A project with no
+access settings has no roles, and everyone signed in may do everything, as in
+the Studio. So does local development, where nobody signs in: `local` is then
+`true`, and `email` and `name` are `null`.
+
+`examples/tanstack/src/integrations` has a map, a Shopify product, a Mux
+upload, Cloudinary's library, YouTube, a HubSpot form and a post on X, each
+against a fake of the service. An mp3 needs no service: it is an `s.file()`,
+shown beside its fields in the player visitors get.
+
 ## Content analytics
 
 Val can count which content your visitors see. On a site Val hosts it is

@@ -295,6 +295,7 @@ test("a draft request asks whether the chain moved once, whatever it reads", asy
         ops,
         authorize: () => true,
         authorizeToken: async () => false,
+        editorOf: async () => null,
       }),
     session: undefined,
     modules: true,

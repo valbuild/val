@@ -11,13 +11,16 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as SiteRouteImport } from './routes/_site'
 import { Route as ValRouteRouteImport } from './routes/val/route'
+import { Route as ValEditorRouteImport } from './routes/val-editor'
 import { Route as ValPreviewRouteImport } from './routes/val-preview'
 import { Route as SiteIndexRouteImport } from './routes/_site.index'
 import { Route as SiteDashboardRouteImport } from './routes/_site.dashboard'
+import { Route as SiteIntegrationsRouteImport } from './routes/_site.integrations'
 import { Route as SiteLandingRouteImport } from './routes/_site.landing'
 import { Route as SiteLoginRouteImport } from './routes/_site.login'
 import { Route as SiteProductsRouteImport } from './routes/_site.products'
 import { Route as SiteShowcaseRouteImport } from './routes/_site.showcase'
+import { Route as MockSplatRouteImport } from './routes/mock.$'
 import { Route as ValIndexRouteImport } from './routes/val/index'
 import { Route as ValSplatRouteImport } from './routes/val/$'
 import { Route as SiteBlogsBlogRouteImport } from './routes/_site.blogs.$blog'
@@ -38,6 +41,11 @@ const ValRouteRoute = ValRouteRouteImport.update({
   path: '/val',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ValEditorRoute = ValEditorRouteImport.update({
+  id: '/val-editor',
+  path: '/val-editor',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ValPreviewRoute = ValPreviewRouteImport.update({
   id: '/val-preview',
   path: '/val-preview',
@@ -51,6 +59,11 @@ const SiteIndexRoute = SiteIndexRouteImport.update({
 const SiteDashboardRoute = SiteDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => SiteRoute,
+} as any)
+const SiteIntegrationsRoute = SiteIntegrationsRouteImport.update({
+  id: '/integrations',
+  path: '/integrations',
   getParentRoute: () => SiteRoute,
 } as any)
 const SiteLandingRoute = SiteLandingRouteImport.update({
@@ -72,6 +85,11 @@ const SiteShowcaseRoute = SiteShowcaseRouteImport.update({
   id: '/showcase',
   path: '/showcase',
   getParentRoute: () => SiteRoute,
+} as any)
+const MockSplatRoute = MockSplatRouteImport.update({
+  id: '/mock/$',
+  path: '/mock/$',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ValIndexRoute = ValIndexRouteImport.update({
   id: '/',
@@ -128,12 +146,15 @@ const SiteChar123LocaleChar125NewsSlugRoute =
 export interface FileRoutesByFullPath {
   '/val': typeof ValRouteRouteWithChildren
   '/': typeof SiteIndexRoute
+  '/val-editor': typeof ValEditorRoute
   '/val-preview': typeof ValPreviewRoute
   '/dashboard': typeof SiteDashboardRoute
+  '/integrations': typeof SiteIntegrationsRoute
   '/landing': typeof SiteLandingRoute
   '/login': typeof SiteLoginRoute
   '/products': typeof SiteProductsRoute
   '/showcase': typeof SiteShowcaseRoute
+  '/mock/$': typeof MockSplatRoute
   '/val/$': typeof ValSplatRoute
   '/val/': typeof ValIndexRoute
   '/blogs/$blog': typeof SiteBlogsBlogRoute
@@ -146,12 +167,15 @@ export interface FileRoutesByFullPath {
   '/{-$locale}/news/$slug': typeof SiteChar123LocaleChar125NewsSlugRoute
 }
 export interface FileRoutesByTo {
+  '/val-editor': typeof ValEditorRoute
   '/val-preview': typeof ValPreviewRoute
   '/dashboard': typeof SiteDashboardRoute
+  '/integrations': typeof SiteIntegrationsRoute
   '/landing': typeof SiteLandingRoute
   '/login': typeof SiteLoginRoute
   '/products': typeof SiteProductsRoute
   '/showcase': typeof SiteShowcaseRoute
+  '/mock/$': typeof MockSplatRoute
   '/val/$': typeof ValSplatRoute
   '/': typeof SiteIndexRoute
   '/val': typeof ValIndexRoute
@@ -168,12 +192,15 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/val': typeof ValRouteRouteWithChildren
   '/_site': typeof SiteRouteWithChildren
+  '/val-editor': typeof ValEditorRoute
   '/val-preview': typeof ValPreviewRoute
   '/_site/dashboard': typeof SiteDashboardRoute
+  '/_site/integrations': typeof SiteIntegrationsRoute
   '/_site/landing': typeof SiteLandingRoute
   '/_site/login': typeof SiteLoginRoute
   '/_site/products': typeof SiteProductsRoute
   '/_site/showcase': typeof SiteShowcaseRoute
+  '/mock/$': typeof MockSplatRoute
   '/val/$': typeof ValSplatRoute
   '/_site/': typeof SiteIndexRoute
   '/val/': typeof ValIndexRoute
@@ -191,12 +218,15 @@ export interface FileRouteTypes {
   fullPaths:
     | '/val'
     | '/'
+    | '/val-editor'
     | '/val-preview'
     | '/dashboard'
+    | '/integrations'
     | '/landing'
     | '/login'
     | '/products'
     | '/showcase'
+    | '/mock/$'
     | '/val/$'
     | '/val/'
     | '/blogs/$blog'
@@ -209,12 +239,15 @@ export interface FileRouteTypes {
     | '/{-$locale}/news/$slug'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/val-editor'
     | '/val-preview'
     | '/dashboard'
+    | '/integrations'
     | '/landing'
     | '/login'
     | '/products'
     | '/showcase'
+    | '/mock/$'
     | '/val/$'
     | '/'
     | '/val'
@@ -230,12 +263,15 @@ export interface FileRouteTypes {
     | '__root__'
     | '/val'
     | '/_site'
+    | '/val-editor'
     | '/val-preview'
     | '/_site/dashboard'
+    | '/_site/integrations'
     | '/_site/landing'
     | '/_site/login'
     | '/_site/products'
     | '/_site/showcase'
+    | '/mock/$'
     | '/val/$'
     | '/_site/'
     | '/val/'
@@ -252,7 +288,9 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   ValRouteRoute: typeof ValRouteRouteWithChildren
   SiteRoute: typeof SiteRouteWithChildren
+  ValEditorRoute: typeof ValEditorRoute
   ValPreviewRoute: typeof ValPreviewRoute
+  MockSplatRoute: typeof MockSplatRoute
   ApiValSplatRoute: typeof ApiValSplatRoute
 }
 
@@ -270,6 +308,13 @@ declare module '@tanstack/react-router' {
       path: '/val'
       fullPath: '/val'
       preLoaderRoute: typeof ValRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/val-editor': {
+      id: '/val-editor'
+      path: '/val-editor'
+      fullPath: '/val-editor'
+      preLoaderRoute: typeof ValEditorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/val-preview': {
@@ -291,6 +336,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof SiteDashboardRouteImport
+      parentRoute: typeof SiteRoute
+    }
+    '/_site/integrations': {
+      id: '/_site/integrations'
+      path: '/integrations'
+      fullPath: '/integrations'
+      preLoaderRoute: typeof SiteIntegrationsRouteImport
       parentRoute: typeof SiteRoute
     }
     '/_site/landing': {
@@ -320,6 +372,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/showcase'
       preLoaderRoute: typeof SiteShowcaseRouteImport
       parentRoute: typeof SiteRoute
+    }
+    '/mock/$': {
+      id: '/mock/$'
+      path: '/mock/$'
+      fullPath: '/mock/$'
+      preLoaderRoute: typeof MockSplatRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/val/': {
       id: '/val/'
@@ -410,6 +469,7 @@ const ValRouteRouteWithChildren = ValRouteRoute._addFileChildren(
 
 interface SiteRouteChildren {
   SiteDashboardRoute: typeof SiteDashboardRoute
+  SiteIntegrationsRoute: typeof SiteIntegrationsRoute
   SiteLandingRoute: typeof SiteLandingRoute
   SiteLoginRoute: typeof SiteLoginRoute
   SiteProductsRoute: typeof SiteProductsRoute
@@ -426,6 +486,7 @@ interface SiteRouteChildren {
 
 const SiteRouteChildren: SiteRouteChildren = {
   SiteDashboardRoute: SiteDashboardRoute,
+  SiteIntegrationsRoute: SiteIntegrationsRoute,
   SiteLandingRoute: SiteLandingRoute,
   SiteLoginRoute: SiteLoginRoute,
   SiteProductsRoute: SiteProductsRoute,
@@ -445,7 +506,9 @@ const SiteRouteWithChildren = SiteRoute._addFileChildren(SiteRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   ValRouteRoute: ValRouteRouteWithChildren,
   SiteRoute: SiteRouteWithChildren,
+  ValEditorRoute: ValEditorRoute,
   ValPreviewRoute: ValPreviewRoute,
+  MockSplatRoute: MockSplatRoute,
   ApiValSplatRoute: ApiValSplatRoute,
 }
 export const routeTree = rootRouteImport

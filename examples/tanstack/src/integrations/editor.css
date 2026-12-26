@@ -1,0 +1,132 @@
+/* What the editor components here share. The colours, radius and font are the
+   Studio's own, which it sets on this page as `--val-...` variables. */
+body:has(.ie) {
+  background: transparent;
+}
+.ie {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: 100%;
+  padding: 0.75rem;
+  color: var(--val-foreground);
+  font-family: var(--val-font);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+.ie *,
+.ie *::before {
+  box-sizing: border-box;
+}
+.ie p {
+  margin: 0;
+}
+.ie img {
+  display: block;
+  object-fit: cover;
+}
+.ie input {
+  flex: 1;
+  min-width: 0;
+  height: 2.25rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--val-border);
+  border-radius: var(--val-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  /* iOS zooms the page into any smaller text field */
+  font-size: max(1em, 16px);
+}
+.ie-button {
+  flex-shrink: 0;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--val-border);
+  border-radius: var(--val-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ie-button:hover {
+  background: var(--val-background-raised);
+}
+.ie-button[data-primary] {
+  border-color: var(--val-accent);
+  background: var(--val-accent);
+  color: var(--val-accent-foreground);
+}
+.ie :focus-visible {
+  outline: 2px solid var(--val-focus);
+  outline-offset: 1px;
+}
+.ie-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.ie-chosen {
+  flex-wrap: wrap;
+}
+.ie-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.ie-name strong {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ie-quiet {
+  color: var(--val-foreground-muted);
+  font-size: 0.8125rem;
+}
+.ie-manage {
+  color: var(--val-foreground-muted);
+  font-size: 0.8125rem;
+}
+.ie-list {
+  max-height: 19rem;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--val-border);
+  border-radius: var(--val-radius);
+}
+.ie-list li + li {
+  border-top: 1px solid var(--val-border);
+}
+.ie-list button {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ie-list button:hover,
+.ie-list button[aria-current="true"] {
+  background: var(--val-background-raised);
+}
+.ie-error {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--val-radius);
+  border: 1px solid var(--val-error);
+  color: var(--val-error);
+}
+.ie-error p {
+  flex: 1;
+}

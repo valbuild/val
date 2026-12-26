@@ -55,6 +55,10 @@ export const WRITE_WHERE_YOU_ARE: ReadonlySet<string> = new Set([
  * unblock: the field is not on screen, or cannot be typed in. The error is
  * still shown, with who can fix it (`LockedErrors`).
  *
+ * Nor does a plain lock on a field that a component for editors writes
+ * ({@link isWrittenByEditor}): it is hidden because the component is how it is
+ * changed, so whoever has the component in front of them can fix it.
+ *
  * A path that cannot be resolved -- a schema that changed under it, an entry
  * not loaded -- is treated as editable, so it blocks as it always did.
  */
@@ -80,6 +84,15 @@ export function partitionLockedErrors<P extends SourcePath>(
   return { blocking, locked };
 }
 
+/**
+ * Whether what is in this object is written by its component for editors,
+ * `.render({ as: "component", editor })`, which may write a field that is
+ * hidden or read-only for everyone (`patchOfEditorChange`).
+ */
+export function isWrittenByEditor(schema: SerializedSchema): boolean {
+  return schema.type === "object" && schema.editor?.shows === "editor";
+}
+
 /** Why the field at `path` is locked for this person, or `null` if it is not. */
 export function lockedReasonAt(
   path: SourcePath,
@@ -98,18 +111,20 @@ export function lockedReasonAt(
     modulePath === "" ? [] : Internal.splitModulePath(modulePath),
   );
   let plain = false;
+  let written = false;
   const permissions = new Set<string>();
   along.forEach((node, depth) => {
+    written ||= depth > 0 && isWrittenByEditor(along[depth - 1]);
     if (node.hidden === true && depth > 0) {
       if (node.hiddenUnless === undefined) {
-        plain = true;
+        plain ||= !written;
       } else {
         for (const p of node.hiddenUnless) permissions.add(p);
       }
     }
     if (node.readonly === true) {
       if (node.readonlyUnless === undefined) {
-        plain = true;
+        plain ||= !written;
       } else {
         for (const p of node.readonlyUnless) {
           if (!WRITE_WHERE_YOU_ARE.has(p)) permissions.add(p);

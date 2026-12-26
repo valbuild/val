@@ -8,6 +8,8 @@ import { verifyValBuildToken } from "./valBuildToken";
 import { verifyJwt } from "./jwt";
 import { sessionAuth } from "./sessionAuth";
 import { isHttpOps } from "./opsKind";
+import type { ValEditor } from "./checkValEditor";
+import { profilesOf, valEditorOf } from "./valEditor";
 
 type AnyValOps = ValOpsFS | ValOpsHttp | ValOpsMemory;
 
@@ -54,6 +56,12 @@ export type ValRuntime = {
    * host decides who reads its drafts.
    */
   authorizeToken(token: string, audience: string): Promise<boolean>;
+  /**
+   * Who this session is, for the app's own server code: what an editor
+   * component's server functions ask before they use a service's key. `null`
+   * for a session {@link authorize} would refuse. See `valEditor.ts`.
+   */
+  editorOf(session: string | undefined): Promise<ValEditor | null>;
 };
 type Entry = { options: ValServerConfig; runtime: ValRuntime };
 
@@ -119,27 +127,31 @@ export function valRuntime(
     }
   }
   const ops = createValOps(valModules, options);
+  /** Whom an accepted session names (`id: null` for nobody), or `null`. */
+  const accepted = (
+    session: string | undefined,
+  ): { id: string | null } | null => {
+    const auth = sessionAuth(session, {
+      valSecret: options.valSecret,
+      requiresAuth: ops.requiresAuth,
+      verifyJwt,
+    });
+    if (auth.error !== null && auth.error !== undefined) {
+      Internal.log.debug("authentication error: ", auth.error);
+      return null;
+    }
+    const id = "id" in auth ? auth.id : null;
+    return isHttpOps(ops) && id === null ? null : { id };
+  };
+  const profiles = profilesOf(options);
   const runtime: ValRuntime = {
     ops,
-    authorOf(session) {
-      const auth = sessionAuth(session, {
-        valSecret: options.valSecret,
-        requiresAuth: ops.requiresAuth,
-        verifyJwt,
-      });
-      return "id" in auth ? auth.id : null;
-    },
-    authorize(session) {
-      const auth = sessionAuth(session, {
-        valSecret: options.valSecret,
-        requiresAuth: ops.requiresAuth,
-        verifyJwt,
-      });
-      if (auth.error !== null && auth.error !== undefined) {
-        Internal.log.debug("authentication error: ", auth.error);
-        return false;
-      }
-      return !isHttpOps(ops) || "id" in auth;
+    authorOf: (session) => accepted(session)?.id ?? null,
+    authorize: (session) => accepted(session) !== null,
+    async editorOf(session) {
+      const auth = accepted(session);
+      if (auth === null) return null;
+      return valEditorOf({ ops, id: auth.id, profiles });
     },
     async authorizeToken(token, audience) {
       if (options.mode !== "http") return false;

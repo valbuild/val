@@ -70,6 +70,8 @@ import {
   ValModules,
   VideoSource,
   hasPermission,
+  rolesOf,
+  type ValEditorUser,
 } from "@valbuild/core";
 import { deepEqual, Patch, ReadonlyJSONValue } from "@valbuild/core/patch";
 import {
@@ -114,6 +116,7 @@ import {
   AccessAdminsContext,
   AccessContext,
   AccessRequestsContext,
+  EditorUserContext,
   type AccessRequests,
 } from "../hooks/useAccess";
 import {
@@ -1670,6 +1673,26 @@ export function ValProvider({
         profilesData.status === "auth-error"),
     where: proposal !== null ? "proposal" : "main",
   });
+  // Who a component for editors is told is editing. The server never takes its
+  // word for it: it asks for itself (`requireValEditor`).
+  const editorUser = useMemo<ValEditorUser>(() => {
+    const id =
+      statProfileId ??
+      (mode === "fs" ? (Object.keys(profiles)[0] ?? null) : null);
+    const profile = id === null ? undefined : profiles[id];
+    const email = profile?.email ?? null;
+    return {
+      id,
+      email,
+      name: profile?.fullName ?? null,
+      roles: rolesOf(
+        { access: accessView.settings },
+        mode === "http"
+          ? { kind: "user", profileId: id ?? "", email }
+          : { kind: "local" },
+      ),
+    };
+  }, [statProfileId, mode, profiles, accessView.settings]);
   // The publish gate reads the schemas as this person sees them, so it does
   // not wait for an error in a field they cannot change.
   useEffect(() => {
@@ -1869,87 +1892,89 @@ export function ValProvider({
       <AccessContext.Provider value={accessView}>
         <AccessAdminsContext.Provider value={accessAdmins}>
           <AccessRequestsContext.Provider value={accessRequests}>
-            <ValHoldsContext.Provider value={holdsStore}>
-              <TooltipProvider>
-                {/*
+            <EditorUserContext.Provider value={editorUser}>
+              <ValHoldsContext.Provider value={holdsStore}>
+                <TooltipProvider>
+                  {/*
           Configured and connected are two different questions, and the studio
           answers them in two different places: whether to offer an assistant at
           all, and whether an affordance that needs a live conversation can do
           anything yet.
         */}
-                <AIChatActionsProvider
-                  /*
-                   * Shown unless the project has turned it off. An assistant nobody has
-                   * decided about is still offered: the panel is where the offer is
-                   * made, so hiding it would leave no way to accept.
-                   */
-                  isAIChatEnabled={
-                    wsEnabled && assistant !== "off" && mayUseAssistant
-                  }
-                  /*
-                   * "Online" is stricter, and deliberately: it is what decides whether
-                   * an affordance that needs a LIVE conversation is offered (mentioning
-                   * a field, chiefly), and an unconfigured assistant cannot take a
-                   * message until someone has said yes.
-                   */
-                  isAIChatOnline={
-                    wsEnabled &&
-                    isWsConnected &&
-                    assistant === "on" &&
-                    mayUseAssistant
-                  }
-                >
-                  {theme !== undefined && setTheme ? (
-                    <ValThemeProvider
-                      theme={theme}
-                      setTheme={setTheme}
-                      config={runtimeConfig}
-                      settingsTheme={settingsTheme}
-                    >
-                      <ValStoreProvider
-                        system={system}
-                        valModules={valModules ?? null}
-                        stat={storeStat}
+                  <AIChatActionsProvider
+                    /*
+                     * Shown unless the project has turned it off. An assistant nobody has
+                     * decided about is still offered: the panel is where the offer is
+                     * made, so hiding it would leave no way to accept.
+                     */
+                    isAIChatEnabled={
+                      wsEnabled && assistant !== "off" && mayUseAssistant
+                    }
+                    /*
+                     * "Online" is stricter, and deliberately: it is what decides whether
+                     * an affordance that needs a LIVE conversation is offered (mentioning
+                     * a field, chiefly), and an unconfigured assistant cannot take a
+                     * message until someone has said yes.
+                     */
+                    isAIChatOnline={
+                      wsEnabled &&
+                      isWsConnected &&
+                      assistant === "on" &&
+                      mayUseAssistant
+                    }
+                  >
+                    {theme !== undefined && setTheme ? (
+                      <ValThemeProvider
+                        theme={theme}
+                        setTheme={setTheme}
+                        config={runtimeConfig}
+                        settingsTheme={settingsTheme}
                       >
-                        <ValErrorProvider>
-                          <AutoPublishProvider>
-                            <ValPortalProvider>
-                              <ValRemoteProvider remoteFiles={remoteFiles}>
-                                <ValFieldProvider
-                                  getDirectFileUploadSettings={
-                                    getDirectFileUploadSettings
-                                  }
-                                  config={runtimeConfig}
-                                >
-                                  {/*
+                        <ValStoreProvider
+                          system={system}
+                          valModules={valModules ?? null}
+                          stat={storeStat}
+                        >
+                          <ValErrorProvider>
+                            <AutoPublishProvider>
+                              <ValPortalProvider>
+                                <ValRemoteProvider remoteFiles={remoteFiles}>
+                                  <ValFieldProvider
+                                    getDirectFileUploadSettings={
+                                      getDirectFileUploadSettings
+                                    }
+                                    config={runtimeConfig}
+                                  >
+                                    {/*
                           Tell the host page when a module's source moves, so the
                           customer's own components behind the Studio show the
                           edit rather than the committed value.
                         */}
-                                  <ValOverlayEmitter
-                                    enabled={dispatchValEvents}
-                                    pageHolds={pageHolds}
-                                    pageHoldsVersions={pageHoldsVersions}
-                                  />
-                                  <LocalModulesErrorBanner />
-                                  <HeldEditsBanner />
-                                  <ProjectLocalesProvider>
-                                    {children}
-                                  </ProjectLocalesProvider>
-                                  <StudioOutOfDateGate />
-                                </ValFieldProvider>
-                              </ValRemoteProvider>
-                            </ValPortalProvider>
-                          </AutoPublishProvider>
-                        </ValErrorProvider>
-                      </ValStoreProvider>
-                    </ValThemeProvider>
-                  ) : (
-                    children
-                  )}
-                </AIChatActionsProvider>
-              </TooltipProvider>
-            </ValHoldsContext.Provider>
+                                    <ValOverlayEmitter
+                                      enabled={dispatchValEvents}
+                                      pageHolds={pageHolds}
+                                      pageHoldsVersions={pageHoldsVersions}
+                                    />
+                                    <LocalModulesErrorBanner />
+                                    <HeldEditsBanner />
+                                    <ProjectLocalesProvider>
+                                      {children}
+                                    </ProjectLocalesProvider>
+                                    <StudioOutOfDateGate />
+                                  </ValFieldProvider>
+                                </ValRemoteProvider>
+                              </ValPortalProvider>
+                            </AutoPublishProvider>
+                          </ValErrorProvider>
+                        </ValStoreProvider>
+                      </ValThemeProvider>
+                    ) : (
+                      children
+                    )}
+                  </AIChatActionsProvider>
+                </TooltipProvider>
+              </ValHoldsContext.Provider>
+            </EditorUserContext.Provider>
           </AccessRequestsContext.Provider>
         </AccessAdminsContext.Provider>
       </AccessContext.Provider>

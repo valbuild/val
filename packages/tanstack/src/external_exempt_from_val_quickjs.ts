@@ -52,6 +52,14 @@ export {
   ValComponentEditor,
   type ValComponentEditorProps,
 } from "@valbuild/react/internal";
+// EXPERIMENTAL: the app's components for editors
+// (`s.object(...).render({ as: "component", editor })`)
+export { ValEditorHost } from "@valbuild/react/internal";
+export type {
+  EditorChangeResult,
+  ValEditorProps,
+  ValEditorUser,
+} from "@valbuild/core";
 export { Unstable_ValComponentPreview } from "./ValComponentPreview";
 export type { ValPreviewSource } from "./server/fetchValPreviewSource";
 export type { ValDraft } from "./ValDraft";
