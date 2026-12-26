@@ -19,6 +19,7 @@ import {
   type ExternalStoreSeam,
 } from "./ExternalRecords";
 import { describeStuckSave } from "../utils/describeStuckSave";
+import { partitionLockedErrors } from "../utils/lockedErrors";
 import { SchemaStore } from "./SchemaStore";
 import { SourceStore, type FetchJsonEntry } from "./SourceStore";
 import {
@@ -315,6 +316,22 @@ export type System = HostRealm &
      * `null` means nobody is known — the default, and where `fs` mode stays.
      */
     setAuthorId(authorId: string | null): void;
+    /**
+     * Tell the system how the person publishing sees the schemas
+     * (`AccessView.asSeenAll`), so the publish gate does not wait for an
+     * error in a field they cannot change (`partitionLockedErrors`).
+     *
+     * A setter for the same reason as {@link System.setMode}: access is
+     * resolved from `/stat`, the profiles and the published settings, all of
+     * which land after the system exists. Until it is set, the gate reads the
+     * schemas as they are, where only plain `.hidden()` / `.readonly()` lock
+     * a field.
+     */
+    setSchemasAsSeen(
+      asSeen: (
+        schemas: Record<ModuleFilePath, SerializedSchema>,
+      ) => Record<ModuleFilePath, SerializedSchema>,
+    ): void;
     dispose(): void;
   };
 
@@ -659,6 +676,9 @@ export function createSystem(options: SystemOptions): System {
    * the answer that was true when they were made.
    */
   let authorId: string | null = null;
+  let schemasAsSeen = (
+    schemas: Record<ModuleFilePath, SerializedSchema>,
+  ): Record<ModuleFilePath, SerializedSchema> => schemas;
   patchStore.setAuthorSource(() => authorId);
 
   /**
@@ -1696,10 +1716,22 @@ export function createSystem(options: SystemOptions): System {
            * displaying them. A gate and a display that disagree about what an
            * error is, is a Save button that does nothing and cannot say why.
            */
-          const blocking = filterBlockingValidationErrors(
+          const sources = sourceStore.allSources();
+          const surfaced = filterBlockingValidationErrors(
             result.errors,
             schemaStore.all(),
-            sourceStore.allSources(),
+            sources,
+          );
+          /*
+           * And not an error in a field the person publishing cannot change:
+           * nobody at this keyboard could unblock it. It is still shown, with
+           * who can fix it (`LockedErrorNote`), and the buttons count the
+           * same way (`useValidationErrorsByLock`).
+           */
+          const { blocking } = partitionLockedErrors(
+            surfaced,
+            schemasAsSeen(schemaStore.all()),
+            sources,
           );
           if (Object.keys(blocking).length > 0) {
             invalid.push(moduleFilePath);
@@ -1965,6 +1997,9 @@ export function createSystem(options: SystemOptions): System {
     },
     setAuthorId(next) {
       authorId = next;
+    },
+    setSchemasAsSeen(next) {
+      schemasAsSeen = next;
     },
     dispose() {
       for (const off of unsubscribe) off();

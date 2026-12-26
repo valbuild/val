@@ -7,6 +7,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { isHiddenAt } from "../../../utils/lockedErrors";
+import { useValSystem } from "../../../stores/react/SystemContext";
 import {
   Eye,
   ListTree,
@@ -711,13 +713,20 @@ export function PageWorkspace({
     });
   // A component's own fields are in its row: listed once, not twice.
   const schemas = useSchemas();
-  const listedPaths = useMemo(
-    () =>
-      schemas.status === "success"
-        ? collapseShownPaths(reportedPaths, schemas.data)
-        : reportedPaths,
-    [reportedPaths, schemas],
-  );
+  const valForLocks = useValSystem();
+  const listedPaths = useMemo(() => {
+    if (schemas.status !== "success") {
+      return reportedPaths;
+    }
+    // Not a hidden field: the page shows it, the Studio does not offer it,
+    // and listing it drew an empty card and counted it in the tab. Sources
+    // read, not subscribed to: they decide only a union's variant here.
+    const sources =
+      valForLocks === null ? {} : valForLocks.system.sourceStore.allSources();
+    return collapseShownPaths(reportedPaths, schemas.data).filter(
+      (path) => !isHiddenAt(path, schemas.data, sources),
+    );
+  }, [reportedPaths, schemas, valForLocks]);
   const fieldCount = page
     ? Object.keys(page.fields).length
     : listedPaths.length;

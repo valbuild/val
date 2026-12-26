@@ -4,6 +4,7 @@ import {
   SchemaAssertResult,
   SelectorOfSchema,
   SerializedSchema,
+  customValidatorsOfNullable,
 } from ".";
 import {
   RecordPreview,
@@ -354,6 +355,10 @@ export class RecordSchema<
    *
    * Write the check as a ternary, not as `ok || "message"`: that returns `true`
    * when the value is fine, and `true` is not one of the two answers.
+   *
+   * On a nullable field the order matters: declared before `.nullable()`, the
+   * function is skipped when the value is `null`; declared after it, it is
+   * called with `null`.
    *
    * Validation runs in the Studio as you type, in `npx val validate` and
    * before a publish.
@@ -1042,7 +1047,7 @@ export class RecordSchema<
     return new RecordSchema(
       this.item,
       true,
-      this.customValidateFunctions,
+      customValidatorsOfNullable(this.customValidateFunctions, this.opt),
       this.currentRouter,
       this.keySchema,
       this.mediaOptions,

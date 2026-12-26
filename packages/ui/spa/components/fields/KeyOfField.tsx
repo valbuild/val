@@ -754,7 +754,11 @@ export function KeyOfField({
               <AnyField
                 path={referencedItemPath}
                 schema={referencedItemSchema}
-                readonly={readonly === true}
+                // The referenced record's own read-only too: the entry is
+                // edited where it lives, and a `.readonly()` record is not.
+                readonly={
+                  readonly === true || referencedSchema?.readonly === true
+                }
                 compact
                 dense
               />
