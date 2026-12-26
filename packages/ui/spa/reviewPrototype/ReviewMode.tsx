@@ -22,6 +22,7 @@ import {
   Globe,
   Hash,
   Pencil,
+  X,
 } from "lucide-react";
 import { cn } from "../components/designSystem/cn";
 import { LeftRail } from "../components/shell/LeftRail";
@@ -78,7 +79,11 @@ type SideLabels = {
   canCompare: boolean;
 };
 
-type ActiveField = { id: string; from: "list" | "page" | "link" };
+/**
+ * The change being pointed at, and who pointed. `sheet` is stepping in the
+ * phone's change sheet, which moves the page and nothing else.
+ */
+type ActiveField = { id: string; from: "list" | "page" | "link" | "sheet" };
 
 /**
  * Review, as the whole Studio rather than a page inside it.
@@ -584,9 +589,43 @@ function DocReview({
     if (active.from !== "page" && preview) {
       pageRef.current
         ?.querySelector<HTMLElement>(`[data-site-field="${active.id}"]`)
-        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+        // Its top, not its middle: a section taller than the view, centred,
+        // puts its number -- what was tapped -- out of sight above.
+        ?.scrollIntoView({ block: "start", behavior: "smooth" });
     }
   }, [active, preview, showList]);
+
+  // Images and videos are drawn as pictures, in the list and in the sheet.
+  const renderValue = (field: FieldDiff): ReactNode | undefined => {
+    const proto = changed.find((f) => f.id === field.id);
+    if (
+      proto?.value.kind === "video" &&
+      proto.change?.before.kind === "video"
+    ) {
+      return (
+        <VideoDiff
+          before={proto.change.before.video}
+          after={proto.value.video}
+          layout={effectiveLayout}
+        />
+      );
+    }
+    if (
+      proto?.value.kind !== "image" ||
+      proto.change?.before.kind !== "image"
+    ) {
+      return undefined;
+    }
+    return (
+      <ImageDiff
+        before={proto.change.before.image}
+        after={proto.value.image}
+        layout={effectiveLayout}
+      />
+    );
+  };
+  const numberOf = (id: string) =>
+    changed.findIndex((field) => field.id === id) + 1;
 
   const list = (
     <div
@@ -701,34 +740,7 @@ function DocReview({
             layout={effectiveLayout}
             summaries={false}
             onLabelClick={(field) => onEdit(field.id)}
-            renderValue={(field) => {
-              const proto = changed.find((f) => f.id === field.id);
-              if (
-                proto?.value.kind === "video" &&
-                proto.change?.before.kind === "video"
-              ) {
-                return (
-                  <VideoDiff
-                    before={proto.change.before.video}
-                    after={proto.value.video}
-                    layout={effectiveLayout}
-                  />
-                );
-              }
-              if (
-                proto?.value.kind !== "image" ||
-                proto.change?.before.kind !== "image"
-              ) {
-                return undefined;
-              }
-              return (
-                <ImageDiff
-                  before={proto.change.before.image}
-                  after={proto.value.image}
-                  layout={effectiveLayout}
-                />
-              );
-            }}
+            renderValue={renderValue}
             renderMeta={(field) => {
               const proto = changed.find((f) => f.id === field.id);
               if (proto === undefined) return null;
@@ -736,12 +748,14 @@ function DocReview({
               // Its name and who: everything else is behind the faces.
               return (
                 <span className="flex items-center gap-1.5">
-                  {preview && (
+                  {(preview || (marked && doc.kind === "page")) && (
                     <button
                       type="button"
-                      onClick={() =>
-                        onActiveChange({ id: field.id, from: "list" })
-                      }
+                      onClick={() => {
+                        // With Preview closed, the number opens it there.
+                        if (!preview) onOpenPreview();
+                        onActiveChange({ id: field.id, from: "list" });
+                      }}
                       title="Show this change on the page"
                       aria-label={`Show change ${number} on the page`}
                       className={cn(
@@ -862,6 +876,24 @@ function DocReview({
               </div>
             </div>
           )}
+          {!showList && active !== null && active.from !== "link" && (
+            <ChangeSheet
+              field={toFieldDiffs(changed).find((f) => f.id === active.id)}
+              number={numberOf(active.id)}
+              count={changed.length}
+              layout={effectiveLayout}
+              renderValue={renderValue}
+              onStep={(by) => {
+                const at = numberOf(active.id) - 1 + by;
+                const next = changed[at];
+                if (next !== undefined) {
+                  onActiveChange({ id: next.id, from: "sheet" });
+                }
+              }}
+              onEdit={(id) => onEdit(id)}
+              onClose={() => onActiveChange(null)}
+            />
+          )}
           <PreviewToolbar
             docked={isMobile}
             side={side}
@@ -953,6 +985,68 @@ function ScaledPage({
         {children}
       </div>
     </div>
+  );
+}
+
+/**
+ * One change, over the bottom of the page, where a phone has no list beside
+ * it: tapping a number on the page opens it here, with its number and name
+ * as the list has them, and ‹ › walks the rest without leaving the page.
+ */
+function ChangeSheet({
+  field,
+  number,
+  count,
+  layout,
+  renderValue,
+  onStep,
+  onEdit,
+  onClose,
+}: {
+  field: FieldDiff | undefined;
+  number: number;
+  count: number;
+  layout: DiffLayout;
+  renderValue: (field: FieldDiff) => ReactNode | undefined;
+  onStep: (by: 1 | -1) => void;
+  onEdit: (fieldId: string) => void;
+  onClose: () => void;
+}) {
+  if (field === undefined) return null;
+  return (
+    <section
+      aria-label={`Change ${number}: ${field.label}`}
+      className="flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-border-float bg-bg-float shadow-[0_-8px_24px_rgb(0_0_0/0.35)]"
+    >
+      <div className="flex items-center gap-1 px-3 pb-1 pt-2">
+        <span className="grid h-5 min-w-5 place-items-center rounded-full bg-sky-500 px-1 text-[0.625rem] font-semibold text-white">
+          {number}
+        </span>
+        <span className="ml-1 text-xs tabular-nums text-fg-secondary-alt">
+          of {count}
+        </span>
+        <span className="ml-auto flex items-center">
+          <IconButton label="Previous change" onClick={() => onStep(-1)}>
+            <ChevronLeft size={14} />
+          </IconButton>
+          <IconButton label="Next change" onClick={() => onStep(1)}>
+            <ChevronRight size={14} />
+          </IconButton>
+          <IconButton label="Close this change" onClick={onClose}>
+            <X size={14} />
+          </IconButton>
+        </span>
+      </div>
+      <div className="min-h-0 overflow-y-auto px-3 pb-3 scrollbar-slim">
+        <DiffFields
+          fields={[field]}
+          layout={layout}
+          summaries={false}
+          onLabelClick={(f) => onEdit(f.id)}
+          renderValue={renderValue}
+        />
+      </div>
+    </section>
   );
 }
 

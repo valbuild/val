@@ -114,7 +114,7 @@ function Marked({
     <div
       data-site-field={fieldId}
       className={cn(
-        "relative rounded outline outline-2 outline-offset-4",
+        "relative scroll-mt-6 rounded outline outline-2 outline-offset-4",
         active ? "outline-sky-500" : "outline-sky-500/50",
       )}
     >
