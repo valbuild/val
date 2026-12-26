@@ -12,6 +12,7 @@ import type {
   ValueDiff,
 } from "../diff/types";
 import { profiles as reviewProfiles } from "../reviewPage/fixtures";
+import { ASSISTANT, COVER, OFFICE, TEAM } from "./mockImages";
 
 /**
  * Content for the review prototype: the Shell's own mock site, with a publish
@@ -32,9 +33,20 @@ export const LINUS = "profile-linus";
 export type ProtoValue =
   | { kind: "text"; text: string }
   | { kind: "textarea"; text: string }
-  | { kind: "image"; name: string; note: string; tint: string }
+  | { kind: "image"; image: ProtoImage }
   | { kind: "list"; items: ProtoItem[] }
   | { kind: "richtext"; blocks: ProtoBlock[] };
+
+/** A picture, as an image field holds it. */
+export type ProtoImage = {
+  name: string;
+  /** Its size: `2400 × 1260`. */
+  note: string;
+  src: string;
+  alt: string;
+  /** Where the crop centres, from 0 to 1 across and down. */
+  hotspot?: { x: number; y: number };
+};
 
 export type ProtoItem = { id: string; title: string; subtitle?: string };
 export type ProtoBlock = { id: string; tag: "p" | "h2"; text: string };
@@ -107,20 +119,20 @@ function changedText(
 function changedImage(
   id: string,
   label: string,
-  before: { name: string; note: string; tint: string },
-  after: { name: string; note: string; tint: string },
+  before: ProtoImage,
+  after: ProtoImage,
   meta: Meta,
 ): ProtoField {
   return {
     id,
     label,
-    value: { kind: "image", ...after },
+    value: { kind: "image", image: after },
     change: {
-      before: { kind: "image", ...before },
+      before: { kind: "image", image: before },
       diff: {
         kind: "media",
-        before: { url: null, name: before.name, note: before.note },
-        after: { url: null, name: after.name, note: after.note },
+        before: { url: before.src, name: before.name, note: before.note },
+        after: { url: after.src, name: after.name, note: after.note },
       },
       ...meta,
     },
@@ -268,15 +280,43 @@ function same(
   return { id, label, value, hint };
 }
 
-const HERO_BEFORE = {
+// A different picture, and new alt text to go with it.
+const HERO_BEFORE: ProtoImage = {
   name: "hero_a1b2c.png",
   note: "2400 × 1260",
-  tint: "#cdd5e0",
+  src: OFFICE,
+  alt: "An office",
 };
-const HERO_AFTER = {
+const HERO_AFTER: ProtoImage = {
   name: "hero_team_7f3e1.webp",
   note: "2400 × 1260",
-  tint: "#9be7d6",
+  src: TEAM,
+  alt: "Two people reviewing a change together",
+};
+
+// The same picture, cropped around its subject instead of its middle.
+const COVER_BEFORE: ProtoImage = {
+  name: "cover_9d2e4.webp",
+  note: "2400 × 1260",
+  src: COVER,
+  alt: "A writer at her desk",
+  hotspot: { x: 0.5, y: 0.5 },
+};
+const COVER_AFTER: ProtoImage = {
+  ...COVER_BEFORE,
+  hotspot: { x: 0.19, y: 0.45 },
+};
+
+// Alt text written for a picture that had none.
+const ASSISTANT_BEFORE: ProtoImage = {
+  name: "assistant_c71a0.webp",
+  note: "2400 × 1260",
+  src: ASSISTANT,
+  alt: "",
+};
+const ASSISTANT_AFTER: ProtoImage = {
+  ...ASSISTANT_BEFORE,
+  alt: "A chat where the assistant is asked to shorten a heading",
 };
 
 const homeBodyBefore: ProtoBlock[] = [
@@ -444,6 +484,10 @@ const changedDocs: ProtoDoc[] = [
         { authorIds: [ADA], when: "yesterday" },
         { multiline: true },
       ),
+      changedImage("cover", "Cover image", COVER_BEFORE, COVER_AFTER, {
+        authorIds: [LINUS],
+        when: "2 h ago",
+      }),
       same("author", "Author", text("The Val team")),
     ],
   },
@@ -459,6 +503,13 @@ const changedDocs: ProtoDoc[] = [
         "AI assistant",
         "AI that edits like an editor",
         { authorIds: [LINUS], when: "5 h ago" },
+      ),
+      changedImage(
+        "illustration",
+        "Illustration",
+        ASSISTANT_BEFORE,
+        ASSISTANT_AFTER,
+        { authorIds: [ADA], when: "5 h ago" },
       ),
       same(
         "summary",

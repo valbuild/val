@@ -163,18 +163,21 @@ function SiteValue({
           {value.text}
         </p>
       );
-    case "image":
+    case "image": {
+      // Cropped around its focal point, as a site would draw it.
+      const at = value.image.hotspot ?? { x: 0.5, y: 0.5 };
       return (
-        <div
+        <img
+          src={value.image.src}
+          alt={value.image.alt}
           className={cn(
-            "grid place-items-center rounded-md text-xs text-[#46505e]",
+            "block w-full rounded-md object-cover",
             device === "desktop" ? "h-56" : "h-36",
           )}
-          style={{ background: value.tint }}
-        >
-          {value.name}
-        </div>
+          style={{ objectPosition: `${at.x * 100}% ${at.y * 100}%` }}
+        />
       );
+    }
     case "richtext":
       return (
         <div className="flex max-w-[62ch] flex-col gap-3">

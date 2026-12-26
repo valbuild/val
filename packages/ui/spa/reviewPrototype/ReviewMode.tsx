@@ -52,6 +52,7 @@ import {
   type ProtoDoc,
   type ProtoField,
 } from "./fixtures";
+import { ImageDiff } from "./ImageDiff";
 import { SitePage } from "./SitePage";
 
 type Destination = "pages" | "data";
@@ -660,6 +661,22 @@ function DocReview({
           <DiffFields
             fields={toFieldDiffs(changed)}
             layout={effectiveLayout}
+            renderValue={(field) => {
+              const proto = changed.find((f) => f.id === field.id);
+              if (
+                proto?.value.kind !== "image" ||
+                proto.change?.before.kind !== "image"
+              ) {
+                return undefined;
+              }
+              return (
+                <ImageDiff
+                  before={proto.change.before.image}
+                  after={proto.value.image}
+                  layout={effectiveLayout}
+                />
+              );
+            }}
             renderMeta={(field) => {
               const proto = changed.find((f) => f.id === field.id);
               if (proto === undefined) return null;

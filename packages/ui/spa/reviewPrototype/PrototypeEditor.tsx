@@ -11,6 +11,7 @@ import {
 import { cn } from "../components/designSystem/cn";
 import { ProfileAvatar } from "../components/Avatar";
 import { DiffValueView } from "../diff/DiffValue";
+import { ImageDiff } from "./ImageDiff";
 import { listItemChange, type ListItemDiff } from "../diff/types";
 import {
   changedFields,
@@ -255,7 +256,15 @@ function EditorField({
             <p className="mb-1.5 text-[0.6875rem] text-fg-secondary-alt">
               Since it was published
             </p>
-            <DiffValueView value={change.diff} layout="inline" />
+            {field.value.kind === "image" && change.before.kind === "image" ? (
+              <ImageDiff
+                before={change.before.image}
+                after={field.value.image}
+                layout="inline"
+              />
+            ) : (
+              <DiffValueView value={change.diff} layout="inline" />
+            )}
           </div>
         )}
     </section>
@@ -284,21 +293,40 @@ function FieldInput({
           {value.text}
         </Box>
       );
-    case "image":
+    case "image": {
+      const { image } = value;
+      const at = image.hotspot;
       return (
-        <div className="flex gap-3">
-          <div
-            className="grid h-24 w-40 place-items-center rounded-md border border-border-float text-[0.625rem] text-[#3b4452]"
-            style={{ background: value.tint }}
-          >
-            {value.name}
+        <div className="flex flex-wrap gap-3">
+          <div className="relative w-44 shrink-0 overflow-hidden rounded-md border border-border-float">
+            <img
+              src={image.src}
+              alt={image.alt}
+              className="block aspect-[1.9] w-full object-cover"
+            />
+            {at !== undefined && (
+              <span
+                title="Focal point"
+                className="absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white ring-2 ring-black/40"
+                style={{ left: `${at.x * 100}%`, top: `${at.y * 100}%` }}
+              />
+            )}
           </div>
-          <div className="space-y-1 pt-1 text-xs text-fg-secondary-alt">
-            <p className="font-mono">/public/val/{value.name}</p>
-            <p>{value.note}</p>
+          <div className="min-w-0 flex-1 space-y-1.5 text-xs text-fg-secondary-alt">
+            <p className="truncate font-mono">/public/val/{image.name}</p>
+            <p>{image.note}</p>
+            <label className="block">
+              <span className="mb-0.5 block">Alt text</span>
+              <span className="block min-h-8 rounded-md border border-border-float bg-bg-float px-2 py-1.5 text-[0.8125rem] text-fg-primary">
+                {image.alt || (
+                  <span className="text-fg-secondary-alt">None</span>
+                )}
+              </span>
+            </label>
           </div>
         </div>
       );
+    }
     case "richtext":
       return (
         <Box>

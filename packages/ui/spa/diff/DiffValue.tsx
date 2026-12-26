@@ -43,12 +43,18 @@ export function DiffFields({
   fields,
   layout,
   renderMeta,
+  renderValue,
   nested = false,
 }: {
   fields: FieldDiff[];
   layout: DiffLayout;
   /** What sits at the end of a field's heading: who changed it, its history. */
   renderMeta?: (field: FieldDiff) => ReactNode;
+  /**
+   * A field's change drawn by the caller, where it knows more than the diff
+   * does. `undefined` draws it as usual.
+   */
+  renderValue?: (field: FieldDiff) => ReactNode | undefined;
   /** Inside a list item or an object, where the headings are quieter. */
   nested?: boolean;
 }) {
@@ -94,7 +100,9 @@ export function DiffFields({
               )}
             </div>
           )}
-          <DiffValueView value={field.value} layout={layout} />
+          {renderValue?.(field) ?? (
+            <DiffValueView value={field.value} layout={layout} />
+          )}
         </section>
       ))}
     </div>
