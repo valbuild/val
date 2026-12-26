@@ -1,5 +1,20 @@
 # @valbuild/server
 
+## 0.165.4
+
+### Patch Changes
+
+- [#1236](https://github.com/valbuild/val/pull/1236) [`7f2d3eb`](https://github.com/valbuild/val/commit/7f2d3ebfcc3ca1a3827bc60e80dbf4691c400b51) Thanks [@freekh](https://github.com/freekh)! - **See which assistant chat made a change, and open it.** A change the assistant made now carries a small ✦ beside its author, in the editor, in review and in compare. In review and compare, click the author and the popover names the chat it came from, "With the assistant, in “Tighten the homepage copy”", with **Open the chat** to go back to that conversation. It is still there after a reload or when someone else opens the Studio.
+
+  On a site hosted on Val Build, the chat is named once the matching change is live on Val Build. Until then, the Studio shows these changes as before.
+
+  **The Review button is just an icon now.** With changes to publish, it shows how many. With nothing to publish, it is greyed out, and hovering it says so.
+
+- Updated dependencies [[`7f2d3eb`](https://github.com/valbuild/val/commit/7f2d3ebfcc3ca1a3827bc60e80dbf4691c400b51), [`07c6550`](https://github.com/valbuild/val/commit/07c65502c36f95cac57495b5cc5ec0d4c6208eb9), [`e1aca84`](https://github.com/valbuild/val/commit/e1aca841ff9cb5035cc9a35cb4aeb9fb32cb232d), [`a2da97b`](https://github.com/valbuild/val/commit/a2da97b7968e36f2c775d94363feefb6baa19ae0), [`3f99da0`](https://github.com/valbuild/val/commit/3f99da00a325d96d800a649fa117ad406fbbff46)]:
+  - @valbuild/ui@0.165.4
+  - @valbuild/shared@0.165.4
+  - @valbuild/core@0.165.4
+
 ## 0.165.3
 
 ### Patch Changes

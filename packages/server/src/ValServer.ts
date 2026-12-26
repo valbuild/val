@@ -3169,6 +3169,7 @@ const valServerParts = (
           parentRef: ParentRef;
           createdAt: string;
           authorId: AuthorId | null;
+          sessionId?: string | null;
           appliedAt: { commitSha: CommitSha } | null;
         }[] = [];
         for (const [patchIdS, patchData] of Object.entries(

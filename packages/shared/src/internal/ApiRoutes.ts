@@ -1958,6 +1958,12 @@ export const Api = {
                 patchId: PatchId,
                 createdAt: z.string(),
                 authorId: z.string().nullable(),
+                /*
+                 * The assistant chat that made this patch, or null when a
+                 * person made it by hand. Optional: a content service that
+                 * does not keep it says nothing, which reads as unknown.
+                 */
+                sessionId: z.string().nullable().optional(),
                 appliedAt: z.object({ commitSha: z.string() }).nullable(),
               }),
             ),
