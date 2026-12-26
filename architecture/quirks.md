@@ -232,6 +232,16 @@ lock on the CONTENT instead, so its events are judged by their real target.
 jsdom has no layout, so no unit test can see this; check it in a browser with
 the dialog portalled into a shadow root.
 
+**Radix focuses the dialog box, not its first control.** `FocusScope` focuses
+the first control and then compares `document.activeElement` to see whether it
+worked. Inside a shadow root that is the shadow host before and after, so it
+reads every success as a failure, tries the next control, and ends by focusing
+the dialog box itself. Only a dialog opened with nothing in the Studio focused
+gets its first control. So a dialog's box needs `outline-none`, or the browser
+draws its focus ring around all of it: that was the blue outline around the
+login dialog on iPhones. A dialog that wants a certain control focused has to
+focus it itself.
+
 **A Radix popup with no `container` opens OUTSIDE the shadow root, and that also
 reads as a dead button.** The default portal target is `document.body`, where
 none of Val's styles reach the menu and nothing gives it a stacking context
