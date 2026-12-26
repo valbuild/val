@@ -1,9 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import { useRef, useState } from "react";
-import { Shell, type ShellSelection } from "../components/shell/Shell";
-import { docFor, findPage, protoShellData, totalChangeCount } from "./fixtures";
-import { PrototypeEditor } from "./PrototypeEditor";
-import { ReviewMode } from "./ReviewMode";
+import { Prototype } from "./PrototypeApp";
 
 /**
  * A clickable prototype of review, in two halves.
@@ -26,106 +22,10 @@ import { ReviewMode } from "./ReviewMode";
  *
  * Content is the Shell's mock site with a publish's worth of changes on it
  * (`fixtures.ts`). Nothing is saved: Revert and Publish do nothing lasting.
+ *
+ * The harness itself is `PrototypeApp.tsx`, which also runs the prototype
+ * outside Storybook, with a list of scenes to start from.
  */
-function Prototype({
-  start,
-  location,
-  fieldId = null,
-  showChanges: initialShowChanges = false,
-  reviewPreview = false,
-  reviewFilter = "changed",
-  viewed = [],
-}: {
-  start: "edit" | "review";
-  location: string;
-  fieldId?: string | null;
-  showChanges?: boolean;
-  reviewPreview?: boolean;
-  reviewFilter?: "changed" | "all";
-  viewed?: string[];
-}) {
-  const [mode, setMode] = useState<Mode>(
-    start === "edit"
-      ? { at: "edit", location }
-      : { at: "review", location, fieldId },
-  );
-  const [showChanges, setShowChanges] = useState(initialShowChanges);
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
-  // Where the editor is now, so Review opens on the same page.
-  const current = useRef(location);
-
-  if (mode.at === "review") {
-    return (
-      <ReviewMode
-        data={protoShellData}
-        initialLocation={mode.location}
-        initialFieldId={mode.fieldId}
-        initialPreview={reviewPreview}
-        initialFilter={reviewFilter}
-        initialViewed={viewed}
-        onExit={(back) => {
-          // Back from review, the changes stay visible: that is where the
-          // reviewer's attention was.
-          setShowChanges(true);
-          setMode({ at: "edit", location: back ?? current.current });
-        }}
-      />
-    );
-  }
-
-  const openReview = (fieldId: string | null) =>
-    setMode({ at: "review", location: current.current, fieldId });
-
-  return (
-    <Shell
-      // Mounted again on the way back from review, to open on that page.
-      key={`edit:${mode.location}`}
-      data={protoShellData}
-      theme={theme}
-      onThemeChange={setTheme}
-      initialSelectionId={selectionIdOf(mode.location)}
-      pendingChanges={totalChangeCount}
-      reviewCount={totalChangeCount}
-      onCompare={() => openReview(null)}
-      onSelectionChange={(selection) => {
-        current.current = locationOf(selection);
-      }}
-      renderEditor={(selection) =>
-        selection.kind === "page" || selection.kind === "data" ? (
-          <PrototypeEditor
-            key={selection.id}
-            doc={docFor(locationOf(selection), selection.title, selection.kind)}
-            showChanges={showChanges}
-            onShowChangesChange={setShowChanges}
-            onOpenReview={(fieldId) => {
-              current.current = locationOf(selection);
-              openReview(fieldId);
-            }}
-            totalChanges={totalChangeCount}
-          />
-        ) : (
-          <p className="text-sm text-fg-secondary">
-            Media and external pages are not part of this prototype.
-          </p>
-        )
-      }
-    />
-  );
-}
-
-type Mode =
-  | { at: "edit"; location: string }
-  | { at: "review"; location: string; fieldId: string | null };
-
-/** A page is found by its URL, a data module by its file. */
-function locationOf(selection: ShellSelection): string {
-  return selection.kind === "page" ? selection.urlPath : selection.id;
-}
-
-function selectionIdOf(location: string): string {
-  return findPage(protoShellData.pages, location)?.id ?? location;
-}
-
 const meta: Meta<typeof Prototype> = {
   title: "Review (prototype)/Review",
   component: Prototype,
@@ -182,6 +82,22 @@ export const ReviewingPartWayThrough: Story = {
  */
 export const ReviewingWithPreview: Story = {
   args: { start: "review", location: "/", reviewPreview: true },
+};
+
+/**
+ * A proposal, compared with the site. Compare shows the two side by side, as
+ * the Studio can today, because the proposal is deployed at an address of its
+ * own: each side scrolls on its own, and only the proposal's side is marked,
+ * because the site is another origin.
+ */
+export const ReviewingAProposal: Story = {
+  args: {
+    start: "review",
+    location: "/",
+    reviewPreview: true,
+    reviewSide: "compare",
+    proposal: { name: "Spring campaign" },
+  },
 };
 
 /** Data has no page: it is reviewed as fields, from the Data tree, and Preview is off. */

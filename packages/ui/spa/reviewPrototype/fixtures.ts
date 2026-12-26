@@ -444,7 +444,7 @@ const changedDocs: ProtoDoc[] = [
         { authorIds: [ADA], when: "yesterday" },
         { multiline: true },
       ),
-      same("author", "Author", text("Fredrik Ekholdt")),
+      same("author", "Author", text("The Val team")),
     ],
   },
   {

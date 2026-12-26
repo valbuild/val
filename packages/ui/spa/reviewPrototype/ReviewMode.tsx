@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   ArrowLeft,
   Check,
@@ -6,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  GitBranch,
   LocateFixed,
   Database,
   Eye,
@@ -52,6 +60,21 @@ type Filter = "changed" | "all";
  * The field being pointed at, and which side pointed. The other side scrolls
  * to it; the side that was clicked stays where it is.
  */
+/** A page as it is, as it will be, or both side by side (a proposal only). */
+type Side = "before" | "after" | "compare";
+
+/**
+ * What the two versions are called. A proposal is compared with the site,
+ * which is deployed at another address, so the two can be shown at once;
+ * pending changes on the site itself have only the one page to show.
+ */
+type SideLabels = {
+  before: string;
+  beforeCaption: string;
+  after: string;
+  canCompare: boolean;
+};
+
 type ActiveField = { id: string; from: "list" | "page" | "link" };
 
 /**
@@ -74,6 +97,8 @@ export function ReviewMode({
   initialLocation,
   initialFieldId = null,
   initialPreview = false,
+  initialSide = "after",
+  proposal = null,
   initialFilter = "changed",
   initialViewed = [],
   onExit,
@@ -83,6 +108,9 @@ export function ReviewMode({
   initialFieldId?: string | null;
   /** Whether Preview starts open, as the editor's canvas can. */
   initialPreview?: boolean;
+  initialSide?: Side;
+  /** Reviewing a proposal rather than what is pending on the site. */
+  proposal?: { name: string } | null;
   initialFilter?: Filter;
   initialViewed?: string[];
   /** Back to editing, on the page that is open here. */
@@ -105,7 +133,7 @@ export function ReviewMode({
   // looking, like the editor's canvas, which stays open as you move.
   const [preview, setPreview] = useState(initialPreview);
   const [layout, setLayout] = useState<DiffLayout>("inline");
-  const [side, setSide] = useState<"before" | "after">("after");
+  const [side, setSide] = useState<Side>(initialSide);
   const [marked, setMarked] = useState(true);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [active, setActive] = useState<ActiveField | null>(
@@ -172,7 +200,7 @@ export function ReviewMode({
       if (e.key === "k") keys.current.step(-1);
       if (e.key === "v") keys.current.toggleViewed();
       if (e.key === "b") {
-        keys.current.setSide((s) => (s === "after" ? "before" : "after"));
+        keys.current.setSide((s) => (s === "before" ? "after" : "before"));
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -181,6 +209,20 @@ export function ReviewMode({
 
   // Data has no page of its own, so there is nothing to put beside it.
   const canPreview = doc?.kind === "page";
+  const labels: SideLabels =
+    proposal !== null
+      ? {
+          before: "The site",
+          beforeCaption: "What visitors see now",
+          after: "This proposal",
+          canCompare: true,
+        }
+      : {
+          before: "Published",
+          beforeCaption: "What is live now",
+          after: "After publishing",
+          canCompare: false,
+        };
   const togglePreview = () => {
     if (!preview && breakpoint !== "desktop") setPanelOpen(false);
     setPreview(!preview);
@@ -200,7 +242,7 @@ export function ReviewMode({
             setDestination(panel);
           }}
           destinations={["pages", "data"]}
-          user={{ name: "Fredrik Ekholdt" }}
+          user={data.user}
           hasDraftChanges
         />
       )}
@@ -221,11 +263,20 @@ export function ReviewMode({
           {!isMobile && "Back to editing"}
         </button>
         <span className="h-5 w-px bg-border-float" aria-hidden />
-        <span className="text-[0.8125rem] font-semibold">Review</span>
+        <span className="shrink-0 text-[0.8125rem] font-semibold">Review</span>
+        {proposal !== null && (
+          <span
+            title="Reviewing a proposal: compared with the site"
+            className="inline-flex h-6 min-w-0 shrink items-center gap-1 rounded-full border border-border-float px-2 text-xs text-fg-secondary"
+          >
+            <GitBranch size={12} aria-hidden className="shrink-0" />
+            <span className="truncate">{proposal.name}</span>
+          </span>
+        )}
         {!isMobile && (
           <span className="truncate text-xs text-fg-secondary-alt">
             {totalChangeCount} changes on {changedLocations.length} pages and
-            data, not published
+            data, {proposal !== null ? "not on the site yet" : "not published"}
           </span>
         )}
         <span className="flex-1" />
@@ -279,10 +330,12 @@ export function ReviewMode({
         )}
         <button
           type="button"
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border-brand-primary bg-bg-brand-primary px-3 text-[0.8125rem] font-medium text-fg-brand-primary hover:bg-bg-brand-primary-hover"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-brand-primary bg-bg-brand-primary px-3 text-[0.8125rem] font-medium text-fg-brand-primary hover:bg-bg-brand-primary-hover"
         >
           Publish
-          <span className="tabular-nums opacity-80">{totalChangeCount}</span>
+          {!isMobile && (
+            <span className="tabular-nums opacity-80">{totalChangeCount}</span>
+          )}
         </button>
       </header>
 
@@ -392,6 +445,7 @@ export function ReviewMode({
             onLayoutChange={setLayout}
             side={side}
             onSideChange={setSide}
+            labels={labels}
             marked={marked}
             onMarkedChange={setMarked}
             device={isMobile ? "mobile" : device}
@@ -419,6 +473,7 @@ function DocReview({
   onLayoutChange,
   side,
   onSideChange,
+  labels,
   marked,
   onMarkedChange,
   device,
@@ -438,8 +493,9 @@ function DocReview({
   onOpenPreview: () => void;
   layout: DiffLayout;
   onLayoutChange: (layout: DiffLayout) => void;
-  side: "before" | "after";
-  onSideChange: (side: "before" | "after") => void;
+  side: Side;
+  onSideChange: (side: Side) => void;
+  labels: SideLabels;
   marked: boolean;
   onMarkedChange: (marked: boolean) => void;
   device: "desktop" | "mobile";
@@ -455,8 +511,19 @@ function DocReview({
   const pageRef = useRef<HTMLDivElement>(null);
   // Side by side needs the width the preview takes, so one or the other.
   const effectiveLayout: DiffLayout = preview ? "inline" : layout;
-  // A phone has room for one: with Preview on, it is the page.
-  const showList = !(preview && isMobile);
+  const compareOption: { value: Side; label: string } = {
+    value: "compare",
+    label: "Compare",
+  };
+  const versionOptions: { value: Side; label: string }[] = [
+    { value: "before", label: labels.before },
+    ...(labels.canCompare ? [compareOption] : []),
+    { value: "after", label: labels.after },
+  ];
+  const comparing = preview && side === "compare";
+  // A phone has room for one: with Preview on, it is the page. Compare needs
+  // the width of two pages, so below a desktop it has the screen to itself.
+  const showList = !(preview && (isMobile || (comparing && compact)));
 
   // Point at a field on the side that did not ask: a marker clicked on the
   // page finds its change in the list, "Show on page" finds it on the page.
@@ -639,7 +706,12 @@ function DocReview({
   return (
     <div className="flex h-full min-h-0 gap-3">
       {showList && (
-        <div className="min-w-0 flex-1 overflow-y-auto rounded-lg scrollbar-slim">
+        <div
+          className={cn(
+            "min-w-0 overflow-y-auto rounded-lg scrollbar-slim",
+            comparing ? "w-[400px] shrink-0" : "flex-1",
+          )}
+        >
           {list}
         </div>
       )}
@@ -648,7 +720,7 @@ function DocReview({
           aria-label="Preview"
           className={cn(
             "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-border-float bg-bg-float",
-            showList ? "w-1/2 shrink-0" : "flex-1",
+            !showList ? "flex-1" : comparing ? "flex-1" : "w-1/2 shrink-0",
           )}
         >
           <div className="flex flex-wrap items-center gap-2 border-b border-border-float px-2 py-1.5">
@@ -656,10 +728,7 @@ function DocReview({
               label="Version"
               value={side}
               onChange={onSideChange}
-              options={[
-                { value: "before", label: "Published" },
-                { value: "after", label: "After publishing" },
-              ]}
+              options={versionOptions}
             />
             <label
               className="inline-flex h-7 cursor-pointer items-center gap-1.5 text-xs text-fg-secondary"
@@ -696,27 +765,147 @@ function DocReview({
               </span>
             )}
           </div>
-          <div
-            ref={pageRef}
-            className="min-h-0 flex-1 overflow-y-auto bg-bg-canvas p-4 scrollbar-slim"
-          >
-            <SitePage
-              doc={doc}
-              side={side}
-              device={device}
-              marked={marked}
-              activeFieldId={active?.id ?? null}
-              onPick={(id) => onActiveChange({ id, from: "page" })}
-            />
-          </div>
+          {comparing ? (
+            <div className="grid min-h-0 flex-1 grid-cols-2 gap-px bg-border-float">
+              {/*
+               * Two scrolls, not one, because that is what the real thing can
+               * do: the site is another address, so nothing can scroll it in
+               * step with the proposal, or mark it.
+               */}
+              <CompareSide
+                title={labels.before}
+                caption={labels.beforeCaption}
+                note="Another address: not marked, scrolls on its own"
+              >
+                <ScaledPage device={device}>
+                  <SitePage
+                    doc={doc}
+                    side="before"
+                    device={device}
+                    marked={false}
+                    activeFieldId={null}
+                    onPick={() => {}}
+                  />
+                </ScaledPage>
+              </CompareSide>
+              <CompareSide
+                title={labels.after}
+                caption="With this proposal's changes"
+                scrollRef={pageRef}
+              >
+                <ScaledPage device={device}>
+                  <SitePage
+                    doc={doc}
+                    side="after"
+                    device={device}
+                    marked={marked}
+                    activeFieldId={active?.id ?? null}
+                    onPick={(id) => onActiveChange({ id, from: "page" })}
+                  />
+                </ScaledPage>
+              </CompareSide>
+            </div>
+          ) : (
+            <div
+              ref={pageRef}
+              className="min-h-0 flex-1 overflow-y-auto bg-bg-canvas p-4 scrollbar-slim"
+            >
+              <SitePage
+                doc={doc}
+                side={side === "before" ? "before" : "after"}
+                device={device}
+                marked={marked}
+                activeFieldId={active?.id ?? null}
+                onPick={(id) => onActiveChange({ id, from: "page" })}
+              />
+            </div>
+          )}
           {!isMobile && (
             <p className="border-t border-border-float px-3 py-1.5 text-[0.6875rem] text-fg-secondary-alt">
-              <Kbd>B</Kbd> flips between published and after publishing. Click a
-              number to find its change.
+              <Kbd>B</Kbd> flips between {labels.before.toLowerCase()} and{" "}
+              {labels.after.toLowerCase()}. Click a number to find its change.
             </p>
           )}
         </section>
       )}
+    </div>
+  );
+}
+
+/** One half of Compare: a heading, and a page that scrolls by itself. */
+function CompareSide({
+  title,
+  caption,
+  note,
+  scrollRef,
+  children,
+}: {
+  title: string;
+  caption: string;
+  note?: string;
+  scrollRef?: RefObject<HTMLDivElement | null>;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-0 min-w-0 flex-col bg-bg-float">
+      <div className="border-b border-border-float px-3 py-1.5">
+        <p className="truncate text-xs font-semibold">{title}</p>
+        <p className="truncate text-[0.6875rem] text-fg-secondary-alt">
+          {note ?? caption}
+        </p>
+      </div>
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto bg-bg-canvas p-2 scrollbar-slim md:p-3"
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A page drawn at the width it would really have, then scaled to the half it
+ * gets in Compare, as the canvas does: a desktop page squeezed to half a
+ * screen is a different layout, not a smaller one.
+ */
+function ScaledPage({
+  device,
+  children,
+}: {
+  device: "desktop" | "mobile";
+  children: ReactNode;
+}) {
+  const width = device === "desktop" ? 1100 : 390;
+  const outerRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ scale: 1, height: 0 });
+  useEffect(() => {
+    const outer = outerRef.current;
+    const inner = innerRef.current;
+    if (!outer || !inner) return;
+    const measure = () => {
+      const scale = Math.min(1, outer.clientWidth / width);
+      setBox({ scale, height: inner.offsetHeight * scale });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(outer);
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, [width]);
+  return (
+    <div ref={outerRef} className="w-full" style={{ height: box.height }}>
+      <div
+        ref={innerRef}
+        style={{
+          width,
+          transform: `scale(${box.scale})`,
+          transformOrigin: "top left",
+        }}
+      >
+        {children}
+      </div>
     </div>
   );
 }
