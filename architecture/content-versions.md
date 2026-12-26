@@ -1178,15 +1178,66 @@ service worker does not relay this path.
 
 ### Publishing it
 
-A publish resolves each touched key to its FINAL content first (a `waiting`
-entry reads its base and applies its held ops), then writes whole entries:
-`put` for content, `delete` for removes. Writing whole entries is what makes a
-publish safe to repeat -- an op replayed twice is not idempotent, an upsert of
-the same value is -- so a publish that failed after the store accepted it, or a
-retry the adapter asked for, can run again from the top. The store is written
-before the patches are marked published, so a failure leaves them pending and
-the editor's work where it was. `onPublished` is called with the keys written,
-and the derived count of that binding is dropped.
+One publish can change entries, which are in the app's store, and content that
+is committed. The two cannot be one step, so they are three
+(`externalPublish.ts` in `@valbuild/server`, called by `/save`):
+
+1. `put`: every entry that is new or changed.
+2. The commit of everything else. No commit ever holds an external record's
+   patches.
+3. `delete`: every entry that is removed.
+
+A page never points at an entry that is not there yet, and a removed one goes
+only when nothing points at it. The price is that **a changed entry is live at
+step 1**: before the commit is deployed, the store is ahead of the pages.
+
+**Whole entries, once.** A publish resolves each touched key to its FINAL
+content first (a `waiting` entry reads its base and applies its held ops) and
+puts whole entries. That makes one attempt safe to repeat, which is what an
+adapter's retry does. It does not make two publishes safe: an edit like "add a
+tag" is applied to what the store has, which the first publish changed. So the
+patches leave the pending changes as soon as their entries are written
+(`deletePatches`), before the commit. If the commit then fails, those entries
+are live and no longer pending, the rest is still pending, and the error says
+so.
+
+**What stays pending** (`kept` in the answer) is said to the editor, who
+publishes again: a removal the store refused, and one that has to wait for a
+deploy. Patches that touch the same entries are published together (`Group`),
+so a rename is pending until the old name is gone. Its new name is put at step
+1, and putting it again changes nothing.
+
+**Refused before anything is written:** an entry of the wrong type, and the
+removal of an entry that content still points at with `s.keyOf()`, counting
+the changes in the same publish. Entries of OTHER external records are not
+looked through: that would read whole stores. Neither is code that names a key
+itself (`useValKey(productsVal, "coffee")`).
+
+**Waiting for the deploy.** Where a commit has to be built, the site that is
+live after step 2 is still the old one. The server asks its own build: if that
+content points at the entry, the removal waits, and works when it is published
+again after the deploy. Locally what is saved is what runs, so nothing waits.
+Val does not remove it on its own later: nobody would be there to be told if
+the store refused.
+
+**A publish made as a job** (Val Build) is committed by the content service
+long after the server has answered, and takes every pending change. So the
+Studio publishes the external records first (`POST /external/publish`), all
+three steps but the commit, and asks for the job after. That is safe when the
+live site does not use what is removed. When it does, the publish is refused:
+the removal could not wait in the pending changes, because the job would take
+it. The editor discards the removal, publishes, and removes the entry again
+when the new version is live.
+
+**Not in a proposal.** An entry has no branch: publishing it changes the live
+site. So a change to one is refused at a proposal's address, when it is made.
+Images and files are refused too, until `putFile` is called.
+
+`onPublished` is called when a step has written, with its keys, so a publish
+that also removes calls it twice. The binding's derived count is dropped with
+it. In the Studio, what the patches made of an entry becomes the entry
+(`promotePublished`), and another Studio reads the entries again
+(`settleVanished`).
 
 ## How it is tested
 

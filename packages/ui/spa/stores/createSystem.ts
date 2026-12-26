@@ -69,6 +69,8 @@ import type {
   PublishResult,
   PublishOptions,
   RequestPublish,
+  PublishExternal,
+  KeptPatches,
 } from "./PublishSeam";
 import type {
   PatchSetBridge,
@@ -439,6 +441,8 @@ export type SystemOptions = {
    * calls, after its gate, when asked to `request`. See `RequestPublish`.
    */
   requestPublish?: RequestPublish;
+  /** What {@link requestPublish} is preceded by. See `PublishExternal`. */
+  publishExternal?: PublishExternal;
   /** `DELETE /patches`. Omitting it means this system cannot discard. */
   discardPatches?: DiscardPatches;
   /**
@@ -518,6 +522,11 @@ class InProcessSchemaValidation implements SchemaValidationBridge {
       schemaVersion,
     );
   }
+}
+
+function notIn(kept: readonly KeptPatches[]): (patchId: PatchId) => boolean {
+  const ids = new Set(kept.flatMap(({ patchIds }) => patchIds));
+  return (patchId) => !ids.has(patchId);
 }
 
 /**
@@ -619,6 +628,33 @@ export function createSystem(options: SystemOptions): System {
   // side for the same reason `StaleModules` is: the host saw the change. See
   // `PatchSetChain` for why it is a prefix test rather than a list of moments.
   const patchSetChain = new PatchSetChain();
+  /**
+   * These are in the app's own store now. What they made of each entry becomes
+   * the entry, so nothing on screen moves, and they leave the chain in every
+   * mode: no commit holds them, so nothing would apply them again.
+   */
+  function settleExternal(
+    patchIds: readonly PatchId[],
+    affected: ReadonlySet<ModuleFilePath>,
+    headVersion?: number,
+  ): void {
+    if (headVersion !== undefined) stat.noteHeadVersion(headVersion);
+    if (patchIds.length === 0) return;
+    patchStore.markPublished([...patchIds]);
+    sourceStore.promotePublished(patchIds, [...affected]);
+    patchStore.forgetPublished([...patchIds]);
+    externalRecords?.forget();
+  }
+
+  /** Said, because they are still in the list of changes after a publish. */
+  function reportKept(kept: readonly KeptPatches[]): void {
+    if (kept.length === 0) return;
+    status.reportError(
+      "Some changes are not published yet.",
+      kept.map(({ message }) => message).join("\n"),
+    );
+  }
+
   /** One publish at a time. See `publish`. */
   let publishing = false;
   /** One whole-project validation at a time. See `validateEverything`. */
@@ -1771,6 +1807,42 @@ export function createSystem(options: SystemOptions): System {
               retryable: false,
             };
           }
+          const external = new Set(
+            patchStore
+              .recordsFor(toPublish)
+              .filter((record) => sourceStore.isExternal(record.moduleFilePath))
+              .map((record) => record.patchId),
+          );
+          let kept: KeptPatches[] = [];
+          if (external.size > 0) {
+            if (options.publishExternal === undefined) {
+              return {
+                status: "failed",
+                message: "This system cannot publish external records.",
+                retryable: false,
+              };
+            }
+            const stored = await options.publishExternal([...external]);
+            if (stored.status !== "published") {
+              return {
+                status: "failed",
+                message: stored.message,
+                retryable: true,
+              };
+            }
+            settleExternal(stored.patchIds, affected, stored.headVersion);
+            kept = stored.kept;
+            reportKept(kept);
+          }
+          const rest = toPublish.filter((patchId) => !external.has(patchId));
+          if (external.size > 0 && rest.length === 0) {
+            // Nothing for a job to do: the site itself did not change.
+            return {
+              status: "published",
+              patchIds: toPublish.filter(notIn(kept)),
+              ...(kept.length > 0 ? { kept } : {}),
+            };
+          }
           const requested = await options.requestPublish(
             publishOptions.pressAs,
           );
@@ -1782,7 +1854,7 @@ export function createSystem(options: SystemOptions): System {
               retryable: requested.transient ?? true,
             };
           }
-          return { ...requested, patchIds: toPublish };
+          return { ...requested, patchIds: rest };
         }
 
         const headCommitSha = stat.currentHeadCommitSha();
@@ -1892,10 +1964,18 @@ export function createSystem(options: SystemOptions): System {
           );
         }
 
+        const kept = outcome.kept ?? [];
+        settleExternal(outcome.externalPublished ?? [], affected);
+        reportKept(kept);
+        const settled = new Set(outcome.externalPublished);
+        const committed = toPublish
+          .filter(notIn(kept))
+          .filter((patchId) => !settled.has(patchId));
+
         // Recorded before the mode split, because it is true in both: these
         // patches are in a commit now. `filePatchIds` needs it in `http` mode,
         // where the chain keeps them — see `PatchStore.publishedIds`.
-        patchStore.markPublished(toPublish);
+        patchStore.markPublished(committed);
         if (mode === "fs") {
           // ORDER MATTERS, and this is the whole reason both methods exist.
           // Promote first: the patched value becomes the base, so when the chain
@@ -1906,8 +1986,8 @@ export function createSystem(options: SystemOptions): System {
           // typed while the request was in flight. Was `promoteToBase` plus
           // `forgetPublished`, which together baked the tail into the base AND
           // left it in the chain to be applied again on top of itself.
-          sourceStore.promotePublished(toPublish, [...affected]);
-          patchStore.forgetPublished(toPublish);
+          sourceStore.promotePublished(committed, [...affected]);
+          patchStore.forgetPublished(committed);
         } else {
           // In `http` mode the patches stay server-side and are re-applied, so
           // the chain stays too — removing it would show the value without them
@@ -1918,7 +1998,7 @@ export function createSystem(options: SystemOptions): System {
           // still read as pending — so "A"→"B", publish, "B"→"A" compared "A"
           // against the pre-publish base, found nothing to publish, and
           // disabled Publish on a change the repository does not have.
-          sourceStore.markApplied(toPublish);
+          sourceStore.markApplied(committed);
         }
         // The ids that were actually published, which is what the caller has to
         // forget — it asked with a list taken before the flush.
@@ -1932,7 +2012,8 @@ export function createSystem(options: SystemOptions): System {
          */
         return {
           status: "published",
-          patchIds: toPublish,
+          patchIds: toPublish.filter(notIn(kept)),
+          ...(kept.length > 0 ? { kept } : {}),
           ...(outcome.commitSha !== undefined
             ? { commitSha: outcome.commitSha }
             : {}),

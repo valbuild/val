@@ -136,6 +136,12 @@ export type PublishOutcome =
        * before this publish.
        */
       headVersion?: number;
+      /**
+       * Changes to external records, now in the app's store. Out of the chain
+       * in every mode, unlike the rest: no commit holds them.
+       */
+      externalPublished?: PatchId[];
+      kept?: KeptPatches[];
     }
   | { status: "not-fast-forward"; message: string }
   /**
@@ -161,6 +167,26 @@ export type PublishOutcome =
   | { status: "problem"; problem: Problem }
   | { status: "error"; message: string }
   | { status: "network-error"; message: string };
+
+/**
+ * Changes a publish left pending, and why: a removal from an external record
+ * that has to wait for the new version of the site, or that its store refused.
+ */
+export type KeptPatches = { patchIds: PatchId[]; message: string };
+
+/**
+ * Publish the changes to external records, before a publish JOB is asked for:
+ * the job commits the rest, and never holds one of these.
+ */
+export type PublishExternal = (patchIds: PatchId[]) => Promise<
+  | {
+      status: "published";
+      patchIds: PatchId[];
+      kept: KeptPatches[];
+      headVersion?: number;
+    }
+  | { status: "error"; message: string }
+>;
 
 /** Throw patches away — `DELETE /patches`. */
 export type DiscardPatches = (patchIds: PatchId[]) => Promise<
@@ -234,6 +260,7 @@ export type PublishResult =
       /** The branch the commit is on; see `branch` on the `/save` route. */
       branch?: string;
       removed?: RemovedPatch[];
+      kept?: KeptPatches[];
     }
   | { status: "nothing-to-publish" }
   | {

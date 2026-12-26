@@ -136,6 +136,11 @@ export type ExternalBinding = {
     keys: readonly string[],
     opts?: ExternalCallOpts,
   ): Promise<ExternalOpResult<void>>;
+  /**
+   * Tell the app these entries changed (`onPublished`). One that throws is
+   * logged: the entries are written, whatever became of the app's cache.
+   */
+  published(keys: readonly string[]): Promise<void>;
 };
 
 /** A project's bindings: by label, and by the module they serve. */
@@ -713,6 +718,15 @@ export function createExternalBinding<Tx>(args: {
         return { status: "success", value: undefined, warnings: [] };
       }
       return scope(opts, (invoke) => invoke((ctx) => del([...keys], ctx)));
+    },
+
+    published: async (keys) => {
+      if (keys.length === 0 || definition.onPublished === undefined) return;
+      try {
+        await definition.onPublished({ label, keys: [...keys] });
+      } catch (e) {
+        Internal.log.error(`onPublished failed for '${label}'`, e);
+      }
     },
   };
 }

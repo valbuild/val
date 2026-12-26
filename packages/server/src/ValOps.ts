@@ -6,6 +6,7 @@ import {
   externalLabelOf,
   readExternalEntries,
 } from "./externalReads";
+import { externalInProposal } from "./externalPublish";
 import {
   findExternalSetupErrors,
   unusedExternalBindings,
@@ -521,8 +522,12 @@ export abstract class ValOps {
     const serialized = schema["executeSerialize"]();
     const label = externalLabelOf(serialized);
     if (label === null) return null;
+    if (this.currentProposal() !== null) return externalInProposal(label);
     if (serialized.readonly === true) {
       return `'${label}' is read-only: its entries are written by the app, not in Val.`;
+    }
+    if (patch.some((op) => op.op === "file")) {
+      return `'${label}' is an external record, and Val cannot store its images and files yet. Use one that is already uploaded.`;
     }
     if (patch.some((op) => op.path.length === 0)) {
       return `'${label}' is an external record: change its entries one at a time, not the whole record.`;

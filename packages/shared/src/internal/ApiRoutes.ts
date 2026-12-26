@@ -94,6 +94,11 @@ const ValidationError = z.object({
   retryable: z.boolean().optional(),
 });
 
+/** Changes a publish left pending, and what to say about them. */
+const KeptPatches = z.array(
+  z.object({ patchIds: z.array(PatchId), message: z.string() }),
+);
+
 const unauthorizedResponse = z.object({
   status: z.literal(401),
   json: z.object({
@@ -2479,6 +2484,13 @@ export const Api = {
               )
               .optional(),
             /**
+             * The changes to external records that are in the app's store now:
+             * published, and no longer pending in any mode.
+             */
+            externalPublished: z.array(PatchId).optional(),
+            /** Changes that stay pending, and why. See `externalPublish.ts`. */
+            kept: KeptPatches.optional(),
+            /**
              * The chain version this publish moved the branch to, where the
              * content service versions its chain and the publish applied
              * anything. See `headVersion` on `/stat`: a `/stat` answer read
@@ -3001,6 +3013,28 @@ export const Api = {
         }),
         externalErrorResponse,
         z.object({ status: z.literal(400), json: GenericError }),
+      ]),
+    },
+  },
+  /** The external records' part of a publish made as a job. */
+  "/external/publish": {
+    POST: {
+      req: {
+        body: z.object({ patchIds: z.array(PatchId).min(1) }),
+        cookies: { [VAL_SESSION_COOKIE]: z.string().optional() },
+      },
+      res: z.union([
+        unauthorizedResponse,
+        z.object({
+          status: z.literal(200),
+          json: z.object({
+            published: z.array(PatchId),
+            kept: KeptPatches,
+            headVersion: z.number().optional(),
+          }),
+        }),
+        z.object({ status: z.literal(400), json: GenericError }),
+        z.object({ status: z.literal(500), json: GenericError }),
       ]),
     },
   },

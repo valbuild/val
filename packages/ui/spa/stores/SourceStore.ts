@@ -1460,12 +1460,17 @@ export class SourceStore {
     queued.push(...keys);
   }
 
+  /** Is this module's content in the app's own store (`.external()`)? */
+  isExternal(moduleFilePath: ModuleFilePath): boolean {
+    const schema = this.schemaStore.get(moduleFilePath);
+    return schema?.type === "record" && schema.external !== undefined;
+  }
+
   /** Where this module's entries are read from, or `undefined` for nowhere. */
   private entryFetchOf(
     moduleFilePath: ModuleFilePath,
   ): FetchJsonEntries | undefined {
-    const schema = this.schemaStore.get(moduleFilePath);
-    return schema?.type === "record" && schema.external !== undefined
+    return this.isExternal(moduleFilePath)
       ? this.fetchExternalEntries
       : this.fetchJsonEntries;
   }

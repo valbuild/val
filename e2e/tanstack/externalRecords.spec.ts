@@ -160,6 +160,34 @@ test("the Studio lists the store's entries, opens one and edits it", async ({
   );
 });
 
+test("saving an edit writes it to the store, for every visitor", async ({
+  page,
+  browser,
+}) => {
+  await openStudio(page, `/val/~${PRODUCTS}?p="print-117"`);
+  // An entry no other spec reads: the store is the dev server's, and stays.
+  const title = page.getByRole("textbox").first();
+  await expect(title).toHaveValue("Print no. 117");
+  await title.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(", sold out");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const visitor = await browser.newContext();
+  const theirs = await visitor.newPage();
+  await expect(async () => {
+    await theirs.goto("/products");
+    await expect(theirs.getByTestId("products")).toContainText(
+      "Print no. 117, sold out",
+    );
+  }).toPass({ timeout: 20_000 });
+  await visitor.close();
+  // The Studio shows it, with nothing left to save.
+  await expect(title).toHaveValue("Print no. 117, sold out");
+  await expect(
+    page.getByRole("button", { name: "Save to disk" }),
+  ).toBeDisabled();
+});
+
 test("a new entry does not take a key the store already has", async ({
   page,
 }) => {

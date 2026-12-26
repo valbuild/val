@@ -542,6 +542,22 @@ export function createValSystem(
     publishPatches: async (request) =>
       publishOutcomeOf(await requestSave(client, request)),
 
+    publishExternal: async (patchIds) => {
+      const res = await client("/external/publish", "POST", {
+        body: { patchIds },
+      });
+      return res.status === 200
+        ? {
+            status: "published",
+            patchIds: res.json.published,
+            kept: res.json.kept,
+            ...(res.json.headVersion !== undefined
+              ? { headVersion: res.json.headVersion }
+              : {}),
+          }
+        : { status: "error", message: res.json.message };
+    },
+
     discardPatches: async (patchIds) => {
       if (patchIds.length === 0) {
         // Not a request: the server requires at least one id.

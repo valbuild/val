@@ -7,8 +7,7 @@ import { c, s } from "../../val.config";
  * `src/val/external.ts`, and `src/routes/_site.products.tsx` reads it with
  * `useVal` and `useValKey`.
  *
- * Hidden from the Studio's menu for now: the Studio lists and edits it, and
- * publishing does not write to the store yet.
+ * Publishing an edit here writes to the store, and to no file.
  */
 export default c.define(
   "/src/content/products.val.ts",
@@ -19,7 +18,6 @@ export default c.define(
         subtitle: `${val.price} kr`,
       })),
     )
-    .hidden()
     .external("products", "public"),
   c.external(),
 );

@@ -175,6 +175,7 @@ import {
   type StudioJobClient,
 } from "@valbuild/shared/publish";
 import { createProjectSourceReader } from "@valbuild/shared/internal";
+import { createRequestPublish } from "../../../packages/ui/spa/publish/requestPublish";
 import {
   codeModeHeldFor,
   readCodeMode,
@@ -634,6 +635,11 @@ export type Studio = {
    * the chain when `patchIds` is not given.
    */
   publish(patchIds?: PatchId[]): Promise<PublishResult>;
+  /**
+   * The same press where publishes are JOBS (http, with the content host's
+   * `publish-jobs` on): asks the content service for one. Nothing runs it.
+   */
+  requestPublish(): Promise<PublishResult>;
   /** The Studio's `/stat` poll: what it last took in. */
   readonly stat: StatState;
   /**
@@ -1614,6 +1620,14 @@ export async function createWorld(options: WorldOptions): Promise<World> {
       reloadStudio: () => {
         reloads++;
       },
+      requestPublish: createRequestPublish(
+        createStudioJobClient({
+          api: "/api/val",
+          fetchImpl: asFetch(
+            withSession(host, network.fetchFor(`studio:${name}`)),
+          ),
+        }),
+      ),
       activity: work,
       writes: true,
       mode: host.mode === "http" ? "http" : "fs",
@@ -1866,6 +1880,12 @@ export async function createWorld(options: WorldOptions): Promise<World> {
         if (result.status === "published") await devReload();
         return result;
       },
+      requestPublish: () =>
+        system.publish(
+          system.patchStore.allRecords().map((record) => record.patchId),
+          undefined,
+          { request: true },
+        ),
       get stat() {
         return stat;
       },

@@ -505,7 +505,11 @@ export type ExternalDefinition<Tx> = {
     | { attempts: number; backoff?: (attempt: number) => number }
     | ((attempt: number, issue: ExternalIssue) => number | false);
 
-  /** Fired after a publish, so an app that caches can purge what changed. */
+  /**
+   * Fired when a publish has written entries, so an app that caches can purge
+   * them. Twice for a publish that also removes some: they are deleted last,
+   * after the rest of the site's content is committed.
+   */
   onPublished?: (event: {
     label: string;
     keys: string[];
