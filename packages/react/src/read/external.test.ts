@@ -1,5 +1,5 @@
 import { initVal } from "@valbuild/core";
-import { recordReaders } from "./external";
+import { externalReaders, recordReaders } from "./external";
 
 const { s, c } = initVal();
 const homeVal = c.define("/home.val.ts", s.object({ title: s.string() }), {
@@ -48,4 +48,29 @@ test("a module that is not a record is named", async () => {
   await expect(readersOf(() => ({})).fetchValCount(homeVal)).rejects.toThrow(
     "'/home.val.ts' is not a record",
   );
+});
+
+test("an entry keyed __proto__ is an entry of the plain object fetchVal gives", async () => {
+  const storeVal = c.define(
+    "/store.val.ts",
+    s.record(s.string()).external("store", "public"),
+    c.external(),
+  );
+  const { value } = await externalReaders(() => ({
+    all: async () => ({
+      entries: [
+        ["a", "A"],
+        ["__proto__", "P"],
+      ],
+      draft: false,
+    }),
+    keys: async () => ({ keys: [], cursor: null }),
+    entries: async () => ({ entries: [], draft: false }),
+    count: async () => "unavailable",
+  })).all(storeVal);
+  expect(Object.entries(value)).toEqual([
+    ["a", "A"],
+    ["__proto__", "P"],
+  ]);
+  expect(Object.getPrototypeOf(value)).toBe(Object.prototype);
 });

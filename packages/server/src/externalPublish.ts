@@ -89,7 +89,10 @@ export type ExternalPublish = {
     failures: ExternalFailure[];
   }>;
   remove(): Promise<ExternalStep>;
-  /** One of `failures` that `content` needs: it names an unwritten entry. */
+  /**
+   * One of `failures` that `content` needs: it points at an unwritten entry,
+   * which nothing did before.
+   */
   neededBy(
     content: PatchAnalysis & OrderedPatches,
     failures: readonly ExternalFailure[],
@@ -489,7 +492,23 @@ function publishOf(
           content,
           failure.unwritten,
         );
+        // What the content on disk points at already is not this save's to
+        // stop: it was there before the store went down.
+        const before = await referencesTo(
+          ops,
+          schemas,
+          await ops.getBaseSources(),
+          [],
+          failure.unwritten,
+        );
         for (const { moduleFilePath, key } of used) {
+          if (
+            before.some(
+              (one) => one.moduleFilePath === moduleFilePath && one.key === key,
+            )
+          ) {
+            continue;
+          }
           // One the store has already is no reason to stop, if it can say so.
           const got = await ops
             .externalBinding(moduleFilePath)

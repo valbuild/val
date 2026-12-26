@@ -1210,8 +1210,10 @@ so a rename is pending until the old name is gone. Its new name is put at step
 **Locally, one store does not hold up the rest.** Saving happens as people
 type, so a database that is down must not stop an ordinary edit from reaching
 its file: what cannot be published stays pending (`kept`) and the rest is
-saved. Except content that points at an entry the store did not get
-(`neededBy`), which fails the save as it does everywhere else.
+saved. Except content that newly points at an entry the store did not get
+(`neededBy`), which fails the save. So a removal of an entry that content still
+points at looks different in the two: **locally** the rest is saved and the
+removal is kept, and **deployed** the whole publish is refused.
 
 **Refused before anything is written:** an entry of the wrong type, and the
 removal of an entry that content still points at with `s.keyOf()`, counting

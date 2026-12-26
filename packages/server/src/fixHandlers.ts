@@ -790,7 +790,7 @@ export async function handleJsonValuesExtractEntry(
 }
 
 /**
- * `external:upload` under `val validate --fix`: refuse, and say what to run.
+ * `external:upload` under `val validate --fix`: refuse, and say what to do.
  *
  * Every other fix in this registry rewrites something inside the repository —
  * reversible, visible in a diff, wrong by at most one commit. This one would

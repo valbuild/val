@@ -37,6 +37,13 @@ const shopVal = c.define(
   s.object({ title: s.string(), featured: s.keyOf(productsVal) }),
   { title: "Shop", featured: "coffee" },
 );
+/** A page that has nothing to do with the products. */
+const aboutVal = c.define(
+  "/content/about.val.ts",
+  s.object({ title: s.string() }),
+  { title: "About" },
+);
+
 /** Their files: a publish rewrites the shop's, and never the products'. */
 const productsText = `import { c, s } from "../val.config";
 
@@ -55,6 +62,14 @@ export default c.define(
   "/content/shop.val.ts",
   s.object({ title: s.string(), featured: s.keyOf(productsVal) }),
   { title: "Shop", featured: "coffee" },
+);
+`;
+const aboutText = `import { c, s } from "../val.config";
+
+export default c.define(
+  "/content/about.val.ts",
+  s.object({ title: s.string() }),
+  { title: "About" },
 );
 `;
 const PRODUCTS = moduleFilePathOf(productsVal);
@@ -78,7 +93,7 @@ describe.each(["memory", "fs", "http"] as const)(
       ]);
       /** What was done to the store, and to the repository, in order. */
       const log: string[] = [];
-      let failing: "put" | "delete" | null = null;
+      let failing: "put" | "delete" | "everything" | null = null;
       const { entry, modules } = defineExternal({
         retry: false,
         onPublished: ({ label, keys }) => {
@@ -87,17 +102,21 @@ describe.each(["memory", "fs", "http"] as const)(
       });
       world = await createWorld({
         config,
-        modules: [productsVal, shopVal],
+        modules: [productsVal, shopVal, aboutVal],
         server,
         ...(proposal !== undefined ? { proposal } : {}),
         sourceText: {
           [PRODUCTS]: productsText,
           [moduleFilePathOf(shopVal)]: shopText,
+          [moduleFilePathOf(aboutVal)]: aboutText,
         },
         external: modules([
           entry(productsVal, {
             keys: async () => ({ keys: [...rows.keys()], cursor: null }),
             get: async (keys) => {
+              if (failing === "everything") {
+                return err({ message: "ECONNREFUSED", retryable: true });
+              }
               const found: Record<string, Product> = {};
               for (const key of keys) {
                 const row = rows.get(key);
@@ -346,6 +365,45 @@ describe.each(["memory", "fs", "http"] as const)(
       fail(null);
       expect(await studio.publish()).toMatchObject({ status: "published" });
       expect(rows.has("tea")).toBe(true);
+    });
+
+    test("a store that is down stops no local save of a page that already used it", async () => {
+      const { world, studio, rows, fail } = await start();
+      // The shop features the coffee, and this save says nothing about it.
+      const espresso = await studio.edit(
+        productsVal,
+        ["coffee", "title"],
+        "Espresso",
+      );
+      const about = await studio.edit(aboutVal, ["title"], "About us");
+      await world.settle();
+      fail("everything");
+      const result = await studio.publish();
+      await world.settle();
+      if (server === "http") {
+        expect(result).toMatchObject({ status: "failed" });
+        expect(pending(studio)).toEqual([espresso, about]);
+      } else {
+        expect(result).toMatchObject({
+          status: "published",
+          kept: [{ patchIds: [espresso] }],
+        });
+        expect(pending(studio)).toEqual([espresso]);
+      }
+      expect(rows.get("coffee")?.title).toBe("Coffee");
+    });
+
+    test("a page counts the entries again after a publish", async () => {
+      const { world, studio } = await start();
+      const page = world.page("/", { draftMode: false });
+      page.reads("count", async (val) => val.fetchValCount(productsVal));
+      await world.observe();
+      expect(world.frames.last("count")).toMatchObject({ count: 2 });
+      await addTea(studio);
+      await world.settle();
+      await studio.publish();
+      await world.observe();
+      expect(world.frames.last("count")).toMatchObject({ count: 3 });
     });
 
     if (server !== "http") return;
