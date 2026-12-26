@@ -39,24 +39,64 @@ export function chatIdsOf(records: readonly PatchRecord[]): string[] {
     .map(([id]) => id);
 }
 
-type ChatSummary = { id: string; name: string | null };
+export type ChatSummary = { id: string; name: string | null };
+
+/** One page of chats, and where the next one starts (`null`: the last). */
+export type ChatPage<Cursor> = {
+  sessions: ChatSummary[];
+  nextCursor: Cursor | null;
+};
+
+/** How many pages one lookup reads at most: 10 pages of 100 chats. */
+export const MAX_CHAT_PAGES = 10;
+
+/**
+ * The chats, read page by page until every wanted one has been seen or the
+ * list ends. The chat behind an old pending change can be far down the list,
+ * and the first page alone named it nowhere.
+ */
+export async function listUntilFound<Cursor>(
+  page: (cursor: Cursor | null) => Promise<ChatPage<Cursor>>,
+  wanted: readonly string[],
+  maxPages = MAX_CHAT_PAGES,
+): Promise<ChatSummary[]> {
+  const missing = new Set(wanted);
+  const found: ChatSummary[] = [];
+  let cursor: Cursor | null = null;
+  for (let read = 0; read < maxPages; read++) {
+    const res: ChatPage<Cursor> = await page(cursor);
+    for (const session of res.sessions) {
+      found.push(session);
+      missing.delete(session.id);
+    }
+    if (missing.size === 0 || res.nextCursor === null) break;
+    cursor = res.nextCursor;
+  }
+  return found;
+}
 
 /**
  * The chats this person can see, by id.
  *
- * Read when a row asks for a chat it does not know, and not again for that
- * chat: every row of a review asks, and one list answers all of them. A chat
- * that is not in the list after reading it is someone else's (or older than
- * the first page), and asking again would only read the same list.
+ * Every row of a review asks, and one read answers all of them. A chat is
+ * read again when a popover naming it opens ({@link ChatDirectory.open}),
+ * not otherwise: that is when a rename since the last read would show, and
+ * when a read that failed is worth trying again. A chat still not found
+ * after a read is someone else's.
  */
 export class ChatDirectory {
   private readonly chats = new Map<string, string | null>();
+  /** Read for, or being read for, since each was last opened. */
   private readonly asked = new Set<string>();
   private loading = false;
   private version = 0;
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly list: () => Promise<ChatSummary[]>) {}
+  constructor(
+    private readonly list: (
+      wanted: readonly string[],
+    ) => Promise<ChatSummary[]>,
+  ) {}
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -76,19 +116,26 @@ export class ChatDirectory {
   }
 
   /**
-   * Make sure these chats have been looked for. A list already being read
-   * answers them when it arrives; the version moves then, and a row that
-   * still has an unknown one asks again.
+   * These chats are about to be shown: read them again, showing what is
+   * known meanwhile.
+   */
+  open(ids: readonly string[]): void {
+    for (const id of ids) this.asked.delete(id);
+    this.want(ids);
+  }
+
+  /**
+   * Make sure these chats have been read for since they were opened. A read
+   * already under way answers them when it arrives; the version moves then,
+   * and a row that still has one not read for asks again.
    */
   want(ids: readonly string[]): void {
     if (this.loading) return;
-    const unknown = ids.filter(
-      (id) => !this.chats.has(id) && !this.asked.has(id),
-    );
-    if (unknown.length === 0) return;
-    for (const id of unknown) this.asked.add(id);
+    const unread = ids.filter((id) => !this.asked.has(id));
+    if (unread.length === 0) return;
+    for (const id of unread) this.asked.add(id);
     this.loading = true;
-    this.list()
+    this.list(unread)
       .then(
         (sessions) => {
           for (const session of sessions) {
@@ -97,7 +144,8 @@ export class ChatDirectory {
         },
         (error: unknown) => {
           // Not an error for the person: the line still says the assistant
-          // made the change, it just cannot name or open the chat.
+          // made the change, it just cannot name or open the chat. The next
+          // open reads again.
           Internal.log.debug("Could not list assistant chats", error);
         },
       )

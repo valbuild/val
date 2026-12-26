@@ -1,6 +1,6 @@
 import type { ModuleFilePath, PatchId } from "@valbuild/core";
 import type { PatchRecord } from "../stores/types";
-import { ChatDirectory, chatIdsOf } from "./assistantChats";
+import { ChatDirectory, chatIdsOf, listUntilFound } from "./assistantChats";
 
 function record(
   patchId: string,
@@ -98,5 +98,92 @@ describe("ChatDirectory", () => {
     directory.want(["chat-1"]);
     await done;
     expect(directory.chatOf("chat-1").canOpen).toBe(false);
+  });
+
+  test("opening a chat again reads it again, so a rename shows", async () => {
+    let name = "Untitled";
+    let reads = 0;
+    const directory = new ChatDirectory(async () => {
+      reads++;
+      return [{ id: "chat-1", name }];
+    });
+    let done = settled(directory);
+    directory.open(["chat-1"]);
+    await done;
+    expect(directory.chatOf("chat-1").name).toBe("Untitled");
+    name = "Tighten the homepage copy";
+    // Rows asking again without opening read nothing.
+    directory.want(["chat-1"]);
+    expect(reads).toBe(1);
+    done = settled(directory);
+    directory.open(["chat-1"]);
+    // Shown as known while it is read again.
+    expect(directory.chatOf("chat-1").name).toBe("Untitled");
+    await done;
+    expect(reads).toBe(2);
+    expect(directory.chatOf("chat-1").name).toBe("Tighten the homepage copy");
+  });
+
+  test("a read that failed is tried again on the next open, not before", async () => {
+    let fail = true;
+    let reads = 0;
+    const directory = new ChatDirectory(async () => {
+      reads++;
+      if (fail) throw new Error("ai/sessions failed: 500");
+      return [{ id: "chat-1", name: "Tighten the homepage copy" }];
+    });
+    let done = settled(directory);
+    directory.open(["chat-1"]);
+    await done;
+    directory.want(["chat-1"]);
+    expect(reads).toBe(1);
+    fail = false;
+    done = settled(directory);
+    directory.open(["chat-1"]);
+    await done;
+    expect(reads).toBe(2);
+    expect(directory.chatOf("chat-1").canOpen).toBe(true);
+  });
+});
+
+describe("listUntilFound", () => {
+  type Cursor = number;
+  const pages = [
+    { sessions: [{ id: "a", name: "A" }], nextCursor: 1 },
+    { sessions: [{ id: "b", name: "B" }], nextCursor: 2 },
+    { sessions: [{ id: "c", name: "C" }], nextCursor: null },
+  ];
+  function lister(): {
+    page: (cursor: Cursor | null) => Promise<(typeof pages)[number]>;
+    reads: Cursor[];
+  } {
+    const reads: Cursor[] = [];
+    return {
+      reads,
+      page: async (cursor) => {
+        const at = cursor ?? 0;
+        reads.push(at);
+        return pages[at];
+      },
+    };
+  }
+
+  test("reads on past the first page until the wanted chat is found", async () => {
+    const { page, reads } = lister();
+    const found = await listUntilFound(page, ["b"]);
+    expect(found.map((s) => s.id)).toEqual(["a", "b"]);
+    expect(reads).toEqual([0, 1]);
+  });
+
+  test("stops at the end of the list when a chat is not there", async () => {
+    const { page, reads } = lister();
+    await listUntilFound(page, ["someone-elses"]);
+    expect(reads).toEqual([0, 1, 2]);
+  });
+
+  test("stops after the most pages it may read", async () => {
+    const { page, reads } = lister();
+    await listUntilFound(page, ["someone-elses"], 2);
+    expect(reads).toEqual([0, 1]);
   });
 });

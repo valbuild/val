@@ -54,4 +54,16 @@ describe("Review", () => {
     fireEvent.click(review);
     expect(onCompare).toHaveBeenCalledTimes(1);
   });
+
+  test("in a saved proposal, with nothing pending, it still opens review and shows how many", () => {
+    // Saved, the proposal's changes are no longer pending, but publishing it
+    // still changes the site.
+    const onCompare = jest.fn();
+    render(topBar({ onCompare, pendingChanges: 0, reviewCount: 4 }));
+    const review = screen.getByRole("button", { name: "Review 4 changes" });
+    expect(review.getAttribute("aria-disabled")).toBeNull();
+    expect(review.textContent).toBe("4");
+    fireEvent.click(review);
+    expect(onCompare).toHaveBeenCalledTimes(1);
+  });
 });

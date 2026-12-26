@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { PatchId } from "@valbuild/core";
-import { type AssistantChat, ChatDirectory, chatIdsOf } from "./assistantChats";
+import {
+  type AssistantChat,
+  ChatDirectory,
+  chatIdsOf,
+  listUntilFound,
+} from "./assistantChats";
 import { useValSystem } from "../stores/react/SystemContext";
 import { useAIContext, useCurrentProposal } from "../components/ValProvider";
 import { useAIChatActions } from "../components/AIChatActionsContext";
@@ -11,6 +16,7 @@ export type { AssistantChat } from "./assistantChats";
 const CHATS_PAGE = 100;
 
 type ListChats = ReturnType<typeof useAIContext>["aiGetSessions"];
+type ChatsCursor = { updatedAt: string; id: string };
 const directories = new WeakMap<ListChats, Map<string, ChatDirectory>>();
 
 /**
@@ -29,13 +35,16 @@ function directoryFor(
   const key = proposal ?? "";
   let directory = byProposal.get(key);
   if (directory === undefined) {
-    directory = new ChatDirectory(async () => {
-      const res = await listChats({
-        limit: CHATS_PAGE,
-        ...(proposal !== null ? { proposal } : {}),
-      });
-      return res.sessions;
-    });
+    directory = new ChatDirectory((wanted) =>
+      listUntilFound(async (cursor: ChatsCursor | null) => {
+        const res = await listChats({
+          limit: CHATS_PAGE,
+          ...(cursor !== null ? { cursor } : {}),
+          ...(proposal !== null ? { proposal } : {}),
+        });
+        return { sessions: res.sessions, nextCursor: res.nextCursor ?? null };
+      }, wanted),
+    );
     byProposal.set(key, directory);
   }
   return directory;
@@ -68,7 +77,7 @@ export function useChatIdsOfPatches(patchIds: readonly PatchId[]): string[] {
     () =>
       val === null
         ? ""
-        : chatIdsOf(val.system.patchStore.recordsFor(ids)).join("\n"),
+        : chatIdsOf(val.system.patchStore.recordsOf(ids)).join("\n"),
     [val, ids],
   );
   const key = useSyncExternalStore(subscribe, getChatIds, getChatIds);
@@ -96,6 +105,12 @@ export function useAssistantChats(chatIds: readonly string[]): AssistantChat[] {
     directory?.getVersion ?? zero,
     directory?.getVersion ?? zero,
   );
+  // Read again on opening: a chat renamed, or a read that failed, since.
+  useEffect(() => {
+    if (directory === null || chatIds.length === 0) return;
+    directory.open(chatIds);
+  }, [directory, chatIds]);
+  // And for whatever a read already under way when it opened did not cover.
   useEffect(() => {
     if (directory === null || chatIds.length === 0) return;
     directory.want(chatIds);

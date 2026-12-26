@@ -4,7 +4,7 @@
 "@valbuild/shared": patch
 ---
 
-**See which assistant chat made a change, and open it.** A change the assistant made now carries a small ✦ beside its author. Click the author and the popover names the chat it came from, "With the assistant, in “Tighten the homepage copy”", with **Open the chat** to go back to that conversation. This works in the editor, in review and in compare, and it is still there after a reload or when someone else opens the Studio.
+**See which assistant chat made a change, and open it.** A change the assistant made now carries a small ✦ beside its author, in the editor, in review and in compare. In review and compare, click the author and the popover names the chat it came from, "With the assistant, in “Tighten the homepage copy”", with **Open the chat** to go back to that conversation. It is still there after a reload or when someone else opens the Studio.
 
 On a site hosted on Val Build, the chat is named once the matching change is live on Val Build. Until then, the Studio shows these changes as before.
 

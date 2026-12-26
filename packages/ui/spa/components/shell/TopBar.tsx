@@ -1170,7 +1170,9 @@ function BarDivider() {
  * that is always there holds the space by being there.
  *
  * The badge shows `reviewCount`, which is the pending patch count zeroed when
- * all of it has been reverted. In that case the button stays — the review view
+ * all of it has been reverted, or, in a proposal, what the proposal changes
+ * against the site -- which a saved proposal still does with nothing pending,
+ * so either count keeps the button enabled. All reverted, the button stays — the review view
  * is where Discard lives, and Publish is disabled until it is used, so removing
  * the only route to it would strand the editor — but it carries no number,
  * because the honest number is zero and a "0" badge reads as a bug.
@@ -1185,8 +1187,9 @@ function ReviewButton({
   reviewCount?: number;
 }) {
   if (!onCompare) return null;
-  const hasWork = pendingChanges > 0;
-  const showCount = hasWork && reviewCount !== undefined && reviewCount > 0;
+  const toReview = reviewCount ?? 0;
+  const hasWork = pendingChanges > 0 || toReview > 0;
+  const showCount = toReview > 0;
   return (
     <button
       type="button"
@@ -1202,7 +1205,7 @@ function ReviewButton({
       data-val-tour="review"
       aria-label={
         showCount
-          ? `Review ${reviewCount} ${reviewCount === 1 ? "change" : "changes"}`
+          ? `Review ${toReview} ${toReview === 1 ? "change" : "changes"}`
           : "Review changes"
       }
       className={cn(
@@ -1218,7 +1221,7 @@ function ReviewButton({
         // The notification bell's badge, to the pixel: two counters in one bar
         // that are shaped differently read as two different kinds of thing.
         <span className="absolute -top-0.5 -right-0.5 min-w-[1rem] h-4 px-1 grid place-items-center rounded-full bg-fg-primary text-bg-float text-[0.625rem] font-semibold tabular-nums">
-          {reviewCount > 9 ? "9+" : reviewCount}
+          {toReview > 9 ? "9+" : toReview}
         </span>
       )}
     </button>

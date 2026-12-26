@@ -1501,6 +1501,30 @@ export class PatchStore {
   }
 
   /** In chain order, only those whose data is known. */
+  /**
+   * These patches' records, in no particular order, for a caller that asks
+   * about a few patches and does not need the chain's order: one row of a
+   * review. `recordsFor` walks the whole chain for each call, so a screen of
+   * rows asking it on every chain movement did rows × chain work.
+   */
+  recordsOf(patchIds: readonly PatchId[]): PatchRecord[] {
+    if (this.chainSet.of !== this.ordered) {
+      this.chainSet = { of: this.ordered, set: new Set(this.ordered) };
+    }
+    const records: PatchRecord[] = [];
+    for (const patchId of patchIds) {
+      if (!this.chainSet.set.has(patchId)) continue;
+      const record = this.dataById.get(patchId);
+      if (record) records.push(record);
+    }
+    return records;
+  }
+  /** `ordered` as a set, rebuilt when `ordered` is replaced (never mutated). */
+  private chainSet: { of: readonly PatchId[]; set: Set<PatchId> } = {
+    of: [],
+    set: new Set(),
+  };
+
   recordsFor(patchIds: readonly PatchId[]): PatchRecord[] {
     const wanted = new Set(patchIds);
     const records: PatchRecord[] = [];
