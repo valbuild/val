@@ -15,7 +15,7 @@ import {
 } from "@valbuild/shared/internal";
 import { STORE_ONLY, externalLabelOf } from "./externalReads";
 import type { ExternalBinding, ExternalCallOpts } from "./externalRegistry";
-import { jsonEntriesAt } from "./studioValidation";
+import { jsonEntriesAt } from "./jsonEntriesAt";
 import { validateJsonValuesEntries } from "./validateJsonValues";
 import type {
   OrderedPatches,
