@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { chainLength, openStudio, patchThroughStore, test } from "../studio";
+import { openStudio, patchThroughStore, test } from "../studio";
 
 /**
  * `useVal` of an `.external()` record in a real page: the server render reads
@@ -141,11 +141,17 @@ test("the Studio lists the store's entries, opens one and edits it", async ({
   await page.getByText("Print no. 118").click();
   const title = page.getByRole("textbox").first();
   await expect(title).toHaveValue("Print no. 118");
+  // Saved: the page is another document, and reads the server's draft.
+  const saved = page.waitForResponse(
+    async (res) =>
+      res.request().method() === "PUT" &&
+      res.url().includes("/api/val/patches") &&
+      (res.request().postData() ?? "").includes("118, signed"),
+  );
   await title.click();
   await page.keyboard.press("End");
   await page.keyboard.type(", signed");
-  // Saved: the page is another document, and reads the server's draft.
-  await expect.poll(() => chainLength(page)).toBeGreaterThan(0);
+  await saved;
 
   await page.goto("/api/val/enable?redirect_to=/products");
   await expect(page.getByTestId("products")).toContainText(
