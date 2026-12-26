@@ -12,7 +12,9 @@ import {
   awaitResolved,
   externalReaders,
   fetchValFrom,
-  isExternalModule,
+  viewedExternalModule,
+  recordIn,
+  type RecordModule,
   provideServerExternalFetch,
   recordReaders,
   type RecordReaderFunctions,
@@ -26,7 +28,6 @@ import {
   ValModules,
   Internal,
   type ResolvableModule,
-  type ValExternalModule,
   SourceObject,
 } from "@valbuild/core";
 import type { ExternalOptionFor } from "@valbuild/server";
@@ -118,10 +119,11 @@ function fetchValWithReads(deps: ReaderDeps) {
     selector: T,
     opts?: { entries?: boolean },
   ): Promise<Ready<ResolvedVal<T>>> => {
-    if (isExternalModule(selector)) {
+    const viewed = viewedExternalModule(selector);
+    if (viewed !== null) {
       // The whole record, through the adapter: every entry, every render.
       // `fetchValKeys` and `fetchValEntries` read a page at a time.
-      const read = await externalReaders(() => externalOf(deps)).all(selector);
+      const read = await externalReaders(() => externalOf(deps)).all(viewed);
       return {
         value: read.value,
         reads: [{ path: read.path, from: "external", version: null }],
@@ -204,7 +206,7 @@ export const initFetchValKeyStega = (deps: Omit<ReaderDeps, "getHeaders">) => {
    * draft), or of an external record from its store (with a draft on top).
    * `undefined` when there is no such entry.
    */
-  function fetchValKey<T extends ResolvableModule | ValExternalModule>(
+  function fetchValKey<T extends RecordModule>(
     selector: T,
     key: string,
   ): Promise<JsonEntryContentOf<T> | undefined>;
@@ -215,13 +217,13 @@ export const initFetchValKeyStega = (deps: Omit<ReaderDeps, "getHeaders">) => {
    * the union, and the overload above says what each gives back.
    */
   async function fetchValKey(
-    selector: ResolvableModule | ValExternalModule,
+    selector: RecordModule,
     key: string,
   ): Promise<unknown> {
-    if (isExternalModule(selector)) {
-      return externalReaders(() => externalOf(deps)).one(selector, key);
-    }
-    return fetchJsonValuesKey(selector, key);
+    const at = recordIn(selector);
+    return at.external !== null
+      ? externalReaders(() => externalOf(deps)).one(at.external, key)
+      : fetchJsonValuesKey(at.repository, key);
   }
 
   const fetchJsonValuesKey = async (

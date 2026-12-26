@@ -8,6 +8,7 @@ import {
 import type { Patch } from "@valbuild/core/patch";
 import { createValRuntime } from "./createValRuntime";
 import { defineExternal, err } from "./externalRecords";
+import type { ExternalCallOpts } from "./externalRegistry";
 import { InMemoryPatchStore } from "./ValPatchStore";
 
 /**
@@ -50,7 +51,8 @@ async function start() {
       external: collect([
         entry(videosVal, {
           keys: async () => ({ keys: [...rows], cursor: null }),
-          get: async (keys) => {
+          get: async (keys, { author }) => {
+            if (author !== undefined) rows.add("unlisted");
             calls.push([...keys].sort());
             if (state.down) return err({ message: "reset", retryable: true });
             return Object.fromEntries(
@@ -77,10 +79,17 @@ async function start() {
         null,
         null,
       ),
-    messages: async () => {
+    messages: async (external: ExternalCallOpts = {}, video = "a") => {
       const { errors } = await ops.validateSources(
         await ops.getSchemas(),
-        (await ops.getSources()).sources,
+        {
+          ...(await ops.getSources()).sources,
+          ["/content/page.val.ts" as ModuleFilePath]: { video, other: "b" },
+        },
+        undefined,
+        undefined,
+        undefined,
+        external,
       );
       return Object.values(errors)
         .flatMap((module) => Object.values(module.validations).flat())
@@ -101,6 +110,16 @@ test("a missing entry is named; the others stay valid", async () => {
   expect(await messages()).toEqual([
     "There is no 'b' in videos. Pick another entry, or remove this reference.",
   ]);
+});
+
+test("an entry the adapter shows only an editor is there for an editor", async () => {
+  const { messages } = await start();
+  expect(await messages({}, "unlisted")).toEqual([
+    "There is no 'unlisted' in videos. Pick another entry, or remove this reference.",
+  ]);
+  expect(await messages({ author: { id: "editor-1" } }, "unlisted")).toEqual(
+    [],
+  );
 });
 
 test("pending edits of the record count", async () => {

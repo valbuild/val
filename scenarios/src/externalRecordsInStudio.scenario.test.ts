@@ -38,6 +38,42 @@ const postsVal = c.define(
 );
 const POSTS = moduleFilePathOf(postsVal);
 
+describe("an external record whose entries are still in the file", () => {
+  test("is said to be, entry by entry", async () => {
+    const inlineVal = c.define(
+      "/content/inline.val.ts",
+      s.record(s.object({ title: s.string() })).external("inline", "public"),
+      // Compiles, on purpose: `.external()` was just added to it.
+      { hello: { title: "Hello" } },
+    );
+    const { entry, modules } = defineExternal();
+    const world = await createWorld({
+      config,
+      modules: [inlineVal],
+      server: "memory",
+      external: modules([
+        entry(inlineVal, {
+          keys: async () => ({ keys: [], cursor: null }),
+          get: async () => ({}),
+          put: async () => {},
+          delete: async () => {},
+        }),
+      ]),
+    });
+    try {
+      const { validationStore } = (await world.studio("editor")).system;
+      await validationStore.validate(moduleFilePathOf(inlineVal));
+      const errors = validationStore.surfacedErrors();
+      expect(Object.keys(errors)).toEqual([
+        `${moduleFilePathOf(inlineVal)}?p="hello"`,
+      ]);
+      expect(JSON.stringify(errors)).toContain("c.external()");
+    } finally {
+      await world.dispose();
+    }
+  });
+});
+
 describe("an external record in the Studio", () => {
   let world: World | undefined;
   afterEach(async () => {
@@ -237,6 +273,20 @@ describe("an external record in the Studio", () => {
     expect((await world.externalDraft(postsVal)).entries).toMatchObject({
       k070: { title: "Changed" },
     });
+  });
+
+  test("many long keys are asked for in urls that arrive", async () => {
+    const { world, records } = await start("absent");
+    const keys = Array.from(
+      { length: 90 },
+      (_, i) => `/blog/2026/${i}/a-title-as-long-as-titles-are`,
+    );
+    expect((await records.ask(POSTS, keys)).status).toBe("answered");
+    const asked = world.network.log.filter((exchange) =>
+      exchange.path.startsWith("/api/val/external/entries"),
+    );
+    expect(asked.length).toBeGreaterThan(1);
+    for (const { path } of asked) expect(path.length).toBeLessThan(2000);
   });
 
   test("an entry nobody has is absent, and not waited for", async () => {

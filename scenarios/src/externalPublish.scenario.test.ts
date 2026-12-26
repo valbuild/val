@@ -189,24 +189,36 @@ describe.each(["memory", "fs", "http"] as const)(
       expect(world.frames.last("tea")).toEqual({ title: "Tea", tags: [] });
     });
 
-    test("an entry a page still features is not removed, and nothing is written", async () => {
+    test("an entry a page still features is not removed", async () => {
       const { world, studio, rows, log } = await start();
       await addTea(studio);
       const removed = await remove(studio, "coffee");
       await world.settle();
       const result = await studio.publish();
-      expect(result).toMatchObject({
-        status: "failed",
-        message: `'coffee' cannot be removed from 'products': it is used in /content/shop.val.ts?p="featured". Pick another entry there, or discard the removal. Nothing was published.`,
-      });
+      const why = `'coffee' cannot be removed from 'products': it is used in /content/shop.val.ts?p="featured". Pick another entry there, or discard the removal.`;
       await world.settle();
-      expect(log).toEqual([]);
-      expect([...rows.keys()]).toEqual(["coffee", "mug"]);
-      expect(pending(studio)).toHaveLength(2);
+      if (server === "http") {
+        expect(result).toMatchObject({
+          status: "failed",
+          message: `${why} Nothing was published.`,
+        });
+        expect(log).toEqual([]);
+        expect(pending(studio)).toHaveLength(2);
+      } else {
+        // Saved as people type: the rest goes, and the removal is kept.
+        expect(result).toMatchObject({
+          status: "published",
+          kept: [{ patchIds: [removed], message: why }],
+        });
+        expect(pending(studio)).toEqual([removed]);
+      }
+      expect(rows.has("coffee")).toBe(true);
       // What the message says to do works.
       await studio.discard([removed]);
       await world.settle();
-      expect(await studio.publish()).toMatchObject({ status: "published" });
+      expect(await studio.publish()).toMatchObject({
+        status: server === "http" ? "published" : "nothing-to-publish",
+      });
       expect([...rows.keys()]).toEqual(["coffee", "mug", "tea"]);
     });
 
@@ -282,6 +294,35 @@ describe.each(["memory", "fs", "http"] as const)(
       ]);
       expect(rows.get("cup")).toEqual({ title: "Cup", tags: [] });
       expect(pending(studio)).toEqual([]);
+    });
+
+    test("a store that is down stops what needs it, and locally nothing else", async () => {
+      const { world, studio, rows, fail } = await start();
+      const tea = await addTea(studio);
+      const renamed = await studio.edit(shopVal, ["title"], "New shop");
+      await world.settle();
+      fail("put");
+      const result = await studio.publish();
+      await world.settle();
+      if (server === "http") {
+        expect(result).toMatchObject({ status: "failed" });
+        expect(pending(studio)).toEqual([tea, renamed]);
+      } else {
+        expect(result).toMatchObject({
+          status: "published",
+          kept: [
+            {
+              patchIds: [tea],
+              message: expect.stringContaining("disk full"),
+            },
+          ],
+        });
+        expect(pending(studio)).toEqual([tea]);
+      }
+      expect(rows.has("tea")).toBe(false);
+      fail(null);
+      expect(await studio.publish()).toMatchObject({ status: "published" });
+      expect(rows.has("tea")).toBe(true);
     });
 
     if (server !== "http") return;
@@ -404,6 +445,36 @@ describe.each(["memory", "fs", "http"] as const)(
         expect(await jobs()).toHaveLength(1);
         await world.settle();
         expect(pending(studio)).toEqual([featured]);
+      });
+
+      test("a removal the store refuses is said, rather than sent to a job that refuses it", async () => {
+        const { world, studio, fail, jobs } = await startJobs();
+        await remove(studio, "mug");
+        await studio.edit(shopVal, ["title"], "New shop");
+        await world.settle();
+        fail("delete");
+        expect(await studio.requestPublish()).toMatchObject({
+          status: "failed",
+          message: expect.stringContaining("locked"),
+          retryable: true,
+        });
+        expect(await jobs()).toEqual([]);
+        fail(null);
+        expect(await studio.requestPublish()).toMatchObject({
+          status: "requested",
+        });
+      });
+
+      test("a deployment that cannot make the job does not write to the store", async () => {
+        // Not switched to jobs: what this project's server refuses.
+        const { world, studio, log } = await start();
+        await addTea(studio);
+        await world.settle();
+        expect(await studio.requestPublish()).toMatchObject({
+          status: "failed",
+          message: expect.stringContaining("cannot prepare a publish job"),
+        });
+        expect(log).toEqual([]);
       });
 
       test("there is no job for the store alone", async () => {

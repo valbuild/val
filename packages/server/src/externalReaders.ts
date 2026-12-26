@@ -9,7 +9,7 @@ import type {
   ExternalRegistry,
 } from "./externalRegistry";
 import {
-  ExternalCounts,
+  externalCounts,
   STORE_ONLY,
   draftExternal,
   readExternalEntries,
@@ -197,7 +197,6 @@ const LARGE_RECORD = 1000;
 export function createExternalReaders(
   context: (path: ModuleFilePath) => Promise<ExternalReadContext>,
 ) {
-  const counts = new ExternalCounts();
   const warned = new Set<ModuleFilePath>();
 
   const ready = async (path: ModuleFilePath) => {
@@ -380,7 +379,11 @@ export function createExternalReaders(
     /** How many entries: what `fetchValCount` reads. */
     async count(path: ModuleFilePath): Promise<ExternalCount> {
       const read = await ready(path);
-      const res = await counts.read(read.binding, read.module, read.opts);
+      const res = await externalCounts.read(
+        read.binding,
+        read.module,
+        read.opts,
+      );
       if (res.status === "error") {
         throw new ExternalReadError(
           `Could not count the entries of '${read.binding.label}'.`,

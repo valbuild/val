@@ -150,9 +150,9 @@ const FULL_CHECK: ValidateGroup[] = [
         id: "products-external",
         location: "products",
         message:
-          "Entries written inline in an external record. Moving them writes to live data, so it is not done here.",
+          "This entry is written in the .val.ts file, but this record is read from your store. Add it to the store, then replace the entries in the file with c.external().",
         tone: "error",
-        action: { kind: "command", command: "val external upload" },
+        action: { kind: "open" },
       },
     ],
   },

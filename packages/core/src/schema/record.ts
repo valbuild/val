@@ -1461,7 +1461,7 @@ export class RecordSchema<
       error = this.appendValidationError(
         error,
         subPath,
-        `Entry is written inline, but this record is .external("${this.externalStore?.label}", "${this.externalStore?.access}"). Run 'val external upload' to move it into the store.`,
+        `This entry is written in the .val.ts file, but this record is .external("${this.externalStore?.label}", "${this.externalStore?.access}"), so it is read from your store. Val cannot move it there yet: add it to the store yourself, then replace the entries in the file with c.external(). Or remove .external() to keep them in the file.`,
         (src as Record<string, unknown>)[key],
       );
       const errors = error as Record<SourcePath, ValidationError[]>;

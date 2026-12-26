@@ -3034,6 +3034,7 @@ export const Api = {
           }),
         }),
         z.object({ status: z.literal(400), json: GenericError }),
+        z.object({ status: z.literal(409), json: GenericError }),
         z.object({ status: z.literal(500), json: GenericError }),
       ]),
     },

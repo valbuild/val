@@ -26,6 +26,7 @@ import {
   extractImageMetadata,
   extractVideoMetadata,
 } from "./extractMetadata";
+import type { ExternalCallOpts } from "./externalRegistry";
 import type { FixFiles } from "./fixFiles";
 import { isEntries, jsonEntriesAt, type ChainPatch } from "./jsonEntriesAt";
 import { galleryEntryOf } from "./galleryEntryKey";
@@ -70,6 +71,8 @@ export type StudioCheckInput = {
    * Absent: base.
    */
   chain?: readonly ChainPatch[];
+  /** Who is asking, for the stores behind external records. */
+  external?: ExternalCallOpts;
 };
 
 /** The module's source with its entries filled in, for a fix inside one. */
@@ -132,6 +135,7 @@ export async function checkModuleForStudio(
     undefined,
     [moduleFilePath],
     jsonEntries ? { [moduleFilePath]: jsonEntries } : undefined,
+    input.external,
   );
   const moduleErrors = validation.errors[moduleFilePath];
   if (moduleErrors?.invalidSource) {
@@ -887,6 +891,7 @@ export async function fixForStudio(
     undefined,
     [moduleFilePath],
     jsonEntries ? { [moduleFilePath]: jsonEntries } : undefined,
+    input.external,
   );
   const found = await findError(
     ops,

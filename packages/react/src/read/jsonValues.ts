@@ -99,6 +99,17 @@ export function isExternalModule(
   );
 }
 
+/**
+ * The external module a reader was handed, itself or through a view of it
+ * (`s.view()`), or `null`: a view is a pointer, and has no source to ask.
+ */
+export function viewedExternalModule(
+  selector: unknown,
+): ValModule<SelectorSource> | null {
+  const module = Internal.viewHandleModule(selector) ?? selector;
+  return isExternalModule(module) ? module : null;
+}
+
 /** The file an external module is defined in: what its adapter is bound to. */
 export function externalModulePath(
   module: ValExternalModule | ValModule<SelectorSource>,
@@ -132,10 +143,10 @@ export function encodeExternalEntry(
  * A whole external record, as `fetchVal` gives it back: the entries by key in
  * the order the store listed them, edit-tagged like any record.
  *
- * A null-prototype object, so an entry keyed `__proto__` is an entry and
- * `constructor` is absent unless the store has it -- which is also why the
- * entries are encoded one by one rather than as one record: `stegaEncode`
- * builds a record with `res[key] = ...`, where `__proto__` sets the prototype.
+ * Each entry is defined, not assigned, so one keyed `__proto__` is an entry --
+ * which is also why they are encoded one by one rather than as one record:
+ * `stegaEncode` builds a record with `res[key] = ...`. A plain object, because
+ * a Server Component can pass no other kind to a Client Component.
  * Typed as what `stegaEncode` returns, as every reader's encoded value is.
  */
 export function encodeExternalRecord(
@@ -143,7 +154,7 @@ export function encodeExternalRecord(
   entries: Iterable<readonly [key: string, content: unknown]>,
   encode: boolean,
 ): ReturnType<typeof stegaEncode> {
-  const record: Record<string, unknown> = Object.create(null);
+  const record: Record<string, unknown> = {};
   for (const [key, content] of entries) {
     Object.defineProperty(record, key, {
       value: encodeExternalEntry(module, key, content, encode),

@@ -1813,7 +1813,6 @@ export function createSystem(options: SystemOptions): System {
               .filter((record) => sourceStore.isExternal(record.moduleFilePath))
               .map((record) => record.patchId),
           );
-          let kept: KeptPatches[] = [];
           if (external.size > 0) {
             if (options.publishExternal === undefined) {
               return {
@@ -1831,16 +1830,21 @@ export function createSystem(options: SystemOptions): System {
               };
             }
             settleExternal(stored.patchIds, affected, stored.headVersion);
-            kept = stored.kept;
-            reportKept(kept);
+            if (stored.kept.length > 0) {
+              // The job would take these too, and be refused for it.
+              return {
+                status: "failed",
+                message: `${stored.kept.map(({ message }) => message).join("\n")}\nThe rest was not published.`,
+                retryable: true,
+              };
+            }
           }
           const rest = toPublish.filter((patchId) => !external.has(patchId));
           if (external.size > 0 && rest.length === 0) {
             // Nothing for a job to do: the site itself did not change.
             return {
               status: "published",
-              patchIds: toPublish.filter(notIn(kept)),
-              ...(kept.length > 0 ? { kept } : {}),
+              patchIds: toPublish,
             };
           }
           const requested = await options.requestPublish(

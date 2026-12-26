@@ -1,5 +1,5 @@
-import type { AuthorId } from "@valbuild/server";
-import type { Json } from "@valbuild/core";
+import type { AuthorId, ExternalCallOpts } from "@valbuild/server";
+import type { Json, ModuleFilePath, SerializedSchema } from "@valbuild/core";
 import type { z } from "zod";
 
 /**
@@ -134,6 +134,31 @@ export type ValToolContext = {
   /** Groups a run of related edits, when the host has such a notion. */
   sessionId: string | null;
 };
+
+/**
+ * What a tool says of an external record, or `null` for any other module.
+ *
+ * Its entries are in the app's own store, and the content a tool reads holds a
+ * marker in their place: a count of it is 1, and a change checked against it
+ * was checked against nothing.
+ */
+export function refuseExternal(
+  serializedSchemas: Partial<Record<ModuleFilePath, SerializedSchema>>,
+  moduleFilePath: ModuleFilePath,
+): ValToolError | null {
+  const schema = serializedSchemas[moduleFilePath];
+  if (schema?.type !== "record" || schema.external === undefined) return null;
+  return {
+    status: "error",
+    code: "unsupported",
+    message: `The entries of ${moduleFilePath} are in the app's own store ('${schema.external}'), which these tools cannot read or change yet. They can be edited in the Val Studio.`,
+  };
+}
+
+/** Who an app's store is asked for, on this caller's behalf. */
+export function externalOptsOf(ctx: ValToolContext): ExternalCallOpts {
+  return ctx.auth !== null ? { author: { id: ctx.auth.profileId } } : {};
+}
 
 /**
  * Brand a verified subject as an {@link AuthorId}.

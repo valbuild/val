@@ -173,9 +173,16 @@ const DERIVED_COUNT_TTL_MS = 30_000;
  * no token. Kept, never per page: a page of keys does not count.
  */
 export class ExternalCounts {
+  /**
+   * By who asked, too: an adapter lists entries for an editor that it keeps
+   * from a visitor, and a visitor told an editor's count is told of them.
+   */
   private readonly kept = new WeakMap<
     ExternalBinding,
-    { count: ExternalCountAnswer; token: string | null; at: number }
+    Map<
+      string | null,
+      { count: ExternalCountAnswer; token: string | null; at: number }
+    >
   >();
 
   constructor(private readonly now: () => number = Date.now) {}
@@ -215,7 +222,9 @@ export class ExternalCounts {
       // trusted: the token is what says the kept count is still right.
       token = version.status === "success" ? version.value : null;
     }
-    const kept = this.kept.get(binding);
+    const byAuthor = this.kept.get(binding) ?? new Map();
+    const author = opts.author?.id ?? null;
+    const kept = byAuthor.get(author);
     if (
       kept !== undefined &&
       (token !== null
@@ -226,10 +235,14 @@ export class ExternalCounts {
     }
     const count = await binding.count(opts);
     if (count.status === "error") return failed(count);
-    this.kept.set(binding, { count: count.value, token, at: this.now() });
+    byAuthor.set(author, { count: count.value, token, at: this.now() });
+    this.kept.set(binding, byAuthor);
     return count;
   }
 }
+
+/** The one of this process: what a publish forgets, a page counts again. */
+export const externalCounts = new ExternalCounts();
 
 /** The module's schema says `.external()`: is this the root record? */
 export function externalLabelOf(

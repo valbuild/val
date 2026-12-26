@@ -55,18 +55,45 @@ export type ExternalStep = {
   headVersion?: number;
 };
 
+/** The changes to one record that could not be published. */
+export type ExternalFailure = KeptPatches & {
+  /** Entries they would have written: the store may not have them. */
+  unwritten: ReadonlyMap<ModuleFilePath, ReadonlySet<string>>;
+};
+
+/**
+ * Every answer names what is left pending. Whether that stops the publish is
+ * the caller's: where a publish is one commit it does, and in local
+ * development, which saves as people type, the rest is saved without it.
+ */
 export type ExternalPublish = {
   /** Whether there is anything to do. */
   readonly any: boolean;
-  /** Why nothing may be written, or `null`. Asked before {@link write}. */
-  refusal(content: PatchAnalysis & OrderedPatches): Promise<string | null>;
+  /** Records whose changes cannot be published at all. */
+  readonly failures: readonly ExternalFailure[];
+  /**
+   * Removals of entries that `content` still points at. Asked before
+   * {@link write}, and not written after: they stay pending.
+   */
+  stillReferenced(
+    content: PatchAnalysis & OrderedPatches,
+  ): Promise<KeptPatches[]>;
   /**
    * Removals the running site still points at: they wait for the deploy.
    * For a server whose commit is not live until something is built.
    */
   waitForDeploy(): Promise<KeptPatches[]>;
-  write(): Promise<ExternalStep | { error: string }>;
+  /** Stops at the first record that fails, when `stopAtFailure`. */
+  write(stopAtFailure: boolean): Promise<{
+    step: ExternalStep;
+    failures: ExternalFailure[];
+  }>;
   remove(): Promise<ExternalStep>;
+  /** One of `failures` that `content` needs: it names an unwritten entry. */
+  neededBy(
+    content: PatchAnalysis & OrderedPatches,
+    failures: readonly ExternalFailure[],
+  ): Promise<ExternalFailure | null>;
 };
 
 /** Patches that touch the same entries, which are published together. */
@@ -96,7 +123,7 @@ export async function planExternalPublish(
   ops: ValOps,
   patches: Pending[],
   opts: ExternalCallOpts,
-): Promise<{ plan: ExternalPublish; content: Pending[] } | { error: string }> {
+): Promise<{ plan: ExternalPublish; content: Pending[] }> {
   const schemas = await ops.getSchemas();
   const serialized: Partial<Record<ModuleFilePath, SerializedSchema>> = {};
   const byModule = new Map<ModuleFilePath, Pending[]>();
@@ -113,22 +140,28 @@ export async function planExternalPublish(
     }
   }
   const records: RecordPlan[] = [];
+  const failures: ExternalFailure[] = [];
   for (const [path, chain] of byModule) {
-    if (ops.currentProposal() !== null) {
-      return { error: externalInProposal(externalLabelOf(serialized[path])) };
+    const planned =
+      ops.currentProposal() !== null
+        ? { error: externalInProposal(externalLabelOf(serialized[path])) }
+        : await planRecord(ops, schemas, path, serialized[path], chain, opts);
+    if ("error" in planned) {
+      failures.push({
+        patchIds: chain.map((patch) => patch.patchId),
+        message: planned.error,
+        unwritten: new Map([
+          [path, new Set(groupsOf(chain).flatMap(({ keys }) => [...keys]))],
+        ]),
+      });
+    } else {
+      records.push(planned);
     }
-    const planned = await planRecord(
-      ops,
-      schemas,
-      path,
-      serialized[path],
-      chain,
-      opts,
-    );
-    if ("error" in planned) return planned;
-    records.push(planned);
   }
-  return { plan: publishOf(ops, schemas, records, opts), content };
+  return {
+    plan: publishOf(ops, schemas, records, failures, opts),
+    content,
+  };
 }
 
 /** An external record's entries are the live site's, whoever is looking. */
@@ -268,6 +301,7 @@ function publishOf(
   ops: ValOps,
   schemas: Schemas,
   records: RecordPlan[],
+  planFailures: ExternalFailure[],
   opts: ExternalCallOpts,
 ): ExternalPublish {
   const removals = new Map<ModuleFilePath, Set<string>>();
@@ -318,43 +352,61 @@ function publishOf(
 
   /** Groups whose removals wait for the deploy: still pending after this. */
   const waiting = new Set<Group>();
-  return {
-    any: records.length > 0,
+  /** These groups' removals are not made: their patches stay pending. */
+  const hold = (
+    used: readonly Used[],
+    message: (used: Used, more: number) => string,
+  ): KeptPatches[] => {
+    const kept: KeptPatches[] = [];
+    for (const { binding, groups } of records) {
+      for (const group of groups) {
+        const by = used.filter(
+          (reference) =>
+            reference.moduleFilePath === binding.moduleFilePath &&
+            group.deletes.has(reference.key),
+        );
+        if (by.length === 0) continue;
+        kept.push({
+          patchIds: group.patchIds,
+          message: message(by[0], by.length - 1),
+        });
+        // Not at step 3. What it adds is written all the same.
+        group.deletes.clear();
+        group.latePuts.clear();
+        waiting.add(group);
+      }
+    }
+    return kept;
+  };
 
-    async refusal(content) {
-      if (removals.size === 0) return null;
+  return {
+    any: records.length > 0 || planFailures.length > 0,
+    failures: planFailures,
+
+    async stillReferenced(content) {
+      if (removals.size === 0) return [];
       const serialized = await ops.getSerializedSchemas();
+      const used: Used[] = [];
       for (const { binding, groups } of records) {
         for (const group of groups) {
           const entries = Object.fromEntries([
             ...group.puts,
             ...group.latePuts,
           ]);
-          const found = referencesOf(
-            schemas[binding.moduleFilePath]?.["executeValidateRead"](
-              binding.moduleFilePath as string as SourcePath,
-              entries as SelectorSource,
-            ) || {},
-            serialized,
-            removals,
+          used.push(
+            ...referencesOf(
+              schemas[binding.moduleFilePath]?.["executeValidateRead"](
+                binding.moduleFilePath as string as SourcePath,
+                entries as SelectorSource,
+              ) || {},
+              serialized,
+              removals,
+            ),
           );
-          if (found.length > 0) return stillUsed(found);
         }
       }
-      const { sources } = await ops.getSourcesWithPatchesApplied(content);
-      const unpublished = content.patches.filter((patch) =>
-        content.patchesByModule[patch.path]?.some(
-          ({ patchId }) => patchId === patch.patchId,
-        ),
-      );
-      const found = await referencesTo(
-        ops,
-        schemas,
-        sources,
-        unpublished,
-        removals,
-      );
-      return found.length > 0 ? stillUsed(found) : null;
+      used.push(...(await referencesIn(ops, schemas, content, removals)));
+      return hold(used, stillUsed);
     },
 
     async waitForDeploy() {
@@ -366,46 +418,40 @@ function publishOf(
         [],
         removals,
       );
-      const kept: KeptPatches[] = [];
-      for (const { binding, groups } of records) {
-        for (const group of groups) {
-          const used = live.find(
-            (reference) =>
-              reference.moduleFilePath === binding.moduleFilePath &&
-              group.deletes.has(reference.key),
-          );
-          if (used === undefined) continue;
-          kept.push({
-            patchIds: group.patchIds,
-            message: `'${used.key}' is still in '${used.label}': the live site uses it, in ${used.at}, until the new version is live. Publish again then to remove it.`,
-          });
-          // Not at step 3. What it adds is written all the same.
-          group.deletes.clear();
-          group.latePuts.clear();
-          waiting.add(group);
-        }
-      }
-      return kept;
+      return hold(
+        live,
+        (used) =>
+          `'${used.key}' is still in '${used.label}': the live site uses it, in ${used.at}, until the new version is live. Publish again then to remove it.`,
+      );
     },
 
-    async write() {
+    async write(stopAtFailure) {
       const step: ExternalStep = { published: [], kept: [] };
+      const failures: ExternalFailure[] = [];
       for (const { binding, groups } of records) {
         const puts = new Map(groups.flatMap((group) => [...group.puts]));
         const res = await binding.put(puts, opts);
         if (res.status === "error") {
-          return {
-            error:
+          failures.push({
+            patchIds: groups.flatMap((group) => group.patchIds),
+            message:
               storeFailed(binding, "save to", res.error.message) +
               alreadyLive(step.published.length > 0),
-          };
+            unwritten: new Map([
+              [binding.moduleFilePath, new Set(puts.keys())],
+            ]),
+          });
+          // Nor what it removes: its patches are kept whole.
+          groups.length = 0;
+          if (stopAtFailure) break;
+          continue;
         }
         const done = groups.filter(
           (group) => group.deletes.size === 0 && !waiting.has(group),
         );
         add(step, await settle(binding, done, [...puts.keys()]));
       }
-      return step;
+      return { step, failures };
     },
 
     async remove() {
@@ -433,6 +479,27 @@ function publishOf(
         add(step, await settle(binding, left, [...deletes, ...puts.keys()]));
       }
       return step;
+    },
+
+    async neededBy(content, failures) {
+      for (const failure of failures) {
+        const used = await referencesIn(
+          ops,
+          schemas,
+          content,
+          failure.unwritten,
+        );
+        for (const { moduleFilePath, key } of used) {
+          // One the store has already is no reason to stop, if it can say so.
+          const got = await ops
+            .externalBinding(moduleFilePath)
+            ?.get([key], opts);
+          if (got?.status !== "success" || got.value.get(key) === null) {
+            return failure;
+          }
+        }
+      }
+      return null;
     },
   };
 }
@@ -466,12 +533,10 @@ type Used = {
   at: string;
 };
 
-function stillUsed([first, ...more]: Used[]): string {
-  return `'${first.key}' cannot be removed from '${first.label}': it is used in ${first.at}${
-    more.length > 0
-      ? ` and ${more.length} other place${more.length > 1 ? "s" : ""}`
-      : ""
-  }. Pick another entry there, or discard the removal. Nothing was published.`;
+function stillUsed(used: Used, more: number): string {
+  return `'${used.key}' cannot be removed from '${used.label}': it is used in ${used.at}${
+    more > 0 ? ` and ${more} other place${more > 1 ? "s" : ""}` : ""
+  }. Pick another entry there, or discard the removal.`;
 }
 
 function referencesOf(
@@ -492,6 +557,22 @@ function referencesOf(
     }
   }
   return used;
+}
+
+/** {@link referencesTo}, in the content a publish leaves. */
+async function referencesIn(
+  ops: ValOps,
+  schemas: Schemas,
+  content: PatchAnalysis & OrderedPatches,
+  to: ReadonlyMap<ModuleFilePath, ReadonlySet<string>>,
+): Promise<Used[]> {
+  const { sources } = await ops.getSourcesWithPatchesApplied(content);
+  const unpublished = content.patches.filter((patch) =>
+    content.patchesByModule[patch.path]?.some(
+      ({ patchId }) => patchId === patch.patchId,
+    ),
+  );
+  return referencesTo(ops, schemas, sources, unpublished, to);
 }
 
 /**

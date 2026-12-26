@@ -294,3 +294,4 @@ export type {
   PatchStoreProblem,
   ReadPatchStoreResult,
 } from "./patchStore";
+export type { ExternalCallOpts } from "./externalRegistry";

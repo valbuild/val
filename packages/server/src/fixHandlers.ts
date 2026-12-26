@@ -847,9 +847,9 @@ export async function handleExternalUpload(): Promise<FixHandlerResult> {
   return {
     success: true,
     fixableErrorMessage:
-      "This entry is written inline but its record is .external(). " +
-      "Run 'val external upload' to move it into the store — " +
-      "'val validate --fix' will not write to a live store.",
+      "This entry is written in the .val.ts file, but its record is .external(). " +
+      "Add it to your store, then replace the entries in the file with c.external(). " +
+      "'val validate --fix' does not do it, because it would write to a live store.",
   };
 }
 
