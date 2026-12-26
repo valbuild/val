@@ -421,7 +421,6 @@ const valServerParts = (
     ),
   });
   const serverOps = platform.createOps(valModules, options);
-  /** For `checks.pages`: the page routers' keys, from the modules. */
   /**
    * Val's platform, as a hosted app's Studio reaches it for checks: the app's
    * key, with the signed-in editor named. Null outside proxy mode, or for
@@ -462,6 +461,7 @@ const valServerParts = (
         : { kind: "site" },
     };
   };
+  /** For `checks.pages`: the page routers' keys, from the modules. */
   const checksPageRouters = async () => {
     const extracted = await extractValModules(valModules);
     return pageRouterKeys(extracted.serializedSchemas, extracted.sources);
