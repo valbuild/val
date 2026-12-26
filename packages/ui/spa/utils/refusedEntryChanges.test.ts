@@ -11,7 +11,7 @@ import {
   refusedEntryChangesMessage,
 } from "./refusedEntryChanges";
 
-const { s } = initVal();
+const { s, c } = initVal();
 
 function refusedIn(
   schema: Schema<SelectorSource>,
@@ -47,6 +47,24 @@ describe("a record", () => {
     };
     expect(refusedIn(noAdd, SOURCE, op)).toEqual(["add (root)"]);
     expect(refusedIn(noDelete, SOURCE, op)).toEqual([]);
+  });
+
+  test("an external record, whose Source is a marker and not its entries", () => {
+    const marker: Json = JSON.parse(JSON.stringify(c.external()));
+    const external = s
+      .record(s.object({ title: s.string() }))
+      .external("videos", "public");
+    const add: Patch[number] = {
+      op: "add",
+      path: ["c"],
+      value: { title: "C" },
+    };
+    const remove: Patch[number] = { op: "remove", path: ["a"] };
+    const refusing = external.allow({ add: false, delete: false });
+    expect(refusedIn(refusing, marker, add)).toEqual(["add (root)"]);
+    expect(refusedIn(refusing, marker, remove)).toEqual(["delete (root)"]);
+    expect(refusedIn(external, marker, add)).toEqual([]);
+    expect(refusedIn(external, marker, remove)).toEqual([]);
   });
 
   test("add over an entry that is there changes it", () => {

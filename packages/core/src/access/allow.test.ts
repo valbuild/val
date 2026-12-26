@@ -108,14 +108,14 @@ describe(".allow() on the wire", () => {
     expect(
       s
         .record(s.string())
-        .external("videos")
+        .external("videos", "public")
         .allow(allow)
         ["executeSerialize"](),
     ).toStrictEqual(
       s
         .record(s.string())
         .allow(allow)
-        .external("videos")
+        .external("videos", "public")
         ["executeSerialize"](),
     );
   });

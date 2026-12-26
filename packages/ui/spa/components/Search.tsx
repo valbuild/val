@@ -57,7 +57,7 @@ export function Search({ container }: { container?: HTMLElement }) {
           <SearchTrigger />
         </DialogTrigger>
         <DialogPortal container={container ?? searchTriggerRef.current}>
-          <DialogPrimitive.Content className="top-full absolute left-0 bg-bg-primary -translate-y-full z-[8999] w-full">
+          <DialogPrimitive.Content className="top-full absolute left-0 bg-bg-primary -translate-y-full z-[8999] w-full outline-none">
             <DialogOverlay />
             <SearchField
               onSelect={(path) => {

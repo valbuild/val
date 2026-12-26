@@ -75,11 +75,11 @@ http://localhost:3458/api/val/enable?redirect_to=/
 | `src/content/translated.val.ts`                 | `s.locale()`, both ways: a locale-keyed record and a locale field                                                                                                                   |
 | `src/routes/_site.{-$locale}.news.$slug.val.ts` | `s.router(router, params, item)`: a schema per route parameter, an optional `{-$locale}` segment, and `s.enum().locales()` from `src/schemas/urlLocale.ts`                          |
 | `src/content/access.val.ts`                     | `.readonly()`, `.hidden()` and `.allow()`, which only the Studio enforces                                                                                                           |
+| `src/content/products.val.ts`                   | `.external("products", "public")`: a record whose entries are in a store of the app's own, behind the in-memory adapter in `src/val/external.ts`                                    |
 | `src/routes/_site.index.val.ts`                 | the page-builder shapes: `s.discriminatedUnion` in an array, `.render({ as: "inline" })`, `s.code`, `s.datetime`, `s.number().min().max()`, `s.richtext` with `a` and `img` schemas |
 
-Not shown, and deliberately: `.remote()` on media and `.external()` on a record.
-Both need credentials or an adapter a plain `pnpm dev` does not have, and a
-remote schema anywhere in a project makes the Studio ask for a project id and a
+Not shown, and deliberately: `.remote()` on media. It needs credentials a plain
+`pnpm dev` does not have, and a remote schema anywhere in a project makes the Studio ask for a project id and a
 bucket on every publish. `examples/next` gates the remote case behind
 `NEXT_PUBLIC_VAL_EXAMPLE_REMOTE_MEDIA`.
 

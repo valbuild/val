@@ -88,6 +88,20 @@ export interface AIChatActions {
    * there is no separate flush to remember to call.
    */
   setAskAssistantImpl(fn: ((prompt: string) => unknown) | null): void;
+  /**
+   * Switch the assistant on screen to one conversation: the chat an edit was
+   * made in, from where that edit is reviewed.
+   *
+   * `true` when a surface took it. `false` when none is mounted, and then the
+   * caller names the chat in the URL (`?session=`) before opening, which is
+   * what the surface that opening mounts reads first. Not queued like
+   * {@link AIChatActions.askAssistant}: a queued load would race the surface's
+   * own first load of whatever chat the URL named. Use `useOpenChat`, which
+   * does both halves.
+   */
+  openChatInSurface(sessionId: string): boolean;
+  /** Register how a conversation is opened. `null` on unmount. */
+  setOpenChatImpl(fn: ((sessionId: string) => void) | null): void;
 }
 
 const AIChatActionsContext = createContext<AIChatActions>({
@@ -100,6 +114,8 @@ const AIChatActionsContext = createContext<AIChatActions>({
   flushPendingFieldRefs: () => {},
   askAssistant: () => {},
   setAskAssistantImpl: () => {},
+  openChatInSurface: () => false,
+  setOpenChatImpl: () => {},
 });
 
 export function AIChatActionsProvider({
@@ -197,6 +213,20 @@ export function AIChatActionsProvider({
     [],
   );
 
+  const openChatImplRef = useRef<((sessionId: string) => void) | null>(null);
+  const openChatInSurface = useCallback((sessionId: string) => {
+    const open = openChatImplRef.current;
+    if (open === null) return false;
+    open(sessionId);
+    return true;
+  }, []);
+  const setOpenChatImpl = useCallback(
+    (fn: ((sessionId: string) => void) | null) => {
+      openChatImplRef.current = fn;
+    },
+    [],
+  );
+
   const value = useMemo<AIChatActions>(
     () => ({
       isAIChatEnabled,
@@ -208,6 +238,8 @@ export function AIChatActionsProvider({
       flushPendingFieldRefs,
       askAssistant,
       setAskAssistantImpl,
+      openChatInSurface,
+      setOpenChatImpl,
     }),
     [
       isAIChatEnabled,
@@ -219,6 +251,8 @@ export function AIChatActionsProvider({
       flushPendingFieldRefs,
       askAssistant,
       setAskAssistantImpl,
+      openChatInSurface,
+      setOpenChatImpl,
     ],
   );
 

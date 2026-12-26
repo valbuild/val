@@ -1,5 +1,28 @@
 # @valbuild/ui
 
+## 0.165.4
+
+### Patch Changes
+
+- [#1236](https://github.com/valbuild/val/pull/1236) [`7f2d3eb`](https://github.com/valbuild/val/commit/7f2d3ebfcc3ca1a3827bc60e80dbf4691c400b51) Thanks [@freekh](https://github.com/freekh)! - **See which assistant chat made a change, and open it.** A change the assistant made now carries a small ✦ beside its author, in the editor, in review and in compare. In review and compare, click the author and the popover names the chat it came from, "With the assistant, in “Tighten the homepage copy”", with **Open the chat** to go back to that conversation. It is still there after a reload or when someone else opens the Studio.
+
+  On a site hosted on Val Build, the chat is named once the matching change is live on Val Build. Until then, the Studio shows these changes as before.
+
+  **The Review button is just an icon now.** With changes to publish, it shows how many. With nothing to publish, it is greyed out, and hovering it says so.
+
+- [#1235](https://github.com/valbuild/val/pull/1235) [`07c6550`](https://github.com/valbuild/val/commit/07c65502c36f95cac57495b5cc5ec0d4c6208eb9) Thanks [@freekh](https://github.com/freekh)! - A link to an external URL that is not listed yet now says what to do about it. Links (`s.route()`, and richtext with `a: true`) point at keys of a router module, and `mailto:`, `tel:` and `https://` links are keys of a module on `externalPageRouter`. Before, a link to `mailto:post@example.com` that was not listed there failed with only "does not exist in any router module", and a page route offered as the closest match. Now the message names the module to add the URL to. It also says when none can take it: there is no such module, the module's `schemes` leave this one out, or the address has no scheme. And it suggests only other external URLs, never a page.
+
+  The Studio's assistant now knows this too. It used to tell editors that `mailto:` links were not supported and write the address as plain text. Now it adds the address under External Sites and links to it.
+
+- [#1238](https://github.com/valbuild/val/pull/1238) [`e1aca84`](https://github.com/valbuild/val/commit/e1aca841ff9cb5035cc9a35cb4aeb9fb32cb232d) Thanks [@freekh](https://github.com/freekh)! - **Hidden and read-only fields now behave the same everywhere in the Studio, and an error in a field you cannot change no longer stops you publishing.**
+
+  - **A `.hidden()` field inside a `s.discriminatedUnion` variant is no longer drawn as an empty label and card.** The same goes for a list whose items are hidden (no more blank rows), a hidden field used as a list row's title, the "On this page" panel and its count, and editing in place on the page.
+  - **`.readonly()` now reaches every field below it.** A read-only list's items, a read-only object opened on its own page, a read-only field inside a union variant, and a read-only record shown through `s.keyOf` used to be editable.
+  - **Comparing a change shows a hidden field's value**, because there the change is what you are looking at.
+  - **A validation error in a field you cannot change does not block your publish.** That is a field that is `.hidden()` or `.readonly()`, or locked by a permission you do not have. The error is still listed on the errors page, and a page with a hidden field that has an error says so above it. Each one says what can be done: a field locked in the schema is fixed by a developer in code, and a field locked by a permission names the people who can change it, with **Ask someone to fix it** and **Ask for access**.
+
+- [#1234](https://github.com/valbuild/val/pull/1234) [`a2da97b`](https://github.com/valbuild/val/commit/a2da97b7968e36f2c775d94363feefb6baa19ae0) Thanks [@freekh](https://github.com/freekh)! - Fix: finishing the editing tour, or saying **Not now** to it, is no longer saved to the wrong account after someone else signs in from another tab of the same browser. The choice waits until the Studio is connected as the person who made it.
+
 ## 0.165.3
 
 ### Patch Changes

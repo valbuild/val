@@ -17,6 +17,25 @@ declare const ExternalItem: unique symbol;
 declare const ExternalLabel: unique symbol;
 declare const ExternalReadonly: unique symbol;
 declare const ExternalDeleteAllowed: unique symbol;
+declare const ExternalAccessSlot: unique symbol;
+
+/**
+ * Who may read an external record's entries, said by the schema
+ * (`.external(label, access)`), because Val answers a page's hooks from a
+ * public endpoint and nobody could see that by reading the schema.
+ *
+ * - `"public"`: anyone. `useVal` and `useValKey` read it in the browser, so
+ *   whatever its adapter answers without an `author` is published, whether or
+ *   not a page shows it.
+ * - `"server-only"`: the app's server. The hooks refuse it (a type error) and
+ *   the public endpoint does not answer for it. Not "private": a page can
+ *   still render what `fetchVal` reads to anyone.
+ */
+export type ExternalAccess = "public" | "server-only";
+
+export function isExternalAccess(value: unknown): value is ExternalAccess {
+  return value === "public" || value === "server-only";
+}
 
 /**
  * The source of a record whose entries live behind an adapter — a database, an
@@ -25,7 +44,7 @@ declare const ExternalDeleteAllowed: unique symbol;
  * This is what `c.external()` returns, and it is the counterpart of the
  * `c.json(() => import(...))` marker a `.jsonValues()` entry carries: a value
  * that says "the content is not here" without saying anything about what is.
- * The schema says *which* adapter (`.external("posts")`); this says *that* the
+ * The schema says *which* adapter (`.external("posts", "public")`); this says *that* the
  * entries are elsewhere, which is what every source-walking consumer needs to
  * know without holding a schema.
  *
@@ -34,10 +53,12 @@ declare const ExternalDeleteAllowed: unique symbol;
  * - `T` — the item type. Without it `c.define` would return a module whose type
  *   is "a marker", the item type would be gone, and an adapter could not be
  *   typed from the schema at all.
- * - `L` — the label from `.external(label)`, so a binding can be checked against
+ * - `L` — the label from `.external(label, access)`, so a binding can be checked against
  *   the schema that declared it.
  * - `RO` — whether the schema said `.readonly()`, which decides whether the
  *   adapter must implement writes or is forbidden from doing so.
+ * - `A` — who may read it ({@link ExternalAccess}), which decides whether a
+ *   page's hooks accept the module.
  * - `DEL` — whether anyone may delete: `false` when the schema said
  *   `.allow({ delete: false })`, which forbids the adapter's `delete` alone.
  *
@@ -50,6 +71,7 @@ export type ExternalRecordSrc<
   T = unknown,
   L extends string = string,
   RO extends boolean = boolean,
+  A extends ExternalAccess = ExternalAccess,
   DEL extends boolean = boolean,
 > = {
   readonly [VAL_EXTENSION]: typeof EXTERNAL_VAL_EXTENSION_TAG;
@@ -57,6 +79,7 @@ export type ExternalRecordSrc<
   readonly [ExternalItem]: T;
   readonly [ExternalLabel]: L;
   readonly [ExternalReadonly]: RO;
+  readonly [ExternalAccessSlot]: A;
   readonly [ExternalDeleteAllowed]: DEL;
 };
 
@@ -72,11 +95,12 @@ export function external<
   T = never,
   L extends string = string,
   RO extends boolean = false,
+  A extends ExternalAccess = ExternalAccess,
   DEL extends boolean = true,
->(): ExternalRecordSrc<T, L, RO, DEL> {
+>(): ExternalRecordSrc<T, L, RO, A, DEL> {
   return {
     [VAL_EXTENSION]: EXTERNAL_VAL_EXTENSION_TAG,
-  } as unknown as ExternalRecordSrc<T, L, RO, DEL>;
+  } as unknown as ExternalRecordSrc<T, L, RO, A, DEL>;
 }
 
 export function isExternal(obj: unknown): obj is ExternalRecordSrc {
@@ -107,12 +131,22 @@ export type ExternalLabelOf<S> =
 export type ExternalReadonlyOf<S> =
   S extends ExternalRecordSrc<unknown, string, infer RO> ? RO : never;
 
+/** Who the schema behind an external record says may read it. */
+export type ExternalAccessOf<S> =
+  S extends ExternalRecordSrc<unknown, string, boolean, infer A> ? A : never;
+
 /**
  * Whether anyone may delete an external record's entries: `false` only when its
  * schema said `.allow({ delete: false })`.
  */
 export type ExternalDeleteAllowedOf<S> =
-  S extends ExternalRecordSrc<unknown, string, boolean, infer DEL>
+  S extends ExternalRecordSrc<
+    unknown,
+    string,
+    boolean,
+    ExternalAccess,
+    infer DEL
+  >
     ? DEL
     : never;
 
@@ -122,8 +156,8 @@ export type ExternalDeleteAllowedOf<S> =
  * written the marker by then. Any other source is handed back as it is.
  */
 export type WithDeleteAllowed<S, DEL extends boolean> =
-  S extends ExternalRecordSrc<infer Item, infer L, infer RO>
-    ? ExternalRecordSrc<Item, L, RO, DEL>
+  S extends ExternalRecordSrc<infer Item, infer L, infer RO, infer A>
+    ? ExternalRecordSrc<Item, L, RO, A, DEL>
     : S;
 
 /**
@@ -142,8 +176,9 @@ export type ExternalRecordWritableSrc<
   Key extends string = string,
   L extends string = string,
   RO extends boolean = boolean,
+  A extends ExternalAccess = ExternalAccess,
   DEL extends boolean = boolean,
-> = ExternalRecordSrc<Item, L, RO, DEL> | Record<Key, Item>;
+> = ExternalRecordSrc<Item, L, RO, A, DEL> | Record<Key, Item>;
 
 /**
  * Is this module source an external record that still has entries written

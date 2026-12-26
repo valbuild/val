@@ -231,6 +231,7 @@ import type {
   SerializedSchema,
   Source,
   SourcePath,
+  ValidationError,
 } from "@valbuild/core";
 import { getSourcePathFromRoute, Internal } from "@valbuild/core";
 import { Patch } from "@valbuild/shared/internal";
@@ -783,6 +784,13 @@ export function useAI(
           };
         }
         return validated.errors;
+      },
+      /** References into external records, answered by their stores. */
+      async settle(
+        errors: Record<SourcePath, ValidationError[]>,
+      ): Promise<Record<SourcePath, ValidationError[]>> {
+        if (system === null) return errors;
+        return (await system.validationStore.settle(errors)) || {};
       },
       getAllPatchesSnapshot(): Record<
         PatchId,
@@ -2599,7 +2607,7 @@ export function useAI(
             }
             if (validationResult !== false) {
               const blockingErrors = filterBlockingValidationErrors(
-                validationResult,
+                await valReads.settle(validationResult),
                 valReads.getAllSchemasSnapshot(),
                 valReads.getAllSourcesSnapshot(),
               );
@@ -2865,7 +2873,7 @@ export function useAI(
             }
             if (validationResult !== false) {
               const blockingErrors = filterBlockingValidationErrors(
-                validationResult,
+                await valReads.settle(validationResult),
                 valReads.getAllSchemasSnapshot(),
                 valReads.getAllSourcesSnapshot(),
               );
@@ -3008,7 +3016,7 @@ export function useAI(
             }
             if (validationResult !== false) {
               const blockingErrors = filterBlockingValidationErrors(
-                validationResult,
+                await valReads.settle(validationResult),
                 valReads.getAllSchemasSnapshot(),
                 valReads.getAllSourcesSnapshot(),
               );
@@ -3630,7 +3638,7 @@ export function useAI(
             }
             if (validationResult !== false) {
               const blockingErrors = filterBlockingValidationErrors(
-                validationResult,
+                await valReads.settle(validationResult),
                 valReads.getAllSchemasSnapshot(),
                 valReads.getAllSourcesSnapshot(),
               );

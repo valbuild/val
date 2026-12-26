@@ -798,6 +798,7 @@ export class ValOpsFS extends ValOps {
         patch: filters.excludePatchOps ? undefined : entry.record.patch,
         createdAt: entry.record.createdAt,
         authorId: entry.record.authorId,
+        sessionId: entry.record.sessionId,
         baseSha: entry.record.baseSha,
         // Publishing deletes the whole store, so in fs mode a patch that is
         // still here has not been applied. `base.json` is read for its parse

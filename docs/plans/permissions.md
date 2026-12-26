@@ -495,7 +495,9 @@ rule does not have.
 together. `.allow()` says the first and the last apart:
 
 ```ts
-s.record(video).external("videos").allow({ add: "videos:add", delete: false });
+s.record(video)
+  .external("videos", "public")
+  .allow({ add: "videos:add", delete: false });
 s.array(step).allow({ add: false, delete: false }); // these, edited in place
 ```
 
@@ -536,7 +538,8 @@ What each of the Studio's actions is:
   refused with the reason. The MCP server checks none of this, as it checks
   neither `hidden` nor `readonly`.
 - **The adapter of an external record** has no `delete` with `delete: false`:
-  the type refuses one. A permission still requires it, because someone holds
+  the type refuses one, and so does binding it at startup. A removal that
+  is already pending when the schema says so is not published, and says why. A permission still requires it, because someone holds
   it. `put` is required with `add: false` too: it saves changes as well as new
   entries, so there is no separate method to leave out.
 

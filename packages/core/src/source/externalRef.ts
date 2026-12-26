@@ -27,7 +27,7 @@
 const RegEx = /^\/api\/val\/external\/([^/]+)\/f\/([^/]+)\/p\/(.+)$/;
 
 export type ExternalFileRefParts = {
-  /** The `.external(label)` of the record the file belongs to. */
+  /** The `.external(label, access)` of the record the file belongs to. */
   label: string;
   /** SHA-256 of the bytes. Content-addressed, so a retried publish re-uses. */
   fileHash: string;

@@ -12,6 +12,7 @@ import {
 } from "./e2e/http/config";
 import { TANSTACK_APP_PORT } from "./e2e/tanstack/config";
 import { TANSTACK_APP_URL } from "./e2e/apps";
+import { externalStoreFile } from "./e2e/externalStore";
 
 /**
  * A Chromium installed on the machine rather than by `playwright install`, if
@@ -521,7 +522,10 @@ export default defineConfig({
             // The e2e fixtures (`examples/tanstack/content/`), which the
             // `chromium` project's specs edit. Local media only: the remote
             // fixtures need a content host, which only the proxy-mode copy has.
-            env: { VAL_E2E_FIXTURES: "true" },
+            env: {
+              VAL_E2E_FIXTURES: "true",
+              VAL_E2E_STORE: externalStoreFile("fs"),
+            },
           },
         ]
       : []),
@@ -592,6 +596,7 @@ export default defineConfig({
               // for remote files. See `examples/tanstack/val.modules.ts`.
               VAL_E2E_FIXTURES: "true",
               VAL_E2E_REMOTE_MEDIA: "true",
+              VAL_E2E_STORE: externalStoreFile("http"),
               VAL_API_KEY: MOCK_API_KEY,
               VAL_SECRET: MOCK_SECRET,
               /*

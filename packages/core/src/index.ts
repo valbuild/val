@@ -1,5 +1,11 @@
 export { initVal, type ConfigDirectory } from "./initVal";
-export { modules, type ValModules } from "./modules";
+export {
+  modules,
+  type ValModules,
+  type ValModuleDef,
+  type ValExternalModule,
+  type ExternalLabelsOfModules,
+} from "./modules";
 export {
   extractValModules,
   computeValModuleShas,
@@ -67,6 +73,8 @@ export type {
   ExternalLabelOf,
   ExternalReadonlyOf,
   ExternalDeleteAllowedOf,
+  ExternalAccess,
+  ExternalAccessOf,
 } from "./source/external";
 export type { RemoteRef } from "./source/remote";
 export { DEFAULT_VAL_REMOTE_HOST } from "./schema/remote";

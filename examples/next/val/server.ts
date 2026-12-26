@@ -3,11 +3,12 @@ import { initValServer, createPrettierFormatter } from "@valbuild/next/server";
 import { config } from "../val.config";
 import { draftMode } from "next/headers";
 import valModules from "../val.modules";
+import { external } from "./external";
 import prettier from "prettier";
 
 const { valNextAppRouter } = initValServer(
   valModules,
-  { ...config },
+  { ...config, external },
   {
     draftMode,
     /**

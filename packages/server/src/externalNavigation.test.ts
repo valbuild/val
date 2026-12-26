@@ -179,8 +179,7 @@ const reads = {
 
   test("a writable record must implement put and delete", () => {
     const messages = diagnosticsFor(
-      header +
-        `export default modules({ posts: entry(postsVal, { ...reads }) });`,
+      header + `export default modules([ entry(postsVal, { ...reads }) ]);`,
     );
     expect(messages.join("\n")).toMatch(/put, delete|'put'|'delete'/);
   });
@@ -188,9 +187,9 @@ const reads = {
   test("a .readonly() record must NOT implement them", () => {
     const messages = diagnosticsFor(
       header +
-        `export default modules({
-  skus: entry(readonlyVal, { ...reads, put: async () => ok(undefined) }),
-});`,
+        `export default modules([
+  entry(readonlyVal, { ...reads, put: async () => ok(undefined) }),
+]);`,
     );
     // The type is named so the compiler prints the reason: a bare `never` would
     // report only "not assignable to type 'undefined'".
@@ -207,7 +206,7 @@ export default c.define("/content/videos.val.ts", schema, c.external());`,
         "val/external.ts":
           header +
           `import videosVal from "../content/videos.val";
-export default modules({ videos: entry(videosVal, { ...reads, ${methods} }) });`,
+export default modules([entry(videosVal, { ...reads, ${methods} })]);`,
       });
       return ["content/videos.val.ts", "val/external.ts"].flatMap((file) =>
         service
@@ -220,11 +219,17 @@ export default modules({ videos: entry(videosVal, { ...reads, ${methods} }) });`
     const both = `${put}, delete: async () => ok(undefined)`;
 
     test.each([
-      ["before", `${item}.allow({ delete: false }).external("videos")`],
-      ["after", `${item}.external("videos").allow({ delete: false })`],
+      [
+        "before",
+        `${item}.allow({ delete: false }).external("videos", "public")`,
+      ],
+      [
+        "after",
+        `${item}.external("videos", "public").allow({ delete: false })`,
+      ],
       [
         "on another call, with more of the chain in between",
-        `${item}.allow({ delete: false }).describe("d").allow({ add: "videos:add" }).external("videos").hidden()`,
+        `${item}.allow({ delete: false }).describe("d").allow({ add: "videos:add" }).external("videos", "public").hidden()`,
       ],
     ])("delete: false forbids delete, %s .external()", (_, chain) => {
       expect(messagesFor(chain, put)).toEqual([]);
@@ -234,23 +239,23 @@ export default modules({ videos: entry(videosVal, { ...reads, ${methods} }) });`
     });
 
     test.each([
-      `${item}.external("videos").allow({ delete: "videos:delete" })`,
-      `${item}.allow({ delete: "videos:delete" }).external("videos")`,
-      `${item}.allow({ delete: false }).allow({ delete: true }).external("videos")`,
-      `${item}.external("videos").allow({ add: false })`,
+      `${item}.external("videos", "public").allow({ delete: "videos:delete" })`,
+      `${item}.allow({ delete: "videos:delete" }).external("videos", "public")`,
+      `${item}.allow({ delete: false }).allow({ delete: true }).external("videos", "public")`,
+      `${item}.external("videos", "public").allow({ add: false })`,
     ])("someone may delete, so delete is required: %s", (chain) => {
       expect(messagesFor(chain, both)).toEqual([]);
       expect(messagesFor(chain, put).join("\n")).toMatch(/'delete'/);
     });
 
     test("add: false leaves put required: it saves a change too", () => {
-      const chain = `${item}.external("videos").allow({ add: false, delete: false })`;
+      const chain = `${item}.external("videos", "public").allow({ add: false, delete: false })`;
       expect(messagesFor(chain, put)).toEqual([]);
       expect(messagesFor(chain, "").join("\n")).toMatch(/'put'/);
     });
 
     test(".readonly() still forbids both, whatever .allow() says", () => {
-      const chain = `${item}.readonly().allow({ delete: "videos:delete" }).external("videos")`;
+      const chain = `${item}.readonly().allow({ delete: "videos:delete" }).external("videos", "public")`;
       expect(messagesFor(chain, "")).toEqual([]);
       expect(messagesFor(chain, both).join("\n")).toContain(
         "ReadonlyRecordHasNoWrites",
@@ -258,7 +263,7 @@ export default modules({ videos: entry(videosVal, { ...reads, ${methods} }) });`
     });
 
     test("the entries keep their type", () => {
-      const chain = `${item}.external("videos").allow({ delete: false })`;
+      const chain = `${item}.external("videos", "public").allow({ delete: false })`;
       expect(
         messagesFor(
           chain,
@@ -268,17 +273,18 @@ export default modules({ videos: entry(videosVal, { ...reads, ${methods} }) });`
     });
   });
 
-  test("the binding key must match the schema's label", () => {
-    const messages = diagnosticsFor(
-      header +
-        `export default modules({
-  blogposts: entry(postsVal, {
+  test("the bindings are a list: the label is the schema's, and not said again", () => {
+    const binding = `entry(postsVal, {
     ...reads,
     put: async () => ok(undefined),
     delete: async () => ok(undefined),
-  }),
-});`,
-    );
-    expect(messages.length).toBeGreaterThan(0);
+  })`;
+    expect(
+      diagnosticsFor(header + `export default modules([${binding}]);`),
+    ).toEqual([]);
+    expect(
+      diagnosticsFor(header + `export default modules({ posts: ${binding} });`)
+        .length,
+    ).toBeGreaterThan(0);
   });
 });

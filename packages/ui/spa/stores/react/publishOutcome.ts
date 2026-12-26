@@ -61,6 +61,10 @@ export function publishOutcomeOf(res: SaveResponse): PublishOutcome {
         : {}),
       ...(res.json.branch !== undefined ? { branch: res.json.branch } : {}),
       removed: res.json.removed,
+      ...(res.json.externalPublished !== undefined
+        ? { externalPublished: res.json.externalPublished }
+        : {}),
+      ...(res.json.kept !== undefined ? { kept: res.json.kept } : {}),
       ...(res.json.headVersion !== undefined
         ? { headVersion: res.json.headVersion }
         : {}),

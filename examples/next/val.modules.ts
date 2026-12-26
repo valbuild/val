@@ -38,6 +38,8 @@ export default modules(config, [
   { def: () => import("./content/kb.val") },
   { def: () => import("./content/jsonEntryMedia.val") },
   { def: () => import("./content/tags.val") },
+  // Entries in the app's own store, behind an adapter: val/external.ts.
+  { def: () => import("./content/products.val") },
   // Locales: one locale-keyed record and one array of locale-tagged items.
   { def: () => import("./content/translated.val") },
   { def: () => import("./content/featuredContent.val") },

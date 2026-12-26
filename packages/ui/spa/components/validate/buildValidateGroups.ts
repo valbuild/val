@@ -296,6 +296,8 @@ function fullCheckRows(
             ? { kind: "fix" }
             : error.fixes &&
                 error.fixes.length > 0 &&
+                // Not by a command: it would write to the app's live store.
+                !error.fixes.includes("external:upload") &&
                 input.sourceMode !== "managed"
               ? { kind: "command", command: "val validate --fix" }
               : { kind: "open" },

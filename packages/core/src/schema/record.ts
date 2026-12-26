@@ -26,9 +26,11 @@ import {
 import { JsonOf, JsonSource, isJson } from "../source/json";
 import { HLS_MIME_TYPE } from "../source/media";
 import {
+  ExternalAccess,
   ExternalRecordSrc,
   WithDeleteAllowed,
   isExternal,
+  isExternalAccess,
 } from "../source/external";
 import { ModuleFilePath, SourcePath } from "../val";
 import {
@@ -215,11 +217,17 @@ export type SerializedRecordSchema = {
   // files (see `.jsonValues()`).
   jsonValues?: boolean;
   /**
-   * The label from `.external(label)`. Its presence is what marks the record as
+   * The label from `.external(label, access)`. Its presence is what marks the record as
    * externally stored; the value names the binding a reader — or a model — can
    * grep for. See `source/external.ts`.
    */
   external?: string;
+  /**
+   * Who may read an external record's entries, from `.external(label, access)`.
+   * Set whenever `external` is; a reader that finds it missing treats the
+   * record as `"server-only"`.
+   */
+  externalAccess?: ExternalAccess;
   readonly?: boolean;
   hidden?: boolean;
   /** `.readonly({ unless })`: read-only except for holders of one of these. */
@@ -229,6 +237,12 @@ export type SerializedRecordSchema = {
   /** `.allow({ add, delete })`: what is not for everyone. See `access/allow.ts`. */
   allow?: SerializedAllow;
   description?: string;
+};
+
+/** What `.external(label, access)` said: see `source/external.ts`. */
+export type ExternalStore = {
+  readonly label: string;
+  readonly access: ExternalAccess;
 };
 
 /**
@@ -303,14 +317,14 @@ export class RecordSchema<
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
     private readonly renderInput: FieldRender | null = null,
     /**
-     * Set by `.external(label)`; the entries live behind that adapter.
+     * Set by `.external(label, access)`; the entries live behind that adapter.
      *
      * Appended rather than inserted, and so is everything after it: every
      * `new RecordSchema(...)` in the codebase passes its arguments
      * positionally, so a new parameter anywhere else silently shifts
      * `previewInput` and `renderInput` at each of those call sites.
      */
-    private readonly externalLabel: string | null = null,
+    private readonly externalStore: ExternalStore | null = null,
     /**
      * Set by `s.router(router, { name: schema }, item)`: a schema for each
      * route parameter, by the name the route file gives it. See
@@ -358,7 +372,7 @@ export class RecordSchema<
       this.isJsonValues,
       this.previewInput,
       this.renderInput,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       this.allowed,
     );
@@ -409,7 +423,7 @@ export class RecordSchema<
       this.isJsonValues,
       this.previewInput,
       this.renderInput,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       this.allowed,
     );
@@ -417,7 +431,7 @@ export class RecordSchema<
 
   protected executeValidate(path: SourcePath, src: Src): ValidationErrors {
     let error: ValidationErrors = false;
-    if (this.externalLabel !== null) {
+    if (this.externalStore !== null) {
       return this.validateExternal(path, src);
     }
     const customValidationErrors: ValidationError[] =
@@ -1077,7 +1091,7 @@ export class RecordSchema<
       this.isJsonValues,
       this.previewInput,
       this.renderInput,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       this.allowed,
     ) as RecordSchema<T, K, Src | null, RO, DEL>;
@@ -1126,7 +1140,7 @@ export class RecordSchema<
       this.isJsonValues,
       this.previewInput,
       this.renderInput,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       this.allowed,
     );
@@ -1147,7 +1161,7 @@ export class RecordSchema<
       this.isJsonValues,
       this.previewInput,
       this.renderInput,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       this.allowed,
     );
@@ -1206,7 +1220,7 @@ export class RecordSchema<
       this.isJsonValues,
       this.previewInput,
       this.renderInput,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       mergeAllow(this.allowed, allow),
     );
@@ -1244,7 +1258,7 @@ export class RecordSchema<
       this.isJsonValues,
       this.previewInput,
       this.renderInput,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       this.allowed,
     );
@@ -1288,7 +1302,7 @@ export class RecordSchema<
       this.isJsonValues,
       this.previewInput,
       this.renderInput,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       this.allowed,
     );
@@ -1362,7 +1376,7 @@ export class RecordSchema<
       // Null by construction: the guard above rejects any that was declared.
       null,
       this.renderInput,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       this.allowed,
     );
@@ -1382,13 +1396,23 @@ export class RecordSchema<
    * backs it, and it is checked against the binding that claims it, so the two
    * cannot drift.
    *
+   * `access` says who may read the entries, and has no default, so that a
+   * schema whose entries anyone can read says so ({@link ExternalAccess}):
+   *
+   * - `"public"`: `useVal` and `useValKey` read it, from an endpoint anyone
+   *   can call. Whatever the adapter answers without an `author` is published.
+   *   Each server render of such a component calls the adapter, uncached, and
+   *   sends the entries twice: as HTML and as what the browser starts from.
+   * - `"server-only"`: only the app's server reads it (`fetchVal` and the other
+   *   server readers). The hooks do not accept it.
+   *
    * Only supported on a module's ROOT record, exactly as `.jsonValues()` is: a
    * nested external record would leave a hole in the middle of a module's
    * source, and the Studio, patching and validation all assume a module's
    * source is complete apart from its entries.
    *
    * @example
-   * const schema = s.record(s.object({ title: s.string() })).external("posts");
+   * const schema = s.record(s.object({ title: s.string() })).external("posts", "public");
    * export default c.define("/content/posts.val.ts", schema, c.external());
    *
    * @example
@@ -1397,15 +1421,16 @@ export class RecordSchema<
    * const schema = s
    *   .record(s.object({ title: s.string() }))
    *   .readonly()
-   *   .external("posts");
+   *   .external("posts", "public");
    * export default c.define("/content/posts.val.ts", schema, c.external());
    */
-  external<L extends string>(
+  external<L extends string, A extends ExternalAccess>(
     label: L,
+    access: A,
   ): RecordSchema<
     T,
     K,
-    ExternalRecordSrc<SelectorOfSchema<T>, L, RO, DEL>,
+    ExternalRecordSrc<SelectorOfSchema<T>, L, RO, A, DEL>,
     RO,
     DEL
   > {
@@ -1415,12 +1440,20 @@ export class RecordSchema<
       );
     }
     if (!label) {
-      throw new Error('.external() requires a label, e.g. .external("posts")');
+      throw new Error(
+        '.external() requires a label, e.g. .external("posts", "public")',
+      );
+    }
+    // A JavaScript project has no compiler to ask it.
+    if (!isExternalAccess(access)) {
+      throw new Error(
+        `.external("${label}") must say who may read the entries: .external("${label}", "public") for useVal in the browser, which anyone can read, or .external("${label}", "server-only") for fetchVal on the server alone.`,
+      );
     }
     return new RecordSchema<
       T,
       K,
-      ExternalRecordSrc<SelectorOfSchema<T>, L, RO, DEL>,
+      ExternalRecordSrc<SelectorOfSchema<T>, L, RO, A, DEL>,
       RO,
       DEL
     >(
@@ -1438,10 +1471,62 @@ export class RecordSchema<
       this.isJsonValues,
       null,
       this.renderInput,
-      label,
+      { label, access },
       this.routeParams,
       this.allowed,
     );
+  }
+
+  /**
+   * This record with its entries at hand: what validates entries that were READ
+   * from the store, where the external record itself says that entries written
+   * into its Source are in the wrong place.
+   */
+  private withEntriesAtHand(): RecordSchema<
+    T,
+    K,
+    Record<SelectorOfSchema<K>, SelectorOfSchema<T>>
+  > {
+    return new RecordSchema<
+      T,
+      K,
+      Record<SelectorOfSchema<K>, SelectorOfSchema<T>>
+    >(
+      this.item,
+      this.opt,
+      // None: `.external()` starts without any, and offers no way to add one
+      // that is about the entries.
+      [],
+      this.currentRouter,
+      this.keySchema,
+      this.mediaOptions,
+      this.isReadonly,
+      this.isHidden,
+      this.description,
+      false,
+      null,
+      this.renderInput,
+      null,
+      this.routeParams,
+    );
+  }
+
+  protected override executeValidateRead(
+    path: SourcePath,
+    src: Src,
+  ): ValidationErrors {
+    if (this.externalStore === null || isExternal(src)) {
+      return this.executeValidate(path, src);
+    }
+    return this.withEntriesAtHand().executeValidateEntries(path, src);
+  }
+
+  /** {@link executeValidate} of what a store gave back, which is not typed. */
+  private executeValidateEntries(
+    path: SourcePath,
+    entries: unknown,
+  ): ValidationErrors {
+    return this.executeValidate(path, entries as Src);
   }
 
   /**
@@ -1485,7 +1570,7 @@ export class RecordSchema<
       error = this.appendValidationError(
         error,
         subPath,
-        `Entry is written inline, but this record is .external("${this.externalLabel}"). Run 'val external upload' to move it into the store.`,
+        `This entry is written in the .val.ts file, but this record is .external("${this.externalStore?.label}", "${this.externalStore?.access}"), so it is read from your store. Val cannot move it there yet: add it to the store yourself, then replace the entries in the file with c.external(). Or remove .external() to keep them in the file.`,
         (src as Record<string, unknown>)[key],
       );
       const errors = error as Record<SourcePath, ValidationError[]>;
@@ -1769,7 +1854,8 @@ export class RecordSchema<
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
       jsonValues: this.isJsonValues ? true : undefined,
-      external: this.externalLabel ?? undefined,
+      external: this.externalStore?.label,
+      externalAccess: this.externalStore?.access,
       ...serializeAccessFlags(this.isReadonly, this.isHidden),
       ...(this.allowed !== undefined ? { allow: this.allowed } : {}),
       description: this.description,
@@ -1951,7 +2037,7 @@ export class RecordSchema<
       this.isJsonValues,
       select,
       this.renderInput,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       this.allowed,
     );
@@ -1986,7 +2072,7 @@ export class RecordSchema<
       this.isJsonValues,
       this.previewInput,
       input,
-      this.externalLabel,
+      this.externalStore,
       this.routeParams,
       this.allowed,
     );

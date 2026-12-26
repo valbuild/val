@@ -1,4 +1,20 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
+import type {
+  ExternalBinding,
+  ExternalCallOpts,
+  ExternalRegistry,
+} from "./externalRegistry";
+import {
+  externalCounts,
+  draftExternal,
+  externalLabelOf,
+  readExternalEntries,
+} from "./externalReads";
+import { externalInProposal } from "./externalPublish";
+import {
+  findExternalSetupErrors,
+  unusedExternalBindings,
+} from "./externalSetup";
 import { printSourceFile } from "./printSourceText";
 import {
   isMediaFilePath,
@@ -80,6 +96,9 @@ import { ParentPatchId } from "@valbuild/core";
 import {
   ValCommit,
   ValDeployment,
+  externalReferenceOf,
+  settleExternalReferences,
+  type ExternalKeysAnswer,
   resolveSchemaSourceFixForError,
   isSchemaSourceFixError,
   type SchemaSourceSnapshot,
@@ -223,6 +242,12 @@ export type ValOpsOptions = {
    * without it.
    */
   typescript?: () => Promise<TypeScriptKit>;
+  /**
+   * The project's external-record adapters, or `null` for a project that
+   * passed none. Checked against the schemas at startup
+   * (`findExternalSetupErrors`).
+   */
+  external?: ExternalRegistry | null;
 };
 /**
  * What a save told this instance a `.jsonValues()` entry holds: its content --
@@ -474,6 +499,111 @@ export abstract class ValOps {
       }
   >;
 
+  // #region external
+  /** The project's external-record adapters, or `null` for none. */
+  get external(): ExternalRegistry | null {
+    return this.options?.external ?? null;
+  }
+
+  /** The derived counts kept, which a page's readers read too. */
+  readonly externalCounts = externalCounts;
+
+  /**
+   * Why a patch to an external record cannot be taken, or `null`.
+   *
+   * Refused where every patch comes in, so a change that can never be
+   * published is never pending: a `.readonly()` record's entries are the
+   * app's to write, and a write of the whole record would need every key the
+   * store has. Before this, both were accepted and failed at publish, with an
+   * error from the `.val.ts` rewrite that said nothing of why.
+   */
+  private async refuseExternalPatch(
+    path: ModuleFilePath,
+    patch: Patch,
+  ): Promise<string | null> {
+    const schema = (await this.getSchemas())[path];
+    if (schema === undefined) return null;
+    const serialized = schema["executeSerialize"]();
+    const label = externalLabelOf(serialized);
+    if (label === null) return null;
+    if (this.currentProposal() !== null) return externalInProposal(label);
+    if (serialized.readonly === true) {
+      return `'${label}' is read-only: its entries are written by the app, not in Val.`;
+    }
+    if (patch.some((op) => op.op === "file")) {
+      return `'${label}' is an external record, and Val cannot store its images and files yet. Use one that is already uploaded.`;
+    }
+    if (patch.some((op) => op.path.length === 0)) {
+      return `'${label}' is an external record: change its entries one at a time, not the whole record.`;
+    }
+    return null;
+  }
+
+  /** The adapter that serves `path`, or `null` when none does. */
+  externalBinding(path: ModuleFilePath): ExternalBinding | null {
+    return this.external?.byModule.get(path) ?? null;
+  }
+
+  /**
+   * Which entries an external record has, with the pending edits counted: what
+   * a `keyOf` into one is checked against. See `settleExternalReferences`.
+   */
+  private async askExternalKeys(
+    path: ModuleFilePath,
+    keys: readonly string[],
+    opts: ExternalCallOpts,
+  ): Promise<ExternalKeysAnswer> {
+    const draft = await draftExternal(this, path);
+    if (draft.status === "not-external") {
+      return {
+        status: "unavailable",
+        message: "The app has no adapter for it.",
+        retryable: false,
+      };
+    }
+    const read =
+      draft.status === "error"
+        ? draft
+        : await readExternalEntries(draft.binding, draft.module, keys, opts);
+    if (read.status === "error") {
+      Internal.log.warn(
+        `could not check references into '${path}': ${read.error.message}`,
+      );
+      return {
+        status: "unavailable",
+        message: "The app's store for it did not answer.",
+        retryable: read.error.retryable === true,
+      };
+    }
+    const present = new Set<string>();
+    for (const [key, entry] of read.value) {
+      // An entry whose edit does not apply is there all the same.
+      if (entry.kind !== "missing") present.add(key);
+    }
+    return { status: "answered", present };
+  }
+
+  private externalSetupErrors(schemas: Schemas): ModulesError[] {
+    const serialized = new Map<ModuleFilePath, SerializedSchema>();
+    for (const path of Object.keys(schemas)) {
+      const moduleFilePath = path as ModuleFilePath;
+      const schema = schemas[moduleFilePath];
+      if (!schema) continue;
+      try {
+        serialized.set(moduleFilePath, schema["executeSerialize"]());
+      } catch {
+        // Reported by extractValModules.
+      }
+    }
+    const unused = unusedExternalBindings(serialized, this.external);
+    if (unused.length > 0) {
+      Internal.log.warn(
+        `the \`external\` option binds ${unused.map((label) => `'${label}'`).join(", ")}, but no module in val.modules.ts declares that label, so those adapters are never called. Register the module, or remove the binding.`,
+      );
+    }
+    return findExternalSetupErrors(serialized, this.external);
+  }
+
   // #region initTree
   private async initSources(): Promise<{
     baseSha: BaseSha;
@@ -503,6 +633,7 @@ export abstract class ValOps {
       const staged = await this.readStagedSources(extracted.sources);
       const moduleErrors = extracted.moduleErrors.concat(
         findNestedJsonValuesModuleErrors(extracted.schemas),
+        this.externalSetupErrors(extracted.schemas),
       );
       this.sources = extracted.sources;
       this.schemas = extracted.schemas;
@@ -1704,6 +1835,11 @@ export abstract class ValOps {
      * Validate page listed a file it had just fixed, on every check.
      */
     jsonEntries?: Partial<Record<ModuleFilePath, Record<string, Json>>>,
+    /**
+     * Who the check is for. An adapter answers an editor with entries it
+     * keeps from a visitor, and a reference to one of those is not missing.
+     */
+    external: ExternalCallOpts = {},
   ): Promise<{
     errors: Record<
       ModuleFilePath,
@@ -1808,6 +1944,11 @@ export abstract class ValOps {
           // other module's. Added raw, every keyOf and route in a
           // `.jsonValues()` record was reported as unresolved -- 240 of them in
           // `examples/next`'s kb.val.ts, none real.
+          if (externalReferenceOf(entryError, snapshot.schemas) !== null) {
+            // The store's to answer, for all of them at once, below.
+            addModuleError(path, sourcePath, entryError);
+            continue;
+          }
           if (isSchemaSourceFixError(entryError)) {
             const resolved = resolveSchemaSourceFixForError(
               entryError,
@@ -1876,6 +2017,10 @@ export abstract class ValOps {
               validationError.fixes?.includes("file:check-remote")
             ) {
               remoteFiles[sourcePath] = validationError.value as MediaSource;
+            } else if (
+              externalReferenceOf(validationError, snapshot.schemas) !== null
+            ) {
+              addError(validationError);
             } else if (isSchemaSourceFixError(validationError)) {
               const resolved = resolveSchemaSourceFixForError(
                 validationError,
@@ -1933,6 +2078,36 @@ export abstract class ValOps {
               addError(validationError);
             }
           }
+        }
+      }
+    }
+    // The references into external records, over every module at once: one
+    // question per store, however many modules point into it.
+    const all: Record<SourcePath, ValidationError[]> = {};
+    for (const { validations } of Object.values(errors)) {
+      Object.assign(all, validations);
+    }
+    const settled = await settleExternalReferences(
+      all,
+      snapshot.schemas,
+      (path, keys) => this.askExternalKeys(path, keys, external),
+    );
+    if (settled !== all) {
+      for (const [pathS, moduleErrors] of Object.entries(errors)) {
+        const validations: Record<SourcePath, ValidationError[]> = {};
+        for (const sourcePathS of Object.keys(moduleErrors.validations)) {
+          const sourcePath = sourcePathS as SourcePath;
+          if (settled[sourcePath] !== undefined) {
+            validations[sourcePath] = settled[sourcePath];
+          }
+        }
+        if (
+          Object.keys(validations).length === 0 &&
+          moduleErrors.invalidSource === undefined
+        ) {
+          delete errors[pathS as ModuleFilePath];
+        } else {
+          moduleErrors.validations = validations;
         }
       }
     }
@@ -3252,6 +3427,13 @@ export abstract class ValOps {
         });
       }
     }
+    const refusedExternal = await this.refuseExternalPatch(path, patch);
+    if (refusedExternal !== null) {
+      return result.err({
+        errorType: "other",
+        error: { message: refusedExternal },
+      });
+    }
     const saveRes = await this.saveSourceFilePatch(
       path,
       patch,
@@ -4152,6 +4334,12 @@ export type OrderedPatches = {
     patch: Patch;
     createdAt: string;
     authorId: AuthorId | null;
+    /**
+     * The assistant chat that made this patch: what `PUT /patches` was given
+     * as `sessionId`. `null` for a patch made by hand; absent where the store
+     * does not keep it (a content service that predates it).
+     */
+    sessionId?: string | null;
     baseSha: BaseSha;
     appliedAt: {
       commitSha: CommitSha;
