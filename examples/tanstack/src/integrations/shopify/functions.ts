@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireValEditor } from "../../val/server";
 import { fakeShopify } from "../mock/services";
+import { reach } from "../reach";
 
 type Product = {
   id: string;
@@ -17,7 +18,7 @@ async function storefront<T>(
 ): Promise<T> {
   const shop = process.env.SHOPIFY_SHOP;
   const token = process.env.SHOPIFY_STOREFRONT_TOKEN;
-  const response = await (shop && token ? fetch : fakeShopify)(
+  const response = await (shop && token ? reach : fakeShopify)(
     `https://${shop ?? "demo"}.myshopify.com/api/2026-10/graphql.json`,
     {
       method: "POST",

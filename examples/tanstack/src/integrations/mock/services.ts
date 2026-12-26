@@ -179,16 +179,48 @@ export const fakeYouTube: Service = async (url) => {
   });
 };
 
-/** X's oEmbed answer for the posts of an account that does not exist. */
+const POSTS = [
+  ["1001", "Open studio on Saturday, 11 to 4. Come and throw a bowl."],
+  [
+    "1002",
+    "Second firing of the week.\nThe blue came out &amp; it is better than last time.",
+  ],
+  ["1003", "The kiln is cooling. No peeking until tomorrow."],
+  ["1004", "Two places left in the spring workshop."],
+] as const;
+
+/** X's oEmbed and search, for an account that does not exist. */
 export const fakeX: Service = async (url) => {
   await soon();
-  const link = new URL(url).searchParams.get("url") ?? "";
-  const text = link.endsWith("/1002")
-    ? "Second firing of the week.<br>The blue came out &amp; it is better than last time."
-    : link.endsWith("/1001")
-      ? "Open studio on Saturday, 11 to 4. Come and throw a bowl."
-      : null;
-  return text === null
+  const { pathname, searchParams } = new URL(url);
+  if (pathname === "/2/tweets/search/all") {
+    const words = (searchParams.get("query") ?? "").replace(/-is:\w+/g, "");
+    const data = POSTS.filter(([, text]) =>
+      matches(words.replace(/[()]/g, ""), text),
+    ).map(([id, text]) => ({ id, text, author_id: "1" }));
+    // As X answers: no `data` at all when there is nothing
+    return Response.json(
+      data.length === 0
+        ? { meta: { result_count: 0 } }
+        : {
+            data,
+            includes: {
+              users: [
+                {
+                  id: "1",
+                  name: "Fjord Ceramics",
+                  username: "fjordceramics_demo",
+                },
+              ],
+            },
+            meta: { result_count: data.length },
+          },
+    );
+  }
+  const link = searchParams.get("url") ?? "";
+  const post = POSTS.find(([id]) => link.endsWith(`/${id}`));
+  const text = post?.[1].replace("\n", "<br>");
+  return text === undefined
     ? new Response(null, { status: 404 })
     : Response.json({
         url: link,

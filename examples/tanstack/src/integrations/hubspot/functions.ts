@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireValEditor } from "../../val/server";
 import { fakeHubSpot } from "../mock/services";
+import { reach } from "../reach";
 
 export type FoundForm = { id: string; title: string; detail: string };
 
@@ -14,7 +15,7 @@ export const listForms = createServerFn()
   .handler(async ({ data: query }): Promise<FoundForm[]> => {
     await requireValEditor({ role: "marketing" });
     const token = process.env.HUBSPOT_TOKEN;
-    const response = await (token ? fetch : fakeHubSpot)(
+    const response = await (token ? reach : fakeHubSpot)(
       "https://api.hubapi.com/marketing/v3/forms?limit=100",
       { headers: { Authorization: `Bearer ${token ?? ""}` } },
     );

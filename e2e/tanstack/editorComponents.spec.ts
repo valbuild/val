@@ -93,13 +93,21 @@ test("what is wrong with a hidden field is said under its component", async ({
   });
 });
 
-test("a post on X is found by its link, and an mp3 is a file in Val", async ({
+test("a post on X is found by a search or its link, and an mp3 is a file in Val", async ({
   page,
   request,
 }) => {
   const frame = await openSection(page, 8);
   const link = frame.getByRole("searchbox", { name: /Paste a link/ });
   await expect(frame.getByText("post's Share menu")).toBeVisible();
+  // A search costs money at X, so it waits for the button
+  await link.fill("kiln");
+  await page.waitForTimeout(1_000);
+  await expect(frame.locator(".ie-list li")).toHaveCount(0);
+  await frame.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(frame.locator(".ie-list li")).toHaveCount(1);
+  await expect(frame.getByText("The kiln is cooling")).toBeVisible();
+  // A link is free, and does not wait
   await link.fill("https://twitter.com/fjordceramics_demo/status/1002?s=20");
   await frame.getByRole("button", { name: /Second firing/ }).click();
   await expect

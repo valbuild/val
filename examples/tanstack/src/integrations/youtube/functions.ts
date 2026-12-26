@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireValEditor } from "../../val/server";
 import { fakeYouTube } from "../mock/services";
+import { reach } from "../reach";
 import { isDemo, videoIdOf, youtubeThumbnail } from "./youtubeUrls";
 
 type Snippet = { title: string; channelTitle: string };
@@ -16,7 +17,7 @@ async function youtube<T>(
     ...query,
     key: key ?? "",
   }).toString();
-  const response = await (key ? fetch : fakeYouTube)(url.href);
+  const response = await (key ? reach : fakeYouTube)(url.href);
   if (!response.ok) {
     throw new Error("YouTube could not be reached. Try again in a moment.");
   }
@@ -38,7 +39,7 @@ async function videoOfLink(id: string): Promise<FoundVideo[]> {
   const url = new URL("https://www.youtube.com/oembed");
   url.searchParams.set("format", "json");
   url.searchParams.set("url", `https://www.youtube.com/watch?v=${id}`);
-  const response = await (isDemo(id) ? fakeYouTube : fetch)(url.href);
+  const response = await (isDemo(id) ? fakeYouTube : reach)(url.href);
   if (response.status === 401 || response.status === 403) {
     throw new Error(
       "This video is private, or its owner does not allow it on other sites.",

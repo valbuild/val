@@ -124,8 +124,8 @@ body:has(.ie) {
   gap: 0.75rem;
   padding: 0.5rem 0.75rem;
   border-radius: var(--val-radius);
-  background: var(--val-error-background);
-  color: var(--val-error-foreground);
+  border: 1px solid var(--val-error);
+  color: var(--val-error);
 }
 .ie-error p {
   flex: 1;

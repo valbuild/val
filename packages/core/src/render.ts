@@ -463,8 +463,8 @@ export type ValEditorVariable =
   | "--val-accent-foreground"
   /** The outline of what has focus. */
   | "--val-focus"
-  | "--val-error-background"
-  | "--val-error-foreground"
+  /** An error's text or outline, on the background. */
+  | "--val-error"
   | "--val-radius"
   /** A `font-family`. The font itself is loaded. */
   | "--val-font";

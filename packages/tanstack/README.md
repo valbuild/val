@@ -594,16 +594,16 @@ follow light and dark, and the accent and corners of the project's settings:
 }
 ```
 
-| Variable                                           | What it is                           |
-| -------------------------------------------------- | ------------------------------------ |
-| `--val-background`, `--val-background-raised`      | The page, and a card or a chosen row |
-| `--val-foreground`, `--val-foreground-muted`       | Text, and quieter text               |
-| `--val-border`                                     | Lines and outlines                   |
-| `--val-accent`, `--val-accent-foreground`          | The main button, and the text on it  |
-| `--val-focus`                                      | The outline of what has focus        |
-| `--val-error-background`, `--val-error-foreground` | An error                             |
-| `--val-radius`                                     | The roundness of corners             |
-| `--val-font`                                       | The Studio's `font-family`, loaded   |
+| Variable                                      | What it is                           |
+| --------------------------------------------- | ------------------------------------ |
+| `--val-background`, `--val-background-raised` | The page, and a card or a chosen row |
+| `--val-foreground`, `--val-foreground-muted`  | Text, and quieter text               |
+| `--val-border`                                | Lines and outlines                   |
+| `--val-accent`, `--val-accent-foreground`     | The main button, and the text on it  |
+| `--val-focus`                                 | The outline of what has focus        |
+| `--val-error`                                 | An error's text or outline           |
+| `--val-radius`                                | The roundness of corners             |
+| `--val-font`                                  | The Studio's `font-family`, loaded   |
 
 ### What the service has, Val does not
 

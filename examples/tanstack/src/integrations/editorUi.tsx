@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import "./editor.css";
 
 /** What a server function said went wrong, in words someone can act on. */
@@ -45,6 +51,7 @@ export function SearchAndChoose<T extends Found>({
   search,
   current,
   hint = "Nothing here yet.",
+  waitsForButton,
   onChoose,
 }: {
   label: string;
@@ -52,14 +59,22 @@ export function SearchAndChoose<T extends Found>({
   current?: string;
   /** Said before anything is typed, where there is no list to start with. */
   hint?: string;
+  /**
+   * Whether to search for this only when "Search" is pressed, for a service
+   * that charges per search. Otherwise it is searched for as it is typed.
+   */
+  waitsForButton?: (query: string) => boolean;
   onChoose: (found: T) => void;
 }) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<T[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [asked, setAsked] = useState<string | null>(null);
+  const waiting = waitsForButton?.(query) === true && asked !== query;
 
   useEffect(() => {
+    if (waiting) return;
     let stale = false;
     // Not once per letter: services count requests
     const timer = setTimeout(() => {
@@ -78,12 +93,19 @@ export function SearchAndChoose<T extends Found>({
       stale = true;
       clearTimeout(timer);
     };
-  }, [query, search, attempt]);
+  }, [query, search, attempt, waiting]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const ask = (event: FormEvent) => {
+    event.preventDefault();
+    if (query.trim() === "" || !waiting) return;
+    setFound(null);
+    setError(null);
+    setAsked(query);
+  };
 
   return (
     <>
-      <div className="ie-row">
+      <form className="ie-row" onSubmit={ask}>
         <input
           type="search"
           aria-label={label}
@@ -91,8 +113,15 @@ export function SearchAndChoose<T extends Found>({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-      </div>
-      {error !== null ? (
+        {waitsForButton && (
+          <button type="submit" className="ie-button">
+            Search
+          </button>
+        )}
+      </form>
+      {waiting ? (
+        <p className="ie-quiet">{hint}</p>
+      ) : error !== null ? (
         <ErrorLine message={error} onRetry={retry} />
       ) : found === null ? (
         <p className="ie-quiet">Loading…</p>

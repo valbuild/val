@@ -21,14 +21,17 @@ const ENTITIES: Record<string, string> = {
 /** What the post says, out of the markup X answers with. */
 export function textOfPost(html: string): string {
   const [, body = ""] = /<p\b[^>]*>([\s\S]*?)<\/p>/.exec(html) ?? [];
-  return body
-    .replace(/<br\s*\/?>/g, "\n")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, name: string) => {
-      if (!name.startsWith("#")) return ENTITIES[name] ?? whole;
-      const hex = name[1]?.toLowerCase() === "x";
-      const code = parseInt(name.slice(hex ? 2 : 1), hex ? 16 : 10);
-      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-    })
-    .trim();
+  return withoutEntities(
+    body.replace(/<br\s*\/?>/g, "\n").replace(/<[^>]*>/g, ""),
+  ).trim();
+}
+
+/** X escapes `&`, `<` and `>` in a post's text, in both of its answers. */
+export function withoutEntities(text: string): string {
+  return text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, name: string) => {
+    if (!name.startsWith("#")) return ENTITIES[name] ?? whole;
+    const hex = name[1]?.toLowerCase() === "x";
+    const code = parseInt(name.slice(hex ? 2 : 1), hex ? 16 : 10);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  });
 }

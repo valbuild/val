@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireValEditor } from "../../val/server";
 import { fakeMapbox } from "../mock/services";
+import { reach } from "../reach";
 
 export type Place = {
   id: string;
@@ -22,7 +23,7 @@ export const searchPlaces = createServerFn()
     // The answer is stored in the content, which Mapbox asks to be told
     url.searchParams.set("permanent", "true");
     url.searchParams.set("access_token", token ?? "");
-    const response = await (token ? fetch : fakeMapbox)(url.href);
+    const response = await (token ? reach : fakeMapbox)(url.href);
     if (!response.ok) {
       throw new Error("Mapbox could not be reached. Try again in a moment.");
     }

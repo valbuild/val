@@ -15,8 +15,7 @@ const TOKENS: Record<Exclude<ValEditorVariable, "--val-font">, string> = {
   "--val-accent": "--bg-brand-primary",
   "--val-accent-foreground": "--fg-brand-primary",
   "--val-focus": "--border-focus",
-  "--val-error-background": "--bg-error-primary",
-  "--val-error-foreground": "--fg-error-primary",
+  "--val-error": "--fg-error-on-surface",
   "--val-radius": "--radius",
 };
 
@@ -38,8 +37,7 @@ export function editorThemeAt(element: Element): EditorTheme {
       "--val-accent": read("--val-accent"),
       "--val-accent-foreground": read("--val-accent-foreground"),
       "--val-focus": read("--val-focus"),
-      "--val-error-background": read("--val-error-background"),
-      "--val-error-foreground": read("--val-error-foreground"),
+      "--val-error": read("--val-error"),
       "--val-radius": read("--val-radius"),
       "--val-font": style.fontFamily,
     },

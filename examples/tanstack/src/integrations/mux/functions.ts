@@ -2,12 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { requireValEditor } from "../../val/server";
 import { fakeMux } from "../mock/services";
+import { reach } from "../reach";
 
 /** Mux's API, with the secret that never leaves the server. */
 async function mux<T>(path: string, init: RequestInit = {}): Promise<T> {
   const id = process.env.MUX_TOKEN_ID;
   const secret = process.env.MUX_TOKEN_SECRET;
-  const response = await (id && secret ? fetch : fakeMux)(
+  const response = await (id && secret ? reach : fakeMux)(
     `https://api.mux.com/video/v1${path}`,
     {
       ...init,

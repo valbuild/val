@@ -16,19 +16,22 @@ link, because what is deleted there may be on a published page.
 
 **Every service here is faked unless you give it a key.** The functions call
 the service's own address and read its own response; without a key the call is
-answered by `mock/`, in the same shape. Nothing here has been run against the
-real services, so expect to adjust when you add a key.
+answered by `mock/`, in the same shape. Looking up a
+pasted YouTube link and a post on X has been run against the real services;
+the rest has not, so expect to adjust when you add a key.
 
-| Service    | Server (secret)                               | Browser               |
-| ---------- | --------------------------------------------- | --------------------- |
-| Mapbox     | `MAPBOX_TOKEN`                                | `PUBLIC_MAPBOX_TOKEN` |
-| Shopify    | `SHOPIFY_SHOP`, `SHOPIFY_STOREFRONT_TOKEN`    |                       |
-| Mux        | `MUX_TOKEN_ID`, `MUX_TOKEN_SECRET`            |                       |
-| Cloudinary | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` |                       |
-| YouTube    | `YOUTUBE_API_KEY`, `YOUTUBE_CHANNEL_ID`       |                       |
-| HubSpot    | `HUBSPOT_TOKEN`                               |                       |
-| X          | none needed                                   |                       |
+| Service    | Server (secret)                                          | Browser               |
+| ---------- | -------------------------------------------------------- | --------------------- |
+| Mapbox     | `MAPBOX_TOKEN`                                           | `PUBLIC_MAPBOX_TOKEN` |
+| Shopify    | `SHOPIFY_SHOP`, `SHOPIFY_STOREFRONT_TOKEN`               |                       |
+| Mux        | `MUX_TOKEN_ID`, `MUX_TOKEN_SECRET`                       |                       |
+| Cloudinary | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`            |                       |
+| YouTube    | `YOUTUBE_API_KEY`, `YOUTUBE_CHANNEL_ID`                  |                       |
+| HubSpot    | `HUBSPOT_TOKEN`                                          |                       |
+| X          | `X_BEARER_TOKEN`, `X_ACCOUNT` (optional: only its posts) |                       |
 
-A pasted YouTube link needs no key either; searching the channel does. The
+A pasted link to a YouTube video or a post on X needs no key; searching does.
+X charges for each post a search finds, so that one searches when "Search" is
+pressed and not while typing. The
 posts and videos that are in the example's content are made up, so those are
 answered by `mock/` whatever you set.
