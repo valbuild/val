@@ -201,17 +201,17 @@ function EditorField({
           </button>
         )}
         {open && change !== undefined && (
-          <span className="ml-auto flex items-center gap-2 text-[0.6875rem] text-fg-secondary-alt">
+          <span className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 whitespace-nowrap text-[0.6875rem] text-fg-secondary-alt">
             {change.session !== undefined && (
               <span
                 title={`Made by the assistant in "${change.session}"`}
-                className="inline-flex h-5 max-w-44 items-center gap-1 rounded-full border border-border-float px-1.5"
+                className="inline-flex h-5 min-w-0 max-w-44 items-center gap-1 rounded-full border border-border-float px-1.5"
               >
                 <Sparkles size={11} aria-hidden />
                 <span className="truncate">{change.session}</span>
               </span>
             )}
-            <span className="flex -space-x-1.5">
+            <span className="flex shrink-0 -space-x-1.5">
               {change.authorIds.map((id) => (
                 <ProfileAvatar
                   key={id}
@@ -226,19 +226,22 @@ function EditorField({
               type="button"
               onClick={onRevert}
               title="Put back what is published"
-              className="inline-flex h-6 items-center gap-1 rounded px-1.5 hover:bg-bg-float-raised hover:text-fg-primary"
+              aria-label="Revert"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 hover:bg-bg-float-raised hover:text-fg-primary"
             >
               <Undo2 size={12} aria-hidden />
-              Revert
+              {/* A phone has room for the icon, not the word. */}
+              <span className="hidden sm:inline">Revert</span>
             </button>
             <button
               type="button"
               onClick={onOpenReview}
               title="See this change in review, with the rest of the publish"
-              className="inline-flex h-6 items-center gap-1 rounded px-1.5 hover:bg-bg-float-raised hover:text-fg-primary"
+              aria-label="In review"
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 hover:bg-bg-float-raised hover:text-fg-primary"
             >
               <GitCompareArrows size={12} aria-hidden />
-              In review
+              <span className="hidden sm:inline">In review</span>
             </button>
           </span>
         )}
