@@ -224,7 +224,13 @@ function deserializeSchemaImpl(
         // The external label is static data, so it survives serialization and
         // must be carried back: a deserialized schema that forgot it would walk
         // an external record as if its entries were local.
-        serialized.external ?? null,
+        serialized.external !== undefined
+          ? {
+              label: serialized.external,
+              // A schema serialized before it said: closed until it does.
+              access: serialized.externalAccess ?? "server-only",
+            }
+          : null,
         serialized.params
           ? Object.fromEntries(
               Object.entries(serialized.params).map(([name, param]) => [

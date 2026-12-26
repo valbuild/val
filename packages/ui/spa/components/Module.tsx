@@ -1,4 +1,6 @@
 import { CommentPin, commentTargetAttributes } from "./comments/CommentPin";
+import { HiddenFieldErrors } from "./access/HiddenFieldErrors";
+import { useLockAlong } from "../hooks/useLockAlong";
 import type { CommentTarget } from "./comments/assistantComments";
 import {
   Internal,
@@ -68,6 +70,9 @@ export function Module({
   const schemaAtPath = useSchemaAtPath(path);
   // Read-only, or not shown, outside the languages this person works in.
   const localeAccess = useLocaleAccessAt(path);
+  // A record's entry or a list's item opened on its own page: what the
+  // container above says counts here too (`lockAlong`).
+  const lockAbove = useLockAlong(path);
   const { path: maybeParentPath, schema: parentSchema } = useParent(path);
   const validationErrors = useValidationErrors(path);
   const pendingPatchesRes = usePendingPatches(path);
@@ -191,6 +196,16 @@ export function Module({
     title: description.title,
   };
 
+  /*
+   * Inside an external record that is `.readonly()`: its entries are the app's to
+   * write, and the server refuses an edit to one.
+   */
+  const inReadonlyRecord =
+    moduleSchema?.type === "record" &&
+    moduleSchema.external !== undefined &&
+    moduleSchema.readonly === true;
+  const cannotWrite = localeAccess.level !== "write" || inReadonlyRecord;
+
   /** The record tools, beside the title. */
   const tools = !isMediaGallery && (
     <div className="shrink-0 flex gap-2 items-center">
@@ -209,7 +224,7 @@ export function Module({
         variant={"module"}
         // Read-only by its schema, a permission or its language: the page
         // shows it, and its heading offers no way to change it either.
-        readonly={schema.readonly === true || localeAccess.level !== "write"}
+        readonly={schema.readonly === true || cannotWrite}
       />
     </div>
   );
@@ -336,6 +351,7 @@ export function Module({
             // once reached.
             <>
               <PageAccessNote schema={schema} />
+              <HiddenFieldErrors path={path} />
               <LocaleAccessNote {...localeAccess} />
               {localeAccess.level !== null && (
                 <AnyField
@@ -343,7 +359,7 @@ export function Module({
                   path={path}
                   schema={schema}
                   ignoreHidden
-                  readonly={localeAccess.level !== "write"}
+                  readonly={cannotWrite || lockAbove.readonly}
                 />
               )}
             </>

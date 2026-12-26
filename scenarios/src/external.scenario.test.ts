@@ -25,7 +25,7 @@ const { s, c, config } = initVal({});
 
 const postsVal = c.define(
   "/content/posts.val.ts",
-  s.record(s.object({ title: s.string() })).external("posts"),
+  s.record(s.object({ title: s.string() })).external("posts", "public"),
   c.external(),
 );
 const frozenVal = c.define(
@@ -33,7 +33,7 @@ const frozenVal = c.define(
   s
     .record(s.object({ title: s.string() }))
     .readonly()
-    .external("frozen"),
+    .external("frozen", "public"),
   c.external(),
 );
 
@@ -143,13 +143,13 @@ function memoryStore(
 function registry(posts: ReturnType<typeof memoryStore>) {
   const frozen = memoryStore({ a: { title: "A" } });
   const { entry, modules } = defineExternal();
-  return modules({
-    posts: entry(postsVal, posts.adapter),
-    frozen: entry(frozenVal, {
+  return modules([
+    entry(postsVal, posts.adapter),
+    entry(frozenVal, {
       keys: frozen.adapter.keys,
       get: frozen.adapter.get,
     }),
-  });
+  ]);
 }
 
 describe.each(["memory", "fs"] as const)("external records (%s)", (server) => {

@@ -1,5 +1,9 @@
 import { Json, ModuleFilePath } from "@valbuild/core";
-import { ValExternalStore, type SchemaRule } from "@valbuild/react/internal";
+import {
+  ValExternalStore,
+  type ExternalPageStore,
+  type SchemaRule,
+} from "@valbuild/react/internal";
 import React from "react";
 
 /*
@@ -62,6 +66,11 @@ export const ValOverlayContext = React.createContext<{
    * bundle's content for one that was not, and says the code changed.
    */
   readonly schemaChecked?: SchemaRule["schemaChecked"];
+  /**
+   * What this page has read of `.external()` records, whose entries are in
+   * the app's own store: the hooks read them through it, and suspend.
+   */
+  readonly external?: ExternalPageStore;
 }>({
   store: undefined,
   draftMode: false,
@@ -73,6 +82,7 @@ export const ValOverlayContext = React.createContext<{
 export function ValOverlayProvider({
   store,
   schemaChecked,
+  external,
   draftMode,
   suspend,
   draftModeReady,
@@ -84,6 +94,7 @@ export function ValOverlayProvider({
 }: {
   store?: ValExternalStore;
   schemaChecked?: SchemaRule["schemaChecked"];
+  external?: ExternalPageStore;
   draftMode: boolean | null;
   suspend: boolean;
   draftModeReady?: Promise<void>;
@@ -98,6 +109,7 @@ export function ValOverlayProvider({
       value={{
         store,
         schemaChecked,
+        external,
         draftMode,
         suspend,
         draftModeReady,

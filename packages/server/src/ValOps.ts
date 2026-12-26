@@ -1,6 +1,12 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import type { ExternalBinding, ExternalRegistry } from "./externalRegistry";
-import { ExternalCounts, externalLabelOf } from "./externalReads";
+import {
+  ExternalCounts,
+  draftExternal,
+  externalLabelOf,
+  readExternalEntries,
+} from "./externalReads";
+import { externalInProposal } from "./externalPublish";
 import {
   findExternalSetupErrors,
   unusedExternalBindings,
@@ -86,6 +92,9 @@ import { ParentPatchId } from "@valbuild/core";
 import {
   ValCommit,
   ValDeployment,
+  externalReferenceOf,
+  settleExternalReferences,
+  type AskExternalKeys,
   resolveSchemaSourceFixForError,
   isSchemaSourceFixError,
   type SchemaSourceSnapshot,
@@ -513,8 +522,12 @@ export abstract class ValOps {
     const serialized = schema["executeSerialize"]();
     const label = externalLabelOf(serialized);
     if (label === null) return null;
+    if (this.currentProposal() !== null) return externalInProposal(label);
     if (serialized.readonly === true) {
       return `'${label}' is read-only: its entries are written by the app, not in Val.`;
+    }
+    if (patch.some((op) => op.op === "file")) {
+      return `'${label}' is an external record, and Val cannot store its images and files yet. Use one that is already uploaded.`;
     }
     if (patch.some((op) => op.path.length === 0)) {
       return `'${label}' is an external record: change its entries one at a time, not the whole record.`;
@@ -526,6 +539,41 @@ export abstract class ValOps {
   externalBinding(path: ModuleFilePath): ExternalBinding | null {
     return this.external?.byModule.get(path) ?? null;
   }
+
+  /**
+   * Which entries an external record has, with the pending edits counted: what
+   * a `keyOf` into one is checked against. See `settleExternalReferences`.
+   */
+  readonly askExternalKeys: AskExternalKeys = async (path, keys) => {
+    const draft = await draftExternal(this, path);
+    if (draft.status === "not-external") {
+      return {
+        status: "unavailable",
+        message: "The app has no adapter for it.",
+        retryable: false,
+      };
+    }
+    const read =
+      draft.status === "error"
+        ? draft
+        : await readExternalEntries(draft.binding, draft.module, keys);
+    if (read.status === "error") {
+      Internal.log.warn(
+        `could not check references into '${path}': ${read.error.message}`,
+      );
+      return {
+        status: "unavailable",
+        message: "The app's store for it did not answer.",
+        retryable: read.error.retryable === true,
+      };
+    }
+    const present = new Set<string>();
+    for (const [key, entry] of read.value) {
+      // An entry whose edit does not apply is there all the same.
+      if (entry.kind !== "missing") present.add(key);
+    }
+    return { status: "answered", present };
+  };
 
   private externalSetupErrors(schemas: Schemas): ModulesError[] {
     const serialized = new Map<ModuleFilePath, SerializedSchema>();
@@ -1883,6 +1931,11 @@ export abstract class ValOps {
           // other module's. Added raw, every keyOf and route in a
           // `.jsonValues()` record was reported as unresolved -- 240 of them in
           // `examples/next`'s kb.val.ts, none real.
+          if (externalReferenceOf(entryError, snapshot.schemas) !== null) {
+            // The store's to answer, for all of them at once, below.
+            addModuleError(path, sourcePath, entryError);
+            continue;
+          }
           if (isSchemaSourceFixError(entryError)) {
             const resolved = resolveSchemaSourceFixForError(
               entryError,
@@ -1951,6 +2004,10 @@ export abstract class ValOps {
               validationError.fixes?.includes("file:check-remote")
             ) {
               remoteFiles[sourcePath] = validationError.value as MediaSource;
+            } else if (
+              externalReferenceOf(validationError, snapshot.schemas) !== null
+            ) {
+              addError(validationError);
             } else if (isSchemaSourceFixError(validationError)) {
               const resolved = resolveSchemaSourceFixForError(
                 validationError,
@@ -2008,6 +2065,36 @@ export abstract class ValOps {
               addError(validationError);
             }
           }
+        }
+      }
+    }
+    // The references into external records, over every module at once: one
+    // question per store, however many modules point into it.
+    const all: Record<SourcePath, ValidationError[]> = {};
+    for (const { validations } of Object.values(errors)) {
+      Object.assign(all, validations);
+    }
+    const settled = await settleExternalReferences(
+      all,
+      snapshot.schemas,
+      this.askExternalKeys,
+    );
+    if (settled !== all) {
+      for (const [pathS, moduleErrors] of Object.entries(errors)) {
+        const validations: Record<SourcePath, ValidationError[]> = {};
+        for (const sourcePathS of Object.keys(moduleErrors.validations)) {
+          const sourcePath = sourcePathS as SourcePath;
+          if (settled[sourcePath] !== undefined) {
+            validations[sourcePath] = settled[sourcePath];
+          }
+        }
+        if (
+          Object.keys(validations).length === 0 &&
+          moduleErrors.invalidSource === undefined
+        ) {
+          delete errors[pathS as ModuleFilePath];
+        } else {
+          moduleErrors.validations = validations;
         }
       }
     }

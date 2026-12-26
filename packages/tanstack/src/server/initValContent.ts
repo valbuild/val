@@ -11,8 +11,10 @@ import {
   awaitResolved,
   externalReaders,
   fetchValFrom,
-  type ExternalReaderFunctions,
+  recordReaders,
+  type RecordReaderFunctions,
   isExternalModule,
+  provideServerExternalFetch,
   isJsonValuesRecordSchema,
   resolveVal,
   resolveValEntry,
@@ -65,6 +67,7 @@ import {
   type ValPatchStore,
 } from "@valbuild/server/internal";
 import { VERSION } from "../version";
+import { requestCookies } from "./requestCookies";
 import { getValRouteUrlFromVal, initValRouteFromVal } from "../routeFromVal";
 import { valDraftMode, type ValDraftMode } from "./valDraftMode";
 import type { ValDraft } from "../ValDraft";
@@ -137,13 +140,13 @@ export type ReaderDeps = {
    * read: see {@link snapshotForReaders}.
    */
   snapshot?: Snapshot | Promise<Snapshot | undefined>;
-  /** A page read with a token Val Build signed: see {@link requestToken}. */
-  token?: DraftToken;
   /**
    * How `.external()` records are read: through the app's adapters, with a
    * draft on top for an editor. Absent where no reader of them was set up.
    */
   external?: ExternalReaders;
+  /** A page read with a token Val Build signed: see {@link requestToken}. */
+  token?: DraftToken;
 };
 
 /** The external readers, or why there are none, in the app's terms. */
@@ -515,19 +518,6 @@ const requestToken: DraftToken = {
   },
 };
 
-/** The request's cookies, in the `{ name, value }` shape the readers want. */
-async function requestCookies(): Promise<{
-  get(name: string): { name: string; value: string } | undefined;
-}> {
-  const { getCookie } = await import("@tanstack/react-start/server");
-  return {
-    get(name: string) {
-      const value = getCookie(name);
-      return value === undefined ? undefined : { name, value };
-    },
-  };
-}
-
 /**
  * Val's content readers for the server side of a TanStack Start app.
  *
@@ -548,7 +538,7 @@ async function requestCookies(): Promise<{
  *   fetchValRouteStega: fetchValRoute,
  * } = initValContent(config, valModules);
  *
- * `external` is required when `val.modules.ts` registers a `.external(label)`
+ * `external` is required when `val.modules.ts` registers a `.external(label, access)`
  * module, and has to bind every such label: see `ExternalOptionFor`. A project
  * with none is asked for nothing. Pass the SAME value `initValServer` got.
  */
@@ -619,12 +609,12 @@ export function initValContent<Modules extends ValModules>(
 ): {
   fetchValStega: ReturnType<typeof initFetchValStega>;
   fetchValKeyStega: ReturnType<typeof initFetchValKeyStega>;
-  /** A page of an external record's keys, with a draft on top. */
-  fetchValKeys: ExternalReaderFunctions["fetchValKeys"];
-  /** Entries of an external record, by key, with a draft on top. */
-  fetchValEntries: ExternalReaderFunctions["fetchValEntries"];
-  /** How many entries an external record has, with a draft counted. */
-  fetchValCount: ExternalReaderFunctions["fetchValCount"];
+  /** A page of a record's keys, with a draft on top. */
+  fetchValKeys: RecordReaderFunctions["fetchValKeys"];
+  /** Entries of a record, by key, with a draft on top. */
+  fetchValEntries: RecordReaderFunctions["fetchValEntries"];
+  /** How many entries a record has, with a draft counted. */
+  fetchValCount: RecordReaderFunctions["fetchValCount"];
   fetchValRouteStega: ReturnType<typeof initFetchValRouteStega>;
   fetchValRouteUrl: ReturnType<typeof initFetchValRouteUrl>;
   /**
@@ -713,7 +703,6 @@ export function initValContent<Modules extends ValModules>(
     getHeaders: requestHeaders,
     getCookies: requestCookies,
     snapshot,
-    token: requestToken,
     // Built from the config alone: a visitor's read of an external record
     // never starts the runtime above.
     external: createExternalReaders(
@@ -726,10 +715,23 @@ export function initValContent<Modules extends ValModules>(
         runtime,
         isEnabled,
         getCookies: requestCookies,
+        token: requestToken,
       }),
     ),
+    token: requestToken,
   };
-  const external = externalReaders(() => externalOf(deps));
+  const fetchRecord = fetchValWithReads(deps);
+  const fetchEntry = initFetchValKeyStega(deps);
+  const records = recordReaders(() => externalOf(deps), {
+    record: async (module) =>
+      (await fetchRecord(module, { entries: false })).value,
+    entry: (module, key) => fetchEntry(module, key),
+  });
+  // For `useVal` of an external record while a page renders on the server.
+  provideServerExternalFetch({
+    page: (path, cursor) => externalOf(deps).page(path, cursor),
+    keys: (path, keys) => externalOf(deps).byKey(path, keys),
+  });
   const fetchValStega = initFetchValStega(deps);
   runtimesOf.set(fetchValStega, runtime);
   const getValEditor = async () => {
@@ -739,9 +741,9 @@ export function initValContent<Modules extends ValModules>(
   return {
     fetchValStega,
     fetchValKeyStega: initFetchValKeyStega(deps),
-    fetchValKeys: external.fetchValKeys,
-    fetchValEntries: external.fetchValEntries,
-    fetchValCount: external.fetchValCount,
+    fetchValKeys: records.fetchValKeys,
+    fetchValEntries: records.fetchValEntries,
+    fetchValCount: records.fetchValCount,
     fetchValRouteStega: initFetchValRouteStega(deps),
     fetchValRouteUrl: initFetchValRouteUrl(deps),
     fetchValDraft: initFetchValDraft({

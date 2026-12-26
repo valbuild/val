@@ -16,7 +16,7 @@ that wants the service's data itself in Val.
 // content/youtube.val.ts: the videos, behind an adapter, read-only
 export default c.define(
   "/content/youtube.val.ts",
-  s.record(video).readonly().external("youtube"),
+  s.record(video).readonly().external("youtube", "public"),
   c.external(),
 );
 
@@ -44,27 +44,9 @@ it embeds `video`. A page that wants the title reads it with
 - `get` answers for a video `keys` never lists, so a link to someone else's
   video can be resolved.
 
-Fixed here, because the example did not compile without it: `s.keyOf(...)`
-refused an `.external()` module. The type was the only thing in the way.
-
-## What is missing
-
-Handed to the work on external records (#1188), which owns these now.
-
-1. **Validation reports every such reference as missing**, which blocks
-   publishing and fails `val validate`. `resolveSchemaSourceFixes` looks the
-   key up in the module's Source, which is the `c.external()` marker: "Key
-   'vid2' does not exist. Closest match: '\_type'". It has to ask the store
-   (`/external/entries`) instead. A store that does not answer must not become
-   "does not exist". The `test.failing` in the scenario is this.
-2. **The reference select lists the marker's keys.** `KeyOfField` takes
-   `Object.keys` of the Source. It needs a list that pages through
-   `/external/keys`, searches, and shows each entry's preview. The endpoints
-   exist; nothing in the Studio calls them yet.
-3. **Previews of external entries.** A preview runs over a module's Source, so
-   an external entry has none: no title and no thumbnail in the select.
-4. **Client hooks** for external records are undecided in #1188. This example
-   does not need them, since the component takes the id.
+The external records work (#1188) has since built what this first lacked:
+references are checked against the store, and the picker reads its entries
+with their previews.
 
 ## Uploading to YouTube from the Studio
 
@@ -75,8 +57,7 @@ Possible, and a separate step from everything above. `putFile` is not the way:
 - it is paired with `getFile`, which must give the bytes back. YouTube does
   not.
 
-Nothing calls `put` or `putFile` yet either: publishing to an adapter is a
-later step of #1188. So this proposes a method of its own, which also works on
+So this proposes a method of its own, which also works on
 a `.readonly()` record, since it adds a video and edits none:
 
 ```ts
@@ -118,15 +99,10 @@ Before building it, compare two cheaper answers: paste a link to a video
 uploaded in YouTube Studio (needs `get` only, no OAuth and no audit), and
 `s.video()`, which already uploads and streams from Val's own hosting.
 
-## Order
+## Decided
 
-1. Validation asks the store (1).
-2. The select and its previews (2, 3): the largest part, and #1188's Studio
-   step needs it anyway.
-3. Pasting a YouTube link, then uploading if pasting is not enough.
-
-## To decide
-
-- Is a video that was deleted from YouTube an error that blocks publishing, or
-  a warning? A warning is suggested: otherwise someone else deleting a video
-  stops an unrelated publish.
+- What is in YouTube is not ours to control, so there is no slow check of it
+  and no warning. The developer sets up what editors may do, and the component
+  copes with a video that is gone. A reference into an external record is
+  checked at publish, as every such reference is.
+- Who may add, change and delete is access permissions' to say (not built).

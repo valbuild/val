@@ -16,6 +16,7 @@ import {
 import { useValSystem } from "../../stores/react/SystemContext";
 import { useEditorUser } from "../../hooks/useAccess";
 import { patchOfEditorChange } from "../../utils/editorChange";
+import { isWrittenByEditor } from "../../utils/lockedErrors";
 import { sourcePathOfItem } from "../../utils/sourcePathOfItem";
 import { componentNameOf } from "../../utils/collectComponents";
 import { ComponentFrame } from "../componentsView/ComponentFrame";
@@ -90,16 +91,25 @@ function Connected({
 }) {
   const source = useSourceAtPath(path);
   const errorCount = useErrorCountUnder(path);
-  // A field that is hidden cannot say what is wrong with it. The component is
-  // what writes it, so that is where it is said.
-  const hidden = useMemo(
-    () =>
-      Object.entries(schema.items)
-        .filter(([, item]) => item.hidden)
-        .map(([key]) => sourcePathOfItem(path, key)),
-    [schema, path],
-  );
+  // A field that is hidden cannot say what is wrong with it. Where the
+  // component is what writes it, that is where it is said; the others are
+  // someone else's to fix, and said above the page (`HiddenFieldErrors`).
+  const [hidden, written] = useMemo(() => {
+    const items = Object.entries(schema.items).filter(
+      ([, item]) => item.hidden,
+    );
+    const pathOf = ([key]: [string, unknown]) => sourcePathOfItem(path, key);
+    return [
+      items.map(pathOf),
+      isWrittenByEditor(schema)
+        ? items
+            .filter(([, item]) => item.hiddenUnless === undefined)
+            .map(pathOf)
+        : [],
+    ];
+  }, [schema, path]);
   const hiddenErrors = useErrorsUnderAny(path, hidden);
+  const writtenErrors = useErrorsUnderAny(path, written);
   const { navigate } = useNavigation();
   const { name } = componentNameOf(schema, []);
   if (source.status !== "success") {
@@ -111,9 +121,9 @@ function Connected({
       label={editor.shows === "editor" ? "Editor" : "Preview"}
       errorCount={errorCount - hiddenErrors.length}
       errors={
-        hiddenErrors.length > 0 && (
+        writtenErrors.length > 0 && (
           <FieldErrorList
-            validationErrors={hiddenErrors}
+            validationErrors={writtenErrors}
             ariaLabel="Validation errors for this component"
           />
         )

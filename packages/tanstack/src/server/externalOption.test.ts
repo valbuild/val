@@ -3,7 +3,7 @@ import ts from "typescript";
 import path from "path";
 
 /**
- * A project that registers an `.external(label)` module has to hand the server
+ * A project that registers an `.external(label, access)` module has to hand the server
  * entry points an adapter for that label, and the compiler is what says so.
  *
  * These are the negative cases: `initValServer(valModules, config)` with no
@@ -32,7 +32,7 @@ const externalModule = (file: string, label: string) => `
 import { s, c } from "../val.config";
 export default c.define(
   "/content/${file}",
-  s.record(s.object({ title: s.string() })).external("${label}"),
+  s.record(s.object({ title: s.string() })).external("${label}", "public"),
   c.external(),
 );
 `;
@@ -70,11 +70,11 @@ import { defineExternal } from "../../index";
 import postsVal from "../content/posts.val";
 import documentsVal from "../content/documents.val";
 const { entry, modules } = defineExternal();
-export const both = modules({
-  posts: entry(postsVal, ${adapter}),
-  documents: entry(documentsVal, ${adapter}),
-});
-export const onlyPosts = modules({ posts: entry(postsVal, ${adapter}) });
+export const both = modules([
+  entry(postsVal, ${adapter}),
+  entry(documentsVal, ${adapter}),
+]);
+export const onlyPosts = modules([ entry(postsVal, ${adapter}) ]);
 `,
 };
 
@@ -186,6 +186,37 @@ initValContent({ ...config, external: onlyPosts }, valModules);
     for (const error of errors) {
       expect(error).toContain("Property 'documents' is missing");
     }
+  });
+
+  test("an empty registry binds nothing", () => {
+    const errors = errorsIn({
+      "val/server.ts": serverFile(`
+import { defineExternal } from "../../index";
+initValServer(valModules, { ...config, external: defineExternal().modules([]) });
+`),
+    });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(
+      /missing the following properties.*posts.*documents/,
+    );
+  });
+
+  test("an adapter bound conditionally counts as bound", () => {
+    expect(
+      errorsIn({
+        "val/external.ts": `${project["val/external.ts"]}
+declare const withDocuments: boolean;
+export const conditionally = modules([
+  entry(postsVal, ${adapter}),
+  ...(withDocuments ? [entry(documentsVal, ${adapter})] : []),
+]);
+`,
+        "val/server.ts": serverFile(`
+import { conditionally } from "./external";
+initValServer(valModules, { ...config, external: conditionally });
+`),
+      }),
+    ).toEqual([]);
   });
 
   test("a module registered conditionally still needs its adapter", () => {

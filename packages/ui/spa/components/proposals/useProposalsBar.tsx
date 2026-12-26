@@ -38,7 +38,7 @@ import {
   type ProposalPublishPress,
 } from "../ValProvider";
 import { toast } from "../designSystem/sonner";
-import { useAllValidationErrors } from "../ValErrorProvider";
+import { useValidationErrorsByLock } from "../ValErrorProvider";
 import { useNavigation, VAL_ERRORS_ROUTE } from "../ValRouter";
 import { copyText } from "../../utils/copyText";
 import {
@@ -338,7 +338,9 @@ export function useProposalsBar({
    */
   const locating = !located && here === null;
   // What a save would be refused for: Save offers them, as Publish does.
-  const allValidationErrors = useAllValidationErrors();
+  // Not the errors in fields this person cannot change: the gate does not
+  // wait for those either (`partitionLockedErrors`).
+  const allValidationErrors = useValidationErrorsByLock().blocking;
   const validationErrorPaths = Object.keys(
     allValidationErrors ?? {},
   ) as SourcePath[];

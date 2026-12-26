@@ -21,6 +21,7 @@ import {
 } from "./VirtualizedRecordList";
 import { useValSystem } from "../../stores/react/SystemContext";
 import type { EntryRowStates } from "../../stores/SourceStore";
+import { ExternalEntries } from "./ExternalEntries";
 import { ModuleGallery } from "./ModuleGallery";
 import { useAllValidationErrors } from "../ValErrorProvider";
 import { sourcePathOfItem } from "../../utils/sourcePathOfItem";
@@ -235,6 +236,30 @@ export function RecordFields({
                   </LocaleFilteredRow>
                 ))}
         </div>
+      </div>
+    );
+  }
+
+  if (schema.external !== undefined) {
+    const List =
+      shownListKind === "preview" ? RecordPreviewList : RecordCardList;
+    return (
+      <div id={path}>
+        {previewAtPath?.status === "error" && (
+          <PreviewError error={previewAtPath.message} path={path} />
+        )}
+        <ExternalEntries moduleFilePath={moduleFilePath}>
+          {(keys) => (
+            <List
+              path={path}
+              keys={visibleKeys(keys)}
+              // Listed means read: no row has to load its own entry.
+              jsonValues={false}
+              validationErrors={validationErrors}
+              keyDecidesLocale={keyDecidesLocale}
+            />
+          )}
+        </ExternalEntries>
       </div>
     );
   }
@@ -498,6 +523,8 @@ function RecordPreviewList({
   /** Every key of the record, in source order — see the call site. */
   keys: string[];
   jsonValues: boolean;
+  /** The cards show these; a preview row does not. */
+  validationErrors?: Record<SourcePath, ValidationError[]>;
   /** `keys` is already locale-filtered — see `keyDecidesLocale` in `RecordFields`. */
   keyDecidesLocale: boolean;
 }) {

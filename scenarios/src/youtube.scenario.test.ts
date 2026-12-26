@@ -15,8 +15,7 @@ jest.mock("../../packages/ui/spa/validation/schemaValidationBridge", () =>
 /**
  * Feasibility of a YouTube component: a channel's videos as a read-only
  * external record, and a section, linked to a component, that points at one.
- * See docs/plans/youtube-component.md. `test.failing` is a gap that plan
- * names: it goes red when the gap is closed, and then becomes a `test`.
+ * See docs/plans/youtube-component.md.
  */
 
 const { s, c, config } = initVal({});
@@ -35,7 +34,7 @@ const videosVal = c.define(
         .preview(({ val }) => ({ title: val.title, subtitle: val.channel })),
     )
     .readonly()
-    .external("youtube"),
+    .external("youtube", "public"),
   c.external(),
 );
 
@@ -117,7 +116,7 @@ describe("a YouTube component", () => {
       config,
       modules: [videosVal, pageVal],
       server: "memory",
-      external: modules({ youtube: entry(videosVal, youtube.adapter) }),
+      external: modules([entry(videosVal, youtube.adapter)]),
     });
     return { w: world, youtube };
   }
@@ -161,12 +160,7 @@ describe("a YouTube component", () => {
     return studio.system.validationStore.surfacedErrors();
   }
 
-  /*
-   * The resolver looks the key up in the module's Source, which for an
-   * external record is the marker: every reference is "missing", the closest
-   * match is `_type`, and the page cannot be published.
-   */
-  test.failing("a reference to a video that exists is valid", async () => {
+  test("a reference to a video that exists is valid", async () => {
     const { w } = await start();
     expect(await errorsOf(w)).toEqual({});
   });

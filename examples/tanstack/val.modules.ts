@@ -68,6 +68,10 @@ export default modules(config, [
   { def: () => import("./src/content/links.val") },
   // Entries in files of their own, loaded one at a time.
   { def: () => import("./src/content/kb.val") },
+  // Entries in the app's own store, behind an adapter: src/val/external.ts.
+  { def: () => import("./src/content/products.val") },
+  // ...and a reference into them.
+  { def: () => import("./src/content/shop.val") },
   // The two ways content says what language it is in.
   { def: () => import("./src/content/translated.val") },
   // `readonly()` and `hidden()`, which only the Studio enforces.

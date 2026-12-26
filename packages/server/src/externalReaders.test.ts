@@ -1,6 +1,6 @@
 import { initVal, modules, type ValConfig } from "@valbuild/core";
 import { defineExternal } from "./externalRecords";
-import { externalReadContext } from "./externalReaders";
+import { createExternalReaders, externalReadContext } from "./externalReaders";
 import { externalRegistryOf, serializedSchemaOf } from "./externalRegistry";
 import { createValRuntime } from "./createValRuntime";
 import { InMemoryPatchStore } from "./ValPatchStore";
@@ -14,7 +14,7 @@ import { InMemoryPatchStore } from "./ValPatchStore";
 const { s, c, config } = initVal();
 const postsVal = c.define(
   "/content/posts.val.ts",
-  s.record(s.object({ title: s.string() })).external("posts"),
+  s.record(s.object({ title: s.string() })).external("posts", "public"),
   c.external(),
 );
 const pagesVal = c.define(
@@ -28,14 +28,14 @@ const valModules = modules(config, [
 ]);
 
 const { entry, modules: collect } = defineExternal();
-const external = collect({
-  posts: entry(postsVal, {
+const external = collect([
+  entry(postsVal, {
     keys: async () => ({ keys: [], cursor: null }),
     get: async () => ({}),
     put: async () => {},
     delete: async () => {},
   }),
-});
+]);
 
 function pathOf(module: unknown) {
   const found = serializedSchemaOf(module);
@@ -101,4 +101,62 @@ test("a module with no adapter says which option is missing", async () => {
     getCookies: noCookies,
   })(pathOf(pagesVal));
   expect(plain.status).toBe("not-external");
+  // And a page that reads it gets that, never a record with nothing in it.
+  const readers = createExternalReaders(
+    externalReadContext({
+      registry: externalRegistryOf(collect([])),
+      runtime,
+      isEnabled: async () => false,
+      getCookies: noCookies,
+    }),
+  );
+  await expect(readers.all(pathOf(postsVal))).rejects.toThrow("has no adapter");
+});
+
+test("a server-only record is read by the server's readers and refused to a page's hooks", async () => {
+  const secretVal = c.define(
+    "/content/secret.val.ts",
+    s.record(s.object({ title: s.string() })).external("secret", "server-only"),
+    c.external(),
+  );
+  let asked = 0;
+  const { runtime } = counting(config);
+  const readers = createExternalReaders(
+    externalReadContext({
+      registry: externalRegistryOf(
+        collect([
+          entry(secretVal, {
+            keys: async () => {
+              asked++;
+              return { keys: ["a"], cursor: null };
+            },
+            get: async () => {
+              asked++;
+              return { a: { title: "A" } };
+            },
+            put: async () => {},
+            delete: async () => {},
+            count: async () => 1,
+          }),
+        ]),
+      ),
+      runtime,
+      isEnabled: async () => false,
+      getCookies: noCookies,
+    }),
+  );
+  const path = pathOf(secretVal);
+  await expect(readers.page(path, null)).rejects.toThrow("fetchVal");
+  await expect(readers.byKey(path, ["a"])).rejects.toMatchObject({
+    notExternal: true,
+  });
+  expect(asked).toBe(0);
+
+  const entries = [["a", { title: "A" }]];
+  expect(await readers.all(path)).toEqual({ entries, draft: false });
+  expect(await readers.entries(path, ["a"])).toEqual({ entries, draft: false });
+  expect((await readers.keys(path, { cursor: null, limit: 5 })).keys).toEqual([
+    "a",
+  ]);
+  expect(await readers.count(path)).toEqual({ count: 1, exact: true });
 });

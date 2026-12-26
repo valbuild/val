@@ -1,6 +1,7 @@
 import {
   Internal,
   hasMediaSchema,
+  type ExternalAccess,
   type ModuleFilePath,
   type SerializedSchema,
 } from "@valbuild/core";
@@ -96,6 +97,8 @@ export type ExternalBinding = {
   readonly moduleFilePath: ModuleFilePath;
   /** The schema said `.readonly()`: no writes, and none are accepted. */
   readonly readonly: boolean;
+  /** Who the schema says may read it: see `ExternalAccess` in core. */
+  readonly access: ExternalAccess;
   readonly capabilities: ExternalCapabilities;
   /**
    * A page of keys. `limit` is what the CALLER wants: a store that lists fewer
@@ -133,6 +136,11 @@ export type ExternalBinding = {
     keys: readonly string[],
     opts?: ExternalCallOpts,
   ): Promise<ExternalOpResult<void>>;
+  /**
+   * Tell the app these entries changed (`onPublished`). One that throws is
+   * logged: the entries are written, whatever became of the app's cache.
+   */
+  published(keys: readonly string[]): Promise<void>;
 };
 
 /** A project's bindings: by label, and by the module they serve. */
@@ -159,7 +167,7 @@ export function externalRegistryOf(external: unknown): ExternalRegistry | null {
     }
   }
   throw new Error(
-    "The `external` option is not a registry. Pass the value `modules({ ... })` returns, from the `defineExternal` in your server-only adapters file.",
+    "The `external` option is not a registry. Pass the value `modules([ ... ])` returns, from the `defineExternal` in your server-only adapters file.",
   );
 }
 
@@ -389,11 +397,12 @@ export function createExternalBinding<Tx>(args: {
   const { moduleFilePath, schema, adapter, definition } = args;
   if (schema.type !== "record" || schema.external === undefined) {
     throw new Error(
-      `entry() was given '${moduleFilePath}', which is not an external record. Its schema needs .external("label") on the module's root record.`,
+      `entry() was given '${moduleFilePath}', which is not an external record. Its schema needs .external("label", access) on the module's root record.`,
     );
   }
   const label = schema.external;
   const readonly = schema.readonly === true;
+  const access = schema.externalAccess ?? "server-only";
   const put = adapter.put;
   const del = adapter.delete;
   if (readonly) {
@@ -535,6 +544,7 @@ export function createExternalBinding<Tx>(args: {
     label,
     moduleFilePath,
     readonly,
+    access,
     capabilities: {
       count:
         adapter.count === false
@@ -709,6 +719,15 @@ export function createExternalBinding<Tx>(args: {
       }
       return scope(opts, (invoke) => invoke((ctx) => del([...keys], ctx)));
     },
+
+    published: async (keys) => {
+      if (keys.length === 0 || definition.onPublished === undefined) return;
+      try {
+        await definition.onPublished({ label, keys: [...keys] });
+      } catch (e) {
+        Internal.log.error(`onPublished failed for '${label}'`, e);
+      }
+    },
   };
 }
 
@@ -748,30 +767,41 @@ function withTx(base: CtxBase, tx: unknown): ExternalCtx<unknown> {
   return { ...base, tx };
 }
 
+/** What is wrong with two modules having one label. */
+export function sharedLabelMessage(
+  label: string,
+  first: ModuleFilePath,
+  second: ModuleFilePath,
+): string {
+  return `'${first}' and '${second}' are both .external("${label}"). A label names one record: give one of them another.`;
+}
+
 /**
- * Collect bindings into a registry, refusing what a type check would have
- * refused for a TypeScript project (a JavaScript one gets the same answer,
- * at startup instead of in the editor).
+ * Collect bindings into a registry. A module bound twice, and two modules
+ * with one label, are refused: the compiler sees neither in a list, and the
+ * type of a registry is its labels, so binding one of the two would pass for
+ * having bound both.
  */
 export function createExternalRegistry(
-  entries: Iterable<[label: string, binding: ExternalBinding]>,
+  bindings: Iterable<ExternalBinding>,
 ): ExternalRegistry {
   const byLabel = new Map<string, ExternalBinding>();
   const byModule = new Map<ModuleFilePath, ExternalBinding>();
-  for (const [label, binding] of entries) {
-    if (label !== binding.label) {
+  for (const binding of bindings) {
+    const { label, moduleFilePath } = binding;
+    if (byModule.has(moduleFilePath)) {
       throw new Error(
-        `modules() binds '${binding.moduleFilePath}' as '${label}', but its schema says .external("${binding.label}"). Use the schema's label as the key.`,
+        `'${moduleFilePath}' ("${label}") is bound twice. A module has exactly one adapter: remove one of its entry(...) from modules([ ... ]).`,
       );
     }
-    const existing = byModule.get(binding.moduleFilePath);
-    if (existing !== undefined) {
+    const sharing = byLabel.get(label);
+    if (sharing !== undefined) {
       throw new Error(
-        `'${binding.moduleFilePath}' is bound twice, as '${existing.label}' and '${label}'. A module has exactly one adapter.`,
+        sharedLabelMessage(label, sharing.moduleFilePath, moduleFilePath),
       );
     }
     byLabel.set(label, binding);
-    byModule.set(binding.moduleFilePath, binding);
+    byModule.set(moduleFilePath, binding);
   }
   return { byLabel, byModule };
 }

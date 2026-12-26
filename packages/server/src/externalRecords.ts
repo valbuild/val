@@ -12,13 +12,11 @@ import type {
   ExternalLabelOf,
   ExternalLabelsOfModules,
   ExternalReadonlyOf,
-  ExternalRecordSrc,
   InferValModuleType,
   Json,
   JsonOf,
   ModuleFilePath,
   ValExternalModule,
-  ValModule,
   ValModules,
 } from "@valbuild/core";
 
@@ -149,7 +147,17 @@ export type ExternalAuthor = {
  */
 export type ExternalCtx<Tx> = {
   moduleFilePath: ModuleFilePath;
-  /** Who is editing. Anything richer is the adapter's to resolve. */
+  /**
+   * The editor this call is for. Anything richer is the adapter's to resolve.
+   *
+   * ABSENT for a visitor -- and then, for a record its schema calls
+   * `"public"`, the answer is PUBLIC: `useVal` reads it from the browser, so
+   * whatever `keys` and `get` return without an
+   * `author` anyone can read, entry by entry, whether or not a page shows it.
+   * A store with unlisted or scheduled rows leaves them out unless there is an
+   * `author`. The keys and the cursor of such a call are the visitor's own
+   * input too: pass them as query parameters, never as query text.
+   */
   author?: ExternalAuthor;
   /**
    * 1 on the first call, 2 on the first retry.
@@ -393,7 +401,7 @@ export type BoundExternalRecord<M> = {
 
 declare const BoundLabels: unique symbol;
 /**
- * What `modules({ ... })` returns: the project's adapters, by label.
+ * What `modules([ ... ])` returns: the project's adapters, by label.
  *
  * `Label` is the union of the labels it binds, so an entry point that knows
  * which labels a project's modules declare can require exactly those - see
@@ -420,7 +428,7 @@ export type ExternalRecords<Label extends string = string> = {
  * The `external` option of an entry point that was given `Modules`.
  *
  * Required, and required to bind every label, when the project registers a
- * `.external(label)` module; optional when it registers none, so a project
+ * `.external(label, access)` module; optional when it registers none, so a project
  * that does not use external records is asked for nothing.
  *
  * It is read off the TYPE of `val.modules.ts`, so it only sees what the
@@ -428,7 +436,7 @@ export type ExternalRecords<Label extends string = string> = {
  * `ValModules`, is not checked here at all.
  *
  * @example
- * // val.modules.ts registers a module that is .external("posts")
+ * // val.modules.ts registers a module that is .external("posts", "public")
  * initValServer(valModules, { ...config });           // error: 'external' is missing
  * initValServer(valModules, { ...config, external }); // ok, if it binds "posts"
  */
@@ -455,22 +463,21 @@ export type ExternalBuilder<Tx> = {
   ): BoundExternalRecord<M>;
 
   /**
-   * Collect the bindings. The key must equal the schema's own `.external(label)`.
+   * Collect the bindings. What each is called is in its module's schema
+   * (`.external(label, access)`), so it is not said again here.
    */
-  modules<E extends Record<string, BoundExternalRecord<AnyExternalModule>>>(
-    entries: E & {
-      [K in keyof E]: E[K] extends BoundExternalRecord<
-        infer M extends AnyExternalModule
-      >
-        ? ExternalLabelOf<InferValModuleType<M>> extends K
-          ? E[K]
-          : BoundExternalRecord<
-              ValModule<ExternalRecordSrc<unknown, K & string>>
-            >
-        : never;
-    },
-  ): ExternalRecords<keyof E & string>;
+  modules<E extends readonly BoundExternalRecord<AnyExternalModule>[]>(
+    entries: E,
+  ): ExternalRecords<BoundLabelOf<E[number]>>;
 };
+
+/** The label of a binding, or of each in a union of them. */
+type BoundLabelOf<B> =
+  B extends BoundExternalRecord<infer M>
+    ? M extends AnyExternalModule
+      ? ExternalLabelOf<InferValModuleType<M>>
+      : never
+    : never;
 
 export type ExternalDefinition<Tx> = {
   /**
@@ -498,7 +505,11 @@ export type ExternalDefinition<Tx> = {
     | { attempts: number; backoff?: (attempt: number) => number }
     | ((attempt: number, issue: ExternalIssue) => number | false);
 
-  /** Fired after a publish, so an app that caches can purge what changed. */
+  /**
+   * Fired when a publish has written entries, so an app that caches can purge
+   * them. Twice for a publish that also removes some: they are deleted last,
+   * after the rest of the site's content is committed.
+   */
   onPublished?: (event: {
     label: string;
     keys: string[];
@@ -524,9 +535,9 @@ export type ExternalDefinition<Tx> = {
  *   around: (run) => sql.begin(run),
  * });
  *
- * export default modules({
- *   posts: entry(postsVal, { keys, get, put, delete: del, search: false }),
- * });
+ * export default modules([
+ *   entry(postsVal, { keys, get, put, delete: del, search: false }),
+ * ]);
  *
  * @example a store with no transaction
  * const { entry, modules } = defineExternal();
@@ -555,11 +566,18 @@ export function defineExternal<Tx = never>(
         }),
       };
     },
-    modules: (entries) => ({
-      __brand: "ExternalRecords",
-      [EXTERNAL_REGISTRY]: createExternalRegistry(
-        Object.entries(entries).map(([label, bound]) => [label, bound.binding]),
-      ),
-    }),
+    modules: (entries) => {
+      if (!Array.isArray(entries)) {
+        throw new Error(
+          "modules() takes a list: modules([entry(postsVal, { ... })]). The label is read from each module's schema.",
+        );
+      }
+      return {
+        __brand: "ExternalRecords",
+        [EXTERNAL_REGISTRY]: createExternalRegistry(
+          entries.map((bound) => bound.binding),
+        ),
+      };
+    },
   };
 }

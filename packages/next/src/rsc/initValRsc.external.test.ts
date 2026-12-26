@@ -24,11 +24,24 @@ jest.mock("next/headers", () => ({
 const { s, c, config } = initVal();
 const postsVal = c.define(
   "/content/posts.val.ts",
-  s.record(s.object({ title: s.string() })).external("posts"),
+  s.record(s.object({ title: s.string() })).external("posts", "public"),
   c.external(),
+);
+/** The same posts, in the code: what a page reads does not say which. */
+const codePostsVal = c.define(
+  "/content/codePosts.val.ts",
+  s.record(s.object({ title: s.string() })),
+  { a: { title: "A" }, b: { title: "B" }, c: { title: "C" } },
+);
+const pageVal = c.define(
+  "/content/page.val.ts",
+  s.object({ posts: s.view(codePostsVal) }),
+  { posts: { view: "/content/codePosts.val.ts" } },
 );
 const valModules = modules(config, [
   { def: async () => ({ default: postsVal }) },
+  { def: async () => ({ default: codePostsVal }) },
+  { def: async () => ({ default: pageVal }) },
 ]);
 
 const rows = new Map([
@@ -37,8 +50,8 @@ const rows = new Map([
   ["c", { title: "C" }],
 ]);
 const { entry, modules: collect } = defineExternal();
-const external = collect({
-  posts: entry(postsVal, {
+const external = collect([
+  entry(postsVal, {
     keys: async ({ cursor, limit }) => {
       const all = [...rows.keys()].filter(
         (key) => cursor === null || key > cursor,
@@ -61,7 +74,7 @@ const external = collect({
     delete: async () => {},
     count: async () => rows.size,
   }),
-});
+]);
 
 /**
  * A memory-mode server, so the draft reads need no working tree: options
@@ -115,4 +128,24 @@ test("fetchValKeys pages, fetchValEntries and fetchValKey read by key, fetchValC
     count: 3,
     exact: true,
   });
+});
+
+test("a record in the code is read by page the same way, itself or through a view", async () => {
+  const read = readers(false);
+  const page = await read.fetchValStega(pageVal);
+  for (const module of [codePostsVal, page.posts]) {
+    const first = await read.fetchValKeys(module, { limit: 2 });
+    expect(first.keys).toEqual(["a", "b"]);
+    const second = await read.fetchValKeys(module, { cursor: first.cursor });
+    expect(second).toEqual({ keys: ["c"], cursor: null });
+    const entries = await read.fetchValEntries(module, ["c", "zzz", "a"]);
+    expect([...entries.keys()]).toEqual(["c", "a"]);
+    // Typed as the record's entries are.
+    const title: string | undefined = entries.get("c")?.title;
+    expect(title).toBe("C");
+    expect(await read.fetchValCount(module)).toEqual({
+      count: 3,
+      exact: true,
+    });
+  }
 });

@@ -38,6 +38,13 @@ export type ValRuntime = {
    */
   authorize(session: string | undefined): boolean;
   /**
+   * Who that session is, for an external record's adapter
+   * (`ExternalCtx.author`), or `null` when it names nobody: a local server
+   * without accounts, or a session {@link authorize} refuses. Absent on a
+   * runtime that has no sessions at all (the demo's, in a tab).
+   */
+  authorOf?(session: string | undefined): string | null;
+  /**
    * Whether a request carrying this token may read the draft: a token Val
    * Build signed for this project (`val_project`), with `audience` -- the
    * site's root, `<origin>/` -- as its audience, and `val:read`. It is what
@@ -139,6 +146,7 @@ export function valRuntime(
   const profiles = profilesOf(options);
   const runtime: ValRuntime = {
     ops,
+    authorOf: (session) => accepted(session)?.id ?? null,
     authorize: (session) => accepted(session) !== null,
     async editorOf(session) {
       const auth = accepted(session);

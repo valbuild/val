@@ -55,6 +55,7 @@ const load = async () => {
       ...(await import("../../../packages/server/src/jwt")),
       ...(await import("../val.config")),
       valModules: (await import("../val.modules")).default,
+      ...(await import("../src/val/external")),
     };
   } catch (error) {
     const message = String(error);
@@ -91,8 +92,14 @@ process.env.VAL_ENV = "app";
 delete process.env.VAL_MODE;
 
 // After the environment is set, never before: `initHandlerOptions` reads it.
-const { initValContent, initValServer, encodeJwt, config, valModules } =
-  await load();
+const {
+  initValContent,
+  initValServer,
+  encodeJwt,
+  config,
+  external,
+  valModules,
+} = await load();
 
 const results: Array<[string, boolean, string]> = [];
 const check = (label: string, ok: boolean, detail = "") =>
@@ -140,7 +147,7 @@ const http = {
 
 const { valApiHandler, draftMode } = initValServer(
   valModules,
-  { ...config },
+  { ...config, external },
   {
     http,
     publishOverride: async ({ patchedSourceFiles, commitToGit }) => {
@@ -162,7 +169,10 @@ const { valApiHandler, draftMode } = initValServer(
   },
 );
 
-const content = initValContent(config, valModules, { draftMode, http });
+const content = initValContent({ ...config, external }, valModules, {
+  draftMode,
+  http,
+});
 
 const session = encodeJwt(
   {

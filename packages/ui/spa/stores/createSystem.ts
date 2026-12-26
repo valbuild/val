@@ -13,7 +13,13 @@ import type {
 } from "@valbuild/core";
 import { SchemaValidator } from "../validation/validateModule";
 import { filterBlockingValidationErrors } from "@valbuild/shared/internal";
+import {
+  ExternalRecords,
+  entriesOfStore,
+  type ExternalStoreSeam,
+} from "./ExternalRecords";
 import { describeStuckSave } from "../utils/describeStuckSave";
+import { partitionLockedErrors } from "../utils/lockedErrors";
 import { SchemaStore } from "./SchemaStore";
 import { SourceStore, type FetchJsonEntry } from "./SourceStore";
 import {
@@ -63,6 +69,8 @@ import type {
   PublishResult,
   PublishOptions,
   RequestPublish,
+  PublishExternal,
+  KeptPatches,
 } from "./PublishSeam";
 import type {
   PatchSetBridge,
@@ -154,6 +162,8 @@ export type HostRealm = {
   patchSync: PatchSync;
   previewStore: PreviewStore;
   validationStore: ValidationStore;
+  /** External records as the Studio shows them; `null` with no store to ask. */
+  externalRecords: ExternalRecords | null;
 };
 
 /**
@@ -308,6 +318,22 @@ export type System = HostRealm &
      * `null` means nobody is known — the default, and where `fs` mode stays.
      */
     setAuthorId(authorId: string | null): void;
+    /**
+     * Tell the system how the person publishing sees the schemas
+     * (`AccessView.asSeenAll`), so the publish gate does not wait for an
+     * error in a field they cannot change (`partitionLockedErrors`).
+     *
+     * A setter for the same reason as {@link System.setMode}: access is
+     * resolved from `/stat`, the profiles and the published settings, all of
+     * which land after the system exists. Until it is set, the gate reads the
+     * schemas as they are, where only plain `.hidden()` / `.readonly()` lock
+     * a field.
+     */
+    setSchemasAsSeen(
+      asSeen: (
+        schemas: Record<ModuleFilePath, SerializedSchema>,
+      ) => Record<ModuleFilePath, SerializedSchema>,
+    ): void;
     dispose(): void;
   };
 
@@ -356,6 +382,13 @@ export type SystemOptions = {
    * which then goes one request per key.
    */
   fetchJsonEntries?: FetchJsonEntries;
+  /**
+   * The stores behind external records (`GET /external/*`).
+   *
+   * Omitting it means their entries are not shown, and references into them
+   * are not checked.
+   */
+  externalStore?: ExternalStoreSeam;
   /**
    * Where a local patch is written back to (`PUT /patches`).
    *
@@ -408,6 +441,8 @@ export type SystemOptions = {
    * calls, after its gate, when asked to `request`. See `RequestPublish`.
    */
   requestPublish?: RequestPublish;
+  /** What {@link requestPublish} is preceded by. See `PublishExternal`. */
+  publishExternal?: PublishExternal;
   /** `DELETE /patches`. Omitting it means this system cannot discard. */
   discardPatches?: DiscardPatches;
   /**
@@ -489,6 +524,11 @@ class InProcessSchemaValidation implements SchemaValidationBridge {
   }
 }
 
+function notIn(kept: readonly KeptPatches[]): (patchId: PatchId) => boolean {
+  const ids = new Set(kept.flatMap(({ patchIds }) => patchIds));
+  return (patchId) => !ids.has(patchId);
+}
+
 /**
  * Builds the store graph across both realms and wires it up.
  *
@@ -520,6 +560,9 @@ export function createSystem(options: SystemOptions): System {
       (options.fetchJsonEntry === undefined
         ? undefined
         : oneRequestPerKey(options.fetchJsonEntry)),
+    options.externalStore === undefined
+      ? undefined
+      : entriesOfStore(options.externalStore),
   );
   const stat = new StatStore();
   const status = new StatusStore(activity);
@@ -548,12 +591,24 @@ export function createSystem(options: SystemOptions): System {
     schemaStore,
     activity,
   );
+  const externalRecords =
+    options.externalStore === undefined
+      ? null
+      : new ExternalRecords(
+          options.externalStore,
+          (moduleFilePath) => sourceStore.contentOf(moduleFilePath),
+          (moduleFilePath, entries) =>
+            host.previewEntries(moduleFilePath, entries),
+          (moduleFilePath, entries) =>
+            sourceStore.receiveExternalEntries(moduleFilePath, entries),
+        );
   const validationStore = new ValidationStore(
     schemaStore,
     sourceStore,
     options.schemaValidation ?? new InProcessSchemaValidation(),
     hostBridge,
     activity,
+    externalRecords,
   );
 
   // --- worker realm ---------------------------------------------------------
@@ -573,6 +628,33 @@ export function createSystem(options: SystemOptions): System {
   // side for the same reason `StaleModules` is: the host saw the change. See
   // `PatchSetChain` for why it is a prefix test rather than a list of moments.
   const patchSetChain = new PatchSetChain();
+  /**
+   * These are in the app's own store now. What they made of each entry becomes
+   * the entry, so nothing on screen moves, and they leave the chain in every
+   * mode: no commit holds them, so nothing would apply them again.
+   */
+  function settleExternal(
+    patchIds: readonly PatchId[],
+    affected: ReadonlySet<ModuleFilePath>,
+    headVersion?: number,
+  ): void {
+    if (headVersion !== undefined) stat.noteHeadVersion(headVersion);
+    if (patchIds.length === 0) return;
+    patchStore.markPublished([...patchIds]);
+    sourceStore.promotePublished(patchIds, [...affected]);
+    patchStore.forgetPublished([...patchIds]);
+    externalRecords?.forget();
+  }
+
+  /** Said, because they are still in the list of changes after a publish. */
+  function reportKept(kept: readonly KeptPatches[]): void {
+    if (kept.length === 0) return;
+    status.reportError(
+      "Some changes are not published yet.",
+      kept.map(({ message }) => message).join("\n"),
+    );
+  }
+
   /** One publish at a time. See `publish`. */
   let publishing = false;
   /** One whole-project validation at a time. See `validateEverything`. */
@@ -630,6 +712,9 @@ export function createSystem(options: SystemOptions): System {
    * the answer that was true when they were made.
    */
   let authorId: string | null = null;
+  let schemasAsSeen = (
+    schemas: Record<ModuleFilePath, SerializedSchema>,
+  ): Record<ModuleFilePath, SerializedSchema> => schemas;
   patchStore.setAuthorSource(() => authorId);
 
   /**
@@ -1383,6 +1468,7 @@ export function createSystem(options: SystemOptions): System {
     patchSync,
     previewStore,
     validationStore,
+    externalRecords,
     searchStore,
     patchSetStore,
     referenceStore,
@@ -1641,6 +1727,9 @@ export function createSystem(options: SystemOptions): System {
          * if it moved.
          */
         const chainAt = patchStore.chainVersion();
+        // A store changes without telling anybody: what is published is
+        // checked against what it holds now.
+        validationStore.recheckExternalReferences(affected);
         const invalid: ModuleFilePath[] = [];
         // A save that may be invalid checks nothing: see `invalidAllowed`.
         for (const moduleFilePath of publishOptions?.invalidAllowed === true
@@ -1663,10 +1752,22 @@ export function createSystem(options: SystemOptions): System {
            * displaying them. A gate and a display that disagree about what an
            * error is, is a Save button that does nothing and cannot say why.
            */
-          const blocking = filterBlockingValidationErrors(
+          const sources = sourceStore.allSources();
+          const surfaced = filterBlockingValidationErrors(
             result.errors,
             schemaStore.all(),
-            sourceStore.allSources(),
+            sources,
+          );
+          /*
+           * And not an error in a field the person publishing cannot change:
+           * nobody at this keyboard could unblock it. It is still shown, with
+           * who can fix it (`LockedErrorNote`), and the buttons count the
+           * same way (`useValidationErrorsByLock`).
+           */
+          const { blocking } = partitionLockedErrors(
+            surfaced,
+            schemasAsSeen(schemaStore.all()),
+            sources,
           );
           if (Object.keys(blocking).length > 0) {
             invalid.push(moduleFilePath);
@@ -1706,6 +1807,42 @@ export function createSystem(options: SystemOptions): System {
               retryable: false,
             };
           }
+          const external = new Set(
+            patchStore
+              .recordsFor(toPublish)
+              .filter((record) => sourceStore.isExternal(record.moduleFilePath))
+              .map((record) => record.patchId),
+          );
+          let kept: KeptPatches[] = [];
+          if (external.size > 0) {
+            if (options.publishExternal === undefined) {
+              return {
+                status: "failed",
+                message: "This system cannot publish external records.",
+                retryable: false,
+              };
+            }
+            const stored = await options.publishExternal([...external]);
+            if (stored.status !== "published") {
+              return {
+                status: "failed",
+                message: stored.message,
+                retryable: true,
+              };
+            }
+            settleExternal(stored.patchIds, affected, stored.headVersion);
+            kept = stored.kept;
+            reportKept(kept);
+          }
+          const rest = toPublish.filter((patchId) => !external.has(patchId));
+          if (external.size > 0 && rest.length === 0) {
+            // Nothing for a job to do: the site itself did not change.
+            return {
+              status: "published",
+              patchIds: toPublish.filter(notIn(kept)),
+              ...(kept.length > 0 ? { kept } : {}),
+            };
+          }
           const requested = await options.requestPublish(
             publishOptions.pressAs,
           );
@@ -1717,7 +1854,7 @@ export function createSystem(options: SystemOptions): System {
               retryable: requested.transient ?? true,
             };
           }
-          return { ...requested, patchIds: toPublish };
+          return { ...requested, patchIds: rest };
         }
 
         const headCommitSha = stat.currentHeadCommitSha();
@@ -1827,10 +1964,18 @@ export function createSystem(options: SystemOptions): System {
           );
         }
 
+        const kept = outcome.kept ?? [];
+        settleExternal(outcome.externalPublished ?? [], affected);
+        reportKept(kept);
+        const settled = new Set(outcome.externalPublished);
+        const committed = toPublish
+          .filter(notIn(kept))
+          .filter((patchId) => !settled.has(patchId));
+
         // Recorded before the mode split, because it is true in both: these
         // patches are in a commit now. `filePatchIds` needs it in `http` mode,
         // where the chain keeps them — see `PatchStore.publishedIds`.
-        patchStore.markPublished(toPublish);
+        patchStore.markPublished(committed);
         if (mode === "fs") {
           // ORDER MATTERS, and this is the whole reason both methods exist.
           // Promote first: the patched value becomes the base, so when the chain
@@ -1841,8 +1986,8 @@ export function createSystem(options: SystemOptions): System {
           // typed while the request was in flight. Was `promoteToBase` plus
           // `forgetPublished`, which together baked the tail into the base AND
           // left it in the chain to be applied again on top of itself.
-          sourceStore.promotePublished(toPublish, [...affected]);
-          patchStore.forgetPublished(toPublish);
+          sourceStore.promotePublished(committed, [...affected]);
+          patchStore.forgetPublished(committed);
         } else {
           // In `http` mode the patches stay server-side and are re-applied, so
           // the chain stays too — removing it would show the value without them
@@ -1853,7 +1998,7 @@ export function createSystem(options: SystemOptions): System {
           // still read as pending — so "A"→"B", publish, "B"→"A" compared "A"
           // against the pre-publish base, found nothing to publish, and
           // disabled Publish on a change the repository does not have.
-          sourceStore.markApplied(toPublish);
+          sourceStore.markApplied(committed);
         }
         // The ids that were actually published, which is what the caller has to
         // forget — it asked with a list taken before the flush.
@@ -1867,7 +2012,8 @@ export function createSystem(options: SystemOptions): System {
          */
         return {
           status: "published",
-          patchIds: toPublish,
+          patchIds: toPublish.filter(notIn(kept)),
+          ...(kept.length > 0 ? { kept } : {}),
           ...(outcome.commitSha !== undefined
             ? { commitSha: outcome.commitSha }
             : {}),
@@ -1932,6 +2078,9 @@ export function createSystem(options: SystemOptions): System {
     },
     setAuthorId(next) {
       authorId = next;
+    },
+    setSchemasAsSeen(next) {
+      schemasAsSeen = next;
     },
     dispose() {
       for (const off of unsubscribe) off();

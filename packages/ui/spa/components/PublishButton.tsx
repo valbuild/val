@@ -22,7 +22,7 @@ import {
   useValMode,
   usePublishRefusal,
 } from "./ValProvider";
-import { useAllValidationErrors } from "./ValErrorProvider";
+import { useValidationErrorsByLock } from "./ValErrorProvider";
 import { useValPortal } from "./ValPortalProvider";
 import { useNavigation, VAL_ERRORS_ROUTE } from "./ValRouter";
 import {
@@ -157,7 +157,9 @@ function PublishButtonBody({
     onHoldOpenChangeRef.current?.(hold);
   }, [hold]);
   useEffect(() => () => onHoldOpenChangeRef.current?.(false), []);
-  const allValidationErrors = useAllValidationErrors();
+  // Not the errors in fields this person cannot change: the gate does not
+  // wait for those either (`partitionLockedErrors`).
+  const allValidationErrors = useValidationErrorsByLock().blocking;
   const validationErrorPaths = Object.keys(allValidationErrors ?? {});
   const { patchErrors } = useAllPatchErrors();
   const conflictingChangeCount = Object.values(patchErrors || {}).reduce(

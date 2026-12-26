@@ -13,7 +13,9 @@ import {
   externalReaders,
   fetchValFrom,
   isExternalModule,
-  type ExternalReaderFunctions,
+  provideServerExternalFetch,
+  recordReaders,
+  type RecordReaderFunctions,
   isJsonValuesRecordSchema,
   resolveVal,
   resolveValEntry,
@@ -304,7 +306,7 @@ type ValNextRscConfig = {
 /**
  * Val's content readers for Server Components.
  *
- * `external` is required when `val.modules.ts` registers a `.external(label)`
+ * `external` is required when `val.modules.ts` registers a `.external(label, access)`
  * module, and has to bind every such label: see `ExternalOptionFor`. A project
  * with none is asked for nothing. Pass the SAME value `initValServer` got.
  */
@@ -315,12 +317,12 @@ export function initValRsc<Modules extends ValModules>(
 ): {
   fetchValStega: ReturnType<typeof initFetchValStega>;
   fetchValKeyStega: ReturnType<typeof initFetchValKeyStega>;
-  /** A page of an external record's keys, with a draft on top. */
-  fetchValKeys: ExternalReaderFunctions["fetchValKeys"];
-  /** Entries of an external record, by key, with a draft on top. */
-  fetchValEntries: ExternalReaderFunctions["fetchValEntries"];
-  /** How many entries an external record has, with a draft counted. */
-  fetchValCount: ExternalReaderFunctions["fetchValCount"];
+  /** A page of a record's keys, with a draft on top. */
+  fetchValKeys: RecordReaderFunctions["fetchValKeys"];
+  /** Entries of a record, by key, with a draft on top. */
+  fetchValEntries: RecordReaderFunctions["fetchValEntries"];
+  /** How many entries a record has, with a draft counted. */
+  fetchValCount: RecordReaderFunctions["fetchValCount"];
   fetchValRouteStega: ReturnType<typeof initFetchValRouteStega>;
   fetchValRouteUrl: ReturnType<typeof initFetchValRouteUrl>;
   /**
@@ -388,13 +390,25 @@ export function initValRsc<Modules extends ValModules>(
       }),
     ),
   };
-  const external = externalReaders(() => externalOf(deps));
+  const fetchRecord = fetchValWithReads(deps);
+  const fetchEntry = initFetchValKeyStega(deps);
+  const records = recordReaders(() => externalOf(deps), {
+    record: async (module) =>
+      (await fetchRecord(module, { entries: false })).value,
+    entry: (module, key) => fetchEntry(module, key),
+  });
+  // For `useVal` of an external record while a client component renders on
+  // the server.
+  provideServerExternalFetch({
+    page: (path, cursor) => externalOf(deps).page(path, cursor),
+    keys: (path, keys) => externalOf(deps).byKey(path, keys),
+  });
   return {
     fetchValStega: initFetchValStega(deps),
     fetchValKeyStega: initFetchValKeyStega(deps),
-    fetchValKeys: external.fetchValKeys,
-    fetchValEntries: external.fetchValEntries,
-    fetchValCount: external.fetchValCount,
+    fetchValKeys: records.fetchValKeys,
+    fetchValEntries: records.fetchValEntries,
+    fetchValCount: records.fetchValCount,
     fetchValRouteStega: initFetchValRouteStega(deps),
     fetchValRouteUrl: initFetchValRouteUrl(deps),
     fetchValDraft: initFetchValDraft(deps),

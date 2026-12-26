@@ -673,10 +673,14 @@ Cloudinary, YouTube, HubSpot and X, all faked without a key, behind server
 functions that call `requireValEditor`, rendered in the Studio through
 `src/routes/val-editor.tsx`, and an mp3 in an `s.file()` shown in the page's
 own player (`e2e/tanstack/editorComponents.spec.ts`, and
-`e2e/http/valEditor.spec.ts` for who is signed in). What it does NOT cover, and why: `.remote()` on media (and
+`e2e/http/valEditor.spec.ts` for who is signed in). And
+`.external(label, "public")` on a record (`src/content/products.val.ts`), with an in-memory adapter in
+`src/val/external.ts`, read by `/products` with `useVal` and `useValKey` and
+referred to with `s.keyOf()` from `src/content/shop.val.ts`
+(`e2e/tanstack/externalRecords.spec.ts`), which the Studio lists, edits and
+publishes to that store. What it does NOT cover, and why: `.remote()` on media (and
 `files: { remote: true }` in `val.config.ts`, which turns it on for every media
-schema) and `.external()` on a record, because both need credentials or an
-adapter a plain `pnpm dev` does not have — `examples/next` gates the remote one behind
+schema), because it needs credentials a plain `pnpm dev` does not have — `examples/next` gates the remote one behind
 `NEXT_PUBLIC_VAL_EXAMPLE_REMOTE_MEDIA`. When you add to the list, add to that
 sentence too, so the gap stays a decision rather than an oversight.
 

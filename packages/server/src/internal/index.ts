@@ -144,6 +144,7 @@ export {
 export {
   createExternalReaders,
   externalReadContext,
+  externalReadResponse,
   ExternalReadError,
   type ExternalCount,
   type ExternalKeysPage,

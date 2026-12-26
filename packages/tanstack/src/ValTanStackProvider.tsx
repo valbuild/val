@@ -27,10 +27,13 @@ import {
 } from "@valbuild/react/stega";
 import {
   applyValEvent,
+  browserExternalStore,
+  ExternalSeedScript,
   createDraftStore,
   draftHolds,
   draftHoldsVersions,
   isDraft,
+  serverExternalStore,
   dispatchCodeChanged,
   startRefreshLoop,
   takeRenders,
@@ -195,6 +198,7 @@ export const ValTanStackProvider = (props: {
    */
   demo?: boolean;
 }) => {
+  const router = useRouter();
   // TODO: use config:
   const route = "/api/val";
   /**
@@ -268,6 +272,16 @@ export const ValTanStackProvider = (props: {
    */
   const [codeChanged] = React.useState(() =>
     typeof window === "undefined" ? undefined : windowCodeChangedReporter(),
+  );
+  /*
+   * What this page reads of `.external()` records (`externalPage.ts`). One
+   * per request on the server, where each read is also written into the HTML;
+   * one per page load in the browser, which starts from those.
+   */
+  const [external] = React.useState(() =>
+    typeof window === "undefined"
+      ? serverExternalStore()
+      : browserExternalStore(),
   );
   const valStore = React.useMemo(
     () => createDraftStore(initialDraft),
@@ -379,7 +393,6 @@ export const ValTanStackProvider = (props: {
     }
   }, [draftMode]);
   const [spaReady, setSpaReady] = React.useState(false); // TODO: consider removing spaReady - it is not used? If we remove, clean up the custom events that send the message too...
-  const router = useRouter();
   const [isRefreshing, startTransition] = React.useTransition();
   /**
    * The page's refresh loop, while the overlay is up: the `val-event`
@@ -580,7 +593,11 @@ export const ValTanStackProvider = (props: {
            * honest, and what lets the loop hold a newer version until this
            * one is in.
            */
-          done = router.invalidate();
+          done = Promise.all([
+            router.invalidate(),
+            // What the hooks read of external records is the server's too.
+            external.refresh(),
+          ]).then(() => undefined);
         });
         return done;
       },
@@ -593,7 +610,7 @@ export const ValTanStackProvider = (props: {
       refreshLoopRef.current = null;
       loop.stop();
     };
-  }, [mountOverlay, props.disableRefresh, props.demo]);
+  }, [mountOverlay, props.disableRefresh, props.demo, external]);
 
   React.useEffect(() => {
     if (!mountOverlay) {
@@ -927,6 +944,7 @@ export const ValTanStackProvider = (props: {
       snapshot={snapshot}
       suspend={suspendActive}
       store={valStore}
+      external={external}
     >
       <QuickPreviewRender
         quickPreview={quickPreview}
@@ -934,6 +952,13 @@ export const ValTanStackProvider = (props: {
       >
         {props.children}
       </QuickPreviewRender>
+      {/* The nonce is the server's to say: the browser writes no script. */}
+      <ExternalSeedScript
+        store={external}
+        nonce={
+          typeof window === "undefined" ? router.options.ssr?.nonce : undefined
+        }
+      />
       {platformAnalytics !== null && (
         <PlatformAnalytics value={platformAnalytics} />
       )}

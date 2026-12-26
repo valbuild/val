@@ -1693,6 +1693,11 @@ export function ValProvider({
       ),
     };
   }, [statProfileId, mode, profiles, accessView.settings]);
+  // The publish gate reads the schemas as this person sees them, so it does
+  // not wait for an error in a field they cannot change.
+  useEffect(() => {
+    system.setSchemasAsSeen(accessView.asSeenAll);
+  }, [system, accessView.asSeenAll]);
   // Who can give someone access, by name: what every "you can't" names.
   const accessAdmins = useMemo(
     () => namesOfAdmins(accessView.settings, profiles),
@@ -3679,7 +3684,9 @@ export function usePublishSummary() {
             handoff.cancel("Could not publish");
             val.system.status.reportError(
               "Could not publish",
-              res.patchErrors
+              // `{}` for a refusal that blames no change: then `message` is all
+              // there is.
+              res.patchErrors && Object.keys(res.patchErrors).length > 0
                 ? Object.entries(res.patchErrors)
                     .map(([patchId, message]) => `${patchId}: ${message}`)
                     .join("\n")

@@ -175,6 +175,7 @@ import {
   type StudioJobClient,
 } from "@valbuild/shared/publish";
 import { createProjectSourceReader } from "@valbuild/shared/internal";
+import { createRequestPublish } from "../../../packages/ui/spa/publish/requestPublish";
 import {
   codeModeHeldFor,
   readCodeMode,
@@ -634,6 +635,11 @@ export type Studio = {
    * the chain when `patchIds` is not given.
    */
   publish(patchIds?: PatchId[]): Promise<PublishResult>;
+  /**
+   * The same press where publishes are JOBS (http, with the content host's
+   * `publish-jobs` on): asks the content service for one. Nothing runs it.
+   */
+  requestPublish(): Promise<PublishResult>;
   /** The Studio's `/stat` poll: what it last took in. */
   readonly stat: StatState;
   /**
@@ -804,16 +810,16 @@ export type PageReaders = {
   ): Promise<unknown>;
   /** The real `fetchValKeys`: a page of an external record's keys. */
   fetchValKeys(
-    module: ValExternalModule,
+    module: ResolvableModule | ValExternalModule,
     opts?: { cursor?: string | null; limit?: number },
   ): Promise<{ keys: string[]; cursor: string | null }>;
   /** The real `fetchValEntries`, as a plain object. Edit tags removed. */
   fetchValEntries(
-    module: ValExternalModule,
+    module: ResolvableModule | ValExternalModule,
     keys: string[],
   ): Promise<Record<string, unknown>>;
   /** The real `fetchValCount`. */
-  fetchValCount(module: ValExternalModule): Promise<unknown>;
+  fetchValCount(module: ResolvableModule | ValExternalModule): Promise<unknown>;
 };
 
 type AnyModule = ValModule<SelectorSource>;
@@ -821,6 +827,12 @@ type AnyModule = ValModule<SelectorSource>;
 export type WorldOptions = {
   config: ValConfig;
   modules: AnyModule[];
+  /**
+   * The app's external-record adapters (`modules([ ... ])` from
+   * `defineExternal`), passed to `initValServer` and `initValContent` in the
+   * config, as an app passes them.
+   */
+  external?: ExternalRecords;
   /**
    * The site's own static files, by path from the project root
    * (`/public/val/hero.png`): what its build serves from `public/`, at the
@@ -838,12 +850,6 @@ export type WorldOptions = {
    * reach and only the built site has them).
    */
   repository?: "connected" | "none";
-  /**
-   * The app's external-record adapters (`modules({ ... })` from
-   * `defineExternal`), passed to `initValServer` and `initValContent` in the
-   * config, as an app passes them.
-   */
-  external?: ExternalRecords;
   /**
    * Where pending edits live, as an app's server decides it:
    * - `memory`: the host holds the source and the patches (`sourceFiles`, a
@@ -1614,6 +1620,14 @@ export async function createWorld(options: WorldOptions): Promise<World> {
       reloadStudio: () => {
         reloads++;
       },
+      requestPublish: createRequestPublish(
+        createStudioJobClient({
+          api: "/api/val",
+          fetchImpl: asFetch(
+            withSession(host, network.fetchFor(`studio:${name}`)),
+          ),
+        }),
+      ),
       activity: work,
       writes: true,
       mode: host.mode === "http" ? "http" : "fs",
@@ -1866,6 +1880,12 @@ export async function createWorld(options: WorldOptions): Promise<World> {
         if (result.status === "published") await devReload();
         return result;
       },
+      requestPublish: () =>
+        system.publish(
+          system.patchStore.allRecords().map((record) => record.patchId),
+          undefined,
+          { request: true },
+        ),
       get stat() {
         return stat;
       },
