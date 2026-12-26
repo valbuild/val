@@ -43,14 +43,34 @@ export function DiffFields({
   fields,
   layout,
   renderMeta,
+  renderValue,
+  summaries = true,
   nested = false,
+  onLabelClick,
 }: {
   fields: FieldDiff[];
   layout: DiffLayout;
   /** What sits at the end of a field's heading: who changed it, its history. */
   renderMeta?: (field: FieldDiff) => ReactNode;
+  /**
+   * A field's change drawn by the caller, where it knows more than the diff
+   * does. `undefined` draws it as usual.
+   */
+  renderValue?: (field: FieldDiff) => ReactNode | undefined;
+  /**
+   * `1 moved · 1 added` beside a list's name, and the same for rich text.
+   * Off where the heading has room for its name and little else.
+   */
+  summaries?: boolean;
   /** Inside a list item or an object, where the headings are quieter. */
   nested?: boolean;
+  /**
+   * Clicking a field's name: where review takes you to the field itself.
+   * Drawn exactly as the name, deliberately: the name is where people click
+   * to go to a thing, and a link style on every heading would make the
+   * diff read as a page of links.
+   */
+  onLabelClick?: (field: FieldDiff) => void;
 }) {
   return (
     <div className={cn("flex min-w-0 flex-col", nested ? "gap-3" : "gap-5")}>
@@ -75,14 +95,24 @@ export function DiffFields({
                     : "font-semibold uppercase tracking-wider text-fg-secondary",
                 )}
               >
-                {field.label}
+                {onLabelClick !== undefined && field.label !== "" ? (
+                  <button
+                    type="button"
+                    onClick={() => onLabelClick(field)}
+                    className="max-w-full truncate text-left [text-transform:inherit]"
+                  >
+                    {field.label}
+                  </button>
+                ) : (
+                  field.label
+                )}
               </h3>
-              {field.value.kind === "list" && (
+              {summaries && field.value.kind === "list" && (
                 <span className="truncate text-xs text-fg-tertiary">
                   {listSummary(field.value.items)}
                 </span>
               )}
-              {field.value.kind === "richtext" && (
+              {summaries && field.value.kind === "richtext" && (
                 <span className="truncate text-xs text-fg-tertiary">
                   {richTextSummary(field.value.blocks)}
                 </span>
@@ -94,7 +124,9 @@ export function DiffFields({
               )}
             </div>
           )}
-          <DiffValueView value={field.value} layout={layout} />
+          {renderValue?.(field) ?? (
+            <DiffValueView value={field.value} layout={layout} />
+          )}
         </section>
       ))}
     </div>

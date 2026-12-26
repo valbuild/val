@@ -469,6 +469,7 @@ export class ValOpsMemory extends ValOps {
         patch: stored.patch,
         createdAt: stored.createdAt,
         authorId: stored.authorId,
+        sessionId: stored.sessionId ?? null,
         baseSha: stored.baseSha,
         // Nothing here is ever applied-at-a-commit: a publish in this mode
         // rebuilds the site and starts a new process, so a patch that has been
@@ -502,13 +503,14 @@ export class ValOpsMemory extends ValOps {
      */
     _parentRef: ParentRef | null,
     authorId: AuthorId | null,
-    _sessionId: string | null,
+    sessionId: string | null,
   ): Promise<SaveSourceFilePatchResult> {
     await this.store.append({
       patchId,
       path,
       patch,
       authorId,
+      sessionId,
       createdAt: new Date().toISOString(),
       baseSha: await this.getBaseSha(),
     });
