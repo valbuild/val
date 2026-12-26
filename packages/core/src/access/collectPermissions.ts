@@ -1,5 +1,6 @@
 import type { SerializedSchema } from "../schema";
 import { accessFlagOf } from "./accessFlag";
+import { ALLOW_ACTIONS } from "./allow";
 import { hasValPrefix, isValPermission } from "./permissions";
 
 /** One place a schema asks for a permission. */
@@ -7,7 +8,8 @@ export type PermissionUse = {
   moduleFilePath: string;
   /** Field names from the module root; `"*"` for any record entry or array item. */
   schemaPath: string[];
-  annotation: "hidden" | "readonly";
+  /** `add` and `delete` are `.allow()`'s, on a list. */
+  annotation: "hidden" | "readonly" | "add" | "delete";
 };
 
 export type CollectedPermissions = {
@@ -15,9 +17,9 @@ export type CollectedPermissions = {
    * The permissions the project invented, each with where it is asked for.
    *
    * There is no registry of them: a permission exists because a schema asks
-   * for it in an `unless`. The Access panel's "This project" group and the
-   * "nothing grants this" / "nothing asks for this" warnings all read this
-   * one map, so they cannot disagree about which permissions exist.
+   * for it, in an `unless` or an `.allow()`. The Access panel's "This project"
+   * group and the "nothing grants this" / "nothing asks for this" warnings all
+   * read this one map, so they cannot disagree about which permissions exist.
    */
   project: Map<string, PermissionUse[]>;
   /**
@@ -57,6 +59,20 @@ function visit(
   schemaPath: string[],
   collected: CollectedPermissions,
 ): void {
+  function use(
+    permission: string,
+    annotation: PermissionUse["annotation"],
+  ): void {
+    if (isValPermission(permission)) {
+      return;
+    }
+    const into = hasValPrefix(permission)
+      ? collected.undefinedVal
+      : collected.project;
+    const uses = into.get(permission) ?? [];
+    uses.push({ moduleFilePath, schemaPath, annotation });
+    into.set(permission, uses);
+  }
   for (const annotation of ["hidden", "readonly"] satisfies Array<
     PermissionUse["annotation"]
   >) {
@@ -65,15 +81,15 @@ function visit(
       continue;
     }
     for (const permission of flag.unless) {
-      if (isValPermission(permission)) {
-        continue;
+      use(permission, annotation);
+    }
+  }
+  if (schema.type === "array" || schema.type === "record") {
+    for (const action of ALLOW_ACTIONS) {
+      const permission = schema.allow?.[action];
+      if (typeof permission === "string") {
+        use(permission, action);
       }
-      const into = hasValPrefix(permission)
-        ? collected.undefinedVal
-        : collected.project;
-      const uses = into.get(permission) ?? [];
-      uses.push({ moduleFilePath, schemaPath, annotation });
-      into.set(permission, uses);
     }
   }
   switch (schema.type) {

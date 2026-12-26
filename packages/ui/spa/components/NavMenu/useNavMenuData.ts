@@ -7,6 +7,8 @@ import {
   resolveSettingsModule,
   SerializedSchema,
   SourcePath,
+  mayAddEntries,
+  mayRenameEntries,
 } from "@valbuild/core";
 import { useTrees } from "../useTrees";
 import {
@@ -47,7 +49,14 @@ function transformSitemapNode(
   schemas?: Record<ModuleFilePath, SerializedSchema>,
   previews?: Record<ModuleFilePath, ReifiedPreview | null>,
 ): SitemapItem {
-  const canAddChild = !!node.pattern?.includes("[");
+  const router = node.moduleFilePath
+    ? schemas?.[node.moduleFilePath as ModuleFilePath]
+    : undefined;
+  // A static route has the one page it has, and a router may keep its pages to
+  // itself (`.readonly()`, or `.allow({ add })`, for the person looking).
+  const canAddChild =
+    !!node.pattern?.includes("[") &&
+    (router?.type !== "record" || mayAddEntries(router));
   const routePattern =
     canAddChild && node.pattern ? parseRoutePattern(node.pattern) : undefined;
 
@@ -108,6 +117,7 @@ function transformSitemapNode(
     sourcePath,
     moduleFilePath,
     canAddChild,
+    canRenameChild: router?.type !== "record" || mayRenameEntries(router),
     routePattern,
     existingKeys,
     keyDescription,

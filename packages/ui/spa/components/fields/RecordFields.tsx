@@ -130,7 +130,7 @@ export function RecordFields({
     return <FieldNull path={path} schema={schema} readonly={readonly} />;
   }
   if (schema.mediaType) {
-    return <ModuleGallery path={path} />;
+    return <ModuleGallery path={path} readonly={readonly} />;
   }
   /**
    * The keys the locale filter leaves on screen.

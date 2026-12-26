@@ -282,6 +282,18 @@ function Showcase() {
           {access.price} a month
           {access.canonicalUrl ? ` · canonical: ${access.canonicalUrl}` : ""}
         </p>
+        <ul>
+          {Object.entries(access.plans).map(([key, plan]) => (
+            <li key={key}>
+              {plan.name}: up to {plan.seats} people
+            </li>
+          ))}
+        </ul>
+        <ol>
+          {access.steps.map((step, index) => (
+            <li key={index}>{step}</li>
+          ))}
+        </ol>
       </section>
     </main>
   );

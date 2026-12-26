@@ -66,6 +66,7 @@ export type {
   ExternalItemOf,
   ExternalLabelOf,
   ExternalReadonlyOf,
+  ExternalDeleteAllowedOf,
 } from "./source/external";
 export type { RemoteRef } from "./source/remote";
 export { DEFAULT_VAL_REMOTE_HOST } from "./schema/remote";
@@ -325,6 +326,14 @@ export {
   accessFlagOf,
   accessFlagApplies,
 } from "./access/accessFlag";
+export {
+  type AllowInput,
+  type AllowValue,
+  type SerializedAllow,
+  mayAddEntries,
+  mayDeleteEntries,
+  mayRenameEntries,
+} from "./access/allow";
 export {
   type PermissionUse,
   type CollectedPermissions,

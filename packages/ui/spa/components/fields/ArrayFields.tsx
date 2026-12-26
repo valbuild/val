@@ -4,6 +4,8 @@ import {
   SourcePath,
   SerializedArraySchema,
   isInlineRender,
+  mayAddEntries,
+  mayDeleteEntries,
 } from "@valbuild/core";
 import {
   usePreviewAtPath,
@@ -204,6 +206,8 @@ export function ArrayFields({
       </div>
     );
   }
+  const canDelete = !readonly && mayDeleteEntries(schema);
+  const canDuplicate = !readonly && mayAddEntries(schema);
   return (
     <div id={path} className="relative w-full">
       {previewAtPath?.status === "error" && (
@@ -222,37 +226,45 @@ export function ArrayFields({
         onClick={(path) => {
           navigate(path);
         }}
-        onDelete={async (item) => {
-          addPatch(
-            [
-              {
-                op: "remove",
-                path: patchPath.concat(
-                  item.toString(),
-                ) as array.NonEmptyArray<string>,
-              },
-            ],
-            schema.type,
-          );
-        }}
-        onDuplicate={async (item) => {
-          if (
-            "data" in sourceAtPath &&
-            sourceAtPath.data &&
-            Array.isArray(sourceAtPath.data)
-          ) {
-            addPatch(
-              [
-                {
-                  op: "add",
-                  path: patchPath.concat(item.toString()),
-                  value: sourceAtPath.data?.[item] ?? null,
-                },
-              ],
-              schema.type,
-            );
-          }
-        }}
+        onDelete={
+          canDelete
+            ? async (item) => {
+                addPatch(
+                  [
+                    {
+                      op: "remove",
+                      path: patchPath.concat(
+                        item.toString(),
+                      ) as array.NonEmptyArray<string>,
+                    },
+                  ],
+                  schema.type,
+                );
+              }
+            : undefined
+        }
+        onDuplicate={
+          canDuplicate
+            ? async (item) => {
+                if (
+                  "data" in sourceAtPath &&
+                  sourceAtPath.data &&
+                  Array.isArray(sourceAtPath.data)
+                ) {
+                  addPatch(
+                    [
+                      {
+                        op: "add",
+                        path: patchPath.concat(item.toString()),
+                        value: sourceAtPath.data?.[item] ?? null,
+                      },
+                    ],
+                    schema.type,
+                  );
+                }
+              }
+            : undefined
+        }
         onMove={async (from, to) => {
           addPatch(
             [

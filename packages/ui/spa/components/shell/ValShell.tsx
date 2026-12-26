@@ -191,6 +191,7 @@ import { useProposalsBar } from "../proposals/useProposalsBar";
 import { useBuildEpoch, useServingBuild } from "./canvas/useServedBuild";
 import { useCanvasInlineEdit } from "./canvas/useCanvasInlineEdit";
 import { useCanvasTextFields } from "./canvas/useCanvasTextFields";
+import { useCanvasListLimits } from "./canvas/useCanvasListLimits";
 import { CanvasInlineRichTextToolbar } from "./canvas/CanvasInlineRichTextToolbar";
 import { CanvasInlineEditFloat } from "./canvas/CanvasInlineFieldErrors";
 import { useSelectModePreference } from "../../hooks/selectModePreference";
@@ -1131,20 +1132,28 @@ const ValShellBody = memo(function ValShellBody({
   useEffect(() => {
     reportPreviewPaths(canvasPaths);
   }, [canvasPaths]);
-  const setCanvasElements = useCallback((elements: ValCanvasElement[]) => {
-    const seen = new Set<string>();
-    const ordered: SourcePath[] = [];
-    for (const element of elements) {
-      for (const path of element.paths) {
-        if (seen.has(path)) continue;
-        seen.add(path);
-        ordered.push(path);
+  // Its lists of components, held the same way.
+  const [canvasLists, setCanvasLists] = useState<SourcePath[]>([]);
+  const setCanvasElements = useCallback(
+    (elements: ValCanvasElement[], lists: SourcePath[]) => {
+      setCanvasLists((current) =>
+        sameItems(current, lists) ? current : lists,
+      );
+      const seen = new Set<string>();
+      const ordered: SourcePath[] = [];
+      for (const element of elements) {
+        for (const path of element.paths) {
+          if (seen.has(path)) continue;
+          seen.add(path);
+          ordered.push(path);
+        }
       }
-    }
-    setCanvasPaths((current) =>
-      sameItems(current, ordered) ? current : ordered,
-    );
-  }, []);
+      setCanvasPaths((current) =>
+        sameItems(current, ordered) ? current : ordered,
+      );
+    },
+    [],
+  );
 
   /**
    * Open the page in a new tab, with preview mode on.
@@ -1394,6 +1403,7 @@ const ValShellBody = memo(function ValShellBody({
    * pointable. See `canvasTextFields.ts`.
    */
   const textFields = useCanvasTextFields(canvasPaths, inlineEditEnabled);
+  const listLimits = useCanvasListLimits(canvasLists);
   const offerInlineEdit = inlineEdit.offer;
   const inlineEditRequest = inlineEdit.request;
   const inlineEditingPath = inlineEdit.editingPath;
@@ -1579,6 +1589,7 @@ const ValShellBody = memo(function ValShellBody({
         onInlineEditPlace={onInlineEditPlace}
         onInlineEditStarted={onInlineEditStarted}
         textFields={textFields}
+        listLimits={listLimits}
         onInlineEdit={onInlineEdit}
         onInlineEditEnded={onInlineEditEnded}
         onInlineEditUnavailable={(requestId, keys) => {
@@ -1675,6 +1686,7 @@ const ValShellBody = memo(function ValShellBody({
     onInlineEditEnded,
     takeUnavailableInlineEdit,
     textFields,
+    listLimits,
   ]);
 
   /**

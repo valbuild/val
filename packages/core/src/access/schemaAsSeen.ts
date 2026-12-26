@@ -1,5 +1,6 @@
 import type { SerializedSchema } from "../schema";
 import { accessFlagApplies, accessFlagOf } from "./accessFlag";
+import { ALLOW_ACTIONS, type SerializedAllow } from "./allow";
 import type { ValPermission } from "./permissions";
 import type { ResolvedAccess } from "./resolveAccess";
 
@@ -29,6 +30,9 @@ import type { ResolvedAccess } from "./resolveAccess";
  *   is still reached from a view, a search hit or a link, and renders there.
  * - **Writing where you are needs its permission** (see `where`): without it,
  *   everything is read-only, which is the same restriction from the root.
+ * - **An `.allow()` permission the person does not hold becomes `false`**, on
+ *   that list and no other: it says who may add to and delete from this one,
+ *   and a list inside an entry is its own.
  *
  * Unchanged subtrees are handed back as the same objects, so a project that
  * never writes `unless` gets its own schemas back, and a reader comparing by
@@ -160,12 +164,14 @@ function asSeen(
     case "array":
     case "record": {
       const item = asSeen(node.item, access, restrictedBy, false);
-      if (item === node.item) {
+      const allow = allowAsSeen(node.allow, access);
+      if (item === node.item && allow === node.allow) {
         return flagsMoved ? withFlags(node) : node;
       }
+      const moved = allow === undefined ? { item } : { item, allow };
       return node.type === "array"
-        ? withFlags({ ...node, item })
-        : withFlags({ ...node, item });
+        ? withFlags({ ...node, ...moved })
+        : withFlags({ ...node, ...moved });
     }
     case "discriminated-union": {
       // The variants share the union's path, so a restriction on the union
@@ -186,6 +192,27 @@ function asSeen(
     default:
       return flagsMoved ? withFlags(node) : node;
   }
+}
+
+/**
+ * An `allow` with each permission this person lacks turned into `false`. The
+ * same object when they lack none.
+ */
+function allowAsSeen(
+  allow: SerializedAllow | undefined,
+  access: ResolvedAccess,
+): SerializedAllow | undefined {
+  if (allow === undefined || access.kind === "unrestricted") {
+    return allow;
+  }
+  let seen = allow;
+  for (const action of ALLOW_ACTIONS) {
+    const permission = allow[action];
+    if (typeof permission === "string" && !access.permissions.has(permission)) {
+      seen = { ...seen, [action]: false };
+    }
+  }
+  return seen;
 }
 
 /**

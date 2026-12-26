@@ -37,6 +37,8 @@ export type AvailableRoute = {
    * shown beside its input. See `routeParamChoices`.
    */
   routeParams?: Record<string, SerializedSchema>;
+  /** Set where a page may be added but not given another URL. */
+  noRename?: true;
 };
 
 export type NewPageFormProps = {

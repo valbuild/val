@@ -261,6 +261,18 @@ export const VAL_CANVAS_EDITING_ATTRIBUTE = "data-val-canvas-editing";
  */
 export const VAL_COMPONENT_ATTRIBUTE = "data-val-component";
 
+/** On the element around a list of components, with the list's path. */
+export const VAL_COMPONENT_LIST_ATTRIBUTE = "data-val-component-list";
+
+/**
+ * On the canvas page's `<html>`: the lists of components the person may not
+ * add to, and not remove from, each a JSON array of paths. The Studio's
+ * `listLimits`, kept where a list rendered later can read it, as
+ * {@link VAL_CANVAS_EDITING_ATTRIBUTE} is.
+ */
+export const VAL_CANVAS_NO_ADD_ATTRIBUTE = "data-val-canvas-no-add";
+export const VAL_CANVAS_NO_REMOVE_ATTRIBUTE = "data-val-canvas-no-remove";
+
 /**
  * On the page's root element while a section is being dragged. The canvas
  * bridge draws no outlines around editable content then: the drag has its own
@@ -363,6 +375,12 @@ export type ValCanvasPageMessage =
       elements: ValCanvasElement[];
       /** The page's full layout size, for mapping a click back to an element. */
       pageSize: { width: number; height: number };
+      /**
+       * The lists of components on the page (`ValComponentEditor`), one with
+       * nothing in it included. Absent when there are none, and from a bridge
+       * that predates it. The Studio answers with `listLimits`.
+       */
+      lists?: SourcePath[];
     }
   | {
       val: typeof VAL_CANVAS_MESSAGE;
@@ -982,7 +1000,30 @@ export type ValCanvasStudioMessage =
       editable: InlineEditCandidate[];
       /** The strings and richtexts on the page that are empty now. */
       empty: string[];
+    }
+  | {
+      /**
+       * Which of the lists the page reported (`elements`) this person may not
+       * add to or remove from: `.allow()` and `.readonly()`, which only the
+       * Studio knows. The page leaves those controls out. A bridge that
+       * predates it ignores it, and the Studio then refuses the edit when it
+       * is asked for.
+       */
+      val: typeof VAL_CANVAS_MESSAGE;
+      type: "listLimits";
+      noAdd: string[];
+      noRemove: string[];
     };
+
+function isStringList(value: unknown): boolean {
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === "string")
+  );
+}
+
+function isOptionalStringList(value: unknown): boolean {
+  return value === undefined || isStringList(value);
+}
 
 /** Narrow an unknown `event.data` to a message from the page. */
 export function isValCanvasPageMessage(
@@ -995,7 +1036,8 @@ export function isValCanvasPageMessage(
     (message.type === "ready" &&
       isModulePathList((data as { holds?: unknown }).holds) &&
       isHeldVersions((data as { holdsVersions?: unknown }).holdsVersions)) ||
-    message.type === "elements" ||
+    (message.type === "elements" &&
+      isOptionalStringList(Reflect.get(data, "lists"))) ||
     message.type === "clicked" ||
     message.type === "pinch" ||
     message.type === "zoom" ||
@@ -1433,6 +1475,12 @@ export function isValCanvasStudioMessage(
       typeof edit.requestId === "string" &&
       Array.isArray(edit.candidates) &&
       edit.candidates.every(isInlineEditCandidate)
+    );
+  }
+  if (message.type === "listLimits") {
+    return (
+      isStringList(Reflect.get(data, "noAdd")) &&
+      isStringList(Reflect.get(data, "noRemove"))
     );
   }
   if (message.type === "textFields") {

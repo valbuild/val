@@ -4,6 +4,7 @@ import {
   ImageSource,
   Internal,
   SourcePath,
+  mayAddEntries,
 } from "@valbuild/core";
 import { FieldLoading } from "../../components/FieldLoading";
 import { FieldNotFound } from "../../components/FieldNotFound";
@@ -563,7 +564,7 @@ export function KeyOfField({
     !readonly &&
     keyOf?.path !== undefined &&
     referencedSchema?.type === "record" &&
-    !referencedSchema.readonly &&
+    mayAddEntries(referencedSchema) &&
     referencedSchema.mediaType === undefined &&
     declaredKeySetOf(referencedSchema.key) === null
       ? referencedSchema

@@ -84,6 +84,17 @@ const commonSchemaFields = {
   description: z.string().optional(),
 };
 
+/**
+ * `.allow({ add, delete })`: only on the two lists, and only what is not for
+ * everyone. Dropped here, the Studio offers what the schema says it must not.
+ */
+const Allow = z
+  .object({
+    add: z.union([z.literal(false), z.string()]).optional(),
+    delete: z.union([z.literal(false), z.string()]).optional(),
+  })
+  .optional();
+
 export const SerializedStringSchema: z.ZodType<SerializedStringSchemaT> =
   z.object({
     ...commonSchemaFields,
@@ -160,6 +171,7 @@ export const SerializedArraySchema: z.ZodType<SerializedArraySchemaT> = z.lazy(
     return z.object({
       ...commonSchemaFields,
       render: FieldRender,
+      allow: Allow,
       type: z.literal("array"),
       item: SerializedSchema,
       opt: z.boolean(),
@@ -285,6 +297,7 @@ export const SerializedRecordSchema: z.ZodType<SerializedRecordSchemaT> =
         .object({
           ...commonSchemaFields,
           render: FieldRender,
+          allow: Allow,
           type: z.literal("record"),
           item: SerializedSchema,
           params: z.record(z.string(), SerializedSchema).optional(),

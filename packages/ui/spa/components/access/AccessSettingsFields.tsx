@@ -912,10 +912,16 @@ function usesSummary(uses: readonly PermissionUse[]): string {
   const [first] = uses;
   if (first === undefined) return "";
   const where = `${first.moduleFilePath} › ${first.schemaPath.join(".") || "(root)"}`;
-  return uses.length === 1
-    ? `${first.annotation} on ${where}`
-    : `${first.annotation} on ${where}, and ${uses.length - 1} more`;
+  const use = `${ANNOTATION_USES[first.annotation]} ${where}`;
+  return uses.length === 1 ? use : `${use}, and ${uses.length - 1} more`;
 }
+
+const ANNOTATION_USES: Record<PermissionUse["annotation"], string> = {
+  hidden: "hidden on",
+  readonly: "readonly on",
+  add: "adding to",
+  delete: "deleting from",
+};
 
 /** A Val permission by its label; a project's by its own name. */
 export function permissionLabel(permission: string): string {

@@ -211,8 +211,9 @@ export function SortableList({
   disabled?: boolean;
   onMove: (from: number, to: number) => void;
   onClick: (path: SourcePath) => void;
-  onDelete: (item: number) => void;
-  onDuplicate: (item: number) => void;
+  /** Absent when items may not be deleted, or duplicated: it is not offered. */
+  onDelete?: (item: number) => void;
+  onDuplicate?: (item: number) => void;
 }) {
   return (
     <SortableContainer
@@ -226,18 +227,24 @@ export function SortableList({
             disabled={disabled}
             path={path}
             onClick={onClick}
-            onDelete={(id) => {
-              onDelete(
-                /* id is 1-based because dnd kit didn't work with 0 based - surely we're doing something strange... (??) */
-                id - 1,
-              );
-            }}
-            onDuplicate={(id) => {
-              onDuplicate(
-                /* id is 1-based because dnd kit didn't work with 0 based - surely we're doing something strange... (??) */
-                id - 1,
-              );
-            }}
+            onDelete={
+              onDelete &&
+              ((id) => {
+                onDelete(
+                  /* id is 1-based because dnd kit didn't work with 0 based - surely we're doing something strange... (??) */
+                  id - 1,
+                );
+              })
+            }
+            onDuplicate={
+              onDuplicate &&
+              ((id) => {
+                onDuplicate(
+                  /* id is 1-based because dnd kit didn't work with 0 based - surely we're doing something strange... (??) */
+                  id - 1,
+                );
+              })
+            }
           />
         </LocaleFiltered>
       )}
@@ -266,8 +273,8 @@ export function SortableItemRow({
   path: SourcePath;
   disabled?: boolean;
   onClick: (path: SourcePath) => void;
-  onDelete: (item: number) => void;
-  onDuplicate: (item: number) => void;
+  onDelete?: (item: number) => void;
+  onDuplicate?: (item: number) => void;
 }) {
   const portalContainer = useValPortal();
   const ref = useRef<HTMLButtonElement>(null);
@@ -377,43 +384,53 @@ export function SortableItemRow({
           <ErrorIndicator />
         </div>
       )}
-      <Popover>
-        <PopoverTrigger
-          className={cn(
-            "flex flex-shrink-0 hover:bg-bg-secondary-hover px-2 hover:rounded-lg",
-            {
-              "items-start mt-4": !centerGripAndDeleteIcons,
-              "items-center py-2": centerGripAndDeleteIcons,
-            },
-          )}
-        >
-          <EllipsisVertical size={16} />
-        </PopoverTrigger>
-        <PopoverContent className="p-2" container={portalContainer} side="top">
-          <button
-            className={cn("flex items-center gap-x-2")}
-            onClick={() => {
-              onDelete(id);
-            }}
+      {(onDelete || onDuplicate) && (
+        <Popover>
+          <PopoverTrigger
+            className={cn(
+              "flex flex-shrink-0 hover:bg-bg-secondary-hover px-2 hover:rounded-lg",
+              {
+                "items-start mt-4": !centerGripAndDeleteIcons,
+                "items-center py-2": centerGripAndDeleteIcons,
+              },
+            )}
           >
-            <span>
-              <Trash2 className="w-4 h-4" />
-            </span>
-            <span>Delete</span>
-          </button>
-          <button
-            className={cn("flex items-center gap-x-2")}
-            onClick={() => {
-              onDuplicate(id);
-            }}
+            <EllipsisVertical size={16} />
+          </PopoverTrigger>
+          <PopoverContent
+            className="p-2"
+            container={portalContainer}
+            side="top"
           >
-            <span>
-              <Copy className="w-4 h-4" />
-            </span>
-            <span>Duplicate</span>
-          </button>
-        </PopoverContent>
-      </Popover>
+            {onDelete && (
+              <button
+                className={cn("flex items-center gap-x-2")}
+                onClick={() => {
+                  onDelete(id);
+                }}
+              >
+                <span>
+                  <Trash2 className="w-4 h-4" />
+                </span>
+                <span>Delete</span>
+              </button>
+            )}
+            {onDuplicate && (
+              <button
+                className={cn("flex items-center gap-x-2")}
+                onClick={() => {
+                  onDuplicate(id);
+                }}
+              >
+                <span>
+                  <Copy className="w-4 h-4" />
+                </span>
+                <span>Duplicate</span>
+              </button>
+            )}
+          </PopoverContent>
+        </Popover>
+      )}
     </div>
   );
 }

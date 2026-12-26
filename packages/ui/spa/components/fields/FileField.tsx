@@ -5,6 +5,7 @@ import {
   SourcePath,
 } from "@valbuild/core";
 import { mediaPickPatch } from "./mediaPickPatch";
+import { galleryTakesUploads } from "./galleryTakesUploads";
 import { createFilePatch } from "./createFilePatch";
 import { JSONValue } from "@valbuild/core/patch";
 import { FieldLoading } from "../FieldLoading";
@@ -229,6 +230,9 @@ export function FileField({
       : [];
   const disabled =
     readonly || remoteFileUploadDisabled || missingModules.length > 0;
+  // Uploading here adds an entry to the gallery, so it is the gallery's to
+  // allow. Picking one that is there already is not.
+  const mayUpload = galleryTakesUploads(referencedModuleSchema);
   const remoteData =
     schemaAtPath.data.remote &&
     remoteFiles.status === "ready" &&
@@ -370,7 +374,7 @@ export function FileField({
                   <SquareArrowOutUpRight size={12} />
                 </a>
               )}
-              {isFontField && (
+              {isFontField && mayUpload && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -385,19 +389,21 @@ export function FileField({
                 <ModuleMediaPicker
                   compact
                   footer={
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => fileInputRef.current?.click()}
-                      className={cn(
-                        "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs",
-                        "text-fg-secondary hover:bg-bg-secondary hover:text-fg-primary",
-                        "disabled:pointer-events-none disabled:opacity-50",
-                      )}
-                    >
-                      <Upload size={13} />
-                      Upload into {prettyModuleName(referencedModule)}
-                    </button>
+                    mayUpload ? (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => fileInputRef.current?.click()}
+                        className={cn(
+                          "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs",
+                          "text-fg-secondary hover:bg-bg-secondary hover:text-fg-primary",
+                          "disabled:pointer-events-none disabled:opacity-50",
+                        )}
+                      >
+                        <Upload size={13} />
+                        Upload into {prettyModuleName(referencedModule)}
+                      </button>
+                    ) : undefined
                   }
                   modulePath={referencedModule as ModuleFilePath}
                   selectedRef={source?.path ?? null}

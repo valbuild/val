@@ -507,6 +507,20 @@ describe("editing a field on the page", () => {
     expect(onInlineEditPlace).toHaveBeenLastCalledWith(null);
   });
 
+  it("tells the page which lists take no more, and again only when that changes", () => {
+    const limits = { noAdd: [TITLE], noRemove: [] };
+    const rendered = renderFrame({ ...handlers(), listLimits: limits });
+    expect(of("listLimits")).toEqual([]);
+    ready(BRIDGE_CAPABILITIES);
+    expect(of("listLimits")).toEqual([
+      { val: VAL_CANVAS_MESSAGE, type: "listLimits", ...limits },
+    ]);
+    rendered.set({ listLimits: { ...limits } });
+    expect(of("listLimits")).toHaveLength(1);
+    rendered.set({ listLimits: { noAdd: [], noRemove: [TITLE] } });
+    expect(of("listLimits")).toHaveLength(2);
+  });
+
   describe("the page's texts, said ahead of a click", () => {
     const fields = {
       editing: true,

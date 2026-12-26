@@ -5,6 +5,9 @@ import { act, render } from "@testing-library/react";
 import {
   EMPTY_TEXT_ATTRIBUTE,
   VAL_CANVAS_MESSAGE,
+  VAL_CANVAS_NO_ADD_ATTRIBUTE,
+  VAL_CANVAS_NO_REMOVE_ATTRIBUTE,
+  VAL_COMPONENT_LIST_ATTRIBUTE,
   type ValCanvasPageMessage,
   type ValCanvasStudioMessage,
 } from "@valbuild/shared/internal";
@@ -125,6 +128,41 @@ describe("the canvas bridge reporting what is on the page", () => {
     );
 
     expect(reportedPaths()).toEqual([SHOWN, SHARED, EMPTIED]);
+  });
+
+  it("reports the lists of components, and keeps what the Studio says of them", () => {
+    const LIST = '/content/page.val.ts?p="sections"';
+    render(
+      <>
+        <div {...{ [VAL_COMPONENT_LIST_ATTRIBUTE]: LIST }} />
+        {/* Not draft content, so the list has no path. */}
+        <div {...{ [VAL_COMPONENT_LIST_ATTRIBUTE]: "" }} />
+        <ValCanvasBridge draftMode />
+      </>,
+    );
+    // An empty list has no item with a path, so it is reported itself.
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: "elements", lists: [LIST] }),
+    );
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            val: VAL_CANVAS_MESSAGE,
+            type: "listLimits",
+            noAdd: [LIST],
+            noRemove: [],
+          },
+          source: window.parent,
+          origin: window.location.origin,
+        }),
+      );
+    });
+    const root = document.documentElement;
+    expect(root.getAttribute(VAL_CANVAS_NO_ADD_ATTRIBUTE)).toBe(
+      JSON.stringify([LIST]),
+    );
+    expect(root.getAttribute(VAL_CANVAS_NO_REMOVE_ATTRIBUTE)).toBe("[]");
   });
 
   /**

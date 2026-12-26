@@ -3,6 +3,7 @@ import { ShowInComponentsButton } from "./componentsView/openInComponents";
 import { Label } from "./Label";
 import { AccessLock, lockedBy } from "./access/AccessLock";
 import { fromCamelToTitleCase } from "../utils/prettifyText";
+import { keepsEntries } from "../utils/keepsEntries";
 import classNames from "classnames";
 import { ChevronDown, ChevronsDown, Plus, Sparkles } from "lucide-react";
 import { Checkbox } from "./designSystem/checkbox";
@@ -173,7 +174,11 @@ export function Field({
             >
               {nullToggleSchema && (
                 <Checkbox
-                  disabled={effectiveReadonly || loadingStatus === "loading"}
+                  disabled={
+                    effectiveReadonly ||
+                    loadingStatus === "loading" ||
+                    keepsEntries(schema, source)
+                  }
                   checked={source !== null || showEmptyFileOrImage}
                   onCheckedChange={() => {
                     if (effectiveReadonly) return;

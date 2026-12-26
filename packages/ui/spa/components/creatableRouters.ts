@@ -2,6 +2,7 @@ import {
   ModuleFilePath,
   SerializedRecordSchema,
   SerializedSchema,
+  mayAddEntries,
 } from "@valbuild/core";
 import {
   getPageRouterSourceFolder,
@@ -39,6 +40,13 @@ export type CreatableRouter = {
    * "none allowed".
    */
   schemes?: string[];
+  /**
+   * Whether this person may add to it (`.readonly()`, `.allow()`). Only the
+   * external router is ever listed with `false`: what its keys may be is asked
+   * of it whether or not one can be added. A page router that takes no pages
+   * is not listed.
+   */
+  canAdd: boolean;
 };
 
 function isRouterSchema(
@@ -99,6 +107,9 @@ function routePatternSourceOf(moduleFilePath: ModuleFilePath): string {
 /**
  * Reads the routers out of the schemas and sources, split by kind.
  *
+ * `schemas` as the person sees them (`AccessView.asSeenAll`): whether an entry
+ * may be added is read off them.
+ *
  * Pure, so it can be tested without a provider tree: `useCreatableRouters` is
  * only the memoised React wrapper around this.
  */
@@ -129,11 +140,12 @@ export function collectCreatableRouters(
       keyDescription: schema.key?.description,
       ...(schema.params ? { routeParams: schema.params } : {}),
       ...(schema.routerSchemes ? { schemes: schema.routerSchemes } : {}),
+      canAdd: mayAddEntries(schema),
     };
     if (isExternalRouter(schema.router)) {
       // At most one external router per project, as elsewhere in the studio.
       externalRouter = externalRouter ?? entry;
-    } else {
+    } else if (entry.canAdd) {
       pageRouters.push(entry);
     }
   }

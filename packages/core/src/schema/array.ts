@@ -28,6 +28,7 @@ import {
   serializeAccessFlags,
   toAccessFlag,
 } from "../access/accessFlag";
+import { AllowInput, mergeAllow, SerializedAllow } from "../access/allow";
 
 export type SerializedArraySchema = {
   type: "array";
@@ -58,6 +59,8 @@ export type SerializedArraySchema = {
   readonlyUnless?: string[];
   /** `.hidden({ unless })`: hidden except for holders of one of these. */
   hiddenUnless?: string[];
+  /** `.allow({ add, delete })`: what is not for everyone. See `access/allow.ts`. */
+  allow?: SerializedAllow;
   description?: string;
 };
 
@@ -74,6 +77,8 @@ export class ArraySchema<
     private readonly description?: string,
     private readonly previewInput: ItemPreviewInput<Src> | null = null,
     private readonly renderInput: FieldRender | null = null,
+    /** Set by `.allow(...)`, where it restricts anything. */
+    private readonly allowed?: SerializedAllow,
   ) {
     super();
   }
@@ -107,6 +112,7 @@ export class ArraySchema<
       description ?? undefined,
       this.previewInput,
       this.renderInput,
+      this.allowed,
     );
   }
 
@@ -150,6 +156,7 @@ export class ArraySchema<
       this.description,
       this.previewInput,
       this.renderInput,
+      this.allowed,
     );
   }
 
@@ -240,6 +247,7 @@ export class ArraySchema<
       this.description,
       this.previewInput,
       this.renderInput,
+      this.allowed,
     );
   }
 
@@ -254,6 +262,7 @@ export class ArraySchema<
       this.description,
       this.previewInput,
       this.renderInput,
+      this.allowed,
     );
   }
 
@@ -268,6 +277,43 @@ export class ArraySchema<
       this.description,
       this.previewInput,
       this.renderInput,
+      this.allowed,
+    );
+  }
+
+  /**
+   * Say who may ADD items to this list and who may DELETE them, apart from who
+   * may change the ones that are there.
+   *
+   * `true` is everyone (and what you get by leaving it out), `false` is
+   * nobody, and a string is a permission: only people whose role grants it.
+   * Duplicating an item is adding one. Reordering is a change, so it is
+   * `.readonly()` that decides that, and `.readonly()` is still the way to turn
+   * all of it off.
+   *
+   * It decides what the Studio offers. It is not a check on the server.
+   *
+   * @example
+   * // Exactly these steps: edit and reorder them, but no more and no fewer.
+   * const schema = s.array(s.string()).allow({ add: false, delete: false });
+   * export default c.define("/example.val.ts", schema, ["First", "Second"]);
+   *
+   * @example
+   * // Anyone may add a quote. Deleting one takes the permission.
+   * const schema = s.array(s.string()).allow({ delete: "quotes:delete" });
+   * export default c.define("/example.val.ts", schema, ["So good!"]);
+   */
+  allow(allow: AllowInput): ArraySchema<T, Src> {
+    return new ArraySchema(
+      this.item,
+      this.opt,
+      this.customValidateFunctions,
+      this.isReadonly,
+      this.isHidden,
+      this.description,
+      this.previewInput,
+      this.renderInput,
+      mergeAllow(this.allowed, allow),
     );
   }
 
@@ -300,6 +346,7 @@ export class ArraySchema<
         this.customValidateFunctions &&
         this.customValidateFunctions?.length > 0,
       ...serializeAccessFlags(this.isReadonly, this.isHidden),
+      ...(this.allowed !== undefined ? { allow: this.allowed } : {}),
       description: this.description,
     };
   }
@@ -444,6 +491,7 @@ export class ArraySchema<
       this.description,
       select,
       this.renderInput,
+      this.allowed,
     );
   }
 
@@ -472,6 +520,7 @@ export class ArraySchema<
       this.description,
       this.previewInput,
       input,
+      this.allowed,
     );
   }
 }

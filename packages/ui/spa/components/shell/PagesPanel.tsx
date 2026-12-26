@@ -737,7 +737,7 @@ export function PagesPanel({
                     : undefined
                 }
                 onRename={
-                  actionsRoute && onRenamePage
+                  actionsRoute && !actionsRoute.noRename && onRenamePage
                     ? (toUrlPath) =>
                         submitRenamePage(actionsRoute, page, toUrlPath)
                     : undefined

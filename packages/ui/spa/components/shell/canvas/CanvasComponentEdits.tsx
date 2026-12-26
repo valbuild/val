@@ -10,6 +10,12 @@ import type { JSONValue } from "@valbuild/core/patch";
 import type { ValCanvasComponentEdit } from "@valbuild/shared/internal";
 import { useValSystem } from "../../../stores/react/SystemContext";
 import { writePatch } from "../../../stores/react/writePatch";
+import { useAccess } from "../../../hooks/useAccess";
+import {
+  refusedEntryChanges,
+  type RefusedEntryChange,
+} from "../../../utils/refusedEntryChanges";
+import { useWhoCanGrant, whoCanGiveIt } from "../../access/whoCanGrant";
 import { useEmptyOf } from "../../../hooks/useEmptyOf";
 import { useSchemaAtPath } from "../../ValFieldProvider";
 import { useValPortal } from "../../ValPortalProvider";
@@ -20,6 +26,8 @@ import {
   componentInsertPatch,
   listItemSchemaOf,
 } from "../../../utils/componentEdit";
+
+type NotAllowed = Pick<RefusedEntryChange, "action">;
 
 type Insert = Extract<ValCanvasComponentEdit, { op: "insert" }>;
 
@@ -53,11 +61,26 @@ export function useCanvasComponentEdits(): {
     onAdded: OnComponentAdded;
   } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [notAllowed, setNotAllowed] = useState<NotAllowed | null>(null);
+  const { asSeen } = useAccess();
 
   const write = useCallback(
     async (target: ReturnType<typeof componentEditPatch>): Promise<boolean> => {
       if (val === null) {
         setFailure("The Studio is not ready to save edits yet.");
+        return false;
+      }
+      // The page leaves out what this person may not do, once the Studio has
+      // told it (`listLimits`): this is for the moment before, and for a page
+      // whose bridge does not know to.
+      const schema = val.system.schemaStore.get(target.moduleFilePath);
+      const source = val.system.sourceStore.moduleSource(target.moduleFilePath);
+      const refused =
+        schema === undefined || source === undefined
+          ? undefined
+          : refusedEntryChanges(source, asSeen(schema), target.patch)[0];
+      if (refused !== undefined) {
+        setNotAllowed(refused);
         return false;
       }
       const res = await writePatch(
@@ -72,7 +95,7 @@ export function useCanvasComponentEdits(): {
       }
       return true;
     },
-    [val],
+    [val, asSeen],
   );
 
   const onComponentEdit = useCallback(
@@ -106,6 +129,12 @@ export function useCanvasComponentEdits(): {
           insert={insert.at}
           onAdd={(at, value) => add(at, value, insert.onAdded)}
           onClose={() => setInsert(null)}
+        />
+      )}
+      {notAllowed !== null && (
+        <NotAllowedDialog
+          action={notAllowed.action}
+          onClose={() => setNotAllowed(null)}
         />
       )}
       {failure !== null && (
@@ -166,6 +195,40 @@ function PendingInsert({
             Not now
           </Button>
           <Button onClick={() => window.location.reload()}>Reload</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The list does not take this from the person who asked for it. */
+function NotAllowedDialog({
+  action,
+  onClose,
+}: {
+  action: NotAllowed["action"];
+  onClose: () => void;
+}) {
+  const portalContainer = useValPortal();
+  const admins = useWhoCanGrant();
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        container={portalContainer}
+        className="max-w-md p-6 rounded-lg bg-bg-primary text-fg-primary"
+      >
+        <DialogTitle>
+          {action === "add"
+            ? "You can't add sections here"
+            : "You can't remove sections here"}
+        </DialogTitle>
+        <p>
+          This list is set up so that not everyone can{" "}
+          {action === "add" ? "add to it" : "remove from it"}. You can still
+          edit the sections in it. {whoCanGiveIt(admins)}
+        </p>
+        <div className="flex gap-2 justify-end">
+          <Button onClick={onClose}>Close</Button>
         </div>
       </DialogContent>
     </Dialog>

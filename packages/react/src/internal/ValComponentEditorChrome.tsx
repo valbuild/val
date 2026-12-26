@@ -5,6 +5,9 @@ import {
   DEFAULT_CANVAS_SELECTION,
   VAL_CANVAS_CONTROLS_ATTRIBUTE,
   VAL_CANVAS_EDITING_ATTRIBUTE,
+  VAL_CANVAS_NO_ADD_ATTRIBUTE,
+  VAL_CANVAS_NO_REMOVE_ATTRIBUTE,
+  VAL_COMPONENT_LIST_ATTRIBUTE,
   VAL_CANVAS_SELECTION_PROPERTY,
   VAL_COMPONENT_ATTRIBUTE,
   VAL_COMPONENT_DRAGGING_ATTRIBUTE,
@@ -44,7 +47,7 @@ export { VAL_COMPONENT_ATTRIBUTE };
 export { borderStrips, outlineRect } from "./ValComponentItemControls";
 
 /** On the element around a list, with the list's path once there is one. */
-export const VAL_COMPONENT_LIST_ATTRIBUTE = "data-val-component-list";
+export { VAL_COMPONENT_LIST_ATTRIBUTE };
 
 /**
  * `true` where a list must not be arranged although the document is inside
@@ -132,6 +135,8 @@ export function ValComponentList({
   const off = useContext(ValComponentControlsOff);
   const editMode = useEditMode();
   const editing = inCanvas && editMode && !off && path !== undefined;
+  const canAdd = !useIsListedOnPage(VAL_CANVAS_NO_ADD_ATTRIBUTE, path);
+  const canRemove = !useIsListedOnPage(VAL_CANVAS_NO_REMOVE_ATTRIBUTE, path);
   return (
     <div
       ref={ref}
@@ -139,8 +144,15 @@ export function ValComponentList({
       {...{ [VAL_COMPONENT_LIST_ATTRIBUTE]: path ?? "" }}
     >
       {children}
-      {editing && count === 0 && <EmptyList path={path} />}
-      {editing && <ListControls listRef={ref} path={path} />}
+      {editing && count === 0 && canAdd && <EmptyList path={path} />}
+      {editing && (
+        <ListControls
+          listRef={ref}
+          path={path}
+          canAdd={canAdd}
+          canRemove={canRemove}
+        />
+      )}
     </div>
   );
 }
@@ -188,21 +200,54 @@ function sendEdit(edit: ValCanvasComponentEdit) {
  * ({@link VAL_CANVAS_EDITING_ATTRIBUTE}). Off, the page in the canvas is a
  * page - read and clicked as a visitor would - and nothing is drawn on it.
  */
-function subscribeToEditMode(onChange: () => void) {
+function subscribeToCanvas(onChange: () => void) {
   const observer = new MutationObserver(onChange);
   observer.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: [VAL_CANVAS_EDITING_ATTRIBUTE],
+    attributeFilter: [
+      VAL_CANVAS_EDITING_ATTRIBUTE,
+      VAL_CANVAS_NO_ADD_ATTRIBUTE,
+      VAL_CANVAS_NO_REMOVE_ATTRIBUTE,
+    ],
   });
   return () => observer.disconnect();
 }
 
 function useEditMode(): boolean {
   return useSyncExternalStore(
-    subscribeToEditMode,
+    subscribeToCanvas,
     () => document.documentElement.hasAttribute(VAL_CANVAS_EDITING_ATTRIBUTE),
     () => false,
   );
+}
+
+/**
+ * Whether the list at `path` is one the Studio says this person may not add
+ * to, or remove from: see {@link VAL_CANVAS_NO_ADD_ATTRIBUTE}.
+ */
+function useIsListedOnPage(
+  attribute: string,
+  path: SourcePath | undefined,
+): boolean {
+  return useSyncExternalStore(
+    subscribeToCanvas,
+    () => path !== undefined && listedOnPage(attribute).includes(path),
+    () => false,
+  );
+}
+
+function listedOnPage(attribute: string): unknown[] {
+  const value = document.documentElement.getAttribute(attribute);
+  if (value === null) {
+    return [];
+  }
+  try {
+    const listed: unknown = JSON.parse(value);
+    return Array.isArray(listed) ? listed : [];
+  } catch {
+    // Not written by the bridge
+    return [];
+  }
 }
 
 /**
@@ -326,9 +371,13 @@ function windowBounds(origin: { x: number; y: number }): Bounds {
 function ListControls({
   listRef,
   path,
+  canAdd,
+  canRemove,
 }: {
   listRef: RefObject<HTMLDivElement | null>;
   path: SourcePath;
+  canAdd: boolean;
+  canRemove: boolean;
 }) {
   const color = SELECTION_COLOR;
   const layerRef = useRef<HTMLDivElement>(null);
@@ -574,7 +623,11 @@ function ListControls({
         horizontal={horizontal}
         color={color}
         onStartDrag={startDrag}
-        onInsert={(index) => sendEdit({ op: "insert", list: path, index })}
+        onInsert={
+          canAdd
+            ? (index) => sendEdit({ op: "insert", list: path, index })
+            : undefined
+        }
         onMove={(to) => {
           sendEdit({ op: "move", list: path, from: hover, to });
           hoverOn(null);
@@ -590,10 +643,14 @@ function ListControls({
             });
           }
         }}
-        onRemove={() => {
-          sendEdit({ op: "remove", list: path, index: hover });
-          hoverOn(null);
-        }}
+        onRemove={
+          canRemove
+            ? () => {
+                sendEdit({ op: "remove", list: path, index: hover });
+                hoverOn(null);
+              }
+            : undefined
+        }
       />
     );
   }

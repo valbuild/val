@@ -177,6 +177,8 @@ export function MediaPanel({
       return next;
     });
 
+  const uploadTargets = media.filter((gallery) => gallery.noUploads !== true);
+
   return (
     <FloatingPanel
       side="left"
@@ -187,8 +189,8 @@ export function MediaPanel({
       onClose={onClose}
       subheader={navSwitcher}
       headerAction={
-        onUpload && media.length > 0 ? (
-          <UploadMenu media={media} onUpload={onUpload} />
+        onUpload && uploadTargets.length > 0 ? (
+          <UploadMenu media={uploadTargets} onUpload={onUpload} />
         ) : undefined
       }
       sticky={

@@ -123,3 +123,24 @@ describe("removing a section", () => {
     jest.restoreAllMocks();
   });
 });
+
+test("a list that takes and loses no items has no controls for either", () => {
+  render(
+    <ItemControls
+      rect={{ top: 100, left: 0, width: 400, height: 100 }}
+      bounds={{ top: 0, left: 0, right: 1000, bottom: 800 }}
+      index={1}
+      count={3}
+      horizontal={false}
+      color="#079455"
+      onStartDrag={() => {}}
+      onMove={() => {}}
+      onOpen={() => {}}
+      onOpenComponent={() => {}}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: /Add a section/ })).toBe(null);
+  expect(screen.queryByRole("button", { name: /Remove/ })).toBe(null);
+  expect(screen.getByRole("button", { name: "Move up" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit the content" })).toBeTruthy();
+});

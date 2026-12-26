@@ -140,6 +140,7 @@ function deserializeSchemaImpl(
         // The preview closure cannot survive serialization; the render can.
         null,
         serialized.render ?? null,
+        serialized.allow,
       );
     case "discriminated-union":
       return new DiscriminatedUnionSchema(
@@ -233,6 +234,7 @@ function deserializeSchemaImpl(
               ]),
             )
           : null,
+        serialized.allow,
       );
     case "keyOf":
       return new KeyOfSchema(

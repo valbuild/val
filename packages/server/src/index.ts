@@ -25,6 +25,7 @@ export type {
   ExternalSort,
   ItemOfModule,
   ReadonlyRecordHasNoWrites,
+  RecordHasNoDelete,
   Returns,
 } from "./externalRecords";
 export {

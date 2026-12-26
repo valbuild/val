@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Internal, type ModuleFilePath } from "@valbuild/core";
+import { Internal, type ModuleFilePath, type SourcePath } from "@valbuild/core";
 import {
   BRIDGE_CAPABILITIES,
   DEFAULT_CANVAS_SELECTION,
@@ -13,7 +13,10 @@ import {
   isOnValCanvasControls,
   VAL_CANVAS_EDITING_ATTRIBUTE,
   VAL_CANVAS_SELECTION_PROPERTY,
+  VAL_CANVAS_NO_ADD_ATTRIBUTE,
+  VAL_CANVAS_NO_REMOVE_ATTRIBUTE,
   VAL_COMPONENT_ATTRIBUTE,
+  VAL_COMPONENT_LIST_ATTRIBUTE,
   VAL_COMPONENT_DRAGGING_ATTRIBUTE,
   isValCanvasStudioMessage,
   markEmptyTextFields,
@@ -313,6 +316,17 @@ export function ValCanvasBridge({
         },
       });
     });
+    const lists: SourcePath[] = [];
+    document
+      .querySelectorAll(`[${VAL_COMPONENT_LIST_ATTRIBUTE}]`)
+      .forEach((el) => {
+        const attribute = el.getAttribute(VAL_COMPONENT_LIST_ATTRIBUTE);
+        // Empty where the page is not showing draft content
+        if (!attribute) return;
+        for (const path of Internal.splitJoinedSourcePaths(attribute)) {
+          if (!lists.includes(path)) lists.push(path);
+        }
+      });
     const message: ValCanvasPageMessage = {
       val: VAL_CANVAS_MESSAGE,
       type: "elements",
@@ -321,6 +335,7 @@ export function ValCanvasBridge({
         width: document.documentElement.scrollWidth,
         height: document.documentElement.scrollHeight,
       },
+      ...(lists.length > 0 ? { lists } : {}),
     };
     const serialized = JSON.stringify(message);
     if (serialized === lastPosted.current) {
@@ -381,7 +396,12 @@ export function ValCanvasBridge({
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["data-val-path", "class", "style"],
+      attributeFilter: [
+        "data-val-path",
+        VAL_COMPONENT_LIST_ATTRIBUTE,
+        "class",
+        "style",
+      ],
     });
     const resizes = new ResizeObserver(schedule);
     resizes.observe(document.documentElement);
@@ -466,6 +486,19 @@ export function ValCanvasBridge({
       }
       if (message.type === "setPicking") {
         setPicking(message.picking);
+        return;
+      }
+      if (message.type === "listLimits") {
+        // Said on the document, for the controls `ValComponentEditor` draws.
+        const root = document.documentElement;
+        root.setAttribute(
+          VAL_CANVAS_NO_ADD_ATTRIBUTE,
+          JSON.stringify(message.noAdd),
+        );
+        root.setAttribute(
+          VAL_CANVAS_NO_REMOVE_ATTRIBUTE,
+          JSON.stringify(message.noRemove),
+        );
         return;
       }
       if (message.type === "textFields") {

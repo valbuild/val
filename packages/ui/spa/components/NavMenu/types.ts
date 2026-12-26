@@ -35,6 +35,11 @@ export type SitemapItem = {
   moduleFilePath?: ModuleFilePath;
   /** Whether this item can have children added (has route params) */
   canAddChild?: boolean;
+  /**
+   * Whether this person may give a page here another URL. Renaming takes
+   * adding and deleting both, so it can be refused where adding is not.
+   */
+  canRenameChild?: boolean;
   /** Route pattern for add form (e.g., [{ type: "literal", name: "blogs" }, { type: "string-param", paramName: "blog" }]) */
   routePattern?: RoutePattern[];
   /** Existing children keys (for validation in add form) */
@@ -100,6 +105,8 @@ export type MediaModule = {
   mediaType: MediaCollectionType;
   /** A files gallery that takes only fonts (`s.fontdir()`). */
   fonts?: boolean;
+  /** This person may not add a file to it. */
+  noUploads?: true;
   /** Validation errors attributable to this module. */
   errors?: NavItemErrors;
 };

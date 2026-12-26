@@ -16,6 +16,7 @@ import { FieldValidationError } from "./FieldValidationError";
 import { ShallowSource } from "./ValFieldProvider";
 import { useFieldState } from "./useFieldState";
 import { useEmptyOf } from "../hooks/useEmptyOf";
+import { keepsEntries } from "../utils/keepsEntries";
 
 export function InlineField({
   label,
@@ -76,7 +77,11 @@ export function InlineField({
             !isBoolean &&
             (isNullable || source === null) && (
               <Checkbox
-                disabled={effectiveReadonly || loadingStatus === "loading"}
+                disabled={
+                  effectiveReadonly ||
+                  loadingStatus === "loading" ||
+                  keepsEntries(schema, source)
+                }
                 checked={source !== null || showEmptyFileOrImage}
                 onCheckedChange={() => {
                   if (effectiveReadonly) return;

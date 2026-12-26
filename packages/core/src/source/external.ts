@@ -7,7 +7,7 @@ export const EXTERNAL_VAL_EXTENSION_TAG = "external" as const;
 
 /**
  * Type-level-only slots. Declared here rather than reusing `PhantomType`
- * (`source/index.ts`) because three separate facts have to ride along, and that
+ * (`source/index.ts`) because four separate facts have to ride along, and that
  * helper carries one.
  *
  * None of them exist at runtime: `c.external()` produces `{ _type: "external" }`
@@ -16,6 +16,7 @@ export const EXTERNAL_VAL_EXTENSION_TAG = "external" as const;
 declare const ExternalItem: unique symbol;
 declare const ExternalLabel: unique symbol;
 declare const ExternalReadonly: unique symbol;
+declare const ExternalDeleteAllowed: unique symbol;
 
 /**
  * The source of a record whose entries live behind an adapter — a database, an
@@ -28,7 +29,7 @@ declare const ExternalReadonly: unique symbol;
  * entries are elsewhere, which is what every source-walking consumer needs to
  * know without holding a schema.
  *
- * Three phantom parameters, each earning its place:
+ * Four phantom parameters, each earning its place:
  *
  * - `T` — the item type. Without it `c.define` would return a module whose type
  *   is "a marker", the item type would be gone, and an adapter could not be
@@ -37,6 +38,8 @@ declare const ExternalReadonly: unique symbol;
  *   the schema that declared it.
  * - `RO` — whether the schema said `.readonly()`, which decides whether the
  *   adapter must implement writes or is forbidden from doing so.
+ * - `DEL` — whether anyone may delete: `false` when the schema said
+ *   `.allow({ delete: false })`, which forbids the adapter's `delete` alone.
  *
  * The defaults are the WIDEST instantiation on purpose: the bare name appears in
  * the `Source` and `SelectorSource` unions, and every narrower instantiation has
@@ -47,12 +50,14 @@ export type ExternalRecordSrc<
   T = unknown,
   L extends string = string,
   RO extends boolean = boolean,
+  DEL extends boolean = boolean,
 > = {
   readonly [VAL_EXTENSION]: typeof EXTERNAL_VAL_EXTENSION_TAG;
 } & {
   readonly [ExternalItem]: T;
   readonly [ExternalLabel]: L;
   readonly [ExternalReadonly]: RO;
+  readonly [ExternalDeleteAllowed]: DEL;
 };
 
 /**
@@ -67,10 +72,11 @@ export function external<
   T = never,
   L extends string = string,
   RO extends boolean = false,
->(): ExternalRecordSrc<T, L, RO> {
+  DEL extends boolean = true,
+>(): ExternalRecordSrc<T, L, RO, DEL> {
   return {
     [VAL_EXTENSION]: EXTERNAL_VAL_EXTENSION_TAG,
-  } as unknown as ExternalRecordSrc<T, L, RO>;
+  } as unknown as ExternalRecordSrc<T, L, RO, DEL>;
 }
 
 export function isExternal(obj: unknown): obj is ExternalRecordSrc {
@@ -102,6 +108,25 @@ export type ExternalReadonlyOf<S> =
   S extends ExternalRecordSrc<unknown, string, infer RO> ? RO : never;
 
 /**
+ * Whether anyone may delete an external record's entries: `false` only when its
+ * schema said `.allow({ delete: false })`.
+ */
+export type ExternalDeleteAllowedOf<S> =
+  S extends ExternalRecordSrc<unknown, string, boolean, infer DEL>
+    ? DEL
+    : never;
+
+/**
+ * A record's source with its marker, where it has one, saying whether anyone
+ * may delete: what lets `.allow()` come after `.external()`, which has already
+ * written the marker by then. Any other source is handed back as it is.
+ */
+export type WithDeleteAllowed<S, DEL extends boolean> =
+  S extends ExternalRecordSrc<infer Item, infer L, infer RO>
+    ? ExternalRecordSrc<Item, L, RO, DEL>
+    : S;
+
+/**
  * The source of an external record as it may be WRITTEN.
  *
  * Either the marker, or entries inline in the `.val.ts`. Inline entries are
@@ -117,7 +142,8 @@ export type ExternalRecordWritableSrc<
   Key extends string = string,
   L extends string = string,
   RO extends boolean = boolean,
-> = ExternalRecordSrc<Item, L, RO> | Record<Key, Item>;
+  DEL extends boolean = boolean,
+> = ExternalRecordSrc<Item, L, RO, DEL> | Record<Key, Item>;
 
 /**
  * Is this module source an external record that still has entries written

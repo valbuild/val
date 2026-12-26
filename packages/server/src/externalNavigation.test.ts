@@ -197,6 +197,77 @@ const reads = {
     expect(messages.join("\n")).toContain("ReadonlyRecordHasNoWrites");
   });
 
+  describe("with .allow()", () => {
+    /** A `videos` record made by `chain`, bound with `methods`. */
+    const messagesFor = (chain: string, methods: string): string[] => {
+      const service = createService({
+        "content/videos.val.ts": `import { s, c } from "../val.config";
+const schema = ${chain};
+export default c.define("/content/videos.val.ts", schema, c.external());`,
+        "val/external.ts":
+          header +
+          `import videosVal from "../content/videos.val";
+export default modules({ videos: entry(videosVal, { ...reads, ${methods} }) });`,
+      });
+      return ["content/videos.val.ts", "val/external.ts"].flatMap((file) =>
+        service
+          .getSemanticDiagnostics(fixtureFile(file))
+          .map((d) => ts.flattenDiagnosticMessageText(d.messageText, " ")),
+      );
+    };
+    const item = `s.record(s.object({ title: s.string() }))`;
+    const put = `put: async () => ok(undefined)`;
+    const both = `${put}, delete: async () => ok(undefined)`;
+
+    test.each([
+      ["before", `${item}.allow({ delete: false }).external("videos")`],
+      ["after", `${item}.external("videos").allow({ delete: false })`],
+      [
+        "on another call, with more of the chain in between",
+        `${item}.allow({ delete: false }).describe("d").allow({ add: "videos:add" }).external("videos").hidden()`,
+      ],
+    ])("delete: false forbids delete, %s .external()", (_, chain) => {
+      expect(messagesFor(chain, put)).toEqual([]);
+      expect(messagesFor(chain, both).join("\n")).toContain(
+        "RecordHasNoDelete",
+      );
+    });
+
+    test.each([
+      `${item}.external("videos").allow({ delete: "videos:delete" })`,
+      `${item}.allow({ delete: "videos:delete" }).external("videos")`,
+      `${item}.allow({ delete: false }).allow({ delete: true }).external("videos")`,
+      `${item}.external("videos").allow({ add: false })`,
+    ])("someone may delete, so delete is required: %s", (chain) => {
+      expect(messagesFor(chain, both)).toEqual([]);
+      expect(messagesFor(chain, put).join("\n")).toMatch(/'delete'/);
+    });
+
+    test("add: false leaves put required: it saves a change too", () => {
+      const chain = `${item}.external("videos").allow({ add: false, delete: false })`;
+      expect(messagesFor(chain, put)).toEqual([]);
+      expect(messagesFor(chain, "").join("\n")).toMatch(/'put'/);
+    });
+
+    test(".readonly() still forbids both, whatever .allow() says", () => {
+      const chain = `${item}.readonly().allow({ delete: "videos:delete" }).external("videos")`;
+      expect(messagesFor(chain, "")).toEqual([]);
+      expect(messagesFor(chain, both).join("\n")).toContain(
+        "ReadonlyRecordHasNoWrites",
+      );
+    });
+
+    test("the entries keep their type", () => {
+      const chain = `${item}.external("videos").allow({ delete: false })`;
+      expect(
+        messagesFor(
+          chain,
+          `put: async (entries) => { const n: number = entries.a.title; void n; return ok(undefined); }`,
+        ).join("\n"),
+      ).toMatch(/'string' is not assignable to type 'number'/);
+    });
+  });
+
   test("the binding key must match the schema's label", () => {
     const messages = diagnosticsFor(
       header +

@@ -5,6 +5,9 @@ import {
   ModuleFilePath,
   isInlineRender,
   isPageRouter,
+  mayAddEntries,
+  mayDeleteEntries,
+  mayRenameEntries,
 } from "@valbuild/core";
 import * as React from "react";
 import { JSONValue } from "@valbuild/core/patch";
@@ -82,7 +85,8 @@ export type RecordAddTools = {
  * The decisions behind {@link ArrayAndRecordTools}, without its buttons, so a
  * surface that draws the same actions differently (the block list's row menu)
  * cannot come to disagree about when they are allowed: fixed routes, declared
- * keys and incomplete reference scans are all decided here, once.
+ * keys, incomplete reference scans and the record's own `.allow()` and
+ * `.readonly()` are all decided here, once.
  */
 export function useArrayAndRecordTools(path: SourcePath): {
   entry: RecordEntryTools | null;
@@ -179,7 +183,11 @@ export function useArrayAndRecordTools(path: SourcePath): {
   const schemaHere = "data" in schemaAtPath ? schemaAtPath.data : undefined;
   const keysAreDeclared =
     schemaHere?.type === "record" && declaredKeySetOf(schemaHere.key) !== null;
-  const canAdd = (!routePattern || !isFixedRoute) && !keysAreDeclared; // cannot add if this is a router and this has no dynamic route parts, nor if the schema declares the keys
+  const canAdd =
+    (!routePattern || !isFixedRoute) &&
+    !keysAreDeclared &&
+    schemaHere?.type === "record" &&
+    mayAddEntries(schemaHere); // cannot add if this is a router and this has no dynamic route parts, nor if the schema declares the keys
 
   // Determine if the parent is a router (for showing route references)
   const isParentRouter =
@@ -211,6 +219,9 @@ export function useArrayAndRecordTools(path: SourcePath): {
 
   const isEntry = isParentRecord(path, maybeParentPath, parentSchemaAtPath);
   const isRecordHere = isRecord(schemaHere);
+  // What `.allow()` says of the record this is an entry of, for this person.
+  const parentRecord =
+    parentSchemaAtPath?.type === "record" ? parentSchemaAtPath : {};
   return {
     entry: isEntry
       ? {
@@ -219,9 +230,9 @@ export function useArrayAndRecordTools(path: SourcePath): {
           routePattern: parentRoutePattern,
           references: allRefs,
           keyDescription: parentKeyDescription,
-          canChange: canParentChange,
-          canDuplicate: canParentDuplicate,
-          canDelete: canParentDelete,
+          canChange: canParentChange && mayRenameEntries(parentRecord),
+          canDuplicate: canParentDuplicate && mayAddEntries(parentRecord),
+          canDelete: canParentDelete && mayDeleteEntries(parentRecord),
         }
       : null,
     add: isRecordHere
@@ -417,6 +428,9 @@ function AddArrayButton({
     return null;
   }
   const schema = schemaAtPath.data;
+  if (schema.type === "array" && !mayAddEntries(schema)) {
+    return null;
+  }
   if (schema.type !== "array") {
     Internal.log.error("Cannot add to non-array", shallowSourceAtPath, {
       parentPath: path,
