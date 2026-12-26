@@ -154,4 +154,17 @@ describe("Write checks for this site", () => {
     view({ status: "loaded", target: proposal, checks: empty });
     expect(screen.queryByTestId("write-checks-offer")).toBeNull();
   });
+
+  test("a run that did not answer in time: said, with Run again, and the results are from before it", () => {
+    const { onRun } = view(
+      { status: "loaded", target: proposal, checks: platformChecks },
+      { status: "gave-up", names: ["front page"] },
+    );
+    const notice = screen.getByText(/did not answer within 6 minutes/);
+    expect(notice.textContent).toMatch(/results below are from before it/);
+    const again = notice.parentElement?.querySelector("button");
+    if (!again) throw new Error("no button");
+    fireEvent.click(again);
+    expect(onRun).toHaveBeenCalledWith(["front page"], true);
+  });
 });

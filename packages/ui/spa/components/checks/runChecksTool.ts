@@ -41,6 +41,11 @@ const BUILD_POLL_MS = 2_000;
 export type RunChecksToolDeps = {
   /** The proposal, read again while it builds. */
   readProposal: () => Promise<Pick<ProposalJson, "staged" | "serverBuild">>;
+  /**
+   * Build what is staged. The Studio's own build of it waits for the
+   * assistant's turn to end, and the turn waits for this tool.
+   */
+  build: () => Promise<{ error: string } | null>;
   client: PlatformRunClient;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -79,6 +84,8 @@ export async function runChecksTool(
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = deps.now ?? Date.now;
   const until = now() + BUILD_WAIT_MS;
+  /** The builds started here, one per staged code, and how each failed. */
+  const builds = new Map<string | null, { error: string | null }>();
   for (;;) {
     const proposal = await deps.readProposal();
     const staged = proposal.staged;
@@ -98,6 +105,31 @@ export async function runChecksTool(
         },
         isError: true,
       };
+    }
+    const mine = builds.get(staged.inputs);
+    if (mine !== undefined && mine.error !== null) {
+      return {
+        result: {
+          success: false,
+          error: `The staged code was not built, so the checks would run against the code from before it: ${mine.error}`,
+        },
+        isError: true,
+      };
+    }
+    if (
+      mine === undefined &&
+      !(build?.state === "pending" && build.inputs === staged.inputs)
+    ) {
+      const started: { error: string | null } = { error: null };
+      builds.set(staged.inputs, started);
+      void deps
+        .build()
+        .catch((error: unknown) => ({
+          error: error instanceof Error ? error.message : String(error),
+        }))
+        .then((answer) => {
+          if (answer !== null) started.error = answer.error;
+        });
     }
     if (now() >= until) {
       return {

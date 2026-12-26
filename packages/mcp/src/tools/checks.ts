@@ -1,4 +1,5 @@
 import {
+  isPendingSuite,
   localChecks,
   pageRouterKeys,
   readPlatformChecks,
@@ -30,6 +31,12 @@ import type { ValToolContext, ValToolResult } from "./types";
 
 /** The platform's answer as a tool's: a summary a model reads, and the suite. */
 function platformAnswer(suite: PlatformSuiteJson): ValToolResult {
+  if (isPendingSuite(suite)) {
+    return err(
+      "unsupported",
+      `The checks have not answered after 6 minutes: they are ${suite.state === "queued" ? "waiting for one of Val's browsers" : "still running"}. Read them later with \`get_check_results\`.`,
+    );
+  }
   if (suite.state === "could-not-run") {
     return err("unsupported", suite.reason ?? "The checks could not run.");
   }
@@ -181,7 +188,10 @@ export function checksTools(): ValToolImpl[] {
           const platform = platformOf(config, ctx);
           if ("problem" in platform)
             return err("unsupported", platform.problem);
-          const read = await readPlatformChecks(platform);
+          // Where `run_checks` runs them: the proposal the app serves, or the site.
+          const proposal =
+            config.mode === "http" ? (config.proposal?.name ?? null) : null;
+          const read = await readPlatformChecks({ ...platform, proposal });
           if (read.status === "error") return err("unsupported", read.message);
           if (!read.checks.hosted) {
             return err(
@@ -189,7 +199,14 @@ export function checksTools(): ValToolImpl[] {
               "This project runs on its own hosting, so Val's browsers do not run its checks. Run `npx val check --url <the site>` instead.",
             );
           }
-          const latest = read.checks.suites.find((s) => s.state !== "running");
+          const latest = read.checks.suites.find(
+            (s) =>
+              !isPendingSuite(s) &&
+              (s.target.kind === "proposal" ? s.target.name : null) ===
+                proposal &&
+              // Made to compare a proposal with: a few checks of the site.
+              s.trigger !== "compare",
+          );
           if (latest === undefined) {
             return err(
               "not-found",

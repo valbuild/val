@@ -17,6 +17,7 @@ import { useApplyFix } from "../checks/useApplyFix";
 import type { DiagnosisWhere } from "../checks/diagnose";
 import { useAccessRequests } from "../../hooks/useAccess";
 import { proposalAskTarget } from "../checks/checksAsk";
+import { takePassedWait } from "./passedWaits";
 import type {
   MergeCheckView,
   PublishChecksActions,
@@ -180,12 +181,17 @@ export function usePublishChecks({
   useEffect(() => {
     const before = lastWait.current;
     lastWait.current = wait;
-    if (wait === null || !wait.byMe || before?.state !== "waiting") return;
+    if (name === null || wait === null || !wait.byMe) return;
     if (wait.state === "passed") {
+      // Once per time it was set, not only when it was seen waiting: the
+      // checks may pass before it is first read, or with the Studio closed.
+      if (!takePassedWait(name, wait.since)) return;
       toast.success("Checks passed: publishing", {
         description: "Publish when checks pass: they passed.",
       });
       publish();
+    } else if (before?.state !== "waiting") {
+      return;
     } else if (wait.state === "failed") {
       toast.error("Not published: a check failed", {
         description: wait.message ?? undefined,
@@ -197,7 +203,7 @@ export function usePublishChecks({
         action: { label: "Publish", onClick: openPublish },
       });
     }
-  }, [wait, publish, openPublish]);
+  }, [name, wait, publish, openPublish]);
   const waiting = wait?.state === "waiting" && wait.byMe;
   useEffect(() => {
     if (open || !waiting) return;
@@ -242,7 +248,11 @@ export function usePublishChecks({
       setWaitBusy(true);
       void proposals
         .setChecksWait(name)
-        .then(() => refreshChecks())
+        .then((set) => {
+          // How it ends is news here, also when it has by the next read.
+          if (set !== null) lastWait.current = set;
+          return refreshChecks();
+        })
         .catch((error: unknown) =>
           toast.error("Publish when checks pass was not set", {
             description: error instanceof Error ? error.message : String(error),

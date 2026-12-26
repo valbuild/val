@@ -39,7 +39,9 @@ export type PlatformRun =
   | { status: "idle" }
   | { status: "starting"; names: string[] | null }
   | { status: "running"; names: string[] | null; suite: PlatformSuiteJson }
-  | { status: "could-not-start"; message: string; names: string[] | null };
+  | { status: "could-not-start"; message: string; names: string[] | null }
+  /** It had not answered when the Studio stopped waiting for it. */
+  | { status: "gave-up"; names: string[] | null };
 
 export function PlatformChecksSurface({
   state,
@@ -135,6 +137,22 @@ export function PlatformChecksSurface({
           >
             <RotateCw size={13} className="mr-1" aria-hidden />
             Try again
+          </Button>
+        </Notice>
+      )}
+      {run.status === "gave-up" && (
+        <Notice tone="error">
+          <span>
+            This run did not answer within 6 minutes, and Val&apos;s browsers
+            may be busy. The results below are from before it.
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => onRun(run.names, true)}
+          >
+            <RotateCw size={13} className="mr-1" aria-hidden />
+            Run again
           </Button>
         </Notice>
       )}

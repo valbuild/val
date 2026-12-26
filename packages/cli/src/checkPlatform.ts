@@ -4,6 +4,7 @@ import { formatCheckResult, NO_SECRETS } from "@valbuild/checks/node";
 import {
   fetchCheckSecrets,
   findAndEvalValConfigFile,
+  isPendingSuite,
   startPlatformChecks,
   waitForPlatformSuite,
   type PlatformSuiteJson,
@@ -120,9 +121,11 @@ export async function checkRemote(
 
 /** A suite run on Val's platform, printed as a local run is. Answers the exit code. */
 export function printPlatformSuite(suite: PlatformSuiteJson): number {
-  if (suite.state === "running") {
+  if (isPendingSuite(suite)) {
     error(
-      `The checks are still running in Val's browsers after 6 minutes. See them in the Studio's Checks view.`,
+      suite.state === "queued"
+        ? "The checks have not started after 6 minutes: Val's browsers are busy. Nothing was checked. Run them again later."
+        : "The checks are still running in Val's browsers after 6 minutes. See them in the Studio's Checks view.",
     );
     return 2;
   }

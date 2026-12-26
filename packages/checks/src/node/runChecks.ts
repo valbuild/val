@@ -284,6 +284,7 @@ export async function runChecks(
     root,
     artifactsDir,
     trace: options.trace ?? false,
+    slugs: new Set(),
   };
   options.onEvent?.({
     type: "start",
@@ -378,6 +379,8 @@ type RunEnv = {
   root: string;
   artifactsDir: string;
   trace: boolean;
+  /** The artifact names taken in this run: see `slugFor`. */
+  slugs: Set<string>;
 };
 
 type DraftModeResult = {
@@ -468,10 +471,11 @@ async function runSignIn(
   secrets: CheckSecrets,
 ): Promise<SignInState> {
   const secretValues = secretsProxy(secrets);
+  const slug = slugFor(env, `sign-in-${slugify(definition.name)}`);
   let last: AttemptOutcome | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     last = await runAttempt(env, {
-      slug: `sign-in-${slugify(definition.name)}`,
+      slug,
       attempt,
       storageState: base,
       timeout: definition.timeout,
@@ -554,7 +558,7 @@ async function runOne(
     storageState = signIn.storageState;
   }
 
-  const slug = slugify(runnable.name);
+  const slug = slugFor(env, slugify(runnable.name));
   const first = await runAttempt(env, {
     slug,
     attempt: 1,
@@ -681,6 +685,9 @@ async function runAttempt(
     baseURL: env.url,
     storageState: input.storageState,
     extraHTTPHeaders: headers,
+    // What a service worker sends does not pass `context.route`, so a check
+    // that may not write runs without the site's.
+    serviceWorkers: input.writes === false ? "block" : "allow",
   });
   context.setDefaultTimeout(input.timeout);
   context.setDefaultNavigationTimeout(input.timeout);
@@ -803,7 +810,12 @@ async function runAttempt(
     const allow =
       typeof input.failOnConsole === "object" ? input.failOnConsole.allow : [];
     const unexplained = consoleErrors.filter(
-      (text) => !allow.some((pattern) => pattern.test(text)),
+      (text) =>
+        !allow.some((pattern) => {
+          // A `g` or `y` expression goes on from where it matched last.
+          pattern.lastIndex = 0;
+          return pattern.test(text);
+        }),
     );
     if (unexplained.length > 0) {
       failure = {
@@ -870,6 +882,14 @@ type Finished =
 function formatSeconds(ms: number): string {
   const seconds = ms / 1000;
   return `${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)} s`;
+}
+
+/** `slug`, or with a number where another of this run has it: "Front page" and "front-page" are two checks. */
+function slugFor(env: RunEnv, slug: string): string {
+  let free = slug;
+  for (let n = 2; env.slugs.has(free); n++) free = `${slug}-check-${n}`;
+  env.slugs.add(free);
+  return free;
 }
 
 export function slugify(name: string): string {

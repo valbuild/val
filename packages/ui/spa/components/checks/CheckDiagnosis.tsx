@@ -27,7 +27,7 @@ export function CheckDiagnosis({
   /** What Apply fix can do, once there is a diagnosis with a fix. */
   applyFix: (sessionId: string) => ApplyFixOffer;
 }) {
-  const state = useDiagnosisState(diagnosisKey(where, result.name));
+  const state = useDiagnosisState(diagnosisKey(where, result.name), result.id);
   return (
     <DiagnosisPanel
       checkName={result.name}

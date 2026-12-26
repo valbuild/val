@@ -19,8 +19,10 @@ import {
   type DiagnosisWhere,
 } from "./diagnose";
 import {
+  diagnosisIsAbout,
   diagnosisKey,
   diagnosisOf,
+  diagnosisRanAgain,
   diagnosisSessionOf,
   rememberDiagnosisSession,
   setDiagnosis,
@@ -84,6 +86,8 @@ export function useDiagnosis(): Diagnoser {
         runs: { count: number };
         screenshotKey: Promise<string | null> | null;
         deadline: ReturnType<typeof setTimeout>;
+        /** The prompt went out: until then there is nothing to cancel. */
+        sent: boolean;
       }
     >(),
   );
@@ -123,6 +127,7 @@ export function useDiagnosis(): Diagnoser {
     (input: DiagnoseInput) => {
       const key = diagnosisKey(input.where, input.result.name);
       if (diagnosisOf(key).status === "running") return;
+      diagnosisIsAbout(key, input.result.id);
       const now = live.current;
       if (now.model === null) {
         setDiagnosis(key, {
@@ -143,31 +148,38 @@ export function useDiagnosis(): Diagnoser {
         client: codeClients.proposals,
         siteSource: codeClients.siteSource,
       };
-      void gatherDiagnosisContext({
+      // Kept from the start, so leaving while it reads stops it too.
+      const entry = {
+        key,
+        sessionId,
+        input,
+        done: [] as DiagnosisStep[],
+        report: null,
+        ranAgain: false,
+        runs: { count: 0 },
+        screenshotKey: null,
+        sent: false,
+        deadline: setTimeout(() => {
+          if (entry.sent)
+            live.current.sendWsMessage({ type: "ai_cancel", id: promptId });
+          finish(promptId, {
+            message:
+              "The diagnosis took longer than 10 minutes and was stopped. Try again.",
+          });
+        }, DIAGNOSIS_DEADLINE_MS),
+      };
+      running.current.set(promptId, entry);
+      const contextRead = gatherDiagnosisContext({
         where: input.where,
         result: input.result,
         onSite: input.onSite,
         again: earlier?.applied === true,
         project,
-      }).then((context) => {
-        const entry = {
-          key,
-          sessionId,
-          input,
-          done: ["read" as const],
-          report: null,
-          ranAgain: false,
-          runs: { count: 0 },
-          screenshotKey: null,
-          deadline: setTimeout(() => {
-            live.current.sendWsMessage({ type: "ai_cancel", id: promptId });
-            finish(promptId, {
-              message:
-                "The diagnosis took longer than 10 minutes and was stopped. Try again.",
-            });
-          }, DIAGNOSIS_DEADLINE_MS),
-        };
-        running.current.set(promptId, entry);
+      });
+      const send = (context: Awaited<typeof contextRead>) => {
+        // Stopped meanwhile: nobody listens for an answer.
+        if (!running.current.has(promptId)) return;
+        entry.done = ["read"];
         setDiagnosis(key, {
           status: "running",
           done: entry.done,
@@ -199,8 +211,16 @@ export function useDiagnosis(): Diagnoser {
           });
           return;
         }
+        entry.sent = true;
         rememberDiagnosisSession(key, sessionId);
-      });
+      };
+      contextRead.then(send).catch((error: unknown) =>
+        finish(promptId, {
+          message:
+            "What the diagnosis needs could not be read, so nothing was diagnosed. Try again.",
+          details: error instanceof Error ? error.message : String(error),
+        }),
+      );
     },
     [codeClients, finish],
   );
@@ -241,7 +261,13 @@ export function useDiagnosis(): Diagnoser {
                 platformRunClient(live.current.client),
                 { names: [input.result.name], again: true },
                 { stopped: () => !running.current.has(promptId) },
-              ),
+              ).then((outcome) => {
+                if (outcome.status === "answered")
+                  for (const run of outcome.suite.results)
+                    if (run.name === input.result.name)
+                      diagnosisRanAgain(entry.key, run.id);
+                return outcome;
+              }),
             onRunStarted: () => {
               entry.ranAgain = true;
               setDiagnosis(entry.key, {
@@ -294,7 +320,8 @@ export function useDiagnosis(): Diagnoser {
   useEffect(
     () => () => {
       for (const promptId of [...running.current.keys()]) {
-        live.current.sendWsMessage({ type: "ai_cancel", id: promptId });
+        if (running.current.get(promptId)?.sent === true)
+          live.current.sendWsMessage({ type: "ai_cancel", id: promptId });
         finish(promptId, { message: "The diagnosis was stopped." });
       }
     },

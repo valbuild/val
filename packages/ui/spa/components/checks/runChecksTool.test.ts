@@ -43,6 +43,7 @@ describe("run_checks", () => {
       { names: ["front page"] },
       {
         readProposal: async () => reads.shift() ?? reads[0],
+        build: async () => null,
         client,
         sleep: async () => {
           slept++;
@@ -73,6 +74,7 @@ describe("run_checks", () => {
             error: "Type error in a.tsx",
           },
         }),
+        build: async () => null,
         client,
       },
     );
@@ -92,10 +94,62 @@ describe("run_checks", () => {
       {},
       {
         readProposal: async () => ({ serverBuild: null }),
+        build: async () => null,
         client,
       },
     );
     expect(answer.isError).toBe(true);
     expect(JSON.stringify(answer.result)).toContain("not the site's");
+  });
+
+  test("starts the build itself: the Studio's own waits for the turn, which waits for this", async () => {
+    const { client, started } = server(passed);
+    let built = 0;
+    const answer = await runChecksTool(
+      {},
+      {
+        // Built only once somebody asks for it.
+        readProposal: async (): Promise<Proposal> => ({
+          staged: {
+            files: ["a.tsx"],
+            inputs: "i2",
+            buildRequired: built === 0,
+          },
+          serverBuild: null,
+        }),
+        build: async () => {
+          built++;
+          return null;
+        },
+        client,
+        sleep: async () => {},
+      },
+    );
+    expect(built).toBe(1);
+    expect(started).toHaveLength(1);
+    expect(answer.isError).toBe(false);
+  });
+
+  test("a build that would not start is the answer, at once", async () => {
+    const { client, started } = server(passed);
+    const answer = await runChecksTool(
+      {},
+      {
+        readProposal: async (): Promise<Proposal> => ({
+          staged: { files: ["a.tsx"], inputs: "i2", buildRequired: true },
+          serverBuild: null,
+        }),
+        build: async () => ({
+          error: "Val Build does not build this project.",
+        }),
+        client,
+        sleep: async () => {},
+      },
+    );
+    expect(started).toHaveLength(0);
+    expect(answer.isError).toBe(true);
+    expect(JSON.stringify(answer.result)).toContain(
+      "Val Build does not build this project.",
+    );
   });
 });

@@ -97,7 +97,11 @@ export function PlatformChecksView({
         setRun({ status: "could-not-start", names, message: outcome.message });
         return;
       }
-      setRun({ status: "idle" });
+      setRun(
+        outcome.status === "gave-up"
+          ? { status: "gave-up", names }
+          : { status: "idle" },
+      );
       await load();
     },
     [client, load],

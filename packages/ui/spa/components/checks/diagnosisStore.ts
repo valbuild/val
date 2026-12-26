@@ -48,6 +48,30 @@ export function setDiagnosis(key: string, state: DiagnosisState): void {
   for (const listener of listeners) listener();
 }
 
+/*
+ * Which runs of a check its diagnosis is about: the failure it was asked
+ * about, and the runs it made on the way. A later failure is another one,
+ * which the report, and its fix, say nothing of.
+ */
+const about = new Map<string, Set<string>>();
+
+/** A diagnosis of `run` starts: what was said of earlier runs is not of it. */
+export function diagnosisIsAbout(key: string, run: string): void {
+  about.set(key, new Set([run]));
+}
+
+export function diagnosisRanAgain(key: string, run: string): void {
+  about.get(key)?.add(run);
+}
+
+/** The diagnosis to show under `run`: one that runs, or one about it. */
+export function diagnosisUnder(key: string, run: string): DiagnosisState {
+  const state = diagnosisOf(key);
+  return state.status === "running" || about.get(key)?.has(run) === true
+    ? state
+    : IDLE;
+}
+
 export function subscribeDiagnoses(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -58,13 +82,14 @@ export function subscribeDiagnoses(listener: () => void): () => void {
 /** For tests. */
 export function resetDiagnoses(): void {
   states.clear();
+  about.clear();
   for (const listener of listeners) listener();
 }
 
-export function useDiagnosisState(key: string): DiagnosisState {
+export function useDiagnosisState(key: string, run: string): DiagnosisState {
   return useSyncExternalStore(
     subscribeDiagnoses,
-    () => diagnosisOf(key),
+    () => diagnosisUnder(key, run),
     () => IDLE,
   );
 }

@@ -63,6 +63,38 @@ function startSite(): Promise<{
           200,
           page(`<h1>Noisy</h1>`, `console.error("expected noise");`),
         );
+      case "/console-twice":
+        return html(
+          200,
+          page(
+            `<h1>Noisy</h1>`,
+            `console.error("expected noise"); console.error("expected noise");`,
+          ),
+        );
+      case "/worker":
+        return html(
+          200,
+          page(
+            `<p id="out"></p>`,
+            `(async () => {
+               try {
+                 const registration = await navigator.serviceWorker.register("/worker.js");
+                 if (registration) await navigator.serviceWorker.ready;
+               } catch {}
+               document.getElementById("out").textContent = "Ready";
+             })();`,
+          ),
+        );
+      case "/worker.js":
+        res.writeHead(200, { "content-type": "text/javascript" });
+        res.end(
+          `self.addEventListener("install", (event) => event.waitUntil(fetch("/api/from-worker", { method: "POST" })));`,
+        );
+        return;
+      case "/api/from-worker":
+        res.writeHead(201);
+        res.end();
+        return;
       case "/order":
         return html(
           200,
@@ -338,6 +370,34 @@ describe("runChecks", () => {
       expect(byName(run, "/nothing/*").failure?.kind).toBe("no-page");
       expect(byName(run, "/missing").failure?.kind).toBe("status");
       expect(site.seen.some((s) => s.path === "/blog/first")).toBe(true);
+    } finally {
+      await site.close();
+    }
+  });
+
+  test("two names with one slug, a global pattern, and a service worker that posts", async () => {
+    const site = await startSite();
+    try {
+      const run = ran(
+        await runChecks({
+          root: path.join(__dirname, "__fixtures__", "guards"),
+          url: site.url,
+          resultsDir,
+          playwright,
+          chromiumPath,
+        }),
+      );
+      // Each failure has a screenshot of its own.
+      const shots = ["Front page", "front-page"].map(
+        (name) => byName(run, name).screenshot,
+      );
+      expect(shots.every((shot) => shot !== null)).toBe(true);
+      expect(new Set(shots).size).toBe(2);
+      // Allowed the second time as the first.
+      expect(byName(run, "the same noise twice").status).toBe("passed");
+      // The check may not write, and neither may the site's worker for it.
+      expect(byName(run, "a service worker that posts").status).toBe("passed");
+      expect(site.seen.some((s) => s.path === "/api/from-worker")).toBe(false);
     } finally {
       await site.close();
     }

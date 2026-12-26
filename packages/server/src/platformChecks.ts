@@ -286,9 +286,15 @@ export async function readPlatformSuite(input: {
   );
 }
 
+/** Still to answer: running, or `queued`, waiting for one of Val's browsers. */
+export function isPendingSuite(suite: Pick<PlatformSuiteJson, "state">) {
+  return suite.state === "queued" || suite.state === "running";
+}
+
 /**
- * Poll a suite until it is no longer running, or `timeoutMs` passes (then
- * its last state, still `running`). A suite in free mode stops at 3 minutes.
+ * Poll a suite until it has answered, or `timeoutMs` passes (then its last
+ * state, still pending: {@link isPendingSuite}). A suite in free mode stops
+ * at 3 minutes.
  */
 export async function waitForPlatformSuite(input: {
   contentUrl: string;
@@ -308,7 +314,7 @@ export async function waitForPlatformSuite(input: {
   const deadline = now() + (input.timeoutMs ?? 6 * 60_000);
   for (;;) {
     const read = await readPlatformSuite(input);
-    if (read.status === "error" || read.suite.state !== "running") return read;
+    if (read.status === "error" || !isPendingSuite(read.suite)) return read;
     if (now() >= deadline) return read;
     await sleep(input.intervalMs ?? 1_500);
   }

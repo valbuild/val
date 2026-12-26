@@ -3325,6 +3325,14 @@ export function useAI(
           } else {
             void runChecksTool(message.arguments, {
               readProposal: () => codeClients.proposals.get(proposalName),
+              build: async () => {
+                const outcome = await proposalBuildControl(
+                  proposalBuildRef.current,
+                ).start();
+                return outcome.status === "failed"
+                  ? { error: outcome.message }
+                  : null;
+              },
               client: platformRunClient(valClient),
             }).then((answer) => answerToolCall(messageId, toolCallId, answer));
           }

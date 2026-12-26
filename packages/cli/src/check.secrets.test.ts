@@ -201,4 +201,10 @@ describe("a run on Val's platform, printed", () => {
     expect(code).toBe(2);
     expect(plain()).toMatch(/browser service did not answer/);
   });
+
+  test("a suite still queued, or running, checked nothing yet: it exits 2, never 0", () => {
+    expect(printPlatformSuite(suite({ state: "queued" }))).toBe(2);
+    expect(plain()).toMatch(/Nothing was checked/);
+    expect(printPlatformSuite(suite({ state: "running" }))).toBe(2);
+  });
 });

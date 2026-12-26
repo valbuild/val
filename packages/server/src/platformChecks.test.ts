@@ -13,7 +13,7 @@ import {
 
 const target = { contentUrl: "https://content.example", project: "acme/site" };
 
-const suite = (state: "running" | "done") => ({
+const suite = (state: "queued" | "running" | "done") => ({
   id: "6f9619ff-8b86-4d01-b42d-00cf4fc964ff",
   state,
   reason: null,
@@ -76,9 +76,9 @@ test("a run starts at /v1/{org}/{project}/checks/runs, with the app's key and th
   ]);
 });
 
-test("waiting polls until the suite is no longer running", async () => {
+test("waiting polls until the suite has answered, queued or running", async () => {
   const f = fake(
-    [200, { suite: suite("running") }],
+    [200, { suite: suite("queued") }],
     [200, { suite: suite("running") }],
     [200, { suite: suite("done") }],
   );

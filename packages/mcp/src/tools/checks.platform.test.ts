@@ -53,7 +53,7 @@ const SUITE = {
   ],
 };
 
-async function proxyDeps() {
+async function proxyDeps(proposal?: string) {
   const { depsFor } = setup();
   const deps = await depsFor({
     auth: {
@@ -71,6 +71,17 @@ async function proxyDeps() {
     apiKey: "key-1",
     project: "acme/site",
     valContentUrl: "https://content.example",
+    ...(proposal
+      ? {
+          proposal: {
+            name: proposal,
+            branch: `val/p/${proposal}`,
+            commit: null,
+            modules: {},
+            files: {},
+          },
+        }
+      : {}),
   };
   return { ...deps, config };
 }
@@ -84,8 +95,10 @@ describe("checks tools on a deployed app", () => {
     headers: Record<string, string>;
   }>;
   let fetchSpy: jest.SpyInstance;
+  let suites: unknown[];
   beforeEach(() => {
     calls = [];
+    suites = [SUITE];
     fetchSpy = jest
       .spyOn(global, "fetch")
       .mockImplementation(async (url, init) => {
@@ -115,7 +128,7 @@ describe("checks tools on a deployed app", () => {
             site: SUITE.results,
             proposal: null,
             failingProposals: [],
-            suites: [SUITE],
+            suites,
             usage: { runsThisWeek: 1, freeRunsPerWeek: 100 },
           }),
           { status: 200 },
@@ -153,5 +166,25 @@ describe("checks tools on a deployed app", () => {
         method: "GET",
       }),
     ]);
+  });
+
+  test("get_check_results in a proposal reads the proposal's, and never one that has not answered", async () => {
+    const name = "0123456789abcdef0123";
+    const target = { kind: "proposal", name };
+    suites = [
+      { ...SUITE, target, state: "queued", results: [], url: null },
+      { ...SUITE, url: "https://the-site.example/" },
+      { ...SUITE, target, url: "https://the-proposal.example/" },
+    ];
+    const res = await tool("get_check_results").handler(
+      {},
+      await proxyDeps(name),
+    );
+    expect(calls[0]?.url).toBe(
+      `https://content.example/v1/acme/site/checks?proposal=${name}`,
+    );
+    expect(JSON.stringify(res)).toContain(
+      "against https://the-proposal.example/",
+    );
   });
 });
