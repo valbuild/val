@@ -97,6 +97,24 @@ test.describe("signed out, on a phone", () => {
       new URL((await authorize).url()).searchParams.get("redirect_to"),
     ).toContain("/val");
   });
+
+  /**
+   * The dialog takes the focus when it opens, as a dialog should: radix looks
+   * for something in it to focus and passes over links, and "Log in" is a
+   * link, so what it focuses is the dialog box itself. Nobody can act on the
+   * box, so the browser's focus ring around all of it is only noise. On an
+   * iPhone it was a blue outline around the whole form, on every sign-in.
+   */
+  test("there is no focus ring around the dialog", async ({ page }) => {
+    await openSignedOut(page);
+    const dialog = page.getByRole("dialog");
+    // Focused, or the ring would be absent for a reason that proves nothing.
+    await expect(dialog).toBeFocused();
+    // The browser's own ring is `auto`. Tailwind's `outline-none` is not
+    // `none` but a transparent `solid`, which forced-colors mode can still show.
+    await expect(dialog).toHaveCSS("outline-style", "solid");
+    await expect(dialog).toHaveCSS("outline-color", "rgba(0, 0, 0, 0)");
+  });
 });
 
 test.describe("signed out, on a desktop", () => {
