@@ -144,18 +144,27 @@ function startSite(): Promise<{
 let playwright: LoadedPlaywright;
 
 /**
- * The container's own Chromium, when there is one, as `playwright.config.ts`
- * finds it: Playwright's pinned build is not always the one installed.
+ * The browser the checks run in here: the container's own Chromium, as
+ * `playwright.config.ts` finds it (Playwright's pinned build is not always
+ * the one installed); else Playwright's (undefined) where it is installed;
+ * else the machine's Chrome, which is what CI's Test job has.
  */
-const chromiumPath = fs.existsSync("/opt/pw-browsers/chromium")
-  ? "/opt/pw-browsers/chromium"
-  : undefined;
+function chromiumPathOf(playwright: LoadedPlaywright): string | undefined {
+  const container = "/opt/pw-browsers/chromium";
+  if (fs.existsSync(container)) return container;
+  if (fs.existsSync(playwright.chromium.executablePath())) return undefined;
+  return ["/usr/bin/google-chrome", "/usr/bin/chromium"].find((path) =>
+    fs.existsSync(path),
+  );
+}
+let chromiumPath: string | undefined;
 let resultsDir: string;
 
 beforeAll(() => {
   const found = findPlaywright(path.resolve(__dirname, "..", ".."));
   if (found.status !== "found") throw new Error(found.message);
   playwright = found.playwright;
+  chromiumPath = chromiumPathOf(playwright);
 });
 
 beforeEach(() => {
