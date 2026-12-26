@@ -521,6 +521,9 @@ function DocReview({
   const unchangedCount = doc.fields.length - changed.length;
   const fieldsRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
+  // Room below the page, so a flip can keep a field in place on a version
+  // too short to scroll that far.
+  const tailRef = useRef<HTMLDivElement>(null);
   // Side by side needs the width the preview takes, so one or the other.
   const effectiveLayout: DiffLayout = preview ? "inline" : layout;
   const compareOption: { value: Side; label: string } = {
@@ -562,7 +565,16 @@ function DocReview({
     if (!el) return;
     const offset =
       el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    scroller.scrollTop += offset - was.offset;
+    const want = scroller.scrollTop + offset - was.offset;
+    // Near the bottom of a page, the shorter version could not scroll as far,
+    // and the field jumped down by the difference: 270 px became 358.
+    const tail = tailRef.current;
+    if (tail) {
+      const room =
+        scroller.scrollHeight - scroller.clientHeight - tail.offsetHeight;
+      tail.style.height = `${Math.max(0, want - room)}px`;
+    }
+    scroller.scrollTop = want;
   }, [side]);
   const comparing = preview && side === "compare";
   // A phone has room for one: with Preview on, it is the page. Compare needs
@@ -874,6 +886,7 @@ function DocReview({
                   onPick={(id) => onActiveChange({ id, from: "page" })}
                 />
               </div>
+              <div ref={tailRef} aria-hidden />
             </div>
           )}
           {!showList && active !== null && active.from !== "link" && (
@@ -1018,7 +1031,21 @@ function ChangeSheet({
       aria-label={`Change ${number}: ${field.label}`}
       className="flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-border-float bg-bg-float shadow-[0_-8px_24px_rgb(0_0_0/0.35)]"
     >
-      <div className="flex items-center gap-1 px-3 pb-1 pt-2">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-3 scrollbar-slim">
+        <DiffFields
+          fields={[field]}
+          layout={layout}
+          summaries={false}
+          onLabelClick={(f) => onEdit(f.id)}
+          renderValue={renderValue}
+        />
+      </div>
+      {/*
+       * At the bottom edge, not the top: the sheet is as tall as its change,
+       * so a row along its top moved with every ‹ › and the next tap missed.
+       * Here it sits on the toolbar and stays put.
+       */}
+      <div className="flex shrink-0 items-center gap-1 border-t border-border-float px-3 py-1">
         <span className="grid h-5 min-w-5 place-items-center rounded-full bg-sky-500 px-1 text-[0.625rem] font-semibold text-white">
           {number}
         </span>
@@ -1036,15 +1063,6 @@ function ChangeSheet({
             <X size={14} />
           </IconButton>
         </span>
-      </div>
-      <div className="min-h-0 overflow-y-auto px-3 pb-3 scrollbar-slim">
-        <DiffFields
-          fields={[field]}
-          layout={layout}
-          summaries={false}
-          onLabelClick={(f) => onEdit(f.id)}
-          renderValue={renderValue}
-        />
       </div>
     </section>
   );
