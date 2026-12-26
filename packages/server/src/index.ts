@@ -18,6 +18,7 @@ export type {
   ExternalFile,
   ExternalIssue,
   ExternalKeyPage,
+  ExternalOptionFor,
   ExternalRecords,
   ExternalResult,
   ExternalSearchHit,
@@ -293,3 +294,4 @@ export type {
   PatchStoreProblem,
   ReadPatchStoreResult,
 } from "./patchStore";
+export type { ExternalCallOpts } from "./externalRegistry";

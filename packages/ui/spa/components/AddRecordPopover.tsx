@@ -29,6 +29,8 @@ import {
 } from "./designSystem/tooltip";
 import { RouteForm } from "./RouteForm";
 import { useEmptyOf } from "../hooks/useEmptyOf";
+import { useNewKeyCheck } from "../hooks/useExternalRecords";
+import { NewKeyRefused } from "./NewKeyRefused";
 
 export function AddRecordPopover({
   path,
@@ -76,7 +78,8 @@ export function AddRecordPopover({
     }
   }, [defaultOpen]);
   const emptyOf = useEmptyOf();
-  const onSubmit = useCallback(
+  const keyCheck = useNewKeyCheck(path);
+  const addEntry = useCallback(
     (key: string) => {
       const schema = "data" in schemaAtPath ? schemaAtPath.data : null;
       if (schema === null) {
@@ -109,6 +112,7 @@ export function AddRecordPopover({
     },
     [addPatch, navigate, schemaAtPath, path, emptyOf],
   );
+  const onSubmit = (key: string) => keyCheck.whenFree(key, () => addEntry(key));
 
   if (
     !("data" in shallowSourceAtPath) ||
@@ -182,6 +186,7 @@ export function AddRecordPopover({
             />
           </>
         )}
+        <NewKeyRefused message={keyCheck.message} />
       </PopoverContent>
     </Popover>
   );

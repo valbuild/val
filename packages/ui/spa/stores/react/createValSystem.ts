@@ -1,7 +1,7 @@
 import { reportFinishedAtThisAddress } from "../../proposals/finishedProposal";
-import type { ModuleFilePath, PatchId } from "@valbuild/core";
+import type { Json, ModuleFilePath, PatchId } from "@valbuild/core";
 import { Internal } from "@valbuild/core";
-import type { ValClient } from "@valbuild/shared/internal";
+import { type ValClient } from "@valbuild/shared/internal";
 import { statSnapshotOf } from "./statSnapshotOf";
 import { manifestAnswerOf } from "../manifestSource";
 import { createSystem, type System } from "../createSystem";
@@ -19,7 +19,7 @@ import {
   type ImportRegistry,
   type ReloadStudio,
 } from "../buildCode";
-import type { JsonEntryResult } from "./jsonEntriesBatch";
+import { chunkJsonEntryKeys, type JsonEntryResult } from "./jsonEntriesBatch";
 import {
   isRecord,
   jsonOrUndefined,
@@ -477,6 +477,53 @@ export function createValSystem(
       return results;
     },
 
+    externalStore: {
+      keys: async (moduleFilePath, { cursor, limit }) => {
+        const res = await client("/external/keys", "GET", {
+          query: {
+            path: moduleFilePath,
+            cursor: cursor ?? undefined,
+            limit,
+          },
+        });
+        return res.status === 200
+          ? {
+              status: "success",
+              value: { keys: res.json.keys, cursor: res.json.cursor },
+            }
+          : externalFailure(res);
+      },
+      entries: async (moduleFilePath, keys) => {
+        const value = new Map<string, Json>();
+        for (const chunk of chunkJsonEntryKeys(keys)) {
+          const res = await client("/external/entries", "GET", {
+            query: {
+              path: moduleFilePath,
+              keys: chunk,
+            },
+          });
+          if (res.status !== 200) return externalFailure(res);
+          for (const { key, content } of res.json.entries) {
+            if (content !== null) value.set(key, content);
+          }
+        }
+        return { status: "success", value };
+      },
+      search: async (moduleFilePath, { text, cursor, limit }) => {
+        const res = await client("/external/search", "GET", {
+          query: {
+            path: moduleFilePath,
+            text,
+            cursor: cursor ?? undefined,
+            limit,
+          },
+        });
+        return res.status === 200
+          ? { status: "success", value: res.json.search }
+          : externalFailure(res);
+      },
+    },
+
     mode: options?.mode,
 
     ...(options?.requestPublish !== undefined
@@ -494,6 +541,22 @@ export function createValSystem(
      */
     publishPatches: async (request) =>
       publishOutcomeOf(await requestSave(client, request)),
+
+    publishExternal: async (patchIds) => {
+      const res = await client("/external/publish", "POST", {
+        body: { patchIds },
+      });
+      return res.status === 200
+        ? {
+            status: "published",
+            patchIds: res.json.published,
+            kept: res.json.kept,
+            ...(res.json.headVersion !== undefined
+              ? { headVersion: res.json.headVersion }
+              : {}),
+          }
+        : { status: "error", message: res.json.message };
+    },
 
     discardPatches: async (patchIds) => {
       if (patchIds.length === 0) {
@@ -763,5 +826,25 @@ function savedPatchesOf(json: SavedPatches): SavedPatches {
     ...(json.headVersion !== undefined
       ? { headVersion: json.headVersion }
       : {}),
+  };
+}
+
+/** Why a store did not answer, in an editor's words. */
+function externalFailure(res: { status: number | null; json: object }): {
+  status: "error";
+  message: string;
+  retryable: boolean;
+} {
+  return {
+    status: "error",
+    message:
+      res.status === null
+        ? "Your site did not answer."
+        : "The store for it did not answer.",
+    // The adapter's own word, where it said; a request that never reached the
+    // site is worth making again.
+    retryable:
+      res.status === null ||
+      ("retryable" in res.json && res.json.retryable === true),
   };
 }

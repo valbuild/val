@@ -698,6 +698,14 @@ function mockOf(target: HttpTarget) {
       });
     },
 
+    /** The next commit fails on the content service's side, with `message`. */
+    async failNextCommit(message: string): Promise<void> {
+      await control(target, "fail-next-commit", {
+        method: "POST",
+        body: { message },
+      });
+    },
+
     /** The text a commit wrote for one module, or null if no commit touched it. */
     async committedSource(moduleFilePath: string): Promise<string | null> {
       const res = await control<{ content: string | null }>(

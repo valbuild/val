@@ -196,6 +196,16 @@ export function Module({
     title: description.title,
   };
 
+  /*
+   * Inside an external record that is `.readonly()`: its entries are the app's to
+   * write, and the server refuses an edit to one.
+   */
+  const inReadonlyRecord =
+    moduleSchema?.type === "record" &&
+    moduleSchema.external !== undefined &&
+    moduleSchema.readonly === true;
+  const cannotWrite = localeAccess.level !== "write" || inReadonlyRecord;
+
   /** The record tools, beside the title. */
   const tools = !isMediaGallery && (
     <div className="shrink-0 flex gap-2 items-center">
@@ -214,7 +224,7 @@ export function Module({
         variant={"module"}
         // Read-only by its schema, a permission or its language: the page
         // shows it, and its heading offers no way to change it either.
-        readonly={schema.readonly === true || localeAccess.level !== "write"}
+        readonly={schema.readonly === true || cannotWrite}
       />
     </div>
   );
@@ -349,9 +359,7 @@ export function Module({
                   path={path}
                   schema={schema}
                   ignoreHidden
-                  readonly={
-                    localeAccess.level !== "write" || lockAbove.readonly
-                  }
+                  readonly={cannotWrite || lockAbove.readonly}
                 />
               )}
             </>

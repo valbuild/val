@@ -375,6 +375,11 @@ export function engineSchemaKey(schema: SerializedSchema | undefined): string {
       found.push(at);
       return;
     }
+    if (node.type === "record" && node.external !== undefined) {
+      // Its entries are the store's, and its Source a marker.
+      found.push(`${at}!external`);
+      return;
+    }
     if (node.type === "object") {
       for (const [key, item] of Object.entries(node.items)) {
         walk(item, `${at}/${JSON.stringify(key)}`);
@@ -401,8 +406,16 @@ export function engineSchemaKey(schema: SerializedSchema | undefined): string {
  */
 export type ModuleView = {
   readonly at: ModuleAt;
-  /** What every read of the module walks. */
+  /**
+   * What every read of the module walks. For an `.external()` record: the
+   * entries read so far, as an ordinary record, with the edits applied. Its
+   * own Source is a marker with nothing in it to edit, and this is what lets
+   * a field, a preview and a check read an entry of it as any other. Never
+   * all of them, so an entry that is not here is {@link isUnread}, not absent.
+   */
   readonly source: Json;
+  /** Entries of an external record that were asked for, and are not there. */
+  readonly missing: ReadonlySet<string>;
   /** The schema it was computed with, the module's `SchemaStore` object. */
   readonly schema: SerializedSchema | undefined;
   /** Entries the chain made unreadable: an edit that does not fit them. */
@@ -481,7 +494,11 @@ export function viewOf(
   baseEntries: ReadonlyMap<string, Json> | undefined,
   schema: SerializedSchema | undefined,
   resolved: ResolvedEntries,
+  missing: ReadonlySet<string> = NONE_MISSING,
 ): ModuleView {
+  if (Internal.isExternal(at.content.source)) {
+    return externalViewOf(at, baseEntries, schema, resolved, missing);
+  }
   const content = at.content;
   const source = content.source;
   const entryErrors = new Map<
@@ -493,7 +510,7 @@ export function viewOf(
       (baseEntries === undefined || baseEntries.size === 0)) ||
     !isJsonObject(source)
   ) {
-    return { at, source, schema, entryErrors };
+    return { at, source, schema, entryErrors, missing: NONE_MISSING };
   }
   let filled: Record<string, Json> | null = null;
   const fill = (key: string) => {
@@ -521,7 +538,87 @@ export function viewOf(
   for (const key of baseEntries?.keys() ?? []) {
     if (!content.entries.has(key)) fill(key);
   }
-  return { at, source: filled ?? source, schema, entryErrors };
+  return {
+    at,
+    source: filled ?? source,
+    schema,
+    entryErrors,
+    missing: NONE_MISSING,
+  };
+}
+
+const NONE_MISSING: ReadonlySet<string> = new Set();
+
+/** {@link viewOf}, for an external record: see {@link ModuleView.source}. */
+function externalViewOf(
+  at: ModuleAt,
+  baseEntries: ReadonlyMap<string, Json> | undefined,
+  schema: SerializedSchema | undefined,
+  resolved: ResolvedEntries,
+  missing: ReadonlySet<string>,
+): ModuleView {
+  const entryErrors = new Map<
+    string,
+    { patchId: PatchId | undefined; message: string }
+  >();
+  const source: Record<string, Json> = {};
+  const put = (key: string, value: Json) =>
+    // Defined, not assigned: a store can have a key named `__proto__`.
+    Object.defineProperty(source, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  for (const [key, state] of at.content.entries) {
+    let read: EntryContent;
+    if (state.kind === "waiting") {
+      const base = baseEntries?.get(state.from);
+      if (base !== undefined) {
+        read = resolveHeld(key, state, base, resolved);
+      } else if (missing.has(state.from)) {
+        read = resolveEntry(key, state, () => undefined);
+      } else {
+        continue;
+      }
+    } else {
+      read = resolveEntry(key, state, () => undefined);
+    }
+    if (read.kind === "error") {
+      entryErrors.set(key, { patchId: read.patchId, message: read.message });
+    } else if (read.kind === "content") {
+      put(key, read.content);
+    }
+  }
+  for (const [key, content] of baseEntries ?? []) {
+    if (!at.content.entries.has(key)) put(key, content);
+  }
+  return { at, source, schema, entryErrors, missing };
+}
+
+/**
+ * Whether an entry of an external record is one nothing is known of yet: a
+ * read of it is what asks the store.
+ */
+export function isUnread(view: ModuleView, key: string): boolean {
+  if (!Internal.isExternal(view.at.content.source)) return false;
+  if (isJsonObject(view.source) && Object.hasOwn(view.source, key)) {
+    return false;
+  }
+  if (view.entryErrors.has(key)) return true;
+  const from = fetchKeyOf(view, key);
+  return from !== undefined && !view.missing.has(from);
+}
+
+/** {@link resolveAt}, over a view: an external record's unread entries too. */
+export function readAt(view: ModuleView, modulePath: string): Resolved {
+  if (Internal.isExternal(view.at.content.source)) {
+    const key = Internal.splitModulePath(modulePath as never)[0];
+    if (key !== undefined && isUnread(view, key)) {
+      return { status: "needs-entry", key };
+    }
+  }
+  return resolveAt(view.source, modulePath);
 }
 
 /**

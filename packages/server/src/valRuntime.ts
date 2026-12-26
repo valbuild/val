@@ -36,6 +36,13 @@ export type ValRuntime = {
    */
   authorize(session: string | undefined): boolean;
   /**
+   * Who that session is, for an external record's adapter
+   * (`ExternalCtx.author`), or `null` when it names nobody: a local server
+   * without accounts, or a session {@link authorize} refuses. Absent on a
+   * runtime that has no sessions at all (the demo's, in a tab).
+   */
+  authorOf?(session: string | undefined): string | null;
+  /**
    * Whether a request carrying this token may read the draft: a token Val
    * Build signed for this project (`val_project`), with `audience` -- the
    * site's root, `<origin>/` -- as its audience, and `val:read`. It is what
@@ -114,6 +121,14 @@ export function valRuntime(
   const ops = createValOps(valModules, options);
   const runtime: ValRuntime = {
     ops,
+    authorOf(session) {
+      const auth = sessionAuth(session, {
+        valSecret: options.valSecret,
+        requiresAuth: ops.requiresAuth,
+        verifyJwt,
+      });
+      return "id" in auth ? auth.id : null;
+    },
     authorize(session) {
       const auth = sessionAuth(session, {
         valSecret: options.valSecret,
@@ -155,6 +170,9 @@ function differences(a: ValServerConfig, b: ValServerConfig): string[] {
   };
   check("valContentUrl", a.valContentUrl === b.valContentUrl);
   check("config", sameValue(a.config, b.config));
+  // By identity: a registry holds functions, which compare equal as JSON
+  // whatever they do, so two different sets of adapters would share a runtime.
+  check("external", a.external === b.external);
   if (a.mode === "fs" && b.mode === "fs") {
     check("cwd", a.cwd === b.cwd);
   } else if (a.mode === "memory" && b.mode === "memory") {

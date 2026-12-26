@@ -10,16 +10,11 @@ import {
   ValidationError,
   ValidationFix,
 } from "@valbuild/core";
-import type { Patch, ReadonlyJSONValue } from "@valbuild/core/patch";
+import type { Patch } from "@valbuild/core/patch";
 import {
-  applyChain,
-  baseModuleContent,
-  entryState,
   isStudioFix,
-  resolveEntry,
   richTextImageSchema,
   traverseSchemaSource,
-  type PatchRecord,
 } from "@valbuild/shared/internal";
 import {
   createFixPatch,
@@ -31,7 +26,9 @@ import {
   extractImageMetadata,
   extractVideoMetadata,
 } from "./extractMetadata";
+import type { ExternalCallOpts } from "./externalRegistry";
 import type { FixFiles } from "./fixFiles";
+import { isEntries, jsonEntriesAt, type ChainPatch } from "./jsonEntriesAt";
 import { galleryEntryOf } from "./galleryEntryKey";
 import { getValidationErrorFileRef } from "./getValidationErrorFileRef";
 import { fallbackRefOf } from "./remoteHostCheck";
@@ -48,6 +45,8 @@ import {
   type Sources,
   type ValOps,
 } from "./ValOps";
+
+export { jsonEntriesAt };
 
 /**
  * The Studio's full check, one module at a time: what `/validate` and
@@ -72,66 +71,9 @@ export type StudioCheckInput = {
    * Absent: base.
    */
   chain?: readonly ChainPatch[];
+  /** Who is asking, for the stores behind external records. */
+  external?: ExternalCallOpts;
 };
-
-/** One patch of the chain a check is at: `OrderedPatches["patches"]`. */
-type ChainPatch = PatchRecord & { readonly path: ModuleFilePath };
-
-/**
- * A `.jsonValues()` record's entries as `chain` leaves them, through the
- * engine the head uses (`applyChain`, `resolveEntry`), so `/validate` sees
- * an entry as `/json` serves it to the Studio. Base content for an entry the
- * chain did not touch, so a check reads what is IN every entry, not its
- * marker. An entry set to `null` is kept: `null` is its content.
- *
- * `undefined` for any other module. An entry that cannot be read is left
- * out, and the check reads its file, as it always did.
- */
-export async function jsonEntriesAt(
-  ops: ValOps,
-  schemas: Schemas,
-  moduleFilePath: ModuleFilePath,
-  chain: readonly ChainPatch[] = [],
-): Promise<Record<string, Json> | undefined> {
-  const serialized = schemas[moduleFilePath]?.["executeSerialize"]();
-  if (serialized?.type !== "record" || serialized.jsonValues !== true) {
-    return undefined;
-  }
-  const base = await ops.baseModule(moduleFilePath);
-  if (base === null || !isEntries(base.source)) {
-    return undefined;
-  }
-  const baseRecord: Record<string, unknown> = base.source;
-  const { module } = applyChain(
-    baseModuleContent(base.source),
-    chain.filter((patch) => patch.path === moduleFilePath),
-    serialized,
-  );
-  if (!isEntries(module.source)) {
-    return undefined;
-  }
-  const entries: Record<string, Json> = {};
-  for (const key of Object.keys(module.source)) {
-    const state = entryState(module, key);
-    let baseContent: ReadonlyJSONValue | undefined;
-    if (state?.kind === "waiting") {
-      const read = await ops.baseJsonEntry(
-        moduleFilePath,
-        baseRecord,
-        state.from,
-      );
-      if ("message" in read) {
-        continue;
-      }
-      baseContent = read.content;
-    }
-    const read = resolveEntry(key, state, () => baseContent);
-    if (read.kind === "content") {
-      entries[key] = read.content as Json;
-    }
-  }
-  return entries;
-}
 
 /** The module's source with its entries filled in, for a fix inside one. */
 function withJsonEntries(
@@ -193,6 +135,7 @@ export async function checkModuleForStudio(
     undefined,
     [moduleFilePath],
     jsonEntries ? { [moduleFilePath]: jsonEntries } : undefined,
+    input.external,
   );
   const moduleErrors = validation.errors[moduleFilePath];
   if (moduleErrors?.invalidSource) {
@@ -354,12 +297,6 @@ function mediaDirOf(
     return undefined;
   }
   return { type: schema.mediaType, dir: schema.dir, entries: source };
-}
-
-function isEntries(source: unknown): source is Record<string, unknown> {
-  return (
-    typeof source === "object" && source !== null && !Array.isArray(source)
-  );
 }
 
 /**
@@ -954,6 +891,7 @@ export async function fixForStudio(
     undefined,
     [moduleFilePath],
     jsonEntries ? { [moduleFilePath]: jsonEntries } : undefined,
+    input.external,
   );
   const found = await findError(
     ops,

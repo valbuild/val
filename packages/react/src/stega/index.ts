@@ -10,6 +10,8 @@ export {
   type Resolvable,
   type JsonEntryContentOf,
   type RouteValueOf,
+  type ReadableInBrowser,
+  type ServerOnlyRecordHasNoHooks,
   type StegaOfRichTextSource,
   type File,
   type Image,

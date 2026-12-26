@@ -765,6 +765,8 @@ type State = {
    * The canary could not be published (503)." Cleared once used.
    */
   failNextSeal: string | null;
+  /** The next `POST /commit` is answered 500 with this, and records nothing. */
+  failNextCommit: string | null;
   /**
    * Make the patch endpoints answer 500, as a content service that THROWS
    * does: `save` is `POST /patches`, `read` is `GET /applicable/patches`.
@@ -868,6 +870,7 @@ function emptyState(): State {
     aiSessionSha256: true,
     publishJobsEnabled: false,
     failNextSeal: null,
+    failNextCommit: null,
     failPatches: { save: false, read: false },
     publishTokens: new Set(),
     publishRequests: new Map(),
@@ -1871,6 +1874,12 @@ const commit: Handler = async (req, res) => {
   const body = await readJsonBody<CommitBody>(req);
   if (!body) {
     json(res, 400, { message: "Invalid commit body" });
+    return;
+  }
+  if (state.failNextCommit !== null) {
+    const message = state.failNextCommit;
+    state.failNextCommit = null;
+    json(res, 500, { message });
     return;
   }
   const recorded = recordCommit(body);
@@ -5685,6 +5694,12 @@ const controlPlane: Handler = async (req, res, url) => {
   if (action === "fail-next-seal" && req.method === "POST") {
     const body = await readJsonBody<{ message?: string }>(req);
     state.failNextSeal = body?.message ?? null;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "fail-next-commit" && req.method === "POST") {
+    const body = await readJsonBody<{ message?: string }>(req);
+    state.failNextCommit = body?.message ?? null;
     json(res, 200, { ok: true });
     return;
   }

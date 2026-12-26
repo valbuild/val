@@ -1,9 +1,13 @@
 import {
   Internal,
   RecordSchema,
+  type ModuleFilePath,
   type Schema,
   type SelectorSource,
+  type ValExternalModule,
+  type ValModule,
 } from "@valbuild/core";
+import { stegaEncode } from "../stega/stegaEncode";
 
 /*
  * `.jsonValues()` records, as the readers meet them. Moved here from the
@@ -78,4 +82,86 @@ export function getJsonEntryStegaRoot(
     // Where a `.component()` of the entry's objects lives: see `stegaEncode`.
     instance: schema["item"],
   };
+}
+
+// #region external records
+
+/**
+ * Is this a module whose root record is `.external()`: entries in the app's
+ * store, read through its adapter rather than from the bundle?
+ */
+export function isExternalModule(
+  value: unknown,
+): value is ValModule<SelectorSource> {
+  return (
+    Internal.isValModule(value) &&
+    Internal.isExternal(Internal.getSource(value))
+  );
+}
+
+/**
+ * The external module a reader was handed, itself or through a view of it
+ * (`s.view()`), or `null`: a view is a pointer, and has no source to ask.
+ */
+export function viewedExternalModule(
+  selector: unknown,
+): ValModule<SelectorSource> | null {
+  const module = Internal.viewHandleModule(selector) ?? selector;
+  return isExternalModule(module) ? module : null;
+}
+
+/** The file an external module is defined in: what its adapter is bound to. */
+export function externalModulePath(
+  module: ValExternalModule | ValModule<SelectorSource>,
+): ModuleFilePath {
+  const path = Internal.getValPath(module);
+  if (path === undefined) {
+    throw new Error(
+      "This is not a Val module: pass the default export of a .val.ts file.",
+    );
+  }
+  return Internal.splitModuleFilePathAndModulePath(path)[0];
+}
+
+/**
+ * One external entry, edit-tagged the way a `.jsonValues()` entry is: its
+ * path is `<module>?p="<key>"`, which is what the Studio opens on a click.
+ */
+export function encodeExternalEntry(
+  module: ValModule<SelectorSource>,
+  key: string,
+  content: unknown,
+  encode: boolean,
+) {
+  return stegaEncode(content, {
+    disabled: !encode,
+    root: getJsonEntryStegaRoot(module, key),
+  });
+}
+
+/**
+ * A whole external record, as `fetchVal` gives it back: the entries by key in
+ * the order the store listed them, edit-tagged like any record.
+ *
+ * Each entry is defined, not assigned, so one keyed `__proto__` is an entry --
+ * which is also why they are encoded one by one rather than as one record:
+ * `stegaEncode` builds a record with `res[key] = ...`. A plain object, because
+ * a Server Component can pass no other kind to a Client Component.
+ * Typed as what `stegaEncode` returns, as every reader's encoded value is.
+ */
+export function encodeExternalRecord(
+  module: ValModule<SelectorSource>,
+  entries: Iterable<readonly [key: string, content: unknown]>,
+  encode: boolean,
+): ReturnType<typeof stegaEncode> {
+  const record: Record<string, unknown> = {};
+  for (const [key, content] of entries) {
+    Object.defineProperty(record, key, {
+      value: encodeExternalEntry(module, key, content, encode),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return record;
 }

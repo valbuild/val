@@ -525,8 +525,8 @@ fixture and asserts the hops. What it is guarding:
   infers `unknown`, and fails at the use rather than at the call.
 - **The `Selector<T>` arm for `ExternalRecordSrc` must be `GenericSelector<T>`,
   not `GenericSelector<ExternalRecordSrc>`.** The marker carries the item type,
-  the label and the readonly flag as phantom parameters; widening the arm throws
-  all three away, and the adapter contract silently becomes untypeable from the
+  the label, the readonly flag and who may read it as phantom parameters;
+  widening the arm throws them all away, and the adapter contract silently becomes untypeable from the
   schema.
 
 **The source marker cannot be a `SourceObject`.** `SourceObject` reserves
@@ -544,6 +544,57 @@ plain record where the schema says external (`InlineEntriesFor`). Validation is
 what reports them, per key, as an `external:upload` fix — and that fix is
 deliberately NOT applied by a blanket `val validate --fix`, because applying it
 writes to a live store.
+
+**`modules()` in `val.modules.ts` keeps each module's type, and the server entry
+points read the external labels back off it.** `ValModules<Def>` is what makes
+`initValServer(valModules, config)` a type error when a registered module is
+`.external("posts", "public")` and `config.external` does not bind `posts`
+(`ExternalOptionFor` in `externalRecords.ts`, `ExternalLabelsOfModules` in core's
+`modules.ts`). Three things about it are easy to break without noticing:
+
+- **Widening `modules()`'s return type back to plain `ValModules` turns the
+  check off everywhere**, with a green typecheck, because a project of unknown
+  modules is asked for nothing (the `string extends L` arm). The same is true of
+  one annotation in an app: `const m: ValModules = modules(...)`, or a registry
+  annotated as plain `ExternalRecords`. Both are pinned as known holes in
+  `externalOption.test.ts`.
+- **It only sees what the compiler saw.** A JavaScript project and `val validate`
+  get nothing from it. The server's startup check stands behind it:
+  `findExternalSetupErrors` (`externalSetup.ts`) makes every unbound
+  `.external(label, access)` module a module error naming the label, through
+  `ValOps.getModuleErrors`, so the two opt-out annotations above fail at
+  startup instead of reading as an empty record.
+- **The entry points must stay generic over `Modules`.** Typing the parameter as
+  `ValModules` again compiles, and drops the requirement for every app.
+
+`externalOption.test.ts` in `packages/tanstack` and `packages/next` typechecks a
+small project against the real entry points and reads the diagnostics back; it
+is the only thing that would notice any of the three.
+
+**A registry carries its bindings on a `Symbol.for` key, not in a module-scoped
+map.** `defineExternal` is reached through `@valbuild/server/internal` (by way
+of a framework package, because that entry is light enough for every page's
+path) and read through `@valbuild/server`'s data layer. Those are two entries of
+one package, built separately, so a `WeakMap` in `externalRegistry.ts` could
+exist twice and the server would find no bindings at all. `EXTERNAL_REGISTRY`
+is shared across copies the way core's module symbols are.
+
+**A cache a suspending hook fills cannot live in React state.** `useVal` of an
+external record suspends, and when nothing above it has committed yet (a page
+hydrating with no `<Suspense>` of its own) React discards the state of the
+whole tree and starts again: a store made in `ValProvider`'s `useState` was new
+on every try, and asked the server again each time, without end. The browser's
+is a module-level one per page load (`browserExternalStore`); the server's is
+per request, where a suspended task keeps its context.
+
+**An entry key is the STORE's, so every map of keys is a `Map`.** A store can
+have a row called `constructor`, `valueOf` or `__proto__`, and a plain object
+answers `key in obj` and `obj[key]` for those with `Object.prototype`'s
+members: a read of a missing `valueOf` returned a function, which then failed
+as JSON. `ExternalBinding.get` returns a `Map` and reads the adapter's answer
+with `Object.hasOwn`; `put` hands the adapter a null-prototype object. Keep it
+that way in everything that holds external keys -- `externalRegistry.test.ts`
+drives all four names.
 
 ## Patches
 

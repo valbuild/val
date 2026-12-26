@@ -5,8 +5,8 @@ const { entry, modules } = defineExternal<{ q: string }>({
   around: (run) => run({ q: "" }),
 });
 
-export default modules({
-  posts: entry(postsVal, {
+export default modules([
+  entry(postsVal, {
     keys: async ({ cursor, limit }, { tx }) => {
       void tx;
       void cursor;
@@ -28,4 +28,4 @@ export default modules({
     },
     search: false,
   }),
-});
+]);

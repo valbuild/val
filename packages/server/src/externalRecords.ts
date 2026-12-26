@@ -1,21 +1,31 @@
+import {
+  createExternalBinding,
+  createExternalRegistry,
+  serializedSchemaOf,
+  EXTERNAL_REGISTRY,
+  type AdapterOfAnyModule,
+  type ExternalBinding,
+  type ExternalRegistry,
+} from "./externalRegistry";
 import type {
   ExternalItemOf,
   ExternalLabelOf,
+  ExternalLabelsOfModules,
   ExternalReadonlyOf,
-  ExternalRecordSrc,
   InferValModuleType,
   Json,
   JsonOf,
   ModuleFilePath,
-  ValModule,
+  ValExternalModule,
+  ValModules,
 } from "@valbuild/core";
 
 /**
  * The type surface of an external record's adapter.
  *
- * Nothing here runs: phase 0 is the contract, and the registry that executes it
- * arrives with the read endpoints. What the contract has to get right now is the
- * shape, because every adapter written against it is a compatibility promise.
+ * The contract an adapter author reads. The machinery that calls an adapter
+ * -- retry, transaction scope, checking what comes back -- is in
+ * `externalRegistry.ts`, so this file stays readable as one.
  *
  * Four kinds of method, and each is required or not for one reason:
  *
@@ -137,7 +147,17 @@ export type ExternalAuthor = {
  */
 export type ExternalCtx<Tx> = {
   moduleFilePath: ModuleFilePath;
-  /** Who is editing. Anything richer is the adapter's to resolve. */
+  /**
+   * The editor this call is for. Anything richer is the adapter's to resolve.
+   *
+   * ABSENT for a visitor -- and then, for a record its schema calls
+   * `"public"`, the answer is PUBLIC: `useVal` reads it from the browser, so
+   * whatever `keys` and `get` return without an
+   * `author` anyone can read, entry by entry, whether or not a page shows it.
+   * A store with unlisted or scheduled rows leaves them out unless there is an
+   * `author`. The keys and the cursor of such a call are the visitor's own
+   * input too: pass them as query parameters, never as query text.
+   */
   author?: ExternalAuthor;
   /**
    * 1 on the first call, 2 on the first retry.
@@ -232,7 +252,7 @@ export type ExternalFile = {
 
 // #region the adapter
 
-type AnyExternalModule = ValModule<ExternalRecordSrc>;
+type AnyExternalModule = ValExternalModule;
 
 /** Read methods. Always required. */
 type ReadMethods<Item, Tx> = {
@@ -367,12 +387,64 @@ export type AdapterFor<M extends AnyExternalModule, Tx> = ReadMethods<
     : WriteMethods<ItemOfModule<M>, Tx>);
 
 declare const BoundTag: unique symbol;
-/** What `entry()` returns: a module and its adapter, checked against each other. */
-export type BoundExternalRecord<M> = { readonly [BoundTag]: M };
-
-export type ExternalRecords = {
-  readonly __brand: "ExternalRecords";
+/**
+ * What `entry()` returns: a module and its adapter, checked against each other.
+ *
+ * The `BoundTag` slot is type-only (it never has a value, hence optional), so
+ * `modules()` can read the module type back off it. The binding is what the
+ * server calls.
+ */
+export type BoundExternalRecord<M> = {
+  readonly [BoundTag]?: M;
+  readonly binding: ExternalBinding;
 };
+
+declare const BoundLabels: unique symbol;
+/**
+ * What `modules([ ... ])` returns: the project's adapters, by label.
+ *
+ * `Label` is the union of the labels it binds, so an entry point that knows
+ * which labels a project's modules declare can require exactly those - see
+ * {@link ExternalOptionFor}. It is one property per label rather than a bare
+ * union on purpose: a registry that binds MORE than is asked for is still
+ * accepted, and one that binds less is reported as a missing property, which
+ * names the label that is missing.
+ *
+ * The default is the widest instantiation: `ExternalRecords` on its own is "a
+ * registry, of whatever", and it is accepted wherever a specific one is asked
+ * for. So annotating a registry as plain `ExternalRecords` erases what it binds
+ * and opts out of the check, exactly as annotating `val.modules.ts` as plain
+ * `ValModules` does. Leave both to be inferred.
+ */
+export type ExternalRecords<Label extends string = string> = {
+  readonly __brand: "ExternalRecords";
+  /** Type-only, so it never has a value: the labels this registry binds. */
+  readonly [BoundLabels]?: { readonly [L in Label]: true };
+  /** What the server calls. See `externalRegistryOf`. */
+  readonly [EXTERNAL_REGISTRY]: ExternalRegistry;
+};
+
+/**
+ * The `external` option of an entry point that was given `Modules`.
+ *
+ * Required, and required to bind every label, when the project registers a
+ * `.external(label, access)` module; optional when it registers none, so a project
+ * that does not use external records is asked for nothing.
+ *
+ * It is read off the TYPE of `val.modules.ts`, so it only sees what the
+ * compiler saw. A JavaScript project, or a `val.modules.ts` annotated as plain
+ * `ValModules`, is not checked here at all.
+ *
+ * @example
+ * // val.modules.ts registers a module that is .external("posts", "public")
+ * initValServer(valModules, { ...config });           // error: 'external' is missing
+ * initValServer(valModules, { ...config, external }); // ok, if it binds "posts"
+ */
+export type ExternalOptionFor<Modules extends ValModules> = [
+  ExternalLabelsOfModules<Modules>,
+] extends [never]
+  ? { external?: ExternalRecords }
+  : { external: ExternalRecords<ExternalLabelsOfModules<Modules>> };
 
 export type ExternalBuilder<Tx> = {
   /**
@@ -391,22 +463,21 @@ export type ExternalBuilder<Tx> = {
   ): BoundExternalRecord<M>;
 
   /**
-   * Collect the bindings. The key must equal the schema's own `.external(label)`.
+   * Collect the bindings. What each is called is in its module's schema
+   * (`.external(label, access)`), so it is not said again here.
    */
-  modules<E extends Record<string, BoundExternalRecord<AnyExternalModule>>>(
-    entries: E & {
-      [K in keyof E]: E[K] extends BoundExternalRecord<
-        infer M extends AnyExternalModule
-      >
-        ? ExternalLabelOf<InferValModuleType<M>> extends K
-          ? E[K]
-          : BoundExternalRecord<
-              ValModule<ExternalRecordSrc<unknown, K & string>>
-            >
-        : never;
-    },
-  ): ExternalRecords;
+  modules<E extends readonly BoundExternalRecord<AnyExternalModule>[]>(
+    entries: E,
+  ): ExternalRecords<BoundLabelOf<E[number]>>;
 };
+
+/** The label of a binding, or of each in a union of them. */
+type BoundLabelOf<B> =
+  B extends BoundExternalRecord<infer M>
+    ? M extends AnyExternalModule
+      ? ExternalLabelOf<InferValModuleType<M>>
+      : never
+    : never;
 
 export type ExternalDefinition<Tx> = {
   /**
@@ -434,7 +505,11 @@ export type ExternalDefinition<Tx> = {
     | { attempts: number; backoff?: (attempt: number) => number }
     | ((attempt: number, issue: ExternalIssue) => number | false);
 
-  /** Fired after a publish, so an app that caches can purge what changed. */
+  /**
+   * Fired when a publish has written entries, so an app that caches can purge
+   * them. Twice for a publish that also removes some: they are deleted last,
+   * after the rest of the site's content is committed.
+   */
   onPublished?: (event: {
     label: string;
     keys: string[];
@@ -460,18 +535,49 @@ export type ExternalDefinition<Tx> = {
  *   around: (run) => sql.begin(run),
  * });
  *
- * export default modules({
- *   posts: entry(postsVal, { keys, get, put, delete: del, search: false }),
- * });
+ * export default modules([
+ *   entry(postsVal, { keys, get, put, delete: del, search: false }),
+ * ]);
  *
  * @example a store with no transaction
  * const { entry, modules } = defineExternal();
  */
 export function defineExternal<Tx = never>(
-  definition?: ExternalDefinition<Tx>,
+  definition: ExternalDefinition<Tx> = {},
 ): ExternalBuilder<Tx> {
-  void definition;
-  throw new Error(
-    "defineExternal is not implemented yet: phase 0 lands the contract, the registry that executes it arrives with the read endpoints.",
-  );
+  return {
+    entry: <M extends AnyExternalModule>(
+      module: M,
+      adapter: AdapterFor<M, Tx>,
+    ): BoundExternalRecord<M> => {
+      const found = serializedSchemaOf(module);
+      if (found === null) {
+        throw new Error(
+          "entry() was given something that is not a Val module. Pass the module's default export, e.g. entry(postsVal, { ... }).",
+        );
+      }
+      const forAnyModule: AdapterOfAnyModule<Tx> = adapter;
+      return {
+        binding: createExternalBinding<Tx>({
+          moduleFilePath: found.moduleFilePath,
+          schema: found.schema,
+          adapter: forAnyModule,
+          definition,
+        }),
+      };
+    },
+    modules: (entries) => {
+      if (!Array.isArray(entries)) {
+        throw new Error(
+          "modules() takes a list: modules([entry(postsVal, { ... })]). The label is read from each module's schema.",
+        );
+      }
+      return {
+        __brand: "ExternalRecords",
+        [EXTERNAL_REGISTRY]: createExternalRegistry(
+          entries.map((bound) => bound.binding),
+        ),
+      };
+    },
+  };
 }
