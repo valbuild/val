@@ -40,8 +40,8 @@ export type Focus =
  *
  * The Changes badge in the heading does not explain anything: it GOES. It
  * opens every change, quietens the fields that did not change, and takes the
- * reader to the first one, outlined; the badge becomes "‹ 1 of 4 ›" to step
- * through the rest, and ✕ puts the page back. Review of the whole publish is
+ * reader to the first one; a "‹ 1 of 4 ›" bar is held at the bottom
+ * while stepping, to go through the rest, and ✕ puts the page back. Review of the whole publish is
  * the top bar's, so the page does not offer it again. The assistant points at
  * changes the same way, with its own list.
  */
@@ -83,6 +83,7 @@ export function PrototypeEditor({
       ? focusIds[Math.min(index, focusIds.length - 1)]
       : null;
   const go = (to: number) => setStep({ key: focusKey, index: to });
+  const stepping = focusIds !== null && focusIds.length > 0;
 
   // Taken there, and shown where it is. Again on every step, and when the
   // assistant points somewhere else.
@@ -94,12 +95,14 @@ export function PrototypeEditor({
     );
     if (!el) return;
     el.scrollIntoView({ behavior: "smooth", block: "center" });
+    // A wash that fades, not a border that stays: arriving is the signal,
+    // and the bar beside an open change already says which fields changed.
     el.animate(
       [
-        { boxShadow: "0 0 0 6px rgb(14 165 233 / 0.45)" },
-        { boxShadow: "0 0 0 6px rgb(14 165 233 / 0)" },
+        { backgroundColor: "rgb(14 165 233 / 0.12)" },
+        { backgroundColor: "rgb(14 165 233 / 0)" },
       ],
-      { duration: 1100, easing: "ease-out" },
+      { duration: 1200, easing: "ease-out" },
     );
   }, [current, focusKey]);
 
@@ -123,20 +126,22 @@ export function PrototypeEditor({
             </span>
           )}
           <span className="ml-auto">
-            {focusIds !== null && focusIds.length > 0 ? (
-              <ChangeStepper
-                index={Math.min(index, focusIds.length - 1)}
-                count={focusIds.length}
-                byAssistant={focus?.by === "assistant"}
-                onGo={go}
-                onClose={() => onFocusChange(null)}
-              />
-            ) : changed.length > 0 ? (
+            {changed.length > 0 ? (
               <button
                 type="button"
-                onClick={() => onFocusChange({ by: "badge" })}
-                title="Go to what changed since it was published"
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-float px-2 text-xs text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+                onClick={() => onFocusChange(stepping ? null : { by: "badge" })}
+                aria-pressed={stepping}
+                title={
+                  stepping
+                    ? "Stop showing changes"
+                    : "Go to what changed since it was published"
+                }
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs",
+                  stepping
+                    ? "border-sky-500/60 bg-sky-500/10 text-fg-primary"
+                    : "border-border-float text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary",
+                )}
               >
                 <GitCompareArrows size={13} aria-hidden />
                 Changes
@@ -167,7 +172,6 @@ export function PrototypeEditor({
                 field.change !== undefined && (focused || opened.has(field.id))
               }
               quiet={focusIds !== null && !focused}
-              current={current === field.id}
               onToggle={() => toggleOpen(field.id)}
               onRevert={() =>
                 setReverted((prev) => new Set(prev).add(field.id))
@@ -177,6 +181,28 @@ export function PrototypeEditor({
           );
         })}
       </div>
+      {stepping && (
+        /*
+         * Held at the bottom while stepping, like a find bar: "next" stays
+         * under the thumb wherever the last change left you, and it covers
+         * nothing a field needs. Not the top, where the desktop's floating
+         * bar would hide it and a field's own buttons sit. Sticky at the END
+         * of the page, so it rides along the bottom edge of what scrolls.
+         * `md:` clears the desktop's floating status bar, which the page
+         * scrolls under; on a phone the card itself is what scrolls.
+         */
+        <div className="pointer-events-none sticky bottom-3 z-20 mt-8 flex justify-center md:bottom-16">
+          <span className="pointer-events-auto rounded-md bg-bg-primary shadow-lg shadow-black/40">
+            <ChangeStepper
+              index={Math.min(index, focusIds.length - 1)}
+              count={focusIds.length}
+              byAssistant={focus?.by === "assistant"}
+              onGo={go}
+              onClose={() => onFocusChange(null)}
+            />
+          </span>
+        </div>
+      )}
     </article>
   );
 }
@@ -248,7 +274,6 @@ function EditorField({
   field,
   open,
   quiet,
-  current,
   onToggle,
   onRevert,
   onOpenReview,
@@ -257,8 +282,6 @@ function EditorField({
   open: boolean;
   /** Changes are showing and this field has none: step back. */
   quiet: boolean;
-  /** The change the stepper is on. */
-  current: boolean;
   onToggle: () => void;
   onRevert: () => void;
   onOpenReview: () => void;
@@ -269,7 +292,6 @@ function EditorField({
       className={cn(
         "relative scroll-my-24 rounded-md transition-opacity",
         quiet && "opacity-45 hover:opacity-100",
-        current && "outline outline-2 outline-offset-8 outline-sky-500/70",
       )}
       data-field-id={field.id}
     >
@@ -289,19 +311,22 @@ function EditorField({
           </span>
         )}
         {change !== undefined && (
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-expanded={open}
-            title={open ? "Hide what changed" : "Show what changed"}
-            className="inline-flex h-5 items-center gap-1 rounded-full bg-sky-500/10 px-1.5 text-[0.6875rem] text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-sky-500" aria-hidden />
-            Changed
-          </button>
-        )}
-        {open && change !== undefined && (
-          <span className="ml-auto">
+          <span className="ml-auto flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onToggle}
+              aria-pressed={open}
+              aria-label={open ? "Hide what changed" : "Show what changed"}
+              title={open ? "Hide what changed" : "Show what changed"}
+              className={cn(
+                "grid h-7 w-7 place-items-center rounded-md",
+                open
+                  ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                  : "text-fg-secondary-alt hover:bg-bg-float-raised hover:text-fg-primary",
+              )}
+            >
+              <GitCompareArrows size={14} aria-hidden />
+            </button>
             <ChangeAuthors
               change={change}
               actions={[
