@@ -7,7 +7,7 @@ export const EXTERNAL_VAL_EXTENSION_TAG = "external" as const;
 
 /**
  * Type-level-only slots. Declared here rather than reusing `PhantomType`
- * (`source/index.ts`) because three separate facts have to ride along, and that
+ * (`source/index.ts`) because four separate facts have to ride along, and that
  * helper carries one.
  *
  * None of them exist at runtime: `c.external()` produces `{ _type: "external" }`
@@ -16,6 +16,25 @@ export const EXTERNAL_VAL_EXTENSION_TAG = "external" as const;
 declare const ExternalItem: unique symbol;
 declare const ExternalLabel: unique symbol;
 declare const ExternalReadonly: unique symbol;
+declare const ExternalAccessSlot: unique symbol;
+
+/**
+ * Who may read an external record's entries, said by the schema
+ * (`.external(label, access)`), because Val answers a page's hooks from a
+ * public endpoint and nobody could see that by reading the schema.
+ *
+ * - `"public"`: anyone. `useVal` and `useValKey` read it in the browser, so
+ *   whatever its adapter answers without an `author` is published, whether or
+ *   not a page shows it.
+ * - `"server-only"`: the app's server. The hooks refuse it (a type error) and
+ *   the public endpoint does not answer for it. Not "private": a page can
+ *   still render what `fetchVal` reads to anyone.
+ */
+export type ExternalAccess = "public" | "server-only";
+
+export function isExternalAccess(value: unknown): value is ExternalAccess {
+  return value === "public" || value === "server-only";
+}
 
 /**
  * The source of a record whose entries live behind an adapter — a database, an
@@ -24,19 +43,21 @@ declare const ExternalReadonly: unique symbol;
  * This is what `c.external()` returns, and it is the counterpart of the
  * `c.json(() => import(...))` marker a `.jsonValues()` entry carries: a value
  * that says "the content is not here" without saying anything about what is.
- * The schema says *which* adapter (`.external("posts")`); this says *that* the
+ * The schema says *which* adapter (`.external("posts", "public")`); this says *that* the
  * entries are elsewhere, which is what every source-walking consumer needs to
  * know without holding a schema.
  *
- * Three phantom parameters, each earning its place:
+ * Four phantom parameters, each earning its place:
  *
  * - `T` — the item type. Without it `c.define` would return a module whose type
  *   is "a marker", the item type would be gone, and an adapter could not be
  *   typed from the schema at all.
- * - `L` — the label from `.external(label)`, so a binding can be checked against
+ * - `L` — the label from `.external(label, access)`, so a binding can be checked against
  *   the schema that declared it.
  * - `RO` — whether the schema said `.readonly()`, which decides whether the
  *   adapter must implement writes or is forbidden from doing so.
+ * - `A` — who may read it ({@link ExternalAccess}), which decides whether a
+ *   page's hooks accept the module.
  *
  * The defaults are the WIDEST instantiation on purpose: the bare name appears in
  * the `Source` and `SelectorSource` unions, and every narrower instantiation has
@@ -47,12 +68,14 @@ export type ExternalRecordSrc<
   T = unknown,
   L extends string = string,
   RO extends boolean = boolean,
+  A extends ExternalAccess = ExternalAccess,
 > = {
   readonly [VAL_EXTENSION]: typeof EXTERNAL_VAL_EXTENSION_TAG;
 } & {
   readonly [ExternalItem]: T;
   readonly [ExternalLabel]: L;
   readonly [ExternalReadonly]: RO;
+  readonly [ExternalAccessSlot]: A;
 };
 
 /**
@@ -67,10 +90,11 @@ export function external<
   T = never,
   L extends string = string,
   RO extends boolean = false,
->(): ExternalRecordSrc<T, L, RO> {
+  A extends ExternalAccess = ExternalAccess,
+>(): ExternalRecordSrc<T, L, RO, A> {
   return {
     [VAL_EXTENSION]: EXTERNAL_VAL_EXTENSION_TAG,
-  } as unknown as ExternalRecordSrc<T, L, RO>;
+  } as unknown as ExternalRecordSrc<T, L, RO, A>;
 }
 
 export function isExternal(obj: unknown): obj is ExternalRecordSrc {
@@ -101,6 +125,10 @@ export type ExternalLabelOf<S> =
 export type ExternalReadonlyOf<S> =
   S extends ExternalRecordSrc<unknown, string, infer RO> ? RO : never;
 
+/** Who the schema behind an external record says may read it. */
+export type ExternalAccessOf<S> =
+  S extends ExternalRecordSrc<unknown, string, boolean, infer A> ? A : never;
+
 /**
  * The source of an external record as it may be WRITTEN.
  *
@@ -117,7 +145,8 @@ export type ExternalRecordWritableSrc<
   Key extends string = string,
   L extends string = string,
   RO extends boolean = boolean,
-> = ExternalRecordSrc<Item, L, RO> | Record<Key, Item>;
+  A extends ExternalAccess = ExternalAccess,
+> = ExternalRecordSrc<Item, L, RO, A> | Record<Key, Item>;
 
 /**
  * Is this module source an external record that still has entries written

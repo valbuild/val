@@ -208,6 +208,7 @@ export class PatchStore {
       patchId: PatchId,
       moduleFilePath: ModuleFilePath | undefined,
     ): boolean;
+    isExternal(moduleFilePath: ModuleFilePath): boolean;
   } | null = null;
   /**
    * Patches whose module the project does not have: the file was renamed or
@@ -822,12 +823,20 @@ export class PatchStore {
           false),
     );
     if (gone.length === 0) return;
-    const shipped = baseMoved
-      ? gone
-      : gone.filter((patchId) => this.publishedIds.has(patchId));
-    const discarded = baseMoved
-      ? []
-      : gone.filter((patchId) => !this.publishedIds.has(patchId));
+    /*
+     * No base moves for an external record: its entries are in the app's store.
+     * Published or discarded, the answer is the same, to read them again --
+     * so the base moving for the REST of a publish says nothing of these.
+     */
+    const isShipped = (patchId: PatchId) => {
+      const moduleFilePath = this.recordModuleOf(patchId);
+      const external =
+        moduleFilePath !== undefined &&
+        this.appliedSource?.isExternal(moduleFilePath) === true;
+      return this.publishedIds.has(patchId) || (baseMoved && !external);
+    };
+    const shipped = gone.filter(isShipped);
+    const discarded = gone.filter((patchId) => !isShipped(patchId));
     if (shipped.length > 0) {
       this.forgetPublished(shipped);
       /*

@@ -1,3 +1,15 @@
+import type {
+  ExternalBinding,
+  ExternalCallOpts,
+  ExternalRegistry,
+} from "./externalRegistry";
+import type { ExternalIssue } from "./externalRecords";
+import { STORE_ONLY } from "./externalReads";
+import {
+  alreadyLive,
+  planExternalPublish,
+  type ExternalStep,
+} from "./externalPublish";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -146,6 +158,8 @@ export type ValServerOptions = {
   apiKey?: string;
   project?: string;
   config: ValConfig;
+  /** The project's external-record adapters; see `externalRegistryOf`. */
+  external?: ExternalRegistry;
   /**
    * The framework binding this server runs under, and its version: shown in
    * the Studio's version list (`/versions`) and nowhere else. Absent where no
@@ -322,6 +336,9 @@ type SaveAnswer = Awaited<ReturnType<ValServer["/save"]["POST"]>>;
  * have their own `dir` for any collection that wants somewhere else.
  */
 const FILES_DIRECTORY = "/public/val";
+
+const NO_PUBLISH_JOB =
+  "This deployment cannot prepare a publish job for this project.";
 
 /**
  * `/validate` and `/validate/fix` on a platform without the full check (a
@@ -720,6 +737,78 @@ const valServerParts = (
       verifyJwt,
     });
 
+  /**
+   * The session check and the binding every `/external/*` request needs.
+   * Session-checked like `/json`: a store read is a draft read, and a
+   * visitor's page never asks for one over HTTP.
+   */
+  const externalRequest = (
+    cookies: Partial<Record<"val_session", string>>,
+    path: string,
+  ):
+    | { binding: ExternalBinding; opts: ExternalCallOpts }
+    | { response: { status: 401 | 404; json: { message: string } } } => {
+    const auth = getAuth(cookies);
+    if (auth.error) {
+      return { response: { status: 401, json: { message: auth.error } } };
+    }
+    if (isHttpOps(serverOps) && !("id" in auth && auth.id !== null)) {
+      return { response: { status: 401, json: { message: "Unauthorized" } } };
+    }
+    const binding = serverOps.externalBinding(path as ModuleFilePath);
+    if (binding === null) {
+      return {
+        response: {
+          status: 404,
+          json: {
+            message: `'${path}' is not an external record with an adapter.`,
+          },
+        },
+      };
+    }
+    return {
+      binding,
+      opts: externalOptsOf(auth),
+    };
+  };
+
+  /** Who an adapter is called for. */
+  const externalOptsOf = (
+    auth: ReturnType<typeof getAuth>,
+  ): ExternalCallOpts =>
+    "id" in auth && typeof auth.id === "string"
+      ? { author: { id: auth.id } }
+      : {};
+
+  /**
+   * An adapter that could not answer, in the editor's terms: it is the app's
+   * own store, so neither Val's outage nor the editor's mistake. Whether
+   * Try again is offered is the adapter's call (`retryable`); the store's own
+   * words go under details.
+   */
+  const externalError = (
+    binding: ExternalBinding,
+    what: "list" | "read" | "count" | "search",
+    issue: ExternalIssue,
+  ) => {
+    const verb =
+      what === "list"
+        ? "list the entries of"
+        : what === "read"
+          ? "read entries of"
+          : what === "count"
+            ? "count the entries of"
+            : "search";
+    return {
+      status: 502 as const,
+      json: {
+        message: `Could not ${verb} '${binding.label}': the app's store for it did not answer.`,
+        retryable: issue.retryable === true,
+        details: issue.message,
+      },
+    };
+  };
+
   const authorize = async (redirectTo: string) => {
     const token = crypto.randomUUID();
     const redirectUrl = new URL(redirectTo);
@@ -860,6 +949,37 @@ const valServerParts = (
     }
   };
 
+  /** Why this deployment cannot prepare a publish job, or `null`. */
+  const publishJobRefusal = async (): Promise<string | null> => {
+    // A fresh isolate's server has heard nothing yet: ask, rather than refuse.
+    if (isHttpOps(serverOps)) {
+      await serverOps.learnProjectExpectation();
+    }
+    if (
+      !isHttpOps(serverOps) ||
+      !serverOps.publishesAsJobs() ||
+      (serverOps.sourceMode() === "managed" && !serverOps.embedsSource())
+    ) {
+      return NO_PUBLISH_JOB;
+    }
+    return serverOps.publishRefusal()?.message ?? null;
+  };
+
+  /** The label of an external record one of these patches changes, or `null`. */
+  const externalAmong = async (
+    patchIds: readonly PatchId[],
+  ): Promise<string | null> => {
+    if (serverOps.external === null) return null;
+    const among = new Set(patchIds);
+    const chain = await serverOps.fetchPatches({ excludePatchOps: true });
+    for (const patch of chain.patches) {
+      if (!among.has(patch.patchId)) continue;
+      const binding = serverOps.externalBinding(patch.path);
+      if (binding !== null) return binding.label;
+    }
+    return null;
+  };
+
   /**
    * `/save`: the patches named (every pending one when `patchIds` is not
    * given) applied and committed -- to the working tree in fs mode, to the
@@ -907,7 +1027,7 @@ const valServerParts = (
       };
     }
     const { patchIds } = bodyRes.data;
-    const patches = await serverOps.fetchPatches({
+    const requested = await serverOps.fetchPatches({
       patchIds,
       excludePatchOps: false,
     });
@@ -934,6 +1054,26 @@ const valServerParts = (
         },
       };
     }
+    /*
+     * The edits to external records are not part of the commit: their entries
+     * are in the app's own store. See `externalPublish.ts` for the order.
+     */
+    const external = await planExternalPublish(
+      serverOps,
+      requested.patches,
+      externalOptsOf(auth),
+    );
+    /*
+     * Locally, a change to a store that cannot be published stays pending and
+     * the rest is saved: a database that is down must not stop every other
+     * edit from reaching its file. Everywhere else a publish is one thing.
+     */
+    const { failures } = external.plan;
+    const [cannot] = failures;
+    if (cannot !== undefined && !serverOps.patchesAreLocal) {
+      return { status: 400, json: { message: cannot.message, details: [] } };
+    }
+    const patches = { ...requested, patches: external.content };
     /*
      * Exactly the patches this request consumes, and the ONLY ones it may
      * delete afterwards.
@@ -1089,6 +1229,48 @@ const valServerParts = (
         },
       };
     }
+    const content = { ...analysis, ...patches };
+    const referenced = await external.plan.stillReferenced(content);
+    if (referenced.length > 0 && !serverOps.patchesAreLocal) {
+      return {
+        status: 400,
+        json: {
+          message: `${referenced[0].message} Nothing was published.`,
+          details: [],
+        },
+      };
+    }
+    // Local: what is saved is what runs, so nothing waits for a deploy.
+    const waiting = serverOps.patchesAreLocal
+      ? referenced
+      : await external.plan.waitForDeploy();
+    // Step 1 of 3. The commit is step 2, and the removals step 3.
+    const written = await external.plan.write(!serverOps.patchesAreLocal);
+    const stored = written.step;
+    const unwritten = [...failures, ...written.failures];
+    const stops = serverOps.patchesAreLocal
+      ? // Except what the rest needs: it would point at an entry nobody has.
+        await external.plan.neededBy(content, unwritten)
+      : unwritten[0];
+    if (stops) {
+      return { status: 500, json: { message: stops.message } };
+    }
+    /** For a failure from here on: the store was written, and says so. */
+    const live = alreadyLive(stored.published.length > 0);
+    /** What the answer says of the external records, once they are done. */
+    const storedAnswer = (removed: ExternalStep) => {
+      const published = [...stored.published, ...removed.published];
+      const kept = [
+        ...unwritten.map(({ patchIds, message }) => ({ patchIds, message })),
+        ...waiting,
+        ...stored.kept,
+        ...removed.kept,
+      ];
+      return {
+        ...(published.length > 0 ? { externalPublished: published } : {}),
+        ...(kept.length > 0 ? { kept } : {}),
+      };
+    };
     if (serverOps.patchesAreLocal) {
       /*
        * Writing the files is the one step that is not shared.
@@ -1139,7 +1321,7 @@ const valServerParts = (
             return {
               status: 400,
               json: {
-                message: "Failed to save files",
+                message: "Failed to save files" + live,
                 details: Object.entries(uploadRes.errors).map(
                   ([ref, error]) => ({
                     message: `Got error: ${error.message} in ${ref}`,
@@ -1178,7 +1360,7 @@ const valServerParts = (
           return {
             status: 400,
             json: {
-              message: "Failed to save files",
+              message: "Failed to save files" + live,
               details: Object.entries(saveRes.errors).map(([key, error]) => {
                 return {
                   message: `Got error: ${error} in ${key}`,
@@ -1196,7 +1378,7 @@ const valServerParts = (
        * and a host that publishes what it was handed should not be handed
        * files the store could not write.
        */
-      if (options.commitPrepared) {
+      if (options.commitPrepared && patches.patches.length > 0) {
         await options.commitPrepared({
           patchedSourceFiles: preparedCommit.patchedSourceFiles,
         });
@@ -1248,10 +1430,25 @@ const valServerParts = (
       }
       return {
         status: 200,
-        json: removed.length > 0 ? { removed } : {},
+        json: {
+          ...(removed.length > 0 ? { removed } : {}),
+          ...storedAnswer(await external.plan.remove()),
+        },
       };
     } else if (isHttpOps(serverOps)) {
       if (auth.error === undefined && auth.id) {
+        if (patches.patches.length === 0 && external.plan.any) {
+          // Nothing of the project's own: no commit.
+          const removedNow = await external.plan.remove();
+          const headVersion = removedNow.headVersion ?? stored.headVersion;
+          return {
+            status: 200,
+            json: {
+              ...storedAnswer(removedNow),
+              ...(headVersion !== undefined ? { headVersion } : {}),
+            },
+          };
+        }
         const message =
           body.message ||
           "Val CMS update (" +
@@ -1305,19 +1502,24 @@ const valServerParts = (
               json: {
                 isNotFastForward: true,
                 message:
-                  "Cannot commit: this is not the latest version of this branch",
+                  "Cannot commit: this is not the latest version of this branch" +
+                  live,
               },
             };
           }
           return {
             status: 400,
             json: {
-              message: commitRes.error.message,
+              message: commitRes.error.message + live,
               details: [],
             },
           };
         }
         // TODO: serverOps.markApplied(patchIds);
+        const removedNow = await external.plan.remove();
+        // The newest: the commit moved the chain, and then so did these.
+        const headVersion =
+          removedNow.headVersion ?? commitRes.headVersion ?? stored.headVersion;
         /*
          * The new head, back to the client that made it.
          *
@@ -1340,9 +1542,8 @@ const valServerParts = (
               ? { sourceFiles: preparedCommit.patchedSourceFiles }
               : {}),
             ...(managedBranch !== null ? { branch: managedBranch } : {}),
-            ...(commitRes.headVersion !== undefined
-              ? { headVersion: commitRes.headVersion }
-              : {}),
+            ...storedAnswer(removedNow),
+            ...(headVersion !== undefined ? { headVersion } : {}),
             ...(committedBinaries !== null
               ? {
                   binaryFiles: committedBinaries.files,
@@ -1707,6 +1908,7 @@ const valServerParts = (
         // The same chain `sources` was made from, for `.jsonValues()`
         // entries: not the newest, which a save since may have moved.
         chain: patchOps.patches,
+        external: externalOptsOf(auth),
       },
     };
   };
@@ -3454,6 +3656,184 @@ const valServerParts = (
     // can lazily load just the entry being opened, and the runtime can read draft
     // edits. With apply_patches (default true) pending patches for the entry are
     // replayed server-side; the Studio passes false and overlays its own.
+    // #region external records
+    // The STORE behind an `.external()` record: see "External records" in
+    // architecture/content-versions.md. The Studio applies its own chain.
+    "/external/keys": {
+      GET: async (req) => {
+        const found = externalRequest(req.cookies, req.query.path);
+        if ("response" in found) return found.response;
+        const { binding, opts } = found;
+        const res = await binding.keys(
+          { cursor: req.query.cursor ?? null, limit: req.query.limit },
+          opts,
+        );
+        if (res.status === "error") {
+          return externalError(binding, "list", res.error);
+        }
+        return {
+          status: 200,
+          json: {
+            path: binding.moduleFilePath,
+            keys: res.value.keys,
+            cursor: res.value.cursor,
+          },
+        };
+      },
+    },
+    "/external/entries": {
+      GET: async (req) => {
+        const found = externalRequest(req.cookies, req.query.path);
+        if ("response" in found) return found.response;
+        const { binding, opts } = found;
+        const res = await binding.get(req.query.keys, opts);
+        if (res.status === "error") {
+          return externalError(binding, "read", res.error);
+        }
+        return {
+          status: 200,
+          json: {
+            path: binding.moduleFilePath,
+            entries: req.query.keys.map((key) => ({
+              key,
+              content: res.value.get(key) ?? null,
+            })),
+          },
+        };
+      },
+    },
+    "/external/count": {
+      GET: async (req) => {
+        const found = externalRequest(req.cookies, req.query.path);
+        if ("response" in found) return found.response;
+        const { binding, opts } = found;
+        const res = await serverOps.externalCounts.read(
+          binding,
+          STORE_ONLY,
+          opts,
+        );
+        if (res.status === "error") {
+          return externalError(binding, "count", res.error);
+        }
+        return {
+          status: 200,
+          json: { path: binding.moduleFilePath, count: res.value },
+        };
+      },
+    },
+    /*
+     * The external records' part of a publish that is made as a JOB: content
+     * commits the job, long after this server answered, so it cannot put its
+     * commit between the two halves as `/save` does. Everything is written
+     * now, and that is safe exactly when the site as it runs does not use what
+     * is removed. When it does, nothing is written: a job takes every pending
+     * change, so the removal cannot be left for later either.
+     */
+    "/external/publish": {
+      POST: async (req) => {
+        const auth = getAuth(req.cookies);
+        if (auth.error) {
+          return { status: 401, json: { message: auth.error } };
+        }
+        if (isHttpOps(serverOps) && !("id" in auth && auth.id !== null)) {
+          return { status: 401, json: { message: "Unauthorized" } };
+        }
+        // Before anything is written: a deployment that cannot publish this
+        // project would refuse the job, with the store already changed.
+        const refusal = await publishJobRefusal();
+        if (refusal !== null) {
+          return { status: 409, json: { message: refusal } };
+        }
+        const chain = await serverOps.fetchPatches({
+          patchIds: req.body.patchIds,
+          excludePatchOps: false,
+        });
+        if (chain.error) {
+          return { status: 500, json: { message: chain.error.message } };
+        }
+        const external = await planExternalPublish(
+          serverOps,
+          chain.patches,
+          externalOptsOf(auth),
+        );
+        const [cannot] = external.plan.failures;
+        if (cannot !== undefined) {
+          return { status: 400, json: { message: cannot.message } };
+        }
+        const [referenced] = await external.plan.stillReferenced({
+          ...serverOps.analyzePatches(external.content, chain.commits, commit),
+          ...chain,
+          patches: external.content,
+        });
+        if (referenced !== undefined) {
+          return {
+            status: 400,
+            json: { message: `${referenced.message} Nothing was published.` },
+          };
+        }
+        const [used] = await external.plan.waitForDeploy();
+        if (used !== undefined) {
+          return {
+            status: 400,
+            json: {
+              message: `${used.message} Until then, discard the removal to publish the rest. Nothing was published.`,
+            },
+          };
+        }
+        const { step: stored, failures } = await external.plan.write(true);
+        if (failures.length > 0) {
+          return { status: 500, json: { message: failures[0].message } };
+        }
+        const removed = await external.plan.remove();
+        const headVersion = removed.headVersion ?? stored.headVersion;
+        return {
+          status: 200,
+          json: {
+            published: [...stored.published, ...removed.published],
+            kept: [...stored.kept, ...removed.kept],
+            ...(headVersion !== undefined ? { headVersion } : {}),
+          },
+        };
+      },
+    },
+    "/external/search": {
+      GET: async (
+        req,
+      ): Promise<z.infer<Api["/external/search"]["GET"]["res"]>> => {
+        const found = externalRequest(req.cookies, req.query.path);
+        if ("response" in found) return found.response;
+        const { binding, opts } = found;
+        const res = await binding.search(
+          {
+            text: req.query.text,
+            cursor: req.query.cursor ?? null,
+            limit: req.query.limit,
+          },
+          opts,
+        );
+        if (res.status === "error") {
+          return externalError(binding, "search", res.error);
+        }
+        const answer = res.value;
+        return {
+          status: 200,
+          json: {
+            path: binding.moduleFilePath,
+            search:
+              answer.status === "delegated"
+                ? {
+                    status: "hits",
+                    hits: answer.page.hits.map((hit) => ({
+                      key: hit.key,
+                      ...(hit.path !== undefined ? { path: hit.path } : {}),
+                    })),
+                    cursor: answer.page.cursor,
+                  }
+                : { status: answer.status },
+          },
+        };
+      },
+    },
     "/json": {
       GET: async (req) => {
         const auth = getAuth(req.cookies);
@@ -3608,28 +3988,25 @@ const valServerParts = (
         if (auth.error) {
           return { status: 401, json: { message: auth.error } };
         }
-        // A fresh isolate's server has heard nothing yet: ask, rather than refuse.
-        if (isHttpOps(serverOps)) {
-          await serverOps.learnProjectExpectation();
+        const refusal = await publishJobRefusal();
+        if (refusal !== null || !isHttpOps(serverOps)) {
+          return { status: 409, json: { message: refusal ?? NO_PUBLISH_JOB } };
         }
-        if (
-          !isHttpOps(serverOps) ||
-          !serverOps.publishesAsJobs() ||
-          (serverOps.sourceMode() === "managed" && !serverOps.embedsSource())
-        ) {
+        const { jobId, tab, patchIds } = req.body;
+        const external = await externalAmong(patchIds);
+        if (external !== null) {
+          /*
+           * A job takes every pending change, and the Studio publishes the
+           * external ones before it asks for one (`/external/publish`). So
+           * this is one somebody made in between.
+           */
           return {
             status: 409,
             json: {
-              message:
-                "This deployment cannot prepare a publish job for this project.",
+              message: `An entry of '${external}' was changed while this was being published. Publish again to include it.`,
             },
           };
         }
-        const refusal = serverOps.publishRefusal();
-        if (refusal) {
-          return { status: 409, json: { message: refusal.message } };
-        }
-        const { jobId, tab, patchIds } = req.body;
         /*
          * CONNECTED: the job's sources are what `/save` would commit -- its own
          * changes, applied as `/save` applies them -- and content pushes them

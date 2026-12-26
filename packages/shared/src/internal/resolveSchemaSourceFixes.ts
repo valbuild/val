@@ -9,6 +9,7 @@ import {
   type ValidationError,
   type ValidationFix,
 } from "@valbuild/core";
+import { externalReferenceOf } from "./externalReferences";
 import {
   filterRoutesByPatterns,
   validateRoutePatterns,
@@ -528,6 +529,13 @@ export function resolveSchemaSourceFixForError(
         fixes: undefined,
       },
     };
+  }
+  if (externalReferenceOf(error, snapshot.schemas) !== null) {
+    // The entries are in a store, and this has only the project's Source. A
+    // caller that can ask the store has (`settleExternalReferences`), so no
+    // marker is left here; one that cannot (the CLI, an editor's language
+    // server) has nothing to say about it, and must not say it is missing.
+    return { status: "resolved" };
   }
   if (fixes.includes("keyof:check-keys")) {
     if (!error.value) {

@@ -62,6 +62,35 @@ export {
 } from "./readers";
 export {
   bundledJsonEntryImport,
+  encodeExternalEntry,
+  encodeExternalRecord,
+  externalModulePath,
   getJsonEntryStegaRoot,
+  isExternalModule,
+  viewedExternalModule,
   isJsonValuesRecordSchema,
 } from "./jsonValues";
+export {
+  externalReaders,
+  type ExternalCount,
+  type ExternalKeysPage,
+  recordReaders,
+  type RecordModule,
+  recordIn,
+  type RecordReaderFunctions,
+  type ExternalSource,
+} from "./external";
+export {
+  EXTERNAL_READ_PATH,
+  ExternalFetchError,
+  ExternalPageStore,
+  browserExternalFetch,
+  browserExternalStore,
+  externalSeedScript,
+  provideServerExternalFetch,
+  serverExternalStore,
+  type ExternalFetch,
+  type ExternalPage,
+  type ExternalSeed,
+} from "./externalPage";
+export { ExternalSeedScript } from "./ExternalSeedScript";

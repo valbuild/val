@@ -3663,7 +3663,9 @@ export function usePublishSummary() {
             handoff.cancel("Could not publish");
             val.system.status.reportError(
               "Could not publish",
-              res.patchErrors
+              // `{}` for a refusal that blames no change: then `message` is all
+              // there is.
+              res.patchErrors && Object.keys(res.patchErrors).length > 0
                 ? Object.entries(res.patchErrors)
                     .map(([patchId, message]) => `${patchId}: ${message}`)
                     .join("\n")

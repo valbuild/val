@@ -9,7 +9,14 @@ import {
   type Ready,
   type ReadEnv,
   awaitResolved,
+  externalReaders,
   fetchValFrom,
+  recordReaders,
+  type RecordReaderFunctions,
+  viewedExternalModule,
+  recordIn,
+  type RecordModule,
+  provideServerExternalFetch,
   isJsonValuesRecordSchema,
   resolveVal,
   resolveValEntry,
@@ -29,6 +36,10 @@ import {
   keptOnce,
   type ContentSource,
 } from "@valbuild/shared/internal";
+import type {
+  ExternalOptionFor,
+  ExternalReaders,
+} from "@valbuild/server/internal";
 /*
  * `@valbuild/server/internal` and nothing heavier: this module is on every
  * page's path, so what it imports statically a cold isolate evaluates before
@@ -37,8 +48,11 @@ import {
  * header, and `servingPath.test.ts` beside this file.
  */
 import {
+  createExternalReaders,
   createValRuntime,
   draftForRequest,
+  externalReadContext,
+  externalRegistryOf,
   layeredSnapshot,
   proposalAsBuilt,
   readerSnapshot,
@@ -50,6 +64,7 @@ import {
   type ValPatchStore,
 } from "@valbuild/server/internal";
 import { VERSION } from "../version";
+import { requestCookies } from "./requestCookies";
 import { getValRouteUrlFromVal, initValRouteFromVal } from "../routeFromVal";
 import { valDraftMode, type ValDraftMode } from "./valDraftMode";
 import type { ValDraft } from "../ValDraft";
@@ -122,9 +137,24 @@ export type ReaderDeps = {
    * read: see {@link snapshotForReaders}.
    */
   snapshot?: Snapshot | Promise<Snapshot | undefined>;
+  /**
+   * How `.external()` records are read: through the app's adapters, with a
+   * draft on top for an editor. Absent where no reader of them was set up.
+   */
+  external?: ExternalReaders;
   /** A page read with a token Val Build signed: see {@link requestToken}. */
   token?: DraftToken;
 };
+
+/** The external readers, or why there are none, in the app's terms. */
+function externalOf(deps: Pick<ReaderDeps, "external">): ExternalReaders {
+  if (deps.external === undefined) {
+    throw new Error(
+      "This reader cannot read external records: it was built without the `external` option.",
+    );
+  }
+  return deps.external;
+}
 
 /** `fetchVal`, with what it read: see `readsOfFetchVal`. */
 function fetchValWithReads(deps: ReaderDeps) {
@@ -132,6 +162,16 @@ function fetchValWithReads(deps: ReaderDeps) {
     selector: T,
     opts?: { entries?: boolean },
   ): Promise<Ready<ResolvedVal<T>>> => {
+    const viewed = viewedExternalModule(selector);
+    if (viewed !== null) {
+      // The whole record, through the adapter: every entry, every render.
+      // `fetchValKeys` and `fetchValEntries` read a page at a time.
+      const read = await externalReaders(() => externalOf(deps)).all(viewed);
+      return {
+        value: read.value,
+        reads: [{ path: read.path, from: "external", version: null }],
+      };
+    }
     const { enabled, draft } = await draftForRequest({
       runtime: deps.runtime,
       isEnabled: deps.isEnabled,
@@ -343,12 +383,36 @@ const initFetchValRouteStega = (deps: ReaderDeps) => {
  * deleted is not there. An entry of a record no patch touched is the bundle's
  * (or the snapshot's).
  */
-export const initFetchValKeyStega =
-  (deps: Omit<ReaderDeps, "getHeaders">) =>
-  async <T extends ResolvableModule>(
+export const initFetchValKeyStega = (deps: Omit<ReaderDeps, "getHeaders">) => {
+  /**
+   * One entry by key: of a `.jsonValues()` record from the bundle (or a
+   * draft), or of an external record from its store (with a draft on top).
+   * `undefined` when there is no such entry.
+   */
+  function fetchValKey<T extends RecordModule>(
     selector: T,
     key: string,
-  ): Promise<JsonEntryContentOf<T> | undefined> => {
+  ): Promise<JsonEntryContentOf<T> | undefined>;
+  /*
+   * A widened implementation signature rather than assertions in the body,
+   * as `resolveViewedModule` does: a check on a generic `T` narrows nothing
+   * in its other branch, so the two kinds of module are told apart here, on
+   * the union, and the overload above says what each gives back.
+   */
+  async function fetchValKey(
+    selector: RecordModule,
+    key: string,
+  ): Promise<unknown> {
+    const at = recordIn(selector);
+    return at.external !== null
+      ? externalReaders(() => externalOf(deps)).one(at.external, key)
+      : fetchJsonValuesKey(at.repository, key);
+  }
+
+  const fetchJsonValuesKey = async (
+    selector: ResolvableModule,
+    key: string,
+  ) => {
     const { enabled, draft } = await draftForRequest({
       runtime: deps.runtime,
       isEnabled: deps.isEnabled,
@@ -362,6 +426,8 @@ export const initFetchValKeyStega =
       )
     ).value;
   };
+  return fetchValKey;
+};
 
 const initFetchValRouteUrl = (deps: ReaderDeps) => {
   const fetchVal = fetchValWithReads(deps);
@@ -424,7 +490,7 @@ async function requestHeaders(): Promise<{
  * drafts from a published one; when reading it failed and the page fell back
  * to published content, `x-val-draft: failed`.
  */
-const requestToken: DraftToken = {
+export const requestToken: DraftToken = {
   async read() {
     const { getRequestHeaders, getRequestUrl } =
       await import("@tanstack/react-start/server");
@@ -445,23 +511,14 @@ const requestToken: DraftToken = {
     setResponseHeader("cache-control", "private, no-store");
   },
   async shown(read) {
-    const { setResponseHeader } = await import("@tanstack/react-start/server");
+    const { getResponseHeader, setResponseHeader } =
+      await import("@tanstack/react-start/server");
+    // A page makes many reads, and one that failed is what it says: with one
+    // part published content, the page does not show the draft.
+    if (read && getResponseHeader("x-val-draft") === "failed") return;
     setResponseHeader("x-val-draft", read ? "shown" : "failed");
   },
 };
-
-/** The request's cookies, in the `{ name, value }` shape the readers want. */
-async function requestCookies(): Promise<{
-  get(name: string): { name: string; value: string } | undefined;
-}> {
-  const { getCookie } = await import("@tanstack/react-start/server");
-  return {
-    get(name: string) {
-      const value = getCookie(name);
-      return value === undefined ? undefined : { name, value };
-    },
-  };
-}
 
 /**
  * Val's content readers for the server side of a TanStack Start app.
@@ -482,10 +539,14 @@ async function requestCookies(): Promise<{
  *   fetchValStega: fetchVal,
  *   fetchValRouteStega: fetchValRoute,
  * } = initValContent(config, valModules);
+ *
+ * `external` is required when `val.modules.ts` registers a `.external(label, access)`
+ * module, and has to bind every such label: see `ExternalOptionFor`. A project
+ * with none is asked for nothing. Pass the SAME value `initValServer` got.
  */
-export function initValContent(
-  config: ValConfig,
-  valModules: ValModules,
+export function initValContent<Modules extends ValModules>(
+  config: ValConfig & ExternalOptionFor<Modules>,
+  valModules: Modules,
   opts?: {
     /**
      * How preview mode is stored for a browser.
@@ -550,6 +611,12 @@ export function initValContent(
 ): {
   fetchValStega: ReturnType<typeof initFetchValStega>;
   fetchValKeyStega: ReturnType<typeof initFetchValKeyStega>;
+  /** A page of a record's keys, with a draft on top. */
+  fetchValKeys: RecordReaderFunctions["fetchValKeys"];
+  /** Entries of a record, by key, with a draft on top. */
+  fetchValEntries: RecordReaderFunctions["fetchValEntries"];
+  /** How many entries a record has, with a draft counted. */
+  fetchValCount: RecordReaderFunctions["fetchValCount"];
   fetchValRouteStega: ReturnType<typeof initFetchValRouteStega>;
   fetchValRouteUrl: ReturnType<typeof initFetchValRouteUrl>;
   /**
@@ -617,13 +684,43 @@ export function initValContent(
     getHeaders: requestHeaders,
     getCookies: requestCookies,
     snapshot,
+    // Built from the config alone: a visitor's read of an external record
+    // never starts the runtime above.
+    external: createExternalReaders(
+      externalReadContext({
+        registry: externalRegistryOf(
+          typeof config === "object" && config !== null && "external" in config
+            ? config.external
+            : undefined,
+        ),
+        runtime,
+        isEnabled,
+        getCookies: requestCookies,
+        token: requestToken,
+      }),
+    ),
     token: requestToken,
   };
+  const fetchRecord = fetchValWithReads(deps);
+  const fetchEntry = initFetchValKeyStega(deps);
+  const records = recordReaders(() => externalOf(deps), {
+    record: async (module) =>
+      (await fetchRecord(module, { entries: false })).value,
+    entry: (module, key) => fetchEntry(module, key),
+  });
+  // For `useVal` of an external record while a page renders on the server.
+  provideServerExternalFetch({
+    page: (path, cursor) => externalOf(deps).page(path, cursor),
+    keys: (path, keys) => externalOf(deps).byKey(path, keys),
+  });
   const fetchValStega = initFetchValStega(deps);
   runtimesOf.set(fetchValStega, runtime);
   return {
     fetchValStega,
     fetchValKeyStega: initFetchValKeyStega(deps),
+    fetchValKeys: records.fetchValKeys,
+    fetchValEntries: records.fetchValEntries,
+    fetchValCount: records.fetchValCount,
     fetchValRouteStega: initFetchValRouteStega(deps),
     fetchValRouteUrl: initFetchValRouteUrl(deps),
     fetchValDraft: initFetchValDraft({

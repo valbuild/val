@@ -60,7 +60,7 @@ export const ValidationFix = [
   "record:fill-keys",
   // Entries written inline in a `.val.ts` whose record is `.external()`. Moves
   // them into the store — which is a write to live data, so it is applied by
-  // `val external upload` and deliberately NOT by a blanket `val validate --fix`.
+  // the app's developer and deliberately NOT by a blanket `val validate --fix`.
   "external:upload",
   // A view's stored pointer names a different module than its schema does.
   // Only reachable from hand-written JSON — in a `.val.ts` the source type is

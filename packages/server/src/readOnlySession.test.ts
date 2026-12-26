@@ -138,6 +138,9 @@ describe("a read-only session", () => {
     ["GET", "/patches"],
     ["GET", "/admin/proxy/v1/me"],
     ["POST", "/checks/run"],
+    // External records: publishing one writes to the live store at once.
+    ["POST", "/external/publish"],
+    ["GET", "/external/entries?path=/x.val.ts&keys=a"],
   ])("is refused %s %s", async (method, path) => {
     const res = await call(method, path, CHECKS, {});
     expect(res.status).toBe(403);
