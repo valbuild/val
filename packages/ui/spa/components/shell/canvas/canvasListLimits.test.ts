@@ -10,8 +10,22 @@ const page = c.define(
     noDelete: s.array(s.string()).allow({ delete: false }),
     locked: s.array(s.string()).readonly(),
     group: s.object({ sections: s.array(s.string()) }).readonly(),
+    variant: s.discriminatedUnion(
+      "type",
+      s
+        .object({ type: s.literal("locked"), sections: s.array(s.string()) })
+        .readonly(),
+      s.object({ type: s.literal("open"), sections: s.array(s.string()) }),
+    ),
   }),
-  { open: [], noAdd: [], noDelete: [], locked: [], group: { sections: [] } },
+  {
+    open: [],
+    noAdd: [],
+    noDelete: [],
+    locked: [],
+    group: { sections: [] },
+    variant: { type: "locked", sections: [] },
+  },
 );
 const root = Internal.getValPath(page)!;
 const [moduleFilePath] = Internal.splitModuleFilePathAndModulePath(root);
@@ -20,6 +34,12 @@ const path = (...field: string[]): SourcePath =>
     moduleFilePath,
     Internal.patchPathToModulePath(field),
   );
+
+const readonly = [
+  path("locked"),
+  path("group", "sections"),
+  path("variant", "sections"),
+];
 
 test("names the lists that take no more, or lose none, empty ones included", () => {
   expect(
@@ -30,13 +50,15 @@ test("names the lists that take no more, or lose none, empty ones included", () 
         path("noDelete"),
         path("locked"),
         path("group", "sections"),
+        path("variant", "sections"),
         path("notThere"),
       ],
       { [moduleFilePath]: Internal.getSource(page) },
       { [moduleFilePath]: Internal.getSchema(page)!["executeSerialize"]() },
     ),
   ).toEqual({
-    noAdd: [path("noAdd"), path("locked"), path("group", "sections")],
-    noRemove: [path("noDelete"), path("locked"), path("group", "sections")],
+    noAdd: [path("noAdd"), ...readonly],
+    noRemove: [path("noDelete"), ...readonly],
+    noMove: readonly,
   });
 });

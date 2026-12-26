@@ -16,7 +16,7 @@ import { FieldValidationError } from "./FieldValidationError";
 import { ShallowSource } from "./ValFieldProvider";
 import { useFieldState } from "./useFieldState";
 import { useEmptyOf } from "../hooks/useEmptyOf";
-import { keepsEntries } from "../utils/keepsEntries";
+import { isNullToggleRefused } from "../utils/isNullToggleRefused";
 
 export function InlineField({
   label,
@@ -80,7 +80,7 @@ export function InlineField({
                 disabled={
                   effectiveReadonly ||
                   loadingStatus === "loading" ||
-                  keepsEntries(schema, source)
+                  isNullToggleRefused(schema, source, emptyOf)
                 }
                 checked={source !== null || showEmptyFileOrImage}
                 onCheckedChange={() => {

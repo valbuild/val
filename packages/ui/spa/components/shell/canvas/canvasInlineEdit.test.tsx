@@ -508,7 +508,7 @@ describe("editing a field on the page", () => {
   });
 
   it("tells the page which lists take no more, and again only when that changes", () => {
-    const limits = { noAdd: [TITLE], noRemove: [] };
+    const limits = { noAdd: [TITLE], noRemove: [], noMove: [] };
     const rendered = renderFrame({ ...handlers(), listLimits: limits });
     expect(of("listLimits")).toEqual([]);
     ready(BRIDGE_CAPABILITIES);
@@ -517,7 +517,7 @@ describe("editing a field on the page", () => {
     ]);
     rendered.set({ listLimits: { ...limits } });
     expect(of("listLimits")).toHaveLength(1);
-    rendered.set({ listLimits: { noAdd: [], noRemove: [TITLE] } });
+    rendered.set({ listLimits: { noAdd: [], noRemove: [TITLE], noMove: [] } });
     expect(of("listLimits")).toHaveLength(2);
   });
 

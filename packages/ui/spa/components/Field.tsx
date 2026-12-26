@@ -3,7 +3,7 @@ import { ShowInComponentsButton } from "./componentsView/openInComponents";
 import { Label } from "./Label";
 import { AccessLock, lockedBy } from "./access/AccessLock";
 import { fromCamelToTitleCase } from "../utils/prettifyText";
-import { keepsEntries } from "../utils/keepsEntries";
+import { isNullToggleRefused } from "../utils/isNullToggleRefused";
 import classNames from "classnames";
 import { ChevronDown, ChevronsDown, Plus, Sparkles } from "lucide-react";
 import { Checkbox } from "./designSystem/checkbox";
@@ -177,7 +177,7 @@ export function Field({
                   disabled={
                     effectiveReadonly ||
                     loadingStatus === "loading" ||
-                    keepsEntries(schema, source)
+                    isNullToggleRefused(schema, source, emptyOf)
                   }
                   checked={source !== null || showEmptyFileOrImage}
                   onCheckedChange={() => {

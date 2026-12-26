@@ -1439,7 +1439,7 @@ function InlineDiscriminatedUnionBody({
         path={path}
         itemSchema={state.selectedSchema}
         depth={depth}
-        readonly={readonly}
+        readonly={readonly || state.selectedSchema.readonly === true}
         omitKeys={[itemSchema.key]}
       />
     </div>

@@ -23,7 +23,12 @@ import React, {
   useState,
 } from "react";
 import type { Json, PatchId, ValidationErrors } from "@valbuild/core";
-import { applyPatch, JSONOps, type JSONValue } from "@valbuild/core/patch";
+import {
+  applyPatch,
+  deepClone,
+  JSONOps,
+  type JSONValue,
+} from "@valbuild/core/patch";
 import { result } from "@valbuild/core/fp";
 import type { AITranscriptEntry, ParentRef } from "@valbuild/shared/internal";
 
@@ -750,7 +755,15 @@ export function useAI(
           };
         }
         // File ops carry bytes, not a value the JSON patch can apply.
-        const patchableOps = patch.filter((op) => op.op !== "file");
+        // Copied: applying an op puts its own value in the document, where the
+        // ops after it would change it, and this patch is still to be made.
+        const patchableOps = patch
+          .filter((op) => op.op !== "file")
+          .map((op) =>
+            op.op === "add" || op.op === "replace"
+              ? { ...op, value: deepClone(op.value) }
+              : op,
+          );
         const patchRes = applyPatch(
           JSON.parse(JSON.stringify(currentSource)) as JSONValue,
           ops,

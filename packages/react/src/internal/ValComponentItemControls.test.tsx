@@ -144,3 +144,21 @@ test("a list that takes and loses no items has no controls for either", () => {
   expect(screen.getByRole("button", { name: "Move up" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Edit the content" })).toBeTruthy();
 });
+
+test("a list that may not be reordered has nothing to move an item with", () => {
+  const { container } = render(
+    <ItemControls
+      rect={{ top: 100, left: 0, width: 400, height: 100 }}
+      bounds={{ top: 0, left: 0, right: 1000, bottom: 800 }}
+      index={1}
+      count={3}
+      horizontal={false}
+      color="#079455"
+      onOpen={() => {}}
+      onOpenComponent={() => {}}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: /[Mm]ove/ })).toBe(null);
+  expect(container.querySelector("[data-val-component-border]")).toBe(null);
+  expect(screen.getByRole("button", { name: "Edit the content" })).toBeTruthy();
+});

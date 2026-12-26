@@ -13,6 +13,7 @@ import {
   VAL_CANVAS_SELECTION_PROPERTY,
   VAL_CANVAS_NO_ADD_ATTRIBUTE,
   VAL_CANVAS_NO_REMOVE_ATTRIBUTE,
+  VAL_CANVAS_NO_MOVE_ATTRIBUTE,
   VAL_COMPONENT_ATTRIBUTE,
   VAL_COMPONENT_LIST_ATTRIBUTE,
   VAL_COMPONENT_DRAGGING_ATTRIBUTE,
@@ -496,6 +497,10 @@ export function ValCanvasBridge({
         root.setAttribute(
           VAL_CANVAS_NO_REMOVE_ATTRIBUTE,
           JSON.stringify(message.noRemove),
+        );
+        root.setAttribute(
+          VAL_CANVAS_NO_MOVE_ATTRIBUTE,
+          JSON.stringify(message.noMove),
         );
         return;
       }

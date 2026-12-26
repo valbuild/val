@@ -212,6 +212,15 @@ function PendingInsert({
   );
 }
 
+const NOT_ALLOWED: Record<
+  NotAllowed["action"],
+  { verb: string; toIt: string }
+> = {
+  add: { verb: "add", toIt: "add to it" },
+  delete: { verb: "remove", toIt: "remove from it" },
+  move: { verb: "move", toIt: "reorder it" },
+};
+
 /** The list does not take this from the person who asked for it. */
 function NotAllowedDialog({
   action,
@@ -229,13 +238,11 @@ function NotAllowedDialog({
         className="max-w-md p-6 rounded-lg bg-bg-primary text-fg-primary"
       >
         <DialogTitle>
-          {action === "add"
-            ? "You can't add sections here"
-            : "You can't remove sections here"}
+          You can&apos;t {NOT_ALLOWED[action].verb} sections here
         </DialogTitle>
         <p>
           This list is set up so that {byPermission ? "not everyone" : "nobody"}{" "}
-          can {action === "add" ? "add to it" : "remove from it"}.{" "}
+          can {NOT_ALLOWED[action].toIt}.{" "}
           {byPermission
             ? whoCanGiveIt(admins)
             : "That is decided in the site's code, so it takes a developer to change it."}

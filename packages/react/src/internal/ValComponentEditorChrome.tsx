@@ -7,6 +7,7 @@ import {
   VAL_CANVAS_EDITING_ATTRIBUTE,
   VAL_CANVAS_NO_ADD_ATTRIBUTE,
   VAL_CANVAS_NO_REMOVE_ATTRIBUTE,
+  VAL_CANVAS_NO_MOVE_ATTRIBUTE,
   VAL_COMPONENT_LIST_ATTRIBUTE,
   VAL_CANVAS_SELECTION_PROPERTY,
   VAL_COMPONENT_ATTRIBUTE,
@@ -137,6 +138,7 @@ export function ValComponentList({
   const editing = inCanvas && editMode && !off && path !== undefined;
   const canAdd = !useIsListedOnPage(VAL_CANVAS_NO_ADD_ATTRIBUTE, path);
   const canRemove = !useIsListedOnPage(VAL_CANVAS_NO_REMOVE_ATTRIBUTE, path);
+  const canMove = !useIsListedOnPage(VAL_CANVAS_NO_MOVE_ATTRIBUTE, path);
   return (
     <div
       ref={ref}
@@ -151,6 +153,7 @@ export function ValComponentList({
           path={path}
           canAdd={canAdd}
           canRemove={canRemove}
+          canMove={canMove}
         />
       )}
     </div>
@@ -208,6 +211,7 @@ function subscribeToCanvas(onChange: () => void) {
       VAL_CANVAS_EDITING_ATTRIBUTE,
       VAL_CANVAS_NO_ADD_ATTRIBUTE,
       VAL_CANVAS_NO_REMOVE_ATTRIBUTE,
+      VAL_CANVAS_NO_MOVE_ATTRIBUTE,
     ],
   });
   return () => observer.disconnect();
@@ -223,7 +227,7 @@ function useEditMode(): boolean {
 
 /**
  * Whether the list at `path` is one the Studio says this person may not add
- * to, or remove from: see {@link VAL_CANVAS_NO_ADD_ATTRIBUTE}.
+ * to, remove from or reorder: see {@link VAL_CANVAS_NO_ADD_ATTRIBUTE}.
  */
 function useIsListedOnPage(
   attribute: string,
@@ -373,11 +377,13 @@ function ListControls({
   path,
   canAdd,
   canRemove,
+  canMove,
 }: {
   listRef: RefObject<HTMLDivElement | null>;
   path: SourcePath;
   canAdd: boolean;
   canRemove: boolean;
+  canMove: boolean;
 }) {
   const color = SELECTION_COLOR;
   const layerRef = useRef<HTMLDivElement>(null);
@@ -622,16 +628,20 @@ function ListControls({
         count={count}
         horizontal={horizontal}
         color={color}
-        onStartDrag={startDrag}
+        onStartDrag={canMove ? startDrag : undefined}
         onInsert={
           canAdd
             ? (index) => sendEdit({ op: "insert", list: path, index })
             : undefined
         }
-        onMove={(to) => {
-          sendEdit({ op: "move", list: path, from: hover, to });
-          hoverOn(null);
-        }}
+        onMove={
+          canMove
+            ? (to) => {
+                sendEdit({ op: "move", list: path, from: hover, to });
+                hoverOn(null);
+              }
+            : undefined
+        }
         onOpen={() => open(hover)}
         onOpenComponent={() => {
           const itemPath = Internal.createValPathOfItem(path, hover);

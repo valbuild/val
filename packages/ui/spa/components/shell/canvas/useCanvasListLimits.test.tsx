@@ -52,14 +52,22 @@ test("the page is told again when only the schema changed", async () => {
       <Reader />
     </ValSystemProvider>,
   );
-  expect(answers[answers.length - 1]).toEqual({ noAdd: [], noRemove: [] });
+  expect(answers[answers.length - 1]).toEqual({
+    noAdd: [],
+    noRemove: [],
+    noMove: [],
+  });
 
   await act(async () => {
     system.schemaStore.receive({
       [PAGE]: schemaWith(open.allow({ add: false })),
     });
   });
-  expect(answers[answers.length - 1]).toEqual({ noAdd: LISTS, noRemove: [] });
+  expect(answers[answers.length - 1]).toEqual({
+    noAdd: LISTS,
+    noRemove: [],
+    noMove: [],
+  });
 
   // A new schema that says the same renders nobody.
   const renders = answers.length;

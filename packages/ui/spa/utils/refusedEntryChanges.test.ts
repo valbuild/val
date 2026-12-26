@@ -225,6 +225,49 @@ describe("a list inside something read-only", () => {
   });
 });
 
+test("a read-only list is not reordered either, by itself or by what it is in", () => {
+  const op: Patch[number] = { op: "move", from: ["l", "0"], path: ["l", "1"] };
+  const source = { l: ["a", "b"] };
+  expect(
+    refusedIn(s.object({ l: s.array(s.string()).readonly() }), source, op),
+  ).toEqual(["move l"]);
+  expect(
+    refusedIn(s.object({ l: s.array(s.string()) }).readonly(), source, op),
+  ).toEqual(["move l"]);
+  expect(
+    refusedIn(
+      s.object({ l: s.array(s.string()).allow({ add: false, delete: false }) }),
+      source,
+      op,
+    ),
+  ).toEqual([]);
+});
+
+test("a read-only variant is read-only inside, whether or not the union is", () => {
+  const schema = s.discriminatedUnion(
+    "type",
+    s
+      .object({ type: s.literal("locked"), sections: s.array(s.string()) })
+      .readonly(),
+    s.object({ type: s.literal("open"), sections: s.array(s.string()) }),
+  );
+  const op: Patch[number] = { op: "remove", path: ["sections", "0"] };
+  expect(refusedIn(schema, { type: "locked", sections: ["a"] }, op)).toEqual([
+    "delete sections",
+  ]);
+  expect(refusedIn(schema, { type: "open", sections: ["a"] }, op)).toEqual([]);
+});
+
+test("the patch is still the one it was given", () => {
+  const patch: Patch = [
+    { op: "add", path: ["a"], value: { items: [] } },
+    { op: "add", path: ["a", "items", "0"], value: "one" },
+  ];
+  const before = JSON.stringify(patch);
+  refusedIn(s.record(s.object({ items: s.array(s.string()) })), {}, ...patch);
+  expect(JSON.stringify(patch)).toBe(before);
+});
+
 test.each([null, false, 0, ""])("%p is an entry like any other", (item) => {
   const schema = s.object({
     from: s.array(s.string().nullable()).allow({ delete: false }),

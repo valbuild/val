@@ -9,14 +9,27 @@ import {
 import { result } from "@valbuild/core/fp";
 import {
   applyPatch,
+  deepClone,
   JSONOps,
   type JSONValue,
   type Patch,
 } from "@valbuild/core/patch";
+import {
+  hasKey,
+  inside,
+  isKeyed,
+  placedAt,
+  valueAt,
+  variantOf,
+  type Placed,
+} from "./placedSchema";
 
-/** An entry a patch would add to, or delete from, a list that does not take it. */
+/**
+ * An entry a patch would add to, delete from, or move within, a list that does
+ * not take it.
+ */
 export type RefusedEntryChange = {
-  action: "add" | "delete";
+  action: "add" | "delete" | "move";
   /** The patch path of the list. */
   list: string[];
 };
@@ -36,7 +49,8 @@ const ops = new JSONOps();
  * within its array is a change, and so is anything done to what is AROUND a
  * list: a whole entry goes with the lists in it, if the entry may go.
  *
- * A list inside something read-only is read-only too, whatever it says itself.
+ * A list inside something read-only is read-only too, whatever it says itself,
+ * and a read-only list is not reordered either: `.allow()` never says that.
  */
 export function refusedEntryChanges(
   source: Json,
@@ -47,9 +61,10 @@ export function refusedEntryChanges(
   const report: Report = (action, list, at) => {
     const allowed =
       !at.readonly &&
-      (action === "add"
-        ? mayAddEntries(at.schema)
-        : mayDeleteEntries(at.schema));
+      (action === "move" ||
+        (action === "add"
+          ? mayAddEntries(at.schema)
+          : mayDeleteEntries(at.schema)));
     if (
       !allowed &&
       !refused.some(
@@ -60,10 +75,16 @@ export function refusedEntryChanges(
     }
   };
   // A copy, which the ops below are applied to
-  let current = deepCopy(source);
-  for (const op of patch) {
+  let current: JSONValue = JSON.parse(JSON.stringify(source));
+  for (const given of patch) {
     // Bytes for a file; the entry they belong to is another op.
-    if (op.op === "file" || op.op === "test") continue;
+    if (given.op === "file" || given.op === "test") continue;
+    // Applying an op puts its own value in the document, where the ops after
+    // it would change it, and the caller still has the patch to make.
+    const op =
+      given.op === "add" || given.op === "replace"
+        ? { ...given, value: deepClone(given.value) }
+        : given;
     if (op.op === "replace") {
       replaced(schema, current, op.path, op.value, report);
     } else if (op.op === "add") {
@@ -73,18 +94,21 @@ export function refusedEntryChanges(
     } else {
       // Whatever it is: `null`, `0` and "" are entries like any other.
       const value = valueAt(current, op.from);
-      const staysInPlace =
+      const parent = placedAt(schema, current, parentOf(op.path));
+      const isReordering =
         op.op === "move" &&
-        (samePath(op.from, op.path) ||
-          (samePath(parentOf(op.from), parentOf(op.path)) &&
-            at(schema, current, parentOf(op.path))?.schema.type === "array"));
-      if (value !== undefined && !staysInPlace) {
+        parent?.schema.type === "array" &&
+        samePath(parentOf(op.from), parentOf(op.path));
+      if (isReordering) {
+        const list = listOf(parent);
+        if (list !== null) report("move", parentOf(op.path), list);
+      } else if (value !== undefined && !samePath(op.from, op.path)) {
         let destination = current;
         if (op.op === "move") {
           removed(schema, current, op.from, report);
           // The path is where it lands once it is gone from where it was,
           // which in an array has moved everything after it.
-          const without = applyPatch(deepCopy(current), ops, [
+          const without = applyPatch(deepClone(current), ops, [
             { op: "remove", path: op.from },
           ]);
           if (result.isErr(without)) break;
@@ -113,32 +137,29 @@ export function refusedEntryChangesMessage(
     );
     return action === "add"
       ? `entries may not be added to ${path}`
-      : `entries may not be deleted from ${path}`;
+      : action === "delete"
+        ? `entries may not be deleted from ${path}`
+        : `${path} is read-only, so it may not be reordered`;
   });
   return `The person you are working for may not make this change, so neither may you: ${each.join("; ")}. Renaming a key takes both adding and deleting. A list you replaced as a whole is compared with the one that was there entry by entry, in order: if that is not what you meant, send only the entries you add, remove and change. Changing the entries that are there, and reordering a list with "move", may still be allowed. Do not look for another way to do it: tell them.`;
 }
 
 type ListSchema = Extract<SerializedSchema, { type: "array" | "record" }>;
-/** A schema where it is used: `readonly` when it, or anything around it, is. */
-type Placed<S extends SerializedSchema = SerializedSchema> = {
-  schema: S;
-  readonly: boolean;
-};
 type Report = (
-  action: "add" | "delete",
+  action: RefusedEntryChange["action"],
   list: string[],
   at: Placed<ListSchema>,
 ) => void;
 
 function added(
   schema: SerializedSchema,
-  source: JSONValue,
+  source: Json,
   path: string[],
-  value: JSONValue,
+  value: Json,
   report: Report,
 ): void {
   const listPath = parentOf(path);
-  const parent = path.length === 0 ? null : at(schema, source, listPath);
+  const parent = path.length === 0 ? null : placedAt(schema, source, listPath);
   const list = parent === null ? null : listOf(parent);
   if (
     parent !== null &&
@@ -155,12 +176,12 @@ function added(
 
 function removed(
   schema: SerializedSchema,
-  source: JSONValue,
+  source: Json,
   path: string[],
   report: Report,
 ): void {
   const listPath = parentOf(path);
-  const parent = path.length === 0 ? null : at(schema, source, listPath);
+  const parent = path.length === 0 ? null : placedAt(schema, source, listPath);
   const list = parent === null ? null : listOf(parent);
   if (list !== null) {
     report("delete", listPath, list);
@@ -171,12 +192,12 @@ function removed(
 
 function replaced(
   schema: SerializedSchema,
-  source: JSONValue,
+  source: Json,
   path: string[],
-  value: JSONValue,
+  value: Json,
   report: Report,
 ): void {
-  const before = at(schema, source, path);
+  const before = placedAt(schema, source, path);
   if (before !== null) {
     compare(before, before.source, value, path, report);
   }
@@ -185,8 +206,8 @@ function replaced(
 /** What became of the lists in a value that was replaced by another. */
 function compare(
   placed: Placed,
-  before: JSONValue | undefined,
-  after: JSONValue | undefined,
+  before: Json | undefined,
+  after: Json | undefined,
   path: string[],
   report: Report,
 ): void {
@@ -260,9 +281,9 @@ function compare(
  * is let through is always one that could have been made step by step.
  */
 function changedItems(
-  had: JSONValue[],
-  has: JSONValue[],
-): [index: number, value: JSONValue][] {
+  had: Json[],
+  has: Json[],
+): [index: number, value: Json][] {
   const unchanged = new Map<string, number>();
   for (const item of had) {
     const key = JSON.stringify(item);
@@ -270,7 +291,7 @@ function changedItems(
   }
   const arrived = has.filter((item) => !takeOne(unchanged, item));
   // What is left in `unchanged` are the items that are no longer there.
-  const changed: [number, JSONValue][] = [];
+  const changed: [number, Json][] = [];
   had.forEach((item, index) => {
     if (changed.length < arrived.length && takeOne(unchanged, item)) {
       changed.push([index, arrived[changed.length]]);
@@ -279,67 +300,12 @@ function changedItems(
   return changed;
 }
 
-function takeOne(counts: Map<string, number>, item: JSONValue): boolean {
+function takeOne(counts: Map<string, number>, item: Json): boolean {
   const key = JSON.stringify(item);
   const count = counts.get(key) ?? 0;
   if (count === 0) return false;
   counts.set(key, count - 1);
   return true;
-}
-
-/**
- * What is at a path, and the schema for it.
- *
- * Not `resolvePatchPath`, which reads an array item that is `null`, `false`,
- * `0` or "" as one that is not there.
- */
-function at(
-  schema: SerializedSchema,
-  source: JSONValue,
-  path: string[],
-): (Placed & { source: JSONValue }) | null {
-  let placed: Placed = { schema, readonly: schema.readonly === true };
-  let value: JSONValue = source;
-  for (const part of path) {
-    const next = childSchema(placed.schema, value, part);
-    const child = valueAt(value, [part]);
-    if (next === undefined || child === undefined) return null;
-    placed = inside(placed, next);
-    value = child;
-  }
-  return { ...placed, source: value };
-}
-
-function childSchema(
-  schema: SerializedSchema,
-  source: JSONValue,
-  key: string,
-): SerializedSchema | undefined {
-  if (schema.type === "array" || schema.type === "record") return schema.item;
-  if (schema.type === "object") return schema.items[key];
-  if (schema.type === "discriminated-union") {
-    return variantOf(schema, source)?.items[key];
-  }
-  // Nothing else holds a list.
-  return undefined;
-}
-
-function variantOf(
-  schema: Extract<SerializedSchema, { type: "discriminated-union" }>,
-  source: JSONValue,
-) {
-  const tag = isKeyed(source) ? source[schema.key] : undefined;
-  return schema.items.find((item) => {
-    const literal = item.items[schema.key];
-    return literal?.type === "literal" && literal.value === tag;
-  });
-}
-
-function inside(container: Placed, schema: SerializedSchema): Placed {
-  return {
-    schema,
-    readonly: container.readonly || schema.readonly === true,
-  };
 }
 
 function listOf({ schema, readonly }: Placed): Placed<ListSchema> | null {
@@ -348,36 +314,10 @@ function listOf({ schema, readonly }: Placed): Placed<ListSchema> | null {
     : null;
 }
 
-function deepCopy(value: Json | JSONValue): JSONValue {
-  return JSON.parse(JSON.stringify(value));
-}
-
-function valueAt(source: JSONValue, path: string[]): JSONValue | undefined {
-  let value: JSONValue | undefined = source;
-  for (const part of path) {
-    value = Array.isArray(value)
-      ? value[Number(part)]
-      : isKeyed(value) && hasKey(value, part)
-        ? value[part]
-        : undefined;
-  }
-  return value;
-}
-
 function parentOf(path: string[]): string[] {
   return path.slice(0, -1);
 }
 
 function samePath(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((part, index) => part === b[index]);
-}
-
-function isKeyed(
-  value: JSONValue | undefined,
-): value is { [key: string]: JSONValue } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function hasKey(value: JSONValue, key: string): boolean {
-  return isKeyed(value) && Object.prototype.hasOwnProperty.call(value, key);
 }

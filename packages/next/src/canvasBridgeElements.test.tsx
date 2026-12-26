@@ -7,6 +7,7 @@ import {
   VAL_CANVAS_MESSAGE,
   VAL_CANVAS_NO_ADD_ATTRIBUTE,
   VAL_CANVAS_NO_REMOVE_ATTRIBUTE,
+  VAL_CANVAS_NO_MOVE_ATTRIBUTE,
   VAL_COMPONENT_LIST_ATTRIBUTE,
   type ValCanvasPageMessage,
   type ValCanvasStudioMessage,
@@ -152,6 +153,7 @@ describe("the canvas bridge reporting what is on the page", () => {
             type: "listLimits",
             noAdd: [LIST],
             noRemove: [],
+            noMove: [LIST],
           },
           source: window.parent,
           origin: window.location.origin,
@@ -163,6 +165,9 @@ describe("the canvas bridge reporting what is on the page", () => {
       JSON.stringify([LIST]),
     );
     expect(root.getAttribute(VAL_CANVAS_NO_REMOVE_ATTRIBUTE)).toBe("[]");
+    expect(root.getAttribute(VAL_CANVAS_NO_MOVE_ATTRIBUTE)).toBe(
+      JSON.stringify([LIST]),
+    );
   });
 
   /**

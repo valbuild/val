@@ -530,8 +530,8 @@ What each of the Studio's actions is:
 - **A gallery is a record**, so an upload adds an entry, wherever it is made: a
   field that picks from a gallery one may not add to can still pick.
 - **On the page, and by the assistant.** The canvas tells the page which lists
-  of components take no more or lose none (`listLimits`), and the page leaves
-  those controls out. The assistant writes patches of its own, so its writes
+  of components take no more, lose none or, being read-only, are not reordered
+  (`listLimits`), and the page leaves those controls out. The assistant writes patches of its own, so its writes
   are judged by what they do to each list (`refusedEntryChanges.ts`), and
   refused with the reason. The MCP server checks none of this, as it checks
   neither `hidden` nor `readonly`.

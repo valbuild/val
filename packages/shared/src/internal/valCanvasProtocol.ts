@@ -266,12 +266,13 @@ export const VAL_COMPONENT_LIST_ATTRIBUTE = "data-val-component-list";
 
 /**
  * On the canvas page's `<html>`: the lists of components the person may not
- * add to, and not remove from, each a JSON array of paths. The Studio's
+ * add to, not remove from, and not reorder, each a JSON array of paths. The Studio's
  * `listLimits`, kept where a list rendered later can read it, as
  * {@link VAL_CANVAS_EDITING_ATTRIBUTE} is.
  */
 export const VAL_CANVAS_NO_ADD_ATTRIBUTE = "data-val-canvas-no-add";
 export const VAL_CANVAS_NO_REMOVE_ATTRIBUTE = "data-val-canvas-no-remove";
+export const VAL_CANVAS_NO_MOVE_ATTRIBUTE = "data-val-canvas-no-move";
 
 /**
  * On the page's root element while a section is being dragged. The canvas
@@ -1004,8 +1005,8 @@ export type ValCanvasStudioMessage =
   | {
       /**
        * Which of the lists the page reported (`elements`) this person may not
-       * add to or remove from: `.allow()` and `.readonly()`, which only the
-       * Studio knows. The page leaves those controls out. A bridge that
+       * add to, remove from or reorder: `.allow()` and `.readonly()`, which
+       * only the Studio knows. The page leaves those controls out. A bridge that
        * predates it ignores it, and the Studio then refuses the edit when it
        * is asked for.
        */
@@ -1013,6 +1014,7 @@ export type ValCanvasStudioMessage =
       type: "listLimits";
       noAdd: string[];
       noRemove: string[];
+      noMove: string[];
     };
 
 function isStringList(value: unknown): boolean {
@@ -1480,7 +1482,8 @@ export function isValCanvasStudioMessage(
   if (message.type === "listLimits") {
     return (
       isStringList(Reflect.get(data, "noAdd")) &&
-      isStringList(Reflect.get(data, "noRemove"))
+      isStringList(Reflect.get(data, "noRemove")) &&
+      isStringList(Reflect.get(data, "noMove"))
     );
   }
   if (message.type === "textFields") {
