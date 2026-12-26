@@ -99,11 +99,11 @@ test.describe("signed out, on a phone", () => {
   });
 
   /**
-   * The dialog takes the focus when it opens, as a dialog should: radix looks
-   * for something in it to focus and passes over links, and "Log in" is a
-   * link, so what it focuses is the dialog box itself. Nobody can act on the
-   * box, so the browser's focus ring around all of it is only noise. On an
-   * iPhone it was a blue outline around the whole form, on every sign-in.
+   * The dialog takes the focus when it opens, as a dialog should, and here
+   * what is focused is the dialog box itself: "Log in" is a link, and radix
+   * passes over links. Nobody can act on the box, so the browser's focus ring
+   * around all of it is only noise. On an iPhone it was a blue outline around
+   * the whole form, on every sign-in.
    */
   test("there is no focus ring around the dialog", async ({ page }) => {
     await openSignedOut(page);
