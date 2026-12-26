@@ -409,6 +409,7 @@ export function RichTextField({
     };
   }, [
     hasImageEnabled,
+    imageModuleSchema,
     patchPath,
     imageRemoteData,
     imageModuleDirectory,
