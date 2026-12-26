@@ -34,6 +34,14 @@ export type PatchRecord = {
   createdAt?: string;
   authorId?: string | null;
   /**
+   * The assistant chat that made this patch, or `null` when a person did.
+   *
+   * Optional for the same reason as the two above, plus one: a content service
+   * that does not keep it answers without it, and that is "unknown", not "made
+   * by hand".
+   */
+  sessionId?: string | null;
+  /**
    * The commit this patch was applied in, if it has been published.
    *
    * From the server's `appliedAt`. A published patch stays in the chain in

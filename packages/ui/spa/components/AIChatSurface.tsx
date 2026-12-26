@@ -100,8 +100,12 @@ function ConnectedChat({ className }: { className?: string }) {
    * is the reason its panel looks different.
    */
   const unavailable = useAIConnectionError();
-  const { chatEditorRef, flushPendingFieldRefs, setAskAssistantImpl } =
-    useAIChatActions();
+  const {
+    chatEditorRef,
+    flushPendingFieldRefs,
+    setAskAssistantImpl,
+    setOpenChatImpl,
+  } = useAIChatActions();
   const aiModels = useAIModelSelection();
   const credits = useAICredits();
   const creditsKnown = useAICreditsKnown();
@@ -318,6 +322,19 @@ function ConnectedChat({ className }: { className?: string }) {
     setAskAssistantImpl(sendMessage);
     return () => setAskAssistantImpl(null);
   }, [setAskAssistantImpl, sendMessage]);
+
+  /**
+   * "Open the chat" on an edit the assistant made (`useOpenChat`): the same
+   * way in as picking it from this panel's own list, so leaving a setup
+   * thread and a running turn is decided in one place.
+   */
+  useEffect(() => {
+    setOpenChatImpl((sessionId) => {
+      thread.onLoadSession(sessionId);
+      setSessionParam(sessionId, { replace: true });
+    });
+    return () => setOpenChatImpl(null);
+  }, [setOpenChatImpl, thread.onLoadSession, setSessionParam]);
 
   /*
    * Someone without code mode still sees a request that needs code, and who

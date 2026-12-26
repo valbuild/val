@@ -4152,6 +4152,12 @@ export type OrderedPatches = {
     patch: Patch;
     createdAt: string;
     authorId: AuthorId | null;
+    /**
+     * The assistant chat that made this patch: what `PUT /patches` was given
+     * as `sessionId`. `null` for a patch made by hand; absent where the store
+     * does not keep it (a content service that predates it).
+     */
+    sessionId?: string | null;
     baseSha: BaseSha;
     appliedAt: {
       commitSha: CommitSha;

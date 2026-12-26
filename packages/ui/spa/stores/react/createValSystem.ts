@@ -412,6 +412,9 @@ export function createValSystem(
             patch: patch.patch,
             createdAt: patch.createdAt,
             authorId: patch.authorId ?? undefined,
+            ...(patch.sessionId !== undefined
+              ? { sessionId: patch.sessionId }
+              : {}),
             appliedAt: patch.appliedAt ?? null,
           });
         }

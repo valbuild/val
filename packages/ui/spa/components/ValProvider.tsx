@@ -3052,6 +3052,8 @@ export type PendingPatch = {
   isPending: boolean;
   createdAt: string;
   authorId: string | null;
+  /** The assistant chat that made it; `null` by hand or when not known. */
+  sessionId: string | null;
   isCommitted?: {
     commitSha: string;
   };
@@ -3136,6 +3138,7 @@ function toPendingPatch(record: PatchRecord, isPending: boolean): PendingPatch {
     isPending,
     createdAt: record.createdAt ?? "",
     authorId: record.authorId ?? null,
+    sessionId: record.sessionId ?? null,
     isCommitted: record.appliedAt ?? undefined,
   };
 }

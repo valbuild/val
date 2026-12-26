@@ -1,4 +1,9 @@
-import { Internal, type ModuleFilePath, type SourcePath } from "@valbuild/core";
+import {
+  Internal,
+  type ModuleFilePath,
+  type PatchId,
+  type SourcePath,
+} from "@valbuild/core";
 import type {
   ChangeTreeNode,
   ChangeType,
@@ -410,13 +415,17 @@ function rowsOf(node: ChangeTreeNode): CompareRowStructure[] {
  * not, because the component drawing it is already inside one.
  */
 function toAuthorship(
-  patchesByAuthorIds: Record<string, { opType: string; createdAt: string }[]>,
+  patchesByAuthorIds: Record<
+    string,
+    { opType: string; createdAt: string; patchId: PatchId }[]
+  >,
 ): CompareAuthorship {
   const authorship: CompareAuthorship = {};
   for (const [authorId, patches] of Object.entries(patchesByAuthorIds)) {
     authorship[authorId] = patches.map((patch) => ({
       opType: patch.opType,
       createdAt: patch.createdAt,
+      patchId: patch.patchId,
     }));
   }
   return authorship;

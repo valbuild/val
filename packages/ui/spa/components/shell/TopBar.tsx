@@ -1156,7 +1156,15 @@ function BarDivider() {
 }
 
 /**
- * Review, first of the three actions and to the left of Preview.
+ * Review, first of the three actions and to the left of Preview: its icon, and
+ * a badge with the number of changes.
+ *
+ * With nothing pending at all it is there but disabled, and says why when
+ * hovered: there is nothing to review, and a button that opens a page saying
+ * so is a click spent learning what the bar could have said. `aria-disabled`
+ * rather than `disabled`, so it stays focusable and in the accessibility tree
+ * with its name -- the question "is anything of mine unpublished?" is still
+ * answered from the bar, by a dimmed button -- and so its tooltip still shows.
  *
  * Offered whether or not anything is pending. It used to be `invisible` with
  * nothing queued — present in the layout so the bar would not reflow, but
@@ -1179,7 +1187,9 @@ function BarDivider() {
  * that is always there holds the space by being there.
  *
  * The badge shows `reviewCount`, which is the pending patch count zeroed when
- * all of it has been reverted. In that case the button stays — the review view
+ * all of it has been reverted, or, in a proposal, what the proposal changes
+ * against the site -- which a saved proposal still does with nothing pending,
+ * so either count keeps the button enabled. All reverted, the button stays — the review view
  * is where Discard lives, and Publish is disabled until it is used, so removing
  * the only route to it would strand the editor — but it carries no number,
  * because the honest number is zero and a "0" badge reads as a bug.
@@ -1194,31 +1204,41 @@ function ReviewButton({
   reviewCount?: number;
 }) {
   if (!onCompare) return null;
-  const hasWork = pendingChanges > 0;
-  const showCount = hasWork && reviewCount !== undefined && reviewCount > 0;
+  const toReview = reviewCount ?? 0;
+  const hasWork = pendingChanges > 0 || toReview > 0;
+  const showCount = toReview > 0;
   return (
     <button
       type="button"
-      onClick={onCompare}
+      // Everything reverted is still work: Discard lives in review, so only
+      // nothing pending at all disables it. See above.
+      onClick={hasWork ? onCompare : undefined}
+      aria-disabled={hasWork ? undefined : true}
+      title={
+        hasWork
+          ? "Review what publishing would change"
+          : "Nothing to review: everything is published"
+      }
       data-val-tour="review"
       aria-label={
         showCount
-          ? `Review ${reviewCount} ${reviewCount === 1 ? "change" : "changes"}`
+          ? `Review ${toReview} ${toReview === 1 ? "change" : "changes"}`
           : "Review changes"
       }
       className={cn(
-        "relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md shrink-0",
-        "text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary",
+        "relative grid place-items-center w-8 h-8 rounded-md shrink-0",
+        hasWork
+          ? "text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+          : "cursor-default text-fg-disabled",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus",
       )}
     >
       <GitCompare size={15} />
-      <span className="text-[0.8125rem]">Review</span>
       {showCount && (
         // The notification bell's badge, to the pixel: two counters in one bar
         // that are shaped differently read as two different kinds of thing.
         <span className="absolute -top-0.5 -right-0.5 min-w-[1rem] h-4 px-1 grid place-items-center rounded-full bg-fg-primary text-bg-float text-[0.625rem] font-semibold tabular-nums">
-          {reviewCount > 9 ? "9+" : reviewCount}
+          {toReview > 9 ? "9+" : toReview}
         </span>
       )}
     </button>
