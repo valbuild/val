@@ -115,15 +115,14 @@ export function PrototypeEditor({
 
   const toggleOpen = (id: string) => {
     /*
-     * Closing one of the changes being stepped through ends stepping: the
-     * reader has taken over, and a stepper that walks into a change they
-     * just closed would open it again behind their back. The rest stay
-     * open as stepping left them, so the page does not jump.
+     * Closing one of the changes being stepped through ends stepping, and
+     * closes them all: the page goes back to how it was before Changes was
+     * pressed, rather than leaving the rest open with nothing to step them.
      */
     if (focusIds !== null && focusIds.includes(id)) {
       setOpened((prev) => {
-        const next = new Set([...prev, ...focusIds]);
-        next.delete(id);
+        const next = new Set(prev);
+        for (const focused of focusIds) next.delete(focused);
         return next;
       });
       onFocusChange(null);
