@@ -5,6 +5,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Columns2,
+  LocateFixed,
   Database,
   Eye,
   File,
@@ -16,6 +18,7 @@ import {
 import { cn } from "../components/designSystem/cn";
 import { ProfileAvatar } from "../components/Avatar";
 import { LeftRail } from "../components/shell/LeftRail";
+import { PreviewButton } from "../components/shell/TopBar";
 import { FloatingPanel } from "../components/shell/FloatingPanel";
 import {
   PanelFilterInput,
@@ -27,7 +30,7 @@ import type {
   ShellDataModule,
   ShellPage,
 } from "../components/shell/types";
-import { DiffFields, DiffValueView } from "../diff/DiffValue";
+import { DiffFields } from "../diff/DiffValue";
 import type { DiffLayout, FieldDiff } from "../diff/types";
 import { Segmented } from "../reviewPage/ReviewPagePane";
 import {
@@ -45,7 +48,11 @@ import { SitePage } from "./SitePage";
 
 type Destination = "pages" | "data";
 type Filter = "changed" | "all";
-type View = "fields" | "page";
+/**
+ * The field being pointed at, and which side pointed. The other side scrolls
+ * to it; the side that was clicked stays where it is.
+ */
+type ActiveField = { id: string; from: "list" | "page" | "link" };
 
 /**
  * Review, as the whole Studio rather than a page inside it.
@@ -59,13 +66,14 @@ type View = "fields" | "page";
  *
  * What is new is only what review needs: a count and a viewed tick on each
  * row, progress in the top bar, and the change itself where the editor would
- * be: as fields, or as the page with each change numbered.
+ * be, with Preview where the editor has it, opening the page beside the
+ * changes with each one numbered.
  */
 export function ReviewMode({
   data,
   initialLocation,
   initialFieldId = null,
-  initialView = "fields",
+  initialPreview = false,
   initialFilter = "changed",
   initialViewed = [],
   onExit,
@@ -73,7 +81,8 @@ export function ReviewMode({
   data: ShellData;
   initialLocation: string | null;
   initialFieldId?: string | null;
-  initialView?: View;
+  /** Whether Preview starts open, as the editor's canvas can. */
+  initialPreview?: boolean;
   initialFilter?: Filter;
   initialViewed?: string[];
   /** Back to editing, on the page that is open here. */
@@ -92,18 +101,24 @@ export function ReviewMode({
     initialLocation ?? changedLocations[0] ?? null,
   );
   const [viewed, setViewed] = useState<Set<string>>(new Set(initialViewed));
-  const [view, setView] = useState<View>(initialView);
+  // Open or closed for the whole review, not per page: it is a way of
+  // looking, like the editor's canvas, which stays open as you move.
+  const [preview, setPreview] = useState(initialPreview);
   const [layout, setLayout] = useState<DiffLayout>("inline");
   const [side, setSide] = useState<"before" | "after">("after");
   const [marked, setMarked] = useState(true);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
-  const [activeFieldId, setActiveFieldId] = useState<string | null>(
-    initialFieldId,
+  const [active, setActive] = useState<ActiveField | null>(
+    initialFieldId === null ? null : { id: initialFieldId, from: "link" },
   );
   // A phone's tree is a sheet, closed until asked for. Above that it is the
   // Studio's floating panel: open, and closed by its X or the rail.
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(true);
+  // Below a desktop the tree floats over the content, so it makes way for
+  // the preview rather than squeeze three columns into one screen.
+  const [panelOpen, setPanelOpen] = useState(
+    !(initialPreview && breakpoint !== "desktop"),
+  );
   const treeOpen = isMobile ? sheetOpen : panelOpen;
   const setTreeOpen = isMobile ? setSheetOpen : setPanelOpen;
 
@@ -117,12 +132,10 @@ export function ReviewMode({
 
   const open = (next: string) => {
     setLocation(next);
-    setActiveFieldId(null);
+    setActive(null);
     setSide("after");
     setSheetOpen(false);
     setDestination(isDataLocation(data, next) ? "data" : "pages");
-    const nextIsData = isDataLocation(data, next);
-    if (nextIsData) setView("fields");
   };
   const step = (by: 1 | -1) => {
     const at = location === null ? -1 : changedLocations.indexOf(location);
@@ -166,6 +179,12 @@ export function ReviewMode({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // Data has no page of its own, so there is nothing to put beside it.
+  const canPreview = doc?.kind === "page";
+  const togglePreview = () => {
+    if (!preview && breakpoint !== "desktop") setPanelOpen(false);
+    setPreview(!preview);
+  };
   const viewedCount = changedLocations.filter((l) => viewed.has(l)).length;
   const left = breakpoint === "desktop" ? "left-[4.75rem]" : "left-3";
 
@@ -220,21 +239,44 @@ export function ReviewMode({
             <ChevronDown size={12} aria-hidden />
           </button>
         )}
-        <span
-          className="flex items-center gap-2 text-xs text-fg-secondary"
-          title="Pages and data you have marked as viewed"
-        >
-          {viewedCount} of {changedLocations.length}
-          {!isMobile && " viewed"}
-          <span className="block h-1.5 w-16 overflow-hidden rounded-full bg-bg-float-raised">
-            <span
-              className="block h-full rounded-full bg-sky-500 transition-[width]"
-              style={{
-                width: `${(viewedCount / Math.max(1, changedLocations.length)) * 100}%`,
-              }}
-            />
+        {/* A phone's bar has room for the actions only. */}
+        {!isMobile && (
+          <span
+            className="flex items-center gap-2 text-xs text-fg-secondary"
+            title="Pages and data you have marked as viewed"
+          >
+            {viewedCount} of {changedLocations.length} viewed
+            <span className="block h-1.5 w-16 overflow-hidden rounded-full bg-bg-float-raised">
+              <span
+                className="block h-full rounded-full bg-sky-500 transition-[width]"
+                style={{
+                  width: `${(viewedCount / Math.max(1, changedLocations.length)) * 100}%`,
+                }}
+              />
+            </span>
           </span>
-        </span>
+        )}
+        {/*
+         * Where Preview is in the editor: just before Publish. The same
+         * control, so it looks and works the same in both places.
+         */}
+        {canPreview ? (
+          <PreviewButton
+            onPreview={togglePreview}
+            onToggleCanvas={togglePreview}
+            isCanvasOpen={preview}
+          />
+        ) : (
+          <button
+            type="button"
+            aria-disabled
+            title="Data has no page of its own to preview. Open a page that uses it."
+            className="inline-flex h-8 cursor-not-allowed items-center gap-1.5 rounded-md border border-border-float px-2.5 text-xs font-medium text-fg-secondary opacity-50"
+          >
+            <Columns2 size={14} aria-hidden />
+            <span className="hidden md:inline">Preview</span>
+          </button>
+        )}
         <button
           type="button"
           className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border-brand-primary bg-bg-brand-primary px-3 text-[0.8125rem] font-medium text-fg-brand-primary hover:bg-bg-brand-primary-hover"
@@ -324,7 +366,7 @@ export function ReviewMode({
 
       <main
         className={cn(
-          "absolute bottom-3 right-3 top-16 overflow-y-auto rounded-lg scrollbar-slim",
+          "absolute bottom-3 right-3 top-16",
           isMobile || !panelOpen
             ? left
             : breakpoint === "desktop"
@@ -333,7 +375,9 @@ export function ReviewMode({
         )}
       >
         {doc === null ? (
-          <Empty>Pick a page or data module to see what changes on it.</Empty>
+          <div className="p-6">
+            <Empty>Pick a page or data module to see what changes on it.</Empty>
+          </div>
         ) : (
           <DocReview
             key={doc.location}
@@ -342,8 +386,8 @@ export function ReviewMode({
             onToggleViewed={toggleViewed}
             onStep={step}
             onEdit={() => onExit(doc.location)}
-            view={doc.kind === "page" ? view : "fields"}
-            onViewChange={setView}
+            preview={canPreview && preview}
+            onOpenPreview={togglePreview}
             layout={layout}
             onLayoutChange={setLayout}
             side={side}
@@ -352,9 +396,10 @@ export function ReviewMode({
             onMarkedChange={setMarked}
             device={isMobile ? "mobile" : device}
             onDeviceChange={isMobile ? undefined : setDevice}
-            activeFieldId={activeFieldId}
-            onActiveFieldChange={setActiveFieldId}
+            active={active}
+            onActiveChange={setActive}
             compact={breakpoint !== "desktop"}
+            isMobile={isMobile}
           />
         )}
       </main>
@@ -368,8 +413,8 @@ function DocReview({
   onToggleViewed,
   onStep,
   onEdit,
-  view,
-  onViewChange,
+  preview,
+  onOpenPreview,
   layout,
   onLayoutChange,
   side,
@@ -378,17 +423,19 @@ function DocReview({
   onMarkedChange,
   device,
   onDeviceChange,
-  activeFieldId,
-  onActiveFieldChange,
+  active,
+  onActiveChange,
   compact,
+  isMobile,
 }: {
   doc: ProtoDoc;
   viewed: boolean;
   onToggleViewed: () => void;
   onStep: (by: 1 | -1) => void;
   onEdit: () => void;
-  view: View;
-  onViewChange: (view: View) => void;
+  /** The page beside the changes, as the editor's canvas is beside its fields. */
+  preview: boolean;
+  onOpenPreview: () => void;
   layout: DiffLayout;
   onLayoutChange: (layout: DiffLayout) => void;
   side: "before" | "after";
@@ -397,36 +444,49 @@ function DocReview({
   onMarkedChange: (marked: boolean) => void;
   device: "desktop" | "mobile";
   onDeviceChange?: (device: "desktop" | "mobile") => void;
-  activeFieldId: string | null;
-  onActiveFieldChange: (id: string | null) => void;
+  active: ActiveField | null;
+  onActiveChange: (active: ActiveField | null) => void;
   compact: boolean;
+  isMobile: boolean;
 }) {
   const changed = changedFields(doc);
   const unchangedCount = doc.fields.length - changed.length;
   const fieldsRef = useRef<HTMLDivElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  // Side by side needs the width the preview takes, so one or the other.
+  const effectiveLayout: DiffLayout = preview ? "inline" : layout;
+  // A phone has room for one: with Preview on, it is the page.
+  const showList = !(preview && isMobile);
 
-  // A link into review opens on a field: point at it, once.
+  // Point at a field on the side that did not ask: a marker clicked on the
+  // page finds its change in the list, "Show on page" finds it on the page.
   useEffect(() => {
-    if (activeFieldId === null || view !== "fields") return;
-    const el = fieldsRef.current?.querySelector<HTMLElement>(
-      `[data-field-id="${activeFieldId}"]`,
-    );
-    if (!el) return;
-    el.dataset.linked = "true";
-    el.scrollIntoView({ block: "center" });
-    const t = setTimeout(() => {
-      delete el.dataset.linked;
-    }, 2400);
-    return () => clearTimeout(t);
-  }, [activeFieldId, view]);
+    if (active === null) return;
+    if (active.from !== "list" && showList) {
+      const el = fieldsRef.current?.querySelector<HTMLElement>(
+        `[data-field-id="${active.id}"]`,
+      );
+      if (el) {
+        el.dataset.linked = "true";
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+        const t = setTimeout(() => {
+          delete el.dataset.linked;
+        }, 2400);
+        return () => clearTimeout(t);
+      }
+    }
+    if (active.from !== "page" && preview) {
+      pageRef.current
+        ?.querySelector<HTMLElement>(`[data-site-field="${active.id}"]`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }, [active, preview, showList]);
 
-  return (
+  const list = (
     <div
       className={cn(
         "mx-auto px-4 pb-16 pt-6 md:px-8",
-        view === "page" || layout === "split"
-          ? "max-w-[1600px]"
-          : "max-w-[1048px]",
+        effectiveLayout === "split" ? "max-w-[1600px]" : "max-w-[1048px]",
       )}
     >
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -481,32 +541,117 @@ function DocReview({
         {doc.title}
       </h1>
 
-      <div className="sticky top-0 z-10 -mx-2 mb-5 flex flex-wrap items-center gap-2 bg-bg-canvas px-2 py-2">
-        {doc.kind === "page" && (
+      {!preview && !compact && changed.length > 0 && (
+        <div className="mb-5">
           <Segmented
-            label="Show"
-            value={view}
-            onChange={onViewChange}
+            label="Layout"
+            value={layout}
+            onChange={onLayoutChange}
             options={[
-              { value: "fields", label: "Fields" },
-              { value: "page", label: "Page" },
+              { value: "inline", label: "Inline" },
+              { value: "split", label: "Side by side" },
             ]}
           />
-        )}
-        {view === "fields" ? (
-          !compact && (
-            <Segmented
-              label="Layout"
-              value={layout}
-              onChange={onLayoutChange}
-              options={[
-                { value: "inline", label: "Inline" },
-                { value: "split", label: "Side by side" },
-              ]}
-            />
-          )
-        ) : (
-          <>
+        </div>
+      )}
+
+      {changed.length === 0 ? (
+        <Empty>
+          Nothing on {doc.location} changes in this publish.
+          {doc.kind === "page" && !preview && (
+            <>
+              {" "}
+              <button
+                type="button"
+                onClick={onOpenPreview}
+                className="font-medium text-fg-primary underline"
+              >
+                Preview the page
+              </button>
+              , in case code or shared content changed how it looks.
+            </>
+          )}
+        </Empty>
+      ) : (
+        <div ref={fieldsRef}>
+          {effectiveLayout === "split" && (
+            <div className="mb-4 grid grid-cols-2 gap-4 border-b border-border-float pb-2 text-xs">
+              <span className="font-semibold">
+                Published{" "}
+                <span className="font-normal text-fg-secondary-alt">
+                  what visitors see now
+                </span>
+              </span>
+              <span className="font-semibold">
+                After publishing{" "}
+                <span className="font-normal text-fg-secondary-alt">
+                  what this publish makes live
+                </span>
+              </span>
+            </div>
+          )}
+          <DiffFields
+            fields={toFieldDiffs(changed)}
+            layout={effectiveLayout}
+            renderMeta={(field) => {
+              const proto = changed.find((f) => f.id === field.id);
+              if (proto === undefined) return null;
+              const number = changed.indexOf(proto) + 1;
+              return (
+                <span className="flex items-center gap-2">
+                  {preview && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onActiveChange({ id: field.id, from: "list" })
+                      }
+                      title="Show this change on the page"
+                      className={cn(
+                        "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs",
+                        active?.id === field.id
+                          ? "border-sky-500 bg-sky-500/15 text-fg-primary"
+                          : "border-border-float text-fg-secondary hover:text-fg-primary",
+                      )}
+                    >
+                      <span className="grid h-4 w-4 place-items-center rounded-full bg-sky-500 text-[0.625rem] font-semibold text-white">
+                        {number}
+                      </span>
+                      <LocateFixed size={12} aria-hidden />
+                      <span className="sr-only">Show on page</span>
+                    </button>
+                  )}
+                  <ChangeMeta field={proto} />
+                </span>
+              );
+            }}
+          />
+          {unchangedCount > 0 && (
+            <p className="mt-6 border-t border-border-float pt-3 text-xs text-fg-secondary-alt">
+              {unchangedCount} {unchangedCount === 1 ? "field" : "fields"} on
+              this {doc.kind === "page" ? "page" : "module"} did not change.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="flex h-full min-h-0 gap-3">
+      {showList && (
+        <div className="min-w-0 flex-1 overflow-y-auto rounded-lg scrollbar-slim">
+          {list}
+        </div>
+      )}
+      {preview && (
+        <section
+          aria-label="Preview"
+          className={cn(
+            "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-border-float bg-bg-float",
+            showList ? "w-1/2 shrink-0" : "flex-1",
+          )}
+        >
+          <div className="flex flex-wrap items-center gap-2 border-b border-border-float px-2 py-1.5">
             <Segmented
               label="Version"
               value={side}
@@ -516,7 +661,10 @@ function DocReview({
                 { value: "after", label: "After publishing" },
               ]}
             />
-            <label className="inline-flex h-7 cursor-pointer items-center gap-1.5 text-xs text-fg-secondary">
+            <label
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 text-xs text-fg-secondary"
+              title="Outline and number what changed"
+            >
               <input
                 type="checkbox"
                 checked={marked}
@@ -547,126 +695,27 @@ function DocReview({
                 />
               </span>
             )}
-            <span className="w-full text-[0.6875rem] text-fg-secondary-alt">
-              <Kbd>B</Kbd> flips between published and after publishing.
-            </span>
-          </>
-        )}
-      </div>
-
-      {view === "fields" ? (
-        changed.length === 0 ? (
-          <Empty>
-            Nothing on {doc.location} changes in this publish.
-            {doc.kind === "page" && (
-              <>
-                {" "}
-                <button
-                  type="button"
-                  onClick={() => onViewChange("page")}
-                  className="font-medium text-fg-primary underline"
-                >
-                  Look at the page
-                </button>
-                , in case code or shared content changed how it looks.
-              </>
-            )}
-          </Empty>
-        ) : (
-          <div ref={fieldsRef}>
-            {layout === "split" && (
-              <div className="mb-4 grid grid-cols-2 gap-4 border-b border-border-float pb-2 text-xs">
-                <span className="font-semibold">
-                  Published{" "}
-                  <span className="font-normal text-fg-secondary-alt">
-                    what visitors see now
-                  </span>
-                </span>
-                <span className="font-semibold">
-                  After publishing{" "}
-                  <span className="font-normal text-fg-secondary-alt">
-                    what this publish makes live
-                  </span>
-                </span>
-              </div>
-            )}
-            <DiffFields
-              fields={toFieldDiffs(changed)}
-              layout={layout}
-              renderMeta={(field) => {
-                const proto = changed.find((f) => f.id === field.id);
-                return proto === undefined ? null : (
-                  <ChangeMeta field={proto} />
-                );
-              }}
-            />
-            {unchangedCount > 0 && (
-              <p className="mt-6 border-t border-border-float pt-3 text-xs text-fg-secondary-alt">
-                {unchangedCount} {unchangedCount === 1 ? "field" : "fields"} on
-                this {doc.kind === "page" ? "page" : "module"} did not change.
-              </p>
-            )}
           </div>
-        )
-      ) : (
-        <div
-          className={cn(
-            "grid items-start gap-6",
-            compact || changed.length === 0
-              ? "grid-cols-1"
-              : "grid-cols-[minmax(0,1fr)_320px]",
+          <div
+            ref={pageRef}
+            className="min-h-0 flex-1 overflow-y-auto bg-bg-canvas p-4 scrollbar-slim"
+          >
+            <SitePage
+              doc={doc}
+              side={side}
+              device={device}
+              marked={marked}
+              activeFieldId={active?.id ?? null}
+              onPick={(id) => onActiveChange({ id, from: "page" })}
+            />
+          </div>
+          {!isMobile && (
+            <p className="border-t border-border-float px-3 py-1.5 text-[0.6875rem] text-fg-secondary-alt">
+              <Kbd>B</Kbd> flips between published and after publishing. Click a
+              number to find its change.
+            </p>
           )}
-        >
-          <SitePage
-            doc={doc}
-            side={side}
-            device={device}
-            marked={marked}
-            activeFieldId={activeFieldId}
-            onPick={onActiveFieldChange}
-          />
-          {changed.length > 0 && (
-            <ol className="flex flex-col gap-2.5">
-              {changed.map((field, index) => (
-                <li
-                  key={field.id}
-                  className={cn(
-                    "rounded-lg border bg-bg-float p-3",
-                    activeFieldId === field.id
-                      ? "border-sky-500 ring-1 ring-sky-500"
-                      : "border-border-float",
-                  )}
-                >
-                  {/*
-                   * The heading is the control, not the card: a list's diff
-                   * has buttons of its own ("Show" on an added item).
-                   */}
-                  <button
-                    type="button"
-                    aria-pressed={activeFieldId === field.id}
-                    onClick={() =>
-                      onActiveFieldChange(
-                        activeFieldId === field.id ? null : field.id,
-                      )
-                    }
-                    className="mb-1.5 flex w-full items-center gap-2 rounded text-left text-xs font-semibold uppercase tracking-wider text-fg-secondary hover:text-fg-primary"
-                  >
-                    <span className="grid h-5 w-5 place-items-center rounded-full bg-sky-500 text-[0.6875rem] text-white">
-                      {index + 1}
-                    </span>
-                    {field.label}
-                    <span className="ml-auto font-normal normal-case tracking-normal">
-                      <ChangeMeta field={field} compact />
-                    </span>
-                  </button>
-                  {field.change !== undefined && (
-                    <DiffValueView value={field.change.diff} layout="inline" />
-                  )}
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
+        </section>
       )}
     </div>
   );

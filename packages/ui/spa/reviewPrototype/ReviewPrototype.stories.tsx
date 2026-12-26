@@ -20,7 +20,7 @@ import { ReviewMode } from "./ReviewMode";
  * "Back to editing" returns to the page you were looking at, with its changes
  * showing.
  *
- * Everything works: the rail, the trees, the filter, Fields and Page, Published
+ * Everything works: the rail, the trees, the filter, Preview, Published
  * and After publishing (or the B key), J and K to walk the changes, V to mark
  * one viewed. Resize the canvas to see the tablet and phone layouts.
  *
@@ -32,7 +32,7 @@ function Prototype({
   location,
   fieldId = null,
   showChanges: initialShowChanges = false,
-  reviewView = "fields",
+  reviewPreview = false,
   reviewFilter = "changed",
   viewed = [],
 }: {
@@ -40,7 +40,7 @@ function Prototype({
   location: string;
   fieldId?: string | null;
   showChanges?: boolean;
-  reviewView?: "fields" | "page";
+  reviewPreview?: boolean;
   reviewFilter?: "changed" | "all";
   viewed?: string[];
 }) {
@@ -60,7 +60,7 @@ function Prototype({
         data={protoShellData}
         initialLocation={mode.location}
         initialFieldId={mode.fieldId}
-        initialView={reviewView}
+        initialPreview={reviewPreview}
         initialFilter={reviewFilter}
         initialViewed={viewed}
         onExit={(back) => {
@@ -175,15 +175,16 @@ export const ReviewingPartWayThrough: Story = {
 };
 
 /**
- * The page itself, with each change outlined and numbered and the list of
- * changes beside it. Click a number on either side to find its partner.
- * Published / After publishing (or B) flips between the two.
+ * Preview, in the editor's place for it: just before Publish. The page opens
+ * beside the changes, each change outlined and numbered. Click a number to find
+ * its change in the list, or a change's number in the list to find it on the
+ * page. Published / After publishing (or B) flips between the two.
  */
-export const ReviewingThePage: Story = {
-  args: { start: "review", location: "/", reviewView: "page" },
+export const ReviewingWithPreview: Story = {
+  args: { start: "review", location: "/", reviewPreview: true },
 };
 
-/** Data has no page: it is reviewed as fields, from the Data tree. */
+/** Data has no page: it is reviewed as fields, from the Data tree, and Preview is off. */
 export const ReviewingData: Story = {
   args: { start: "review", location: "/content/navigation.val.ts" },
 };

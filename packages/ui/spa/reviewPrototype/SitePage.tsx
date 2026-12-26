@@ -66,6 +66,7 @@ export function SitePage({
           return (
             <Marked
               key={field.id}
+              fieldId={field.id}
               number={number}
               active={activeFieldId === field.id}
               onPick={() => onPick(field.id)}
@@ -93,19 +94,25 @@ function valueOn(field: ProtoField, side: "before" | "after"): ProtoValue {
 }
 
 function Marked({
+  fieldId,
   number,
   active,
   onPick,
   children,
 }: {
+  /** So a field picked in the list can be scrolled to on the page. */
+  fieldId: string;
   number: number | undefined;
   active: boolean;
   onPick: () => void;
   children: ReactNode;
 }) {
-  if (number === undefined) return <div>{children}</div>;
+  if (number === undefined) {
+    return <div data-site-field={fieldId}>{children}</div>;
+  }
   return (
     <div
+      data-site-field={fieldId}
       className={cn(
         "relative rounded outline outline-2 outline-offset-4",
         active ? "outline-sky-500" : "outline-sky-500/50",
