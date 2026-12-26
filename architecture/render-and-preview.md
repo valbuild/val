@@ -257,12 +257,41 @@ component's height whenever it changes, and turns a click on content into a
 `/api/val/enable`, so it renders draft content with stega and `autoTagJSX`
 tags the elements with `data-val-path`.
 
-**In the Studio's field panel a linked object is an ordinary object.** It
-used to carry a Preview / Content / Split switch with the component in an
+**In the Studio's field panel a linked object is an ordinary object**, unless
+its schema says otherwise (next section). It used to carry a Preview / Content / Split switch with the component in an
 iframe beside the fields, sized by `maxWidth`, `aspectRatio` and
 `defaultView` on `.component(...)`. All of that was removed: the canvas
 already shows the component on the page, and components have a view of
 their own for being looked at, below.
+
+### A component where the object is edited (`.render({ as: "component" })`)
+
+It is back as something a schema asks for, and this time it is a RENDER:
+`fields: "below" | "above" | "tabs"` is layout, chosen by the schema and not
+switched by the editor. Serialized as `editor` beside `render`, and left out
+of the hash that names a component (`componentIdOf`), or moving the fields
+would break links to it. Without `editor` it is `ComponentFrame`. With one it
+is a component for editors, in `EditorFrame`:
+
+- **The Studio tells the frame what is in the object; the frame never reads
+  it.** `/val-preview` reads the module from the server, which is about a
+  second behind the Studio and does not have an item added a moment ago. The
+  editor route has no loader: `VAL_EDITOR_MESSAGES` carries the value, and the
+  module once, because a path ends in a union's variant only by its content.
+- **What it hands back is untrusted shape, trusted intent.**
+  `patchOfEditorChange` writes only the fields that differ, refuses what does
+  not FIT (a rule about content is kept and shown, as for typing), and refuses
+  a field locked by a permission. A plain `.readonly()` is let through: that is
+  how a schema says "the component writes this".
+- **Expanding is `popover`, never a move in the DOM.** An iframe that is moved
+  loads again and loses its upload, and `position: fixed` alone is caught by a
+  sortable row's transform.
+- **The same drawing exists three times**: `ObjectFields`,
+  `DiscriminatedUnionField` and `BlockList` each lay out an object's fields.
+  All go through `ObjectWithComponent`. A comparison does not
+  (`FieldsOnlyContext`): one of its sides is not the live value.
+- **`user` decides nothing.** The server asks for itself (`requireValEditor`,
+  `valEditor.ts`), with roles from the PUBLISHED settings.
 
 ### The Components view (`/val/components`)
 

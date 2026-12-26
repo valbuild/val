@@ -14,17 +14,20 @@
     "probe:host-publish": "tsx scripts/hostPublishProbe.ts"
   },
   "dependencies": {
+    "@mux/mux-uploader-react": "1.6.1",
     "@tanstack/react-router": "^1.170.41",
     "@tanstack/react-start": "^1.168.60",
     "@valbuild/core": "workspace:*",
     "@valbuild/tanstack": "workspace:*",
     "hls.js": "1.7.3",
+    "leaflet": "1.9.4",
     "prettier": "~3.8.5",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
     "@tanstack/router-cli": "^1.167.40",
+    "@types/leaflet": "1.9.23",
     "@types/node": "26.4.0",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.5",

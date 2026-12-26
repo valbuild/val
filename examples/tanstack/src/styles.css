@@ -46,6 +46,7 @@ main {
 }
 
 nav {
+  flex-wrap: wrap;
   display: flex;
   gap: 1rem;
   padding: 1rem;

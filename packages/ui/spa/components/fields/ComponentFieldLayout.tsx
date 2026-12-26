@@ -1,26 +1,19 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import type { EditorFieldsPlacement } from "@valbuild/core";
 import { Eye, PenLine } from "lucide-react";
 import { cn } from "../designSystem/cn";
+import { REVEAL_FIELD_EVENT } from "../ValRouter";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../designSystem/tabs";
-
-/**
- * Where an object's fields are, when its component is shown with them:
- *
- * - `tabs`: the component, with the fields behind a tab.
- * - `above`: the fields over the component.
- * - `below`: the fields under the component.
- */
-export type ComponentFieldsPlacement = "tabs" | "above" | "below";
 
 type ComponentTab = "component" | "fields";
 
 /**
- * PROTOTYPE, used by its stories only: an object's component shown where the
- * object is edited, in one of the three layouts a schema would choose with
- * `.render({ as: "component", fields })`. See docs/plans/youtube-component.md.
+ * EXPERIMENTAL: an object's component where the object is edited, in the
+ * layout its schema chose with `.render({ as: "component", fields })`: the
+ * fields `below` it, `above` it, or behind one of two `tabs`.
  *
- * It is layout and nothing else. The component is handed in: in the Studio it
- * would be a `ComponentFrame`, which loads the site's own preview route.
+ * It is layout and nothing else; the component is handed in.
  */
 export function ComponentFieldLayout({
   fields,
@@ -28,8 +21,9 @@ export function ComponentFieldLayout({
   children,
   hasValue = true,
   errorCount = 0,
+  label = "Preview",
 }: {
-  fields: ComponentFieldsPlacement;
+  fields: EditorFieldsPlacement;
   component: ReactNode;
   /** The object's fields. */
   children: ReactNode;
@@ -40,11 +34,23 @@ export function ComponentFieldLayout({
   hasValue?: boolean;
   /** Errors in the fields, said on the tab since the fields may be hidden. */
   errorCount?: number;
+  /** What the component's tab is called. */
+  label?: string;
 }) {
   const [tab, setTab] = useState<ComponentTab>(
     hasValue ? "component" : "fields",
   );
   const errorId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Something is about to scroll to one of the fields: an error in the list
+  // of them, a click on the page. They have to be in view first.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (root === null) return;
+    const reveal = () => flushSync(() => setTab("fields"));
+    root.addEventListener(REVEAL_FIELD_EVENT, reveal);
+    return () => root.removeEventListener(REVEAL_FIELD_EVENT, reveal);
+  }, [fields]);
 
   if (fields !== "tabs") {
     const frame = <ComponentSurface>{component}</ComponentSurface>;
@@ -59,6 +65,7 @@ export function ComponentFieldLayout({
 
   return (
     <Tabs
+      ref={rootRef}
       value={tab}
       onValueChange={(next) =>
         setTab(next === "fields" ? "fields" : "component")
@@ -68,7 +75,7 @@ export function ComponentFieldLayout({
       <TabsList className="h-8 gap-0.5 bg-bg-secondary p-0.5">
         <ComponentTabTrigger value="component">
           <Eye size={14} />
-          Preview
+          {label}
         </ComponentTabTrigger>
         <ComponentTabTrigger
           value="fields"

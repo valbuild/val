@@ -15,10 +15,14 @@ import {
   mergePreviewInto,
 } from "../preview";
 import type { ReadOf } from "../read";
+import type { ReplaceRawStringWithString } from "../module";
 import {
   ComponentArgs,
   ComponentRender,
+  EditorRender,
+  EditorRenderInput,
   SerializedComponentRender,
+  SerializedEditorRender,
   ValComponentType,
 } from "../render";
 import type { LinkedToComponent } from "../source/component";
@@ -56,6 +60,8 @@ export type SerializedObjectSchema = {
   description?: string;
   /** EXPERIMENTAL. See {@link ComponentRender}. */
   render?: SerializedComponentRender;
+  /** EXPERIMENTAL. See {@link EditorRender}. */
+  editor?: SerializedEditorRender;
 };
 
 type ObjectSchemaProps = { [key: string]: Schema<SelectorSource> } & {
@@ -106,6 +112,7 @@ export class ObjectSchema<
     // `unknown`: `example` was checked against the source type where
     // `.component()` was called, and nothing reads it as more than a value.
     private readonly renderInput: ComponentRender<unknown> | null = null,
+    private readonly editorInput: EditorRender | null = null,
   ) {
     super();
   }
@@ -142,6 +149,7 @@ export class ObjectSchema<
       description ?? undefined,
       this.previewInput,
       this.renderInput,
+      this.editorInput,
     );
   }
 
@@ -183,6 +191,7 @@ export class ObjectSchema<
       this.description,
       this.previewInput,
       this.renderInput,
+      this.editorInput,
     );
   }
 
@@ -336,6 +345,7 @@ export class ObjectSchema<
       this.description,
       this.previewInput,
       this.renderInput,
+      this.editorInput,
     );
   }
 
@@ -350,6 +360,7 @@ export class ObjectSchema<
       this.description,
       this.previewInput,
       this.renderInput,
+      this.editorInput,
     );
   }
 
@@ -364,6 +375,7 @@ export class ObjectSchema<
       this.description,
       this.previewInput,
       this.renderInput,
+      this.editorInput,
     );
   }
 
@@ -425,6 +437,7 @@ export class ObjectSchema<
       this.description,
       select,
       this.renderInput,
+      this.editorInput,
     );
   }
 
@@ -500,7 +513,65 @@ export class ObjectSchema<
       this.description,
       this.previewInput,
       input,
+      this.editorInput,
     );
+  }
+
+  /**
+   * EXPERIMENTAL: show a component where this object is edited in the Studio.
+   *
+   * With `editor` it is a component for editors: it is given the object and
+   * an `onChange` ({@link ValEditorProps}), and does what fields cannot -
+   * choosing a product in a shop, placing a pin on a map, uploading to a
+   * video service. It runs in your app, on its `/val-editor` route, so the
+   * service's packages and keys stay there. Without `editor` it is the
+   * object's own component (`.component(...)`, declared first), as a visitor
+   * gets it.
+   *
+   * `fields` is where the fields are: `"below"` the component (the default),
+   * `"above"` it, or behind `"tabs"`.
+   *
+   * A component for editors is `.render({ as: "component", editor: () =>
+   * import("./VideoPicker") })`, where `VideoPicker` takes
+   * `ValEditorProps<t.inferSource<typeof fields>>`. As with `.component()`,
+   * declare the fields first: the component's type comes from them.
+   *
+   * @example
+   * const hero = s
+   *   .object({ title: s.string() })
+   *   .component(() => import("./HeroSection"))
+   *   .render({ as: "component", fields: "tabs" });
+   * export default c.define("/example.val.ts", hero, { title: "Hello" });
+   */
+  render(
+    // As the content is written, where an id or a date is any string
+    render: EditorRenderInput<ReplaceRawStringWithString<Src>>,
+  ): ObjectSchema<Props, Src> {
+    if (render.editor === undefined && this.renderInput === null) {
+      throw new Error(
+        'There is no component to show: .render({ as: "component" }) needs an `editor`, or a .component(() => import(...)) before it.',
+      );
+    }
+    return new ObjectSchema(
+      this.items,
+      this.opt,
+      this.customValidateFunctions,
+      this.isReadonly,
+      this.isHidden,
+      this.description,
+      this.previewInput,
+      this.renderInput,
+      {
+        as: "component",
+        ...(render.editor !== undefined ? { editor: render.editor } : {}),
+        ...(render.fields !== undefined ? { fields: render.fields } : {}),
+      },
+    );
+  }
+
+  protected override executeEditorRender(src: unknown): EditorRender | null {
+    void src;
+    return this.editorInput;
   }
 
   protected override executeComponentRender(
@@ -552,6 +623,15 @@ export class ObjectSchema<
               ...(this.renderInput.name !== undefined
                 ? { name: this.renderInput.name }
                 : {}),
+            },
+          }
+        : {}),
+      ...(this.editorInput
+        ? {
+            editor: {
+              shows:
+                this.editorInput.editor !== undefined ? "editor" : "component",
+              fields: this.editorInput.fields ?? "below",
             },
           }
         : {}),

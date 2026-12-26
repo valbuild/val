@@ -3,9 +3,12 @@
 Feasibility, asked with YouTube as the example. Built on external records
 (#1188) merged with main. YouTube is mocked everywhere: nothing here calls it.
 
-**Answer: feasible.** The site side works today. Two things are missing: the
-Studio cannot use a reference into an external record, and it no longer shows
-a component where its fields are edited.
+**Answer: feasible, and there are two ways.** The one built is general: a
+component for editors, `.render({ as: "component", editor })`, which works for
+any service and needs no external record (`packages/tanstack/README.md`,
+"Components for editors"; `architecture/render-and-preview.md`). This plan is
+what is left of the other: a REFERENCE into an external record, for a project
+that wants the service's data itself in Val.
 
 ## What a project would write
 
@@ -25,7 +28,7 @@ export const youtubeSection = s
     caption: s.string().nullable(),
   })
   .component(() => import("../components/YouTubeEmbed"), { name: "YouTube" })
-  .render({ as: "component", fields: "tabs" }); // PROPOSED: not built
+  .render({ as: "component", fields: "tabs" });
 ```
 
 The entry's key is the video id, so the component needs no data from YouTube:
@@ -58,47 +61,8 @@ refused an `.external()` module. The type was the only thing in the way.
    exist; nothing in the Studio calls them yet.
 3. **Previews of external entries.** A preview runs over a module's Source, so
    an external entry has none: no title and no thumbnail in the select.
-4. **The layout.** `.render({ as: "component", fields })` on an object, and the
-   component beside the fields. See below.
-5. **Client hooks** for external records are undecided in #1188. This example
+4. **Client hooks** for external records are undecided in #1188. This example
    does not need them, since the component takes the id.
-
-## The layout
-
-`.component()` says what a visitor gets; `.render()` is layout in the editor.
-So where the fields go is a render:
-
-| `fields`  | Shows                                       |
-| --------- | ------------------------------------------- |
-| `"tabs"`  | The component, with the fields behind a tab |
-| `"below"` | The component, with the fields under it     |
-| `"above"` | The fields, with the component under them   |
-| not given | The fields alone, as today: nothing changes |
-
-Preview / Content / Split was on this field once and was removed in #1049,
-because the canvas and the Components view show components too. This is not
-that switch again: the schema chooses, there are no device sizes, and it is
-off unless asked for.
-
-Prototype: `ComponentFieldLayout` and its stories ("Fields/Component with
-fields (prototype)"). It is not wired to a schema. To wire it:
-
-- `core`: `ObjectSchema.render`, refused without a `.component()`; `fields` on
-  `SerializedComponentRender`, and in the zod schema in `shared`, which drops
-  what it does not name.
-- `ui`: wrap the fields in `ObjectFields`, and separately in `BlockList`, which
-  lays out a union's variant itself. The component is `ComponentFrame`, which
-  exists: its height, refresh and click-to-field already work in the
-  Components view. In a list it must be `lazy`.
-- `collectComponents` names a component by a hash of its serialized schema.
-  Leave `fields` out of it, or changing the layout breaks links to it.
-- A click in the preview has to open the Fields tab before it scrolls to the
-  field.
-
-The preview route shows what the server has, so a change shows about a second
-after typing stops, not on every key. And YouTube's player is an iframe of
-another site inside the preview: a click on it never reaches Val, so the
-component should show a still image while it is being edited.
 
 ## Uploading to YouTube from the Studio
 
@@ -157,13 +121,10 @@ uploaded in YouTube Studio (needs `get` only, no OAuth and no audit), and
 1. Validation asks the store (1).
 2. The select and its previews (2, 3): the largest part, and #1188's Studio
    step needs it anyway.
-3. The layout (4), which depends on neither.
-4. Pasting a YouTube link, then uploading if pasting is not enough.
+3. Pasting a YouTube link, then uploading if pasting is not enough.
 
 ## To decide
 
 - Is a video that was deleted from YouTube an error that blocks publishing, or
   a warning? A warning is suggested: otherwise someone else deleting a video
   stops an unrelated publish.
-- Which layout is the default when `.render({ as: "component" })` is given
-  without `fields`? `"below"` is suggested: nothing is hidden.

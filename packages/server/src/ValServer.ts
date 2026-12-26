@@ -120,7 +120,8 @@ import {
   prepareAnalyticsForward,
   warnAnalyticsUnauthorizedOnce,
 } from "./analyticsForward";
-import { VAL_CLIENT_HEADERS } from "./valClient";
+import { getAuthHeaders, getProfileAuthHeaders } from "./authHeaders";
+import { fetchProfiles } from "./fetchProfiles";
 import { fetchFresh } from "./crossRequest";
 import { moduleFilePathOfRoute } from "./routePath";
 import { isLastingAnswer } from "./head";
@@ -364,20 +365,6 @@ const valServerParts = (
     }),
   ]);
   const AIMessageContent = z.union([z.string(), z.array(AIContentBlock)]);
-  const ProfilesResponse = z.object({
-    profiles: z.array(
-      z.object({
-        profileId: z.string(),
-        fullName: z.string(),
-        email: z.string().optional(),
-        avatar: z
-          .object({
-            url: z.string(),
-          })
-          .nullable(),
-      }),
-    ),
-  });
   const serverOps = platform.createOps(valModules, options);
   /**
    * A read of the chain, with the project version it was read at: the
@@ -3865,57 +3852,13 @@ const valServerParts = (
           };
         }
         const authData = authDataRes.json.remoteFileAuth;
-        const execFetch = async (headers: HeadersInit) => {
-          try {
-            const upstreamUrl = `${options.valContentUrl}/v1/${options.project}/profiles`;
-            const upstreamRes = await fetchFresh(upstreamUrl, {
-              method: "GET",
-              headers,
-            });
-            if (!upstreamRes.ok) {
-              const text = await upstreamRes.text();
-              const isAuthError =
-                upstreamRes.status === 401 || upstreamRes.status === 403;
-              return {
-                status: isAuthError ? (401 as const) : (500 as const),
-                json: {
-                  message: isAuthError
-                    ? `Profile authentication failed: ${upstreamRes.status} ${text}`
-                    : `Profiles failed: ${upstreamRes.status} ${text}`,
-                },
-              };
-            }
-            const parseRes = ProfilesResponse.safeParse(
-              await upstreamRes.json(),
-            );
-            if (!parseRes.success) {
-              return {
-                status: 500 as const,
-                json: {
-                  message:
-                    "Could not parse profiles response: " +
-                    fromError(parseRes.error).toString(),
-                },
-              };
-            }
-            return {
-              status: 200 as const,
-              json: {
-                profiles: parseRes.data.profiles,
-              },
-            };
-          } catch (err) {
-            return {
-              status: 500 as const,
-              json: {
-                message:
-                  err instanceof Error
-                    ? err.message
-                    : "Profiles request failed",
-              },
-            };
-          }
-        };
+        const project = options.project;
+        const execFetch = (headers: Record<string, string>) =>
+          fetchProfiles({
+            valContentUrl: options.valContentUrl,
+            project,
+            headers,
+          });
         if (serverOps.patchesAreLocal) {
           return execFetch(
             getProfileAuthHeaders(authData, null, "application/json"),
@@ -5436,44 +5379,6 @@ async function withAuth<T>(
       },
     };
   }
-}
-
-function getProfileAuthHeaders(
-  auth: { apiKey: string } | { pat: string },
-  data: { sub: string } | null,
-  type: "application/json",
-): Record<string, string> {
-  if ("pat" in auth) {
-    return {
-      ...VAL_CLIENT_HEADERS,
-      "x-val-pat": auth.pat,
-      "Content-Type": type,
-    };
-  }
-  if ("apiKey" in auth && data) {
-    return {
-      ...getAuthHeaders(auth.apiKey, type),
-      "x-val-profile-id": data.sub,
-    };
-  }
-  throw new Error("Invalid auth");
-}
-
-function getAuthHeaders(
-  token: string,
-  type?: "application/json" | "application/json-patch+json",
-): Record<string, string> {
-  if (!type) {
-    return {
-      ...VAL_CLIENT_HEADERS,
-      Authorization: `Bearer ${token}`,
-    };
-  }
-  return {
-    ...VAL_CLIENT_HEADERS,
-    "Content-Type": type,
-    Authorization: `Bearer ${token}`,
-  };
 }
 
 export const ENABLE_COOKIE_VALUE = {

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Media library (demo)</title>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        margin: 0;
+        background: #fff;
+        color: #1c2b4a;
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
+      }
+      header,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 16px;
+        border-bottom: 1px solid #dfe4ec;
+      }
+      footer {
+        justify-content: flex-end;
+        border: 0;
+        border-top: 1px solid #dfe4ec;
+      }
+      header strong {
+        white-space: nowrap;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+        max-width: 360px;
+        padding: 8px 12px;
+        border: 1px solid #c3cbd9;
+        border-radius: 4px;
+        font: inherit;
+        font-size: 16px;
+      }
+      #assets {
+        display: grid;
+        flex: 1;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: 16px;
+        grid-auto-rows: max-content;
+        align-content: start;
+        padding: 16px;
+        overflow: auto;
+      }
+      #assets button {
+        padding: 0;
+        border: 2px solid transparent;
+        border-radius: 6px;
+        overflow: hidden;
+        background: #f2f5f9;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      #assets button[aria-pressed="true"] {
+        border-color: #3448c5;
+      }
+      #assets img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 3 / 2;
+        object-fit: cover;
+      }
+      #assets span {
+        display: block;
+        padding: 8px;
+        overflow-wrap: anywhere;
+      }
+      footer button {
+        padding: 8px 16px;
+        border: 1px solid #c3cbd9;
+        border-radius: 4px;
+        background: #fff;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      #insert {
+        border-color: #3448c5;
+        background: #3448c5;
+        color: #fff;
+      }
+      #insert:disabled {
+        opacity: 0.45;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>Media library (demo)</strong>
+      <input
+        type="search"
+        id="search"
+        placeholder="Search"
+        aria-label="Search"
+      />
+    </header>
+    <div id="assets"></div>
+    <footer>
+      <button type="button" id="close">Cancel</button>
+      <button type="button" id="insert" disabled>Insert</button>
+    </footer>
+    <script>
+      const names = [
+        "studio/morning-light",
+        "studio/drying-rack",
+        "studio/glaze-tests",
+        "products/bowls-stacked",
+        "products/teapot-steam",
+        "people/hands-at-wheel",
+        "people/opening-night",
+        "places/harbour-winter",
+      ];
+      const list = document.getElementById("assets");
+      const insert = document.getElementById("insert");
+      let chosen = null;
+      const say = (message) =>
+        parent.postMessage(message, window.location.origin);
+      const urlOf = (name) => `/mock/art/${name.split("/")[1]}.svg`;
+      function draw() {
+        const query = document.getElementById("search").value.toLowerCase();
+        list.replaceChildren(
+          ...names
+            .filter((name) => name.includes(query))
+            .map((name) => {
+              const button = document.createElement("button");
+              button.type = "button";
+              button.setAttribute("aria-pressed", String(name === chosen));
+              const image = new Image();
+              image.src = urlOf(name);
+              image.alt = "";
+              const label = document.createElement("span");
+              label.textContent = name;
+              button.append(image, label);
+              button.onclick = () => {
+                chosen = name;
+                insert.disabled = false;
+                draw();
+              };
+              return button;
+            }),
+        );
+      }
+      document.getElementById("search").oninput = draw;
+      document.getElementById("close").onclick = () => say({ close: true });
+      insert.onclick = () =>
+        say({
+          insert: [
+            {
+              public_id: chosen,
+              resource_type: "image",
+              format: "svg",
+              secure_url: urlOf(chosen),
+              width: 1600,
+              height: 1000,
+            },
+          ],
+        });
+      draw();
+    </script>
+  </body>
+</html>

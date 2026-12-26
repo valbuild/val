@@ -31,6 +31,7 @@ import {
 import {
   readerSchemaVersion,
   keptOnce,
+  VAL_SESSION_COOKIE,
   type ContentSource,
 } from "@valbuild/shared/internal";
 import type {
@@ -45,6 +46,7 @@ import type {
  * header, and `servingPath.test.ts` beside this file.
  */
 import {
+  checkValEditor,
   createExternalReaders,
   createValRuntime,
   draftForRequest,
@@ -58,6 +60,8 @@ import {
   readBearerToken,
   type DraftToken,
   type ReaderRuntime,
+  type ValEditor,
+  type ValEditorRequirement,
   type ValPatchStore,
 } from "@valbuild/server/internal";
 import { VERSION } from "../version";
@@ -628,6 +632,27 @@ export function initValContent<Modules extends ValModules>(
    * function in the site layout's loader -- see `ValDraft`.
    */
   fetchValDraft: ReturnType<typeof initFetchValDraft>;
+  /**
+   * EXPERIMENTAL. Who is signed in to Val in this request, or `null`: their
+   * id (the author of their changes), email, name, roles and permissions.
+   */
+  getValEditor: () => Promise<ValEditor | null>;
+  /**
+   * EXPERIMENTAL. {@link getValEditor}, or an error (`ValEditorError`) when
+   * nobody is signed in, or the person has none of the roles or permissions
+   * asked for. Call it FIRST in every server function an editor component
+   * calls: a server function is a public address, and this is what keeps a
+   * visitor from spending the service's key.
+   *
+   * @example
+   * const searchProducts = createServerFn()
+   *   .validator((query: string) => query)
+   *   .handler(async ({ data }) => {
+   *     await requireValEditor();
+   *     return shop.search(data);
+   *   });
+   */
+  requireValEditor: (requirement?: ValEditorRequirement) => Promise<ValEditor>;
 } {
   const coreVersion = Internal.VERSION.core;
   if (!coreVersion) {
@@ -707,6 +732,10 @@ export function initValContent<Modules extends ValModules>(
   const external = externalReaders(() => externalOf(deps));
   const fetchValStega = initFetchValStega(deps);
   runtimesOf.set(fetchValStega, runtime);
+  const getValEditor = async () => {
+    const session = (await requestCookies()).get(VAL_SESSION_COOKIE)?.value;
+    return (await runtime()).editorOf(session);
+  };
   return {
     fetchValStega,
     fetchValKeyStega: initFetchValKeyStega(deps),
@@ -719,5 +748,8 @@ export function initValContent<Modules extends ValModules>(
       ...deps,
       atProposal: opts?.http?.proposal !== undefined,
     }),
+    getValEditor,
+    requireValEditor: async (requirement) =>
+      checkValEditor(await getValEditor(), requirement),
   };
 }

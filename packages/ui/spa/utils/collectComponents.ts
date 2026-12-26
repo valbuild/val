@@ -294,7 +294,9 @@ function isJsonObject(value: Json): value is JsonObject {
  * again from the list.
  */
 export function componentIdOf(schema: SerializedObjectSchema): string {
-  return fnv1a(stableStringify(schema));
+  // Not how it is laid out where it is edited: that is no part of WHICH
+  // component it is, and would break a link to it.
+  return fnv1a(stableStringify({ ...schema, editor: undefined }));
 }
 
 /**

@@ -80,6 +80,7 @@ function SiteLayout() {
           Docs
         </Link>
         <Link to="/showcase">Showcase</Link>
+        <Link to="/integrations">Integrations</Link>
         <Link
           to="/{-$locale}/news/$slug"
           params={{ locale: "nb", slug: "val-pa-norsk" }}

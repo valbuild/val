@@ -41,6 +41,11 @@ import type { SelectorSource } from "./selector";
  * site renders the object with it (see {@link ComponentRender}). Its marker
  * still travels as the serialized `render`, `{ as: "component" }`.
  *
+ * An object's own `.render({ as: "component", ... })` IS layout in the editor:
+ * whether a component is shown where the object is edited, which one, and
+ * where the fields are around it (see {@link EditorRender}). It serializes
+ * beside the component's marker, as `editor`.
+ *
  * Why the container: inline is a property of the LIST — "my items are edited in
  * their rows" — and the item schema is the wrong place to say it. An item can be
  * reused in a list that wants preview rows and one that wants forms; a tagged
@@ -301,6 +306,181 @@ export type SerializedComponentRender = {
 };
 
 /**
+ * EXPERIMENTAL. Where an object's fields are when a component is shown with
+ * them in the Studio: `below` it, `above` it, or behind one of two `tabs`.
+ */
+export type EditorFieldsPlacement = "below" | "above" | "tabs";
+
+/**
+ * EXPERIMENTAL. Who is editing, as the Studio tells an editor component.
+ *
+ * For what the component SHOWS. It arrives from the browser, so it decides
+ * nothing: the server asks for itself (`requireValEditor`).
+ */
+export type ValEditorUser = {
+  /**
+   * The person's id: the same one their changes carry as author. `null` when
+   * nobody is signed in, which is only possible in local development.
+   */
+  id: string | null;
+  email: string | null;
+  name: string | null;
+  /** Their roles, from the project's access settings. A person can have several. */
+  roles: string[];
+};
+
+/** What came of a value an editor component handed to `onChange`. */
+export type EditorChangeResult =
+  | { status: "ok" }
+  | { status: "error"; message: string };
+
+/**
+ * EXPERIMENTAL. The props of an editor component: what
+ * `.render({ as: "component", editor })` on `s.object(...)` loads.
+ *
+ * `T` is the object as it is WRITTEN in the content (its source), not as a
+ * page reads it: the value given to `onChange` is stored as it is.
+ */
+export type ValEditorProps<T> = {
+  /** The object now, with the editor's unpublished changes in it. */
+  value: T;
+  /**
+   * Save a new value, as an ordinary unpublished change: it is validated,
+   * reviewed and published as one typed in a field. Only the fields that
+   * differ are written. A value that does not fit the schema is refused, and
+   * the result says why.
+   */
+  onChange: (next: T) => Promise<EditorChangeResult>;
+  /** The person may not change this object: show it, and offer nothing. */
+  readonly: boolean;
+  user: ValEditorUser;
+  /** The Studio's colours, for a component that wants to match them. */
+  mode: "light" | "dark";
+  /** Whether the frame fills the Studio: see {@link setExpanded}. */
+  expanded: boolean;
+  /**
+   * Let the frame fill the Studio, for a dialog or a service's own widget
+   * that needs more room than the field has. The component stays mounted.
+   */
+  setExpanded: (expanded: boolean) => void;
+  /**
+   * Say that something is under way that leaving would stop, an upload for
+   * one: the Studio shows the text and asks before the page is closed.
+   * `null` when it is done.
+   */
+  setBusy: (what: string | null) => void;
+};
+
+/**
+ * EXPERIMENTAL. What `.render({ as: "component", ... })` on `s.object(...)`
+ * holds: that a component is shown where the object is EDITED.
+ *
+ * Without `editor` it is the object's own component (`.component(load)`), as
+ * a visitor gets it. With one it is a component for editors: it is given the
+ * value and `onChange`, and can do what a field cannot, such as choosing a
+ * product in a shop or uploading to a video service. It runs in the host app
+ * (its `/val-editor` route, in a frame), so what a service asks for - its
+ * packages, its keys on the server - stays in the app, and Val knows nothing
+ * of it.
+ *
+ * `editor` is a lazy `import()` for the reason a {@link ComponentRender}'s is.
+ */
+export type EditorRender = {
+  as: "component";
+  editor?: () => Promise<ValComponentImport>;
+  fields?: EditorFieldsPlacement;
+};
+
+/** {@link EditorRender} as an author writes it: checked against the object. */
+export type EditorRenderInput<Src> = {
+  as: "component";
+  editor?: () => Promise<{
+    default: (props: ValEditorProps<Src>) => unknown;
+  }>;
+  fields?: EditorFieldsPlacement;
+};
+
+/** What an {@link EditorRender} serializes to: a marker, never the component. */
+export type SerializedEditorRender = {
+  /** `editor`: a component of its own. `component`: the one visitors get. */
+  shows: "editor" | "component";
+  fields: EditorFieldsPlacement;
+};
+
+/**
+ * The messages between the Studio and the host app's editor route
+ * (`/val-editor`), which run in different frames of the same origin.
+ *
+ * - `ready`: route to Studio. It is listening.
+ * - `init`: Studio to route, with {@link EditorInit}. What to render.
+ * - `value`: Studio to route, with {@link EditorState}. Something moved.
+ * - `change`: route to Studio, with `{ requestId, value }`.
+ * - `changed`: Studio to route, with `{ requestId, result }`.
+ * - `size`, `expand`, `busy`: route to Studio, with `{ height }`,
+ *   `{ expanded }` and `{ what }`.
+ */
+export const VAL_EDITOR_MESSAGES: {
+  ready: "val-editor-ready";
+  init: "val-editor-init";
+  value: "val-editor-value";
+  change: "val-editor-change";
+  changed: "val-editor-changed";
+  size: "val-editor-size";
+  expand: "val-editor-expand";
+  busy: "val-editor-busy";
+} = {
+  ready: "val-editor-ready",
+  init: "val-editor-init",
+  value: "val-editor-value",
+  change: "val-editor-change",
+  changed: "val-editor-changed",
+  size: "val-editor-size",
+  expand: "val-editor-expand",
+  busy: "val-editor-busy",
+};
+
+/** What moves while an editor component is open. */
+export type EditorState = {
+  value: unknown;
+  readonly: boolean;
+  user: ValEditorUser;
+  expanded: boolean;
+  /** The Studio's own colours, so the component can match them. */
+  mode: "light" | "dark";
+};
+
+/**
+ * What the editor route needs to find the component, and its first state.
+ *
+ * The Studio sends the module's content rather than the route reading it: an
+ * item that was added a second ago is not on the server yet, and which schema
+ * a path ends in depends on the content along the way (a union's variant).
+ */
+export type EditorInit = EditorState & {
+  path: string;
+  moduleSource: unknown;
+};
+
+/**
+ * EXPERIMENTAL: how a value of `schema` whose source is `src` is shown where
+ * it is edited, or `null`. A discriminated union answers for its variant.
+ */
+export function getEditorRender(
+  schema: Schema<SelectorSource>,
+  src: unknown,
+): EditorRender | null {
+  return schema["executeEditorRender"](src);
+}
+
+/** EXPERIMENTAL: call a component thunk and unwrap a module's default export. */
+export async function loadComponentImport(
+  load: () => Promise<ValComponentImport>,
+): Promise<ValComponentType> {
+  const imported = await load();
+  return typeof imported === "function" ? imported : imported.default;
+}
+
+/**
  * The messages between the Studio and the host app's preview route, which run
  * in different frames. Both sides read them from here so they cannot drift.
  *
@@ -360,8 +540,7 @@ export function getComponentRender(
 export async function loadComponent(
   render: ComponentRender<unknown>,
 ): Promise<ValComponentType> {
-  const imported = await render.component();
-  return typeof imported === "function" ? imported : imported.default;
+  return loadComponentImport(render.component);
 }
 
 /**

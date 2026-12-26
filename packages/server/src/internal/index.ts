@@ -42,6 +42,12 @@ export {
 } from "../draftReads";
 // Light: the verifier itself is reached through the runtime.
 export { readBearerToken } from "../valBuildToken";
+export {
+  checkValEditor,
+  ValEditorError,
+  type ValEditor,
+  type ValEditorRequirement,
+} from "../checkValEditor";
 export type { DraftModuleRead, DraftToken, ReaderRuntime } from "../draftReads";
 export {
   layeredSnapshot,

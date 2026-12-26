@@ -62,7 +62,12 @@ export type {
 } from "./schema/filedir";
 export type { FontdirOptions } from "./schema/fontdir";
 export type { MediaDir } from "./schema/record";
-export type { ValModule, SerializedModule, InferValModuleType } from "./module";
+export type {
+  ValModule,
+  SerializedModule,
+  InferValModuleType,
+  ReplaceRawStringWithString,
+} from "./module";
 export type { SourceObject, SourcePrimitive, Source } from "./source";
 export type { FileSource } from "./source/media";
 export type { JsonSource, JsonOf, JsonImportThunk } from "./source/json";
@@ -315,6 +320,7 @@ export {
   type ResolvedAccess,
   isAccessInEffect,
   resolveAccess,
+  rolesOf,
   hasPermission,
   localeLevel,
   canWrite,
@@ -428,6 +434,17 @@ export {
   componentOfValue,
   prettyExampleName,
   VAL_PREVIEW_MESSAGES,
+  type EditorRender,
+  type EditorFieldsPlacement,
+  type EditorChangeResult,
+  type EditorInit,
+  type EditorState,
+  type SerializedEditorRender,
+  type ValEditorProps,
+  type ValEditorUser,
+  getEditorRender,
+  loadComponentImport,
+  VAL_EDITOR_MESSAGES,
 } from "./render";
 export type {
   ValRouter,

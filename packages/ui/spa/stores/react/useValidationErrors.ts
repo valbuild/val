@@ -56,6 +56,39 @@ const NO_ERRORS: ValidationError[] = [];
 export function useValidationErrorsAtPath(
   sourcePath: SourcePath,
 ): ValidationError[] {
+  const read = useCallback(
+    (surfaced: Record<SourcePath, ValidationError[]> | null) =>
+      surfaced?.[sourcePath] ?? NO_ERRORS,
+    [sourcePath],
+  );
+  return useSurfacedErrors(sourcePath, read);
+}
+
+/**
+ * How many errors there are at a path and anywhere inside it: for a surface
+ * that may be hiding the fields that show them.
+ */
+export function useErrorCountUnder(sourcePath: SourcePath): number {
+  const read = useCallback(
+    (surfaced: Record<SourcePath, ValidationError[]> | null) => {
+      let count = 0;
+      for (const [path, errors] of Object.entries(surfaced ?? {})) {
+        if (path === sourcePath || path.startsWith(`${sourcePath}.`)) {
+          count += errors.length;
+        }
+      }
+      return count;
+    },
+    [sourcePath],
+  );
+  return useSurfacedErrors(sourcePath, read);
+}
+
+/** `select` of the errors of the module `sourcePath` is in, kept as above. */
+function useSurfacedErrors<T>(
+  sourcePath: SourcePath,
+  select: (surfaced: Record<SourcePath, ValidationError[]> | null) => T,
+): T {
   const val = useValSystem();
   const [moduleFilePath] =
     Internal.splitModuleFilePathAndModulePath(sourcePath);
@@ -87,8 +120,8 @@ export function useValidationErrorsAtPath(
     },
     [val, moduleFilePath],
   );
-  const read = useCallback((): ValidationError[] => {
-    if (val === null) return NO_ERRORS;
+  const read = useCallback((): T => {
+    if (val === null) return select(null);
     const store = val.system.validationStore;
     const seen = store.peek(moduleFilePath);
     // The last errors known while the module is being validated again, so
@@ -98,8 +131,8 @@ export function useValidationErrorsAtPath(
     // Once per module RESULT, for every field under it and the whole-project
     // readers alike: see `ValidationStore.surfacedOf` for why the result
     // object is the right key, and what invalidates it.
-    return store.surfacedOf(shown)?.[sourcePath] ?? NO_ERRORS;
-  }, [val, moduleFilePath, sourcePath]);
+    return select(store.surfacedOf(shown));
+  }, [val, moduleFilePath, select]);
   return useStoreValue(subscribe, read, { isSame: sameDeep });
 }
 

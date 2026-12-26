@@ -67,6 +67,7 @@ const {
   fetchValRouteStega: fetchValRoute,
   fetchValRouteUrl,
   fetchValDraft,
+  requireValEditor,
 } = initValContent(config, valModules, {
   draftMode,
   ...(e2eHttp !== undefined ? { http: e2eHttp } : {}),
@@ -108,4 +109,7 @@ export {
   fetchValRouteUrl,
   fetchValDraft,
   fetchValAnalytics,
+  // EXPERIMENTAL: who is signed in to Val, for the server functions behind the
+  // components in src/integrations
+  requireValEditor,
 };

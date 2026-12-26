@@ -1,3 +1,4 @@
+import { FieldsOnlyContext } from "../fields/ObjectWithComponent";
 import {
   CommentsFollowChat,
   CommentsProvider,
@@ -2684,13 +2685,15 @@ function CompareView() {
     );
   }
   return (
-    <ComparePatchSets
-      patchSets={patchSetsResult.data}
-      profilesByAuthorIds={profilesByAuthorIds}
-      mode={mode}
-      canDiscard
-      reloadKey={publishCount}
-    />
+    <FieldsOnlyContext.Provider value={true}>
+      <ComparePatchSets
+        patchSets={patchSetsResult.data}
+        profilesByAuthorIds={profilesByAuthorIds}
+        mode={mode}
+        canDiscard
+        reloadKey={publishCount}
+      />
+    </FieldsOnlyContext.Provider>
   );
 }
 

@@ -519,6 +519,96 @@ export const Route = createFileRoute("/val-preview")({
 
 `examples/tanstack/src/routes/val-preview.tsx` is a working copy.
 
+## Components for editors
+
+**Experimental.** Some content is chosen, not typed: a product in a shop, a
+place on a map, a video that has to be uploaded somewhere first. Give the
+object a component of your own for that, and Val Studio shows it where the
+object is edited:
+
+```ts
+export const productFields = s.object({
+  heading: s.string(),
+  // `.raw()`: no edit tags in a string another service is given
+  // `.readonly()`: the component writes it, a person does not
+  productId: s.string().minLength(1).raw().readonly(),
+});
+export const product = productFields
+  .component(() => import("../components/Product")) // what a visitor gets
+  .render({
+    as: "component",
+    editor: () => import("../components/ProductPicker"), // what an editor gets
+    fields: "below", // or "above", or "tabs"
+  });
+```
+
+Leave `editor` out to show the object's own component, as a visitor gets it.
+
+```tsx
+export default function ProductPicker({
+  value,
+  onChange,
+  readonly,
+  user,
+}: ValEditorProps<t.inferSource<typeof productFields>>) {
+  // ...
+  return (
+    <button onClick={() => onChange({ ...value, productId: found.id })}>
+      {found.title}
+    </button>
+  );
+}
+```
+
+| Prop                             | What it is                                                                                           |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `value`                          | The object now, with unpublished changes in it                                                       |
+| `onChange(next)`                 | Saves it as an ordinary unpublished change. Resolves to `{ status: "ok" }`, or an error saying why   |
+| `readonly`                       | This person may not change it                                                                        |
+| `user`                           | `{ id, email, name, roles }`, to **show**. It comes from the browser, so never decide anything on it |
+| `mode`                           | `"light"` or `"dark"`, as the Studio is                                                              |
+| `expanded`, `setExpanded`        | Fill the Studio, for a service's own dialog. The component stays mounted                             |
+| `setBusy(text)`, `setBusy(null)` | Something is under way: the Studio shows it, and asks before the page is left                        |
+
+The component runs in your app, on one route the Studio loads in a frame. Add
+it outside the layout that holds `ValProvider`:
+
+```tsx
+// src/routes/val-editor.tsx
+export const Route = createFileRoute("/val-editor")({
+  ssr: false,
+  component: () => <ValEditorHost valModules={valModules} />,
+});
+```
+
+### Who is asking
+
+A server function is a public address: anyone can call it, signed in or not.
+So start every one that uses a service's key with `requireValEditor`, from
+`initValContent`:
+
+```ts
+const searchProducts = createServerFn()
+  .validator((query: string) => query)
+  .handler(async ({ data }) => {
+    const editor = await requireValEditor(); // or ({ role: "marketing" }), ({ permission: "prices:edit" })
+    editor.id; // who made the change, in Val
+    editor.email;
+    editor.roles; // from the project's access settings
+    return shop.search(data);
+  });
+```
+
+It throws a `ValEditorError` for someone who is not signed in, or has none of
+what was asked for. `getValEditor()` answers `null` instead. A project with no
+access settings has no roles, and everyone signed in may do everything, as in
+the Studio. So does local development, where nobody signs in: `local` is then
+`true`, and `email` and `name` are `null`.
+
+`examples/tanstack/src/integrations` has a map, a Shopify product, a Mux
+upload, Cloudinary's library, YouTube and a HubSpot form, each against a fake
+of the service.
+
 ## Content analytics
 
 Val can count which content your visitors see. On a site Val hosts it is

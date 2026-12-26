@@ -56,6 +56,14 @@ const ComponentRender = z
   })
   .optional();
 
+// EXPERIMENTAL: `s.object(...).render({ as: "component", ... })`. A marker too.
+const EditorRender = z
+  .object({
+    shows: z.enum(["editor", "component"]),
+    fields: z.enum(["below", "above", "tabs"]),
+  })
+  .optional();
+
 /**
  * The fields EVERY serialized schema carries, in one place.
  *
@@ -149,6 +157,7 @@ export const SerializedObjectSchema: z.ZodType<SerializedObjectSchemaT> =
     return z.object({
       ...commonSchemaFields,
       render: ComponentRender,
+      editor: EditorRender,
       type: z.literal("object"),
       items: z.record(z.string(), SerializedSchema),
       opt: z.boolean(),

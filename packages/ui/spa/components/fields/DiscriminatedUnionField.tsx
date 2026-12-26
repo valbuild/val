@@ -31,6 +31,7 @@ import { sourcePathOfItem } from "../../utils/sourcePathOfItem";
 import { useCallback, useEffect, useRef } from "react";
 import { PreviewLoading, PreviewNull } from "../../components/Preview";
 import { ObjectLikePreview } from "./ObjectFields";
+import { ObjectWithComponent } from "./ObjectWithComponent";
 import { isJsonArray } from "../../utils/isJsonArray";
 import { useEmptyOf } from "../../hooks/useEmptyOf";
 import { fromSelectValue, toSelectValue } from "./selectEmptyValue";
@@ -330,26 +331,34 @@ function DiscriminatedUnionFields({
   return (
     <div className={`grid ${compact ? "gap-3" : "gap-4"}`}>
       <DiscriminatedUnionTagSelect state={state} readonly={readonly} />
-      {Object.keys(selectedSchema.items)
-        .filter((key) => key !== schema?.key)
-        .map((key) => {
-          const itemPath = sourcePathOfItem(path, key);
-          const itemSchema = selectedSchema.items[key];
-          if (itemSchema === undefined) return null;
-          return (
-            <LabeledField
-              key={itemPath}
-              path={itemPath}
-              label={key}
-              description={itemSchema.description}
-              schema={itemSchema}
-              readonly={readonly}
-              compact={compact}
-              inline={inline}
-              errorDisplay={errorDisplay}
-            />
-          );
-        })}
+      <ObjectWithComponent
+        path={path}
+        schema={selectedSchema}
+        readonly={readonly}
+      >
+        <div className={`grid ${compact ? "gap-3" : "gap-4"}`}>
+          {Object.keys(selectedSchema.items)
+            .filter((key) => key !== schema?.key)
+            .map((key) => {
+              const itemPath = sourcePathOfItem(path, key);
+              const itemSchema = selectedSchema.items[key];
+              if (itemSchema === undefined) return null;
+              return (
+                <LabeledField
+                  key={itemPath}
+                  path={itemPath}
+                  label={key}
+                  description={itemSchema.description}
+                  schema={itemSchema}
+                  readonly={readonly}
+                  compact={compact}
+                  inline={inline}
+                  errorDisplay={errorDisplay}
+                />
+              );
+            })}
+        </div>
+      </ObjectWithComponent>
     </div>
   );
 }

@@ -5,10 +5,8 @@ import { Button } from "../designSystem/button";
 import { Input } from "../designSystem/input";
 import { Progress } from "../designSystem/progress";
 import { Label } from "../Label";
-import {
-  ComponentFieldLayout,
-  type ComponentFieldsPlacement,
-} from "./ComponentFieldLayout";
+import { ComponentFieldLayout } from "./ComponentFieldLayout";
+import type { EditorFieldsPlacement } from "@valbuild/core";
 import { KeySelector, type KeyPreview } from "./KeyOfField";
 
 /**
@@ -202,7 +200,7 @@ function YouTubeSection({
   unavailable = false,
   upload,
 }: {
-  fields: ComponentFieldsPlacement;
+  fields: EditorFieldsPlacement;
   initialVideo?: string | null;
   initialCaption?: string;
   /** The external store does not answer, until it is tried again. */

@@ -1,0 +1,133 @@
+/* What the editor components here share: small, and in the Studio's mode.
+   Yours can use your own design system. */
+body:has(.ie) {
+  background: transparent;
+}
+.ie {
+  --line: light-dark(#d9dce1, #33383f);
+  --soft: light-dark(#f4f5f7, #1b1f24);
+  --text: light-dark(#14161a, #e7eaee);
+  --quiet: light-dark(#5b6472, #9aa4b2);
+  --accent: light-dark(#1d4ed8, #7aa5ff);
+  --on-accent: light-dark(#ffffff, #0b0d10);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: 100%;
+  padding: 0.75rem;
+  color: var(--text);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+.ie *,
+.ie *::before {
+  box-sizing: border-box;
+}
+.ie p {
+  margin: 0;
+}
+.ie img {
+  display: block;
+  object-fit: cover;
+}
+.ie input {
+  flex: 1;
+  min-width: 0;
+  height: 2.25rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  /* iOS zooms the page into any smaller text field */
+  font-size: max(1em, 16px);
+}
+.ie-button {
+  flex-shrink: 0;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ie-button:hover {
+  background: var(--soft);
+}
+.ie-button[data-primary] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.ie :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.ie-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.ie-chosen {
+  flex-wrap: wrap;
+}
+.ie-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+.ie-name strong {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ie-quiet {
+  color: var(--quiet);
+  font-size: 0.8125rem;
+}
+.ie-list {
+  max-height: 19rem;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+}
+.ie-list li + li {
+  border-top: 1px solid var(--line);
+}
+.ie-list button {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ie-list button:hover,
+.ie-list button[aria-current="true"] {
+  background: var(--soft);
+}
+.ie-error {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.375rem;
+  background: light-dark(#fdecec, #3a1a1c);
+  color: light-dark(#8f1d1d, #ffc9c9);
+}
+.ie-error p {
+  flex: 1;
+}

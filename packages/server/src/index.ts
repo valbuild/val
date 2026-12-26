@@ -53,6 +53,12 @@ export { initHandlerOptions, createValOps } from "./valServerConfig";
 // readers import on every page and must not evaluate the data layer.
 export { valRuntime, type ValRuntime } from "./valRuntime";
 export {
+  checkValEditor,
+  ValEditorError,
+  type ValEditor,
+  type ValEditorRequirement,
+} from "./checkValEditor";
+export {
   verifyValBuildToken,
   readBearerToken,
   clearValBuildTokenCache,

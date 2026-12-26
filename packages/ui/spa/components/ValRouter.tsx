@@ -1,4 +1,5 @@
 import { moduleFilePathOfPathname } from "../utils/moduleFilePathOfPathname";
+import { confirmLeave } from "../utils/leaveWhileBusy";
 import { ModuleFilePath, SourcePath } from "@valbuild/core";
 import React, {
   useCallback,
@@ -277,6 +278,9 @@ export function scrollToStudioPath(path: string, retries = 100) {
   execScroll();
 }
 
+/** Said to a field about to be scrolled to. See `ComponentFieldLayout`. */
+export const REVEAL_FIELD_EVENT = "val-reveal-field";
+
 /** Clearance to leave above a field when nothing says otherwise. */
 const DEFAULT_SCROLL_CLEARANCE = 16;
 
@@ -296,6 +300,8 @@ const DEFAULT_SCROLL_CLEARANCE = 16;
  * `top` in the first case lands underneath the bar.
  */
 function doScroll(shadowRoot: ShadowRoot, element: HTMLElement) {
+  // Whoever is hiding it (a tab that is not open) shows it first
+  element.dispatchEvent(new Event(REVEAL_FIELD_EVENT, { bubbles: true }));
   const container = shadowRoot.getElementById("val-content-area");
   if (container) {
     const declared = Number(container.dataset.scrollClearance);
@@ -332,6 +338,9 @@ export function ValRouter({
 }) {
   const [ready, setReady] = useState(false);
   const [currentSourcePath, setSourcePath] = useState("" as SourcePath);
+  // For `navigate`, which must not be a new function for every page
+  const openPath = useRef(currentSourcePath);
+  openPath.current = currentSourcePath;
   const [focusedSourcePath, setFocusedSourcePath] = useState<SourcePath | null>(
     null,
   );
@@ -650,6 +659,8 @@ export function ValRouter({
       path: SourcePath | ModuleFilePath | ValStandaloneRoute,
       params?: NavigateParams & { replace?: true },
     ) => {
+      // To a field of the page that is open, nothing is left
+      if (path !== openPath.current && !confirmLeave()) return;
       const isCompare = path === VAL_COMPARE_ROUTE;
       const isErrors = path === VAL_ERRORS_ROUTE;
       const isHistory = path === VAL_HISTORY_ROUTE;
