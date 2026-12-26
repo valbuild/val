@@ -147,6 +147,19 @@ describe("a read-only session", () => {
     expect(JSON.stringify(jsonOf(res))).toMatch(READ_ONLY);
   });
 
+  test("cannot hide that it is read-only behind a cookie with more after it", async () => {
+    const token = encodeURIComponent(encodeJwt(CHECKS, "test-secret"));
+    const res = await handler(
+      fakeRequest({
+        method: "GET",
+        url: new URL(`http://localhost:3000${route}/profiles`),
+        headers: new Headers({ Cookie: `val_session=${token}=.extra` }),
+      }),
+    );
+    // Nobody's session at all: not a read-only one let through.
+    expect(res.status).toBe(401);
+  });
+
   test("cannot open the Studio: its own files are refused", async () => {
     const res = await call("GET", "/static/0.0.0/app.js", CHECKS);
     expect(res.status).toBe(403);

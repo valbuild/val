@@ -132,6 +132,11 @@ export type RunChecksOutcome =
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+/** Redirects that send the same method and body on; the others turn a POST into a GET. */
+const SAME_REQUEST = new Set([307, 308]);
+/** As many as a browser follows. */
+const MAX_REDIRECTS = 20;
+
 /** A check as the runner holds it: from a file, or from `checks.pages`. */
 type Runnable = {
   name: string;
@@ -710,6 +715,51 @@ async function runAttempt(
         }
         writes.push(`${method} ${pathOf(request.url(), env.origin)}`);
         await route.abort("blockedbyclient");
+      },
+    );
+    // Playwright routes the first address of a request only, and a 307 or 308
+    // sends the same request on. So what goes elsewhere is followed here, and
+    // stopped where it comes back to the site.
+    await context.route(
+      (url) => url.origin !== env.origin && /^https?:$/.test(url.protocol),
+      async (route) => {
+        const request = route.request();
+        const method = request.method().toUpperCase();
+        if (SAFE_METHODS.has(method)) {
+          await route.fallback();
+          return;
+        }
+        try {
+          let response = await route.fetch({
+            maxRedirects: 0,
+            timeout: input.timeout,
+          });
+          let at = request.url();
+          for (let hops = 0; hops < MAX_REDIRECTS; hops++) {
+            const location = response.headers()["location"];
+            if (!SAME_REQUEST.has(response.status()) || !location) break;
+            const to = new URL(location, at);
+            if (to.origin === env.origin && !isValApi(to)) {
+              writes.push(`${method} ${pathOf(to.toString(), env.origin)}`);
+              await route.abort("blockedbyclient");
+              return;
+            }
+            at = to.toString();
+            response = await route.fetch({
+              url: at,
+              maxRedirects: 0,
+              timeout: input.timeout,
+            });
+          }
+          if (SAME_REQUEST.has(response.status())) {
+            await route.abort("failed");
+            return;
+          }
+          await route.fulfill({ response });
+        } catch {
+          // Nobody answered, or the check ended meanwhile.
+          await route.abort("failed").catch(() => {});
+        }
       },
     );
   }

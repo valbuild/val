@@ -457,23 +457,31 @@ function zodErrorResult(
   };
 }
 
+/**
+ * A cookie's whole value. The one way to read it: what decides that a session
+ * is read-only and what then signs it in must never read two different ones.
+ */
+function cookieOf(req: Request, name: string): string | undefined {
+  const cookie = req.headers
+    ?.get("Cookie")
+    ?.split("; ")
+    .find((part) => part.startsWith(`${name}=`));
+  return cookie === undefined
+    ? undefined
+    : decodeURIComponent(cookie.slice(name.length + 1));
+}
+
 /** The refusal for a read-only session's request, or null. */
 function refuseReadOnlySession(
   server: object,
   req: Request,
   path: string,
 ): ValServerGenericResult | null {
-  const cookie = req.headers
-    ?.get("Cookie")
-    ?.split("; ")
-    .find((part) => part.startsWith("val_session="));
+  const cookie = cookieOf(req, "val_session");
   if (cookie === undefined) {
     return null;
   }
-  const auth = readSession(
-    server,
-    decodeURIComponent(cookie.slice("val_session=".length)),
-  );
+  const auth = readSession(server, cookie);
   if (auth === null || !isReadOnlySession(auth)) {
     return null;
   }
@@ -513,12 +521,8 @@ function getCookies<
     }>
   | z.ZodSafeParseError<Record<string, string>> {
   const input: Record<string, string> = {};
-  const cookieParts = req.headers?.get("Cookie")?.split("; ");
   for (const name of Object.keys(cookiesDef)) {
-    const cookie = cookieParts?.find((cookie) => cookie.startsWith(`${name}=`));
-    const value = cookie
-      ? decodeURIComponent(cookie?.split("=")[1])
-      : undefined;
+    const value = cookieOf(req, name);
     if (value) {
       input[name.trim()] = value;
     }

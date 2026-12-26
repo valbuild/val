@@ -16,6 +16,15 @@ check(
   },
 );
 
+check("a post that comes back", async ({ page }) => {
+  await page.goto("/elsewhere?to=back");
+  await expect(page.getByText("Sent")).toBeVisible();
+});
+check("a post that stays away", async ({ page }) => {
+  await page.goto("/elsewhere?to=away");
+  await expect(page.getByText("Answered: thanks")).toBeVisible();
+});
+
 check("a service worker that posts", async ({ page }) => {
   await page.goto("/worker");
   await expect(page.getByText("Ready")).toBeVisible();

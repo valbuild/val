@@ -23,7 +23,33 @@ function page(body: string, script = ""): string {
   return `<!doctype html><html><head><title>Fixture</title></head><body>${body}<script>${script}</script></body></html>`;
 }
 
-function startSite(): Promise<{
+/** Another host: it sends what it is posted on, to itself or to the site. */
+async function startElsewhere(site: () => string) {
+  const posts: string[] = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    posts.push(`${req.method} ${url.pathname}`);
+    const cors = { "access-control-allow-origin": "*" };
+    if (url.pathname === "/thanks") {
+      res.writeHead(200, cors);
+      res.end("thanks");
+      return;
+    }
+    res.writeHead(307, {
+      ...cors,
+      location: url.pathname === "/back" ? `${site()}/api/orders` : "/thanks",
+    });
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    posts,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+function startSite(elsewhere = ""): Promise<{
   url: string;
   seen: Seen[];
   close: () => Promise<void>;
@@ -69,6 +95,21 @@ function startSite(): Promise<{
           page(
             `<h1>Noisy</h1>`,
             `console.error("expected noise"); console.error("expected noise");`,
+          ),
+        );
+      case "/elsewhere":
+        return html(
+          200,
+          page(
+            `<p id="out"></p>`,
+            `(async () => {
+               let said = "Sent";
+               try {
+                 const answer = await fetch("${elsewhere}/${url.searchParams.get("to")}", { method: "POST", body: "x" });
+                 said = "Answered: " + await answer.text();
+               } catch {}
+               document.getElementById("out").textContent = said;
+             })();`,
           ),
         );
       case "/worker":
@@ -375,8 +416,11 @@ describe("runChecks", () => {
     }
   });
 
-  test("two names with one slug, a global pattern, and a service worker that posts", async () => {
-    const site = await startSite();
+  test("two names with one slug, a global pattern, a service worker that posts, and posts sent elsewhere", async () => {
+    let siteUrl = "";
+    const elsewhere = await startElsewhere(() => siteUrl);
+    const site = await startSite(elsewhere.url);
+    siteUrl = site.url;
     try {
       const run = ran(
         await runChecks({
@@ -398,8 +442,23 @@ describe("runChecks", () => {
       // The check may not write, and neither may the site's worker for it.
       expect(byName(run, "a service worker that posts").status).toBe("passed");
       expect(site.seen.some((s) => s.path === "/api/from-worker")).toBe(false);
+      // Nor through another host that sends the post back to the site.
+      expect(byName(run, "a post that comes back")).toMatchObject({
+        status: "failed",
+        failure: {
+          kind: "writes",
+          message: expect.stringContaining("POST /api/orders"),
+        },
+      });
+      expect(site.seen.some((s) => s.path === "/api/orders")).toBe(false);
+      expect(byName(run, "a post that stays away").status).toBe("passed");
+      expect(elsewhere.posts.filter((p) => p !== "POST /back")).toEqual([
+        "POST /away",
+        "POST /thanks",
+      ]);
     } finally {
       await site.close();
+      await elsewhere.close();
     }
   });
 
