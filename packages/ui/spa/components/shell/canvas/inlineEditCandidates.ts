@@ -63,6 +63,16 @@ export function inlineEditCandidates(
     if (resolved.allResolved.some((part) => part.schema.readonly === true)) {
       continue;
     }
+    // Nor a hidden one, by its own schema or a container's: the Studio does
+    // not offer it anywhere else, so the page must not either. The module
+    // root's `hidden` (index 0) is about the nav, not its fields.
+    if (
+      resolved.allResolved.some(
+        (part, depth) => depth > 0 && part.schema.hidden === true,
+      )
+    ) {
+      continue;
+    }
     if (mayWriteLocale !== null && !mayWriteLocale(path)) {
       continue;
     }

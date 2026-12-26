@@ -1670,6 +1670,11 @@ export function ValProvider({
         profilesData.status === "auth-error"),
     where: proposal !== null ? "proposal" : "main",
   });
+  // The publish gate reads the schemas as this person sees them, so it does
+  // not wait for an error in a field they cannot change.
+  useEffect(() => {
+    system.setSchemasAsSeen(accessView.asSeenAll);
+  }, [system, accessView.asSeenAll]);
   // Who can give someone access, by name: what every "you can't" names.
   const accessAdmins = useMemo(
     () => namesOfAdmins(accessView.settings, profiles),
