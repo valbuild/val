@@ -28,7 +28,8 @@ import {
  * from the Changes badge, or the ones the assistant picked (`highlight_changes`).
  */
 export type Focus =
-  | { by: "badge" }
+  /** `startAt`: the change to start on, when review sent you to one. */
+  | { by: "badge"; startAt?: string }
   | { by: "assistant"; location: string; fieldIds: string[] };
 
 /**
@@ -76,8 +77,14 @@ export function PrototypeEditor({
           ? focus.fieldIds.filter((id) => changedIds.includes(id))
           : null;
   const focusKey = focus === null ? "" : JSON.stringify(focus);
-  const [step, setStep] = useState({ key: focusKey, index: 0 });
-  const index = step.key === focusKey ? step.index : 0;
+  const startIndex =
+    focus?.by === "badge" && focus.startAt !== undefined && focusIds !== null
+      ? Math.max(0, focusIds.indexOf(focus.startAt))
+      : 0;
+  // Starts at `startIndex` too: an editor mounted already focused (back from
+  // review) would otherwise have a step for this key, at 0.
+  const [step, setStep] = useState({ key: focusKey, index: startIndex });
+  const index = step.key === focusKey ? step.index : startIndex;
   const current =
     focusIds !== null && focusIds.length > 0
       ? focusIds[Math.min(index, focusIds.length - 1)]

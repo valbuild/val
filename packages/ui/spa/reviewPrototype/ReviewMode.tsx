@@ -116,8 +116,11 @@ export function ReviewMode({
   proposal?: { name: string } | null;
   initialFilter?: Filter;
   initialViewed?: string[];
-  /** Back to editing, on the page that is open here. */
-  onExit: (location: string | null) => void;
+  /**
+   * Back to editing, on the page that is open here, and at one of its fields
+   * when one was asked for.
+   */
+  onExit: (location: string | null, fieldId?: string) => void;
 }) {
   const breakpoint = useShellBreakpoint();
   const isMobile = breakpoint === "mobile";
@@ -441,7 +444,7 @@ export function ReviewMode({
             viewed={viewed.has(doc.location)}
             onToggleViewed={toggleViewed}
             onStep={step}
-            onEdit={() => onExit(doc.location)}
+            onEdit={(fieldId) => onExit(doc.location, fieldId)}
             preview={canPreview && preview}
             onOpenPreview={togglePreview}
             layout={layout}
@@ -490,7 +493,8 @@ function DocReview({
   viewed: boolean;
   onToggleViewed: () => void;
   onStep: (by: 1 | -1) => void;
-  onEdit: () => void;
+  /** Edit this page, at a field when one is given. */
+  onEdit: (fieldId?: string) => void;
   /** The page beside the changes, as the editor's canvas is beside its fields. */
   preview: boolean;
   onOpenPreview: () => void;
@@ -610,7 +614,7 @@ function DocReview({
           </IconButton>
           <button
             type="button"
-            onClick={onEdit}
+            onClick={() => onEdit()}
             className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
           >
             <Pencil size={12} aria-hidden />
@@ -696,6 +700,7 @@ function DocReview({
             fields={toFieldDiffs(changed)}
             layout={effectiveLayout}
             summaries={false}
+            onLabelClick={(field) => onEdit(field.id)}
             renderValue={(field) => {
               const proto = changed.find((f) => f.id === field.id);
               if (
@@ -756,7 +761,7 @@ function DocReview({
                         {
                           label: "Edit this field",
                           icon: <Pencil size={13} />,
-                          onClick: onEdit,
+                          onClick: () => onEdit(field.id),
                         },
                       ]}
                     />

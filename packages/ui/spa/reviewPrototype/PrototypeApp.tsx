@@ -68,11 +68,15 @@ export function Prototype({
         initialFilter={reviewFilter}
         initialViewed={viewed}
         proposal={proposal}
-        onExit={(back) => {
+        onExit={(back, fieldId) => {
           // Back from review, the changes stay visible: that is where the
-          // reviewer's attention was.
+          // reviewer's attention was. From a field, they start at it.
           const to = back ?? current.current;
-          setFocus({ by: "badge" });
+          setFocus(
+            fieldId !== undefined
+              ? { by: "badge", startAt: fieldId }
+              : { by: "badge" },
+          );
           setSelectedId(selectionIdOf(to));
           current.current = to;
           setMode({ at: "edit", location: to });
