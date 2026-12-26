@@ -45,9 +45,9 @@ What the prompt asks and the tool cannot check: not mid-task, at most once in
 a conversation, not to someone who clearly knows the Studio already.
 
 The one offer the assistant does not make is the first: when the first
-version is ready, the setup chat shows "Your site is ready. Want a 1-minute
-tour of how editing works?" itself (`ReadyTourOffer` in `SetupMode.tsx`),
-because that is the moment, and the Studio is the one that knows it.
+version is ready, "Your site is ready" has a **Take a tour** button, on the card
+or in the chat where the card was closed (`useSetupTour`), because that is the
+moment, and the Studio is the one that knows it.
 
 ### The steps
 

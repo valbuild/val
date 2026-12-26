@@ -44,11 +44,6 @@ function Interactive({
   );
 }
 
-/** Right after a new site's first version is ready. */
-export const TourWhenReady: StoryObj<typeof Interactive> = {
-  args: { kind: "tour", text: OFFER_COPY.tour.ready },
-};
-
 /** Asked how the Studio works. */
 export const TourWhenAsked: StoryObj<typeof Interactive> = {
   args: { kind: "tour", text: OFFER_COPY.tour.asked },

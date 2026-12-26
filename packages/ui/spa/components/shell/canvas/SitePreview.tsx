@@ -499,7 +499,11 @@ export function SitePreview({
         away={away}
         // Takes the row it is on, up to a width where a real route is readable
         // without the field running the length of a desk.
-        className="min-w-0 flex-1 md:max-w-[28rem]"
+        className={cn(
+          "flex-1 md:max-w-[28rem]",
+          // What is in the middle needs its width more than a route does.
+          headerCenter === undefined ? "min-w-0" : "min-w-24",
+        )}
       />
     </>
   );
@@ -525,10 +529,11 @@ export function SitePreview({
       className={cn("flex h-full min-h-0 flex-col gap-2", className)}
     >
       {!bare && (routeBar || headerEnd || headerCenter) && (
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
           {routeBar}
           {headerCenter !== undefined && (
-            <div className="flex min-w-0 flex-1 justify-center">
+            // A row of its own on a phone, where the rest has no room for it.
+            <div className="order-last flex w-full min-w-0 flex-auto justify-center sm:order-none sm:w-auto">
               {headerCenter}
             </div>
           )}
