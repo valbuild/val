@@ -6,6 +6,7 @@ import {
   type SerializedVideoSchema,
 } from "@valbuild/core";
 import { mediaPickPatch } from "./mediaPickPatch";
+import { galleryTakesUploads } from "./galleryTakesUploads";
 import type { Patch } from "@valbuild/core/patch";
 import { Film, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -184,6 +185,8 @@ export function VideoField({
   // A set-backed field whose set is not in `val.modules` cannot add to it.
   const setMissing = !!referencedModule && setSchema === null;
   const disabled = !!readonly || remoteUploadDisabled || setMissing;
+  // Uploading here adds an entry to the set: see `ImageField`.
+  const mayUpload = galleryTakesUploads(setSchemaData);
   // The field's own option wins, then its set's — as for an image and its
   // gallery. `s.video(set)` serializes no `dir` or `accept` of its own.
   const dir = schema.options?.dir ?? setSchema?.dir ?? "/public/val";
@@ -415,19 +418,21 @@ export function VideoField({
           disabled={disabled || busy}
           portalContainer={portalContainer}
           footer={
-            <button
-              type="button"
-              disabled={disabled || busy}
-              onClick={() => fileInputRef.current?.click()}
-              className={cn(
-                "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs",
-                "text-fg-secondary hover:bg-bg-secondary hover:text-fg-primary",
-                "disabled:pointer-events-none disabled:opacity-50",
-              )}
-            >
-              <Upload size={13} />
-              Upload into {prettyModuleName(referencedModule)}
-            </button>
+            mayUpload ? (
+              <button
+                type="button"
+                disabled={disabled || busy}
+                onClick={() => fileInputRef.current?.click()}
+                className={cn(
+                  "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs",
+                  "text-fg-secondary hover:bg-bg-secondary hover:text-fg-primary",
+                  "disabled:pointer-events-none disabled:opacity-50",
+                )}
+              >
+                <Upload size={13} />
+                Upload into {prettyModuleName(referencedModule)}
+              </button>
+            ) : undefined
           }
           onSelect={(entry: GalleryEntry) => {
             setLocalUrl(null);
@@ -539,7 +544,7 @@ export function VideoField({
         compact={compact}
         uploading={busy}
         progressPercentage={progressPercentage}
-        onDropFile={readonly ? undefined : upload}
+        onDropFile={readonly || !mayUpload ? undefined : upload}
         dropDisabled={disabled || busy}
         actions={actions}
         emptyActions={actions}

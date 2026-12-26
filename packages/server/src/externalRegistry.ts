@@ -15,6 +15,7 @@ import {
   type ExternalKeyPage,
   type ExternalSearchPage,
   type ReadonlyRecordHasNoWrites,
+  type RecordHasNoDelete,
   type Returns,
 } from "./externalRecords";
 
@@ -97,6 +98,12 @@ export type ExternalBinding = {
   readonly moduleFilePath: ModuleFilePath;
   /** The schema said `.readonly()`: no writes, and none are accepted. */
   readonly readonly: boolean;
+  /**
+   * Whether entries can be removed at all: not when the schema said
+   * `.readonly()` or `.allow({ delete: false })`, and then there is no `delete`
+   * to call.
+   */
+  readonly deletable: boolean;
   /** Who the schema says may read it: see `ExternalAccess` in core. */
   readonly access: ExternalAccess;
   readonly capabilities: ExternalCapabilities;
@@ -229,6 +236,7 @@ export type AdapterOfAnyModule<Tx> = {
       >;
   delete?:
     | ReadonlyRecordHasNoWrites
+    | RecordHasNoDelete
     | ((keys: string[], ctx: ExternalCtx<Tx>) => Promise<Returns<void>>);
   count?: false | ((ctx: ExternalCtx<Tx>) => Promise<Returns<number>>);
   search?:
@@ -377,9 +385,9 @@ function isSearchPage(value: unknown): value is ExternalSearchPage<unknown> {
   );
 }
 
-/** Is this a function the adapter supplied, rather than the readonly brand? */
+/** Is this a function the adapter supplied, rather than a brand forbidding it? */
 function isFunction<F>(
-  value: F | ReadonlyRecordHasNoWrites | undefined,
+  value: F | ReadonlyRecordHasNoWrites | RecordHasNoDelete | undefined,
 ): value is F {
   return typeof value === "function";
 }
@@ -402,6 +410,9 @@ export function createExternalBinding<Tx>(args: {
   }
   const label = schema.external;
   const readonly = schema.readonly === true;
+  // `false` alone: a permission has holders, and what they remove needs a
+  // `delete`.
+  const nobodyDeletes = schema.allow?.delete === false;
   const access = schema.externalAccess ?? "server-only";
   const put = adapter.put;
   const del = adapter.delete;
@@ -411,9 +422,20 @@ export function createExternalBinding<Tx>(args: {
         `The adapter for '${label}' (${moduleFilePath}) has put or delete, but the record is .readonly(). Remove them, or remove .readonly() from the schema.`,
       );
     }
+  } else if (nobodyDeletes) {
+    if (del !== undefined) {
+      throw new Error(
+        `The adapter for '${label}' (${moduleFilePath}) has delete, but the record is .allow({ delete: false }). Remove it, or let someone delete in the schema.`,
+      );
+    }
+    if (!isFunction(put)) {
+      throw new Error(
+        `The adapter for '${label}' (${moduleFilePath}) needs put: entries can be changed. Add it, or make the record .readonly().`,
+      );
+    }
   } else if (!isFunction(put) || !isFunction(del)) {
     throw new Error(
-      `The adapter for '${label}' (${moduleFilePath}) needs both put and delete: the record is writable. Add them, or make the record .readonly().`,
+      `The adapter for '${label}' (${moduleFilePath}) needs both put and delete: the record is writable. Add them, or make the record .readonly(). If nobody may remove entries, .allow({ delete: false }) needs no delete.`,
     );
   }
   const media = hasMediaSchema(schema);
@@ -534,7 +556,7 @@ export function createExternalBinding<Tx>(args: {
   const refused = (what: string): ExternalOpResult<never> => ({
     status: "error",
     error: {
-      message: `'${label}' is .readonly(): ${what} is not allowed.`,
+      message: `'${label}' is ${readonly ? ".readonly()" : ".allow({ delete: false })"}: ${what} is not allowed.`,
       retryable: false,
     },
     warnings: [],
@@ -544,6 +566,7 @@ export function createExternalBinding<Tx>(args: {
     label,
     moduleFilePath,
     readonly,
+    deletable: !readonly && !nobodyDeletes,
     access,
     capabilities: {
       count:

@@ -50,6 +50,8 @@ import {
   SerializedRecordSchema,
   SourcePath,
   isInlineRender,
+  mayAddEntries,
+  mayDeleteEntries,
 } from "@valbuild/core";
 import { hasLocaleRouteParam, isLocaleSchema } from "@valbuild/shared/internal";
 import { array } from "@valbuild/core/fp";
@@ -378,6 +380,9 @@ function ArrayBlockList({
     return null;
   }
   const schema = schemaAtPath.data as SerializedArraySchema;
+  // For the person looking: a permission they lack is already `false` here.
+  const canAdd = !readonly && mayAddEntries(schema);
+  const canDelete = !readonly && mayDeleteEntries(schema);
   const insertAt = (index: number) => {
     pendingFocus.current = { index, target: "body" };
     addPatch(
@@ -390,6 +395,47 @@ function ArrayBlockList({
       ],
       type,
     );
+  };
+
+  const remove = (index: number) => {
+    // Focus goes to the number of the row that takes its place (or the new
+    // last one), not back to a trigger whose row may be gone.
+    if (items.length > 1) {
+      pendingFocus.current = {
+        index: Math.min(index, items.length - 2),
+        target: "position",
+      };
+    }
+    addPatch(
+      [
+        {
+          op: "remove",
+          path: patchPath.concat(
+            index.toString(),
+          ) as array.NonEmptyArray<string>,
+        },
+      ],
+      type,
+    );
+  };
+
+  const duplicate = (index: number) => {
+    if (
+      "data" in sourceAtPath &&
+      sourceAtPath.data &&
+      Array.isArray(sourceAtPath.data)
+    ) {
+      addPatch(
+        [
+          {
+            op: "add",
+            path: patchPath.concat(index.toString()),
+            value: (sourceAtPath.data[index] ?? null) as JSONValue,
+          },
+        ],
+        type,
+      );
+    }
   };
 
   // The keyboard's (and anyone's) way to reorder: pick a position. The same
@@ -425,10 +471,10 @@ function ArrayBlockList({
         <SortableBlockRow
           id={item.id}
           onInsertAbove={
-            readonly || isOverlay ? undefined : () => insertAt(index)
+            !canAdd || isOverlay ? undefined : () => insertAt(index)
           }
           onInsertBelow={
-            readonly || isOverlay || index !== items.length - 1
+            !canAdd || isOverlay || index !== items.length - 1
               ? undefined
               : () => insertAt(index + 1)
           }
@@ -442,55 +488,21 @@ function ArrayBlockList({
           arrayActions={
             // Readonly means readonly: with the menu still rendered, Delete and
             // Duplicate stayed live and wrote patches even though the grip and
-            // every field were disabled.
-            readonly || isOverlay
+            // every field were disabled. And with nothing to add, delete or
+            // move, there is no menu to open.
+            readonly || isOverlay || (!canAdd && !canDelete && items.length < 2)
               ? undefined
               : {
                   ...menuLifecycle,
-                  onInsertAbove: () => insertAt(index),
-                  onInsertBelow: () => insertAt(index + 1),
+                  ...(canAdd
+                    ? {
+                        onInsertAbove: () => insertAt(index),
+                        onInsertBelow: () => insertAt(index + 1),
+                        onDuplicate: () => duplicate(index),
+                      }
+                    : {}),
+                  ...(canDelete ? { onDelete: () => remove(index) } : {}),
                   onMove: (to) => moveTo(index, to),
-                  onDelete: () => {
-                    // Focus goes to the number of the row that takes its
-                    // place (or the new last one), not back to a trigger
-                    // whose row may be gone.
-                    if (items.length > 1) {
-                      pendingFocus.current = {
-                        index: Math.min(index, items.length - 2),
-                        target: "position",
-                      };
-                    }
-                    addPatch(
-                      [
-                        {
-                          op: "remove",
-                          path: patchPath.concat(
-                            index.toString(),
-                          ) as array.NonEmptyArray<string>,
-                        },
-                      ],
-                      type,
-                    );
-                  },
-                  onDuplicate: () => {
-                    if (
-                      "data" in sourceAtPath &&
-                      sourceAtPath.data &&
-                      Array.isArray(sourceAtPath.data)
-                    ) {
-                      addPatch(
-                        [
-                          {
-                            op: "add",
-                            path: patchPath.concat(index.toString()),
-                            value: (sourceAtPath.data[index] ??
-                              null) as JSONValue,
-                          },
-                        ],
-                        type,
-                      );
-                    }
-                  },
                 }
           }
         />
@@ -525,8 +537,8 @@ function ArrayBlockList({
               it too), so a gap is exactly one bar tall. */}
           <div
             className={cn("flex flex-col w-full", {
-              "gap-3 py-3": !readonly && items.length > 0,
-              "gap-1": readonly,
+              "gap-3 py-3": canAdd && items.length > 0,
+              "gap-1": !canAdd,
             })}
           >
             {/* `empty:hidden` — see `SortableList`, same wrapper, same reason. */}
@@ -552,9 +564,7 @@ function ArrayBlockList({
       </DndContext>
       {/* With rows, the bar under the last one is the Add. An empty list has
           no bars, so it keeps the button. */}
-      {showAdd && !readonly && items.length === 0 && (
-        <ListAddButton path={path} />
-      )}
+      {showAdd && canAdd && items.length === 0 && <ListAddButton path={path} />}
     </div>
   );
 }
@@ -608,6 +618,9 @@ function RecordBlockList({
           }),
         );
   const itemReadonly = readonly === true || schema.item.readonly === true;
+  // Renaming takes both, so with neither there is nothing left for a menu.
+  const hasMenu =
+    !readonly && (mayAddEntries(schema) || mayDeleteEntries(schema));
   return (
     <div id={path} className={cn("w-full", { [DENSE_FIELDS]: depth === 0 })}>
       <div className="flex flex-col gap-1 w-full">
@@ -634,9 +647,9 @@ function RecordBlockList({
               readonly={itemReadonly}
               onNavigate={(p) => navigate(p)}
               menuItems={
-                readonly
-                  ? undefined
-                  : (close) => <RecordMenuItems path={itemPath} close={close} />
+                hasMenu
+                  ? (close) => <RecordMenuItems path={itemPath} close={close} />
+                  : undefined
               }
             />
           );
@@ -658,16 +671,19 @@ type RowLabel =
   | { kind: "index"; index: number; count: number }
   | { kind: "key"; key: string };
 
-/** What an array row's menu can do to it. */
+/**
+ * What an array row's menu can do to it. An edit that is absent is not
+ * offered: the list's `.allow()` keeps it from this person, or from everyone.
+ */
 type ArrayRowActions = {
   /** Called before an edit chosen from the menu, and once the menu has
    * closed after it — see `menuLifecycle` in `ArrayBlockList`. */
   beginMenuAction: () => void;
   endMenuAction: () => void;
-  onInsertAbove: () => void;
-  onInsertBelow: () => void;
-  onDuplicate: () => void;
-  onDelete: () => void;
+  onInsertAbove?: () => void;
+  onInsertBelow?: () => void;
+  onDuplicate?: () => void;
+  onDelete?: () => void;
   /** To a 0-based index. */
   onMove: (to: number) => void;
 };
@@ -1143,27 +1159,33 @@ function ArrayRowMenu({
             actions.endMenuAction();
           }}
         >
-          <DropdownMenuItem
-            className={itemClass}
-            onSelect={edit(actions.onInsertAbove)}
-          >
-            <BetweenHorizontalStart className="w-3.5 h-3.5" />
-            Add above
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            className={itemClass}
-            onSelect={edit(actions.onInsertBelow)}
-          >
-            <BetweenHorizontalEnd className="w-3.5 h-3.5" />
-            Add below
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            className={itemClass}
-            onSelect={edit(actions.onDuplicate)}
-          >
-            <Copy className="w-3.5 h-3.5" />
-            Duplicate
-          </DropdownMenuItem>
+          {actions.onInsertAbove && (
+            <DropdownMenuItem
+              className={itemClass}
+              onSelect={edit(actions.onInsertAbove)}
+            >
+              <BetweenHorizontalStart className="w-3.5 h-3.5" />
+              Add above
+            </DropdownMenuItem>
+          )}
+          {actions.onInsertBelow && (
+            <DropdownMenuItem
+              className={itemClass}
+              onSelect={edit(actions.onInsertBelow)}
+            >
+              <BetweenHorizontalEnd className="w-3.5 h-3.5" />
+              Add below
+            </DropdownMenuItem>
+          )}
+          {actions.onDuplicate && (
+            <DropdownMenuItem
+              className={itemClass}
+              onSelect={edit(actions.onDuplicate)}
+            >
+              <Copy className="w-3.5 h-3.5" />
+              Duplicate
+            </DropdownMenuItem>
+          )}
           {count > 1 && (
             <DropdownMenuSub>
               <DropdownMenuSubTrigger className={itemClass}>
@@ -1219,14 +1241,18 @@ function ArrayRowMenu({
               </DropdownMenuPortal>
             </DropdownMenuSub>
           )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className={itemClass}
-            onSelect={edit(actions.onDelete)}
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Delete
-          </DropdownMenuItem>
+          {actions.onDelete && (count > 1 || actions.onInsertAbove) && (
+            <DropdownMenuSeparator />
+          )}
+          {actions.onDelete && (
+            <DropdownMenuItem
+              className={itemClass}
+              onSelect={edit(actions.onDelete)}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <PopoverContent
@@ -1413,7 +1439,7 @@ function InlineDiscriminatedUnionBody({
         path={path}
         itemSchema={state.selectedSchema}
         depth={depth}
-        readonly={readonly}
+        readonly={readonly || state.selectedSchema.readonly === true}
         omitKeys={[itemSchema.key]}
       />
     </div>
@@ -1792,7 +1818,8 @@ function RowHandle({
 /**
  * A record entry's menu. The actions are the record popovers the module
  * header uses, each asking for the key it needs; what is ALLOWED (a fixed
- * route cannot be renamed, a referenced entry cannot be deleted) is
+ * route cannot be renamed, a referenced entry cannot be deleted, the record's
+ * own `.allow()`) is
  * `useArrayAndRecordTools`'s, so this menu and the header cannot disagree.
  */
 function RecordMenuItems({
@@ -1933,6 +1960,9 @@ function ArrayAddButton({
   const emptyOf = useEmptyOf();
   const { addPatch, patchPath } = useAddPatch(path);
   const shallowSourceAtPath = useShallowSourceAtPath(path, "array");
+  if (!mayAddEntries(schema)) {
+    return null;
+  }
   if (!("data" in shallowSourceAtPath) || !shallowSourceAtPath.data) {
     return null;
   }

@@ -10,6 +10,7 @@ import {
 import type {
   ExternalItemOf,
   ExternalLabelOf,
+  ExternalDeleteAllowedOf,
   ExternalLabelsOfModules,
   ExternalReadonlyOf,
   InferValModuleType,
@@ -268,7 +269,12 @@ type ReadMethods<Item, Tx> = {
 };
 
 /**
- * Write methods. Required together, and forbidden together on `.readonly()`.
+ * Write methods. Both are forbidden on `.readonly()`, and `delete` alone on
+ * `.allow({ delete: false })`; otherwise both are required. A permission in
+ * `.allow()` still requires the method, because its holders can use it.
+ *
+ * There is no method of its own for adding: `put` saves a new entry and a
+ * changed one alike, so `.allow({ add: false })` leaves it required.
  *
  * `put` must be an UPSERT keyed by the entry key and `delete` must tolerate an
  * absent key, because a publish may be replayed: retry re-runs the whole scope
@@ -298,6 +304,11 @@ type WriteMethods<Item, Tx> = {
  */
 export type ReadonlyRecordHasNoWrites = {
   readonly __val_error: "this record is .readonly(): remove put and delete, or remove .readonly() from the schema";
+};
+
+/** As {@link ReadonlyRecordHasNoWrites}, for `delete` alone. */
+export type RecordHasNoDelete = {
+  readonly __val_error: "this record is .allow({ delete: false }): remove delete, or let someone delete in the schema";
 };
 
 /** Derived and media methods, and the sort declaration. */
@@ -371,8 +382,8 @@ export type ItemOfModule<M extends AnyExternalModule> = JsonOf<
 /**
  * The adapter a given external module needs.
  *
- * Writes are required or forbidden by the module's own `.readonly()`, read off
- * the source marker's phantom.
+ * Writes are required or forbidden by the module's own `.readonly()` and
+ * `.allow({ delete: false })`, read off the source marker's phantoms.
  */
 export type AdapterFor<M extends AnyExternalModule, Tx> = ReadMethods<
   ItemOfModule<M>,
@@ -384,7 +395,11 @@ export type AdapterFor<M extends AnyExternalModule, Tx> = ReadMethods<
         put?: ReadonlyRecordHasNoWrites;
         delete?: ReadonlyRecordHasNoWrites;
       }
-    : WriteMethods<ItemOfModule<M>, Tx>);
+    : ExternalDeleteAllowedOf<InferValModuleType<M>> extends false
+      ? Pick<WriteMethods<ItemOfModule<M>, Tx>, "put"> & {
+          delete?: RecordHasNoDelete;
+        }
+      : WriteMethods<ItemOfModule<M>, Tx>);
 
 declare const BoundTag: unique symbol;
 /**

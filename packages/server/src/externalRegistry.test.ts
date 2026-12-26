@@ -151,6 +151,70 @@ describe("defineExternal", () => {
     ).toThrow(/needs both put and delete/);
   });
 
+  describe(".allow({ delete: false })", () => {
+    const schemaWith = (del: boolean | string) => {
+      const found = serializedSchemaOf(
+        c.define(
+          "/content/kept.val.ts",
+          s
+            .record(s.object({ title: s.string() }))
+            .external("kept", "public")
+            .allow({ delete: del }),
+          c.external(),
+        ),
+      );
+      if (found === null) throw new Error("not a module");
+      return found;
+    };
+    const { keys, get, put, delete: del } = memoryStore({}).adapter;
+
+    test("needs put and no delete, and says so when asked to delete", async () => {
+      const binding = createExternalBinding({
+        ...schemaWith(false),
+        adapter: { keys, get, put },
+        definition: {},
+      });
+      expect(binding.deletable).toBe(false);
+      expect(binding.readonly).toBe(false);
+      expect((await binding.put(new Map([["a", { title: "A" }]]))).status).toBe(
+        "success",
+      );
+      const res = await binding.delete(["a"]);
+      expect(res).toMatchObject({
+        status: "error",
+        error: {
+          message: expect.stringContaining(".allow({ delete: false })"),
+        },
+      });
+    });
+
+    test("refuses an adapter with a delete, and one without put", () => {
+      const bind =
+        (adapter: Parameters<typeof createExternalBinding>[0]["adapter"]) =>
+        () =>
+          createExternalBinding({
+            ...schemaWith(false),
+            adapter,
+            definition: {},
+          });
+      expect(bind({ keys, get, put, delete: del })).toThrow(/has delete/);
+      expect(bind({ keys, get })).toThrow(/needs put/);
+    });
+
+    test("a permission still needs delete: its holders can use it", () => {
+      const bind =
+        (adapter: Parameters<typeof createExternalBinding>[0]["adapter"]) =>
+        () =>
+          createExternalBinding({
+            ...schemaWith("posts:delete"),
+            adapter,
+            definition: {},
+          });
+      expect(bind({ keys, get, put, delete: del })).not.toThrow();
+      expect(bind({ keys, get, put })).toThrow(/needs both put and delete/);
+    });
+  });
+
   test("a read-only record refuses an adapter with writes", () => {
     const found = serializedSchemaOf(readonlyVal);
     if (found === null) throw new Error("not a module");

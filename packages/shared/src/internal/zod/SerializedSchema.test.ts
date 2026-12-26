@@ -391,6 +391,20 @@ describe("SerializedSchema keeps every field the schema wrote", () => {
     }
   });
 
+  test("what `.allow()` takes away survives", () => {
+    // zod strips the keys it does not know: a list whose `allow` went missing
+    // here is one that everyone may add to and delete from.
+    for (const schema of [
+      s.record(s.string()).allow({ add: "videos:add", delete: false }),
+      s.array(s.string()).allow({ add: "videos:add", delete: false }),
+    ]) {
+      const parsed = SerializedSchema.safeParse(serialize(schema));
+      expect(parsed.success && parsed.data).toMatchObject({
+        allow: { add: "videos:add", delete: false },
+      });
+    }
+  });
+
   test("a `.describe()` survives", () => {
     const parsed = SerializedSchema.safeParse(
       serialize(s.string().describe("What this field is for")),

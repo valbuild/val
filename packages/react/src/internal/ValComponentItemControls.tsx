@@ -210,12 +210,15 @@ export function ItemControls({
   horizontal: boolean;
   /** The Studio's selection colour, as a CSS value. */
   color: string;
-  onStartDrag: (event: ReactPointerEvent<HTMLElement>) => void;
-  onInsert: (index: number) => void;
-  onMove: (to: number) => void;
+  /** Absent, as `onMove` is, when this person may not reorder the list. */
+  onStartDrag?: (event: ReactPointerEvent<HTMLElement>) => void;
+  /** Absent when the list takes no more items from this person. */
+  onInsert?: (index: number) => void;
+  onMove?: (to: number) => void;
   onOpen: () => void;
   onOpenComponent: () => void;
-  onRemove: () => void;
+  /** Absent when this person may not remove an item from the list. */
+  onRemove?: () => void;
 }) {
   const outline = outlineRect(rect, bounds);
   const [confirming, setConfirming] = useState(false);
@@ -241,51 +244,56 @@ export function ItemControls({
       {/* The outline is a handle too: a strip along each edge, that
               starts the same drag as the toolbar's grip. Before the
               add buttons and the toolbar, so those stay on top of it. */}
-      {borderStrips(rect, outline).map((strip) => (
-        <div
-          key={strip.edge}
-          {...{ [VAL_COMPONENT_BORDER_ATTRIBUTE]: strip.edge }}
-          onPointerDown={onStartDrag}
-          style={{
-            position: "absolute",
-            ...strip.style,
-            cursor: "grab",
-            touchAction: "none",
-          }}
-        />
-      ))}
-      <AddButton
-        title="Add a section before this one"
-        color={color}
-        style={
-          horizontal
-            ? {
-                top: outline.top + outline.height / 2 - 12,
-                left: outline.left - 12,
-              }
-            : {
-                top: outline.top - 12,
-                left: outline.left + outline.width / 2 - 12,
-              }
-        }
-        onClick={() => onInsert(index)}
-      />
-      <AddButton
-        title="Add a section after this one"
-        color={color}
-        style={
-          horizontal
-            ? {
-                top: outline.top + outline.height / 2 - 12,
-                left: outline.left + outline.width - 12,
-              }
-            : {
-                top: outline.top + outline.height - 12,
-                left: outline.left + outline.width / 2 - 12,
-              }
-        }
-        onClick={() => onInsert(index + 1)}
-      />
+      {onStartDrag &&
+        borderStrips(rect, outline).map((strip) => (
+          <div
+            key={strip.edge}
+            {...{ [VAL_COMPONENT_BORDER_ATTRIBUTE]: strip.edge }}
+            onPointerDown={onStartDrag}
+            style={{
+              position: "absolute",
+              ...strip.style,
+              cursor: "grab",
+              touchAction: "none",
+            }}
+          />
+        ))}
+      {onInsert && (
+        <>
+          <AddButton
+            title="Add a section before this one"
+            color={color}
+            style={
+              horizontal
+                ? {
+                    top: outline.top + outline.height / 2 - 12,
+                    left: outline.left - 12,
+                  }
+                : {
+                    top: outline.top - 12,
+                    left: outline.left + outline.width / 2 - 12,
+                  }
+            }
+            onClick={() => onInsert(index)}
+          />
+          <AddButton
+            title="Add a section after this one"
+            color={color}
+            style={
+              horizontal
+                ? {
+                    top: outline.top + outline.height / 2 - 12,
+                    left: outline.left + outline.width - 12,
+                  }
+                : {
+                    top: outline.top + outline.height - 12,
+                    left: outline.left + outline.width / 2 - 12,
+                  }
+            }
+            onClick={() => onInsert(index + 1)}
+          />
+        </>
+      )}
       <div
         data-val-component-toolbar=""
         role="group"
@@ -314,58 +322,68 @@ export function ItemControls({
           whiteSpace: "nowrap",
         }}
       >
-        <ToolbarButton
-          title="Drag to move"
-          style={{ cursor: "grab", touchAction: "none" }}
-          onPointerDown={onStartDrag}
-        >
-          <Icon name="grip" />
-        </ToolbarButton>
-        <ToolbarButton
-          title="Move up"
-          disabled={index === 0}
-          onClick={() => onMove(index - 1)}
-        >
-          <Icon name={horizontal ? "left" : "up"} />
-        </ToolbarButton>
-        <ToolbarButton
-          title="Move down"
-          disabled={index === count - 1}
-          onClick={() => onMove(index + 1)}
-        >
-          <Icon name={horizontal ? "right" : "down"} />
-        </ToolbarButton>
-        <Divider />
+        {onStartDrag && (
+          <ToolbarButton
+            title="Drag to move"
+            style={{ cursor: "grab", touchAction: "none" }}
+            onPointerDown={onStartDrag}
+          >
+            <Icon name="grip" />
+          </ToolbarButton>
+        )}
+        {onMove && (
+          <>
+            <ToolbarButton
+              title="Move up"
+              disabled={index === 0}
+              onClick={() => onMove(index - 1)}
+            >
+              <Icon name={horizontal ? "left" : "up"} />
+            </ToolbarButton>
+            <ToolbarButton
+              title="Move down"
+              disabled={index === count - 1}
+              onClick={() => onMove(index + 1)}
+            >
+              <Icon name={horizontal ? "right" : "down"} />
+            </ToolbarButton>
+            <Divider />
+          </>
+        )}
         <ToolbarButton title="Edit the content" onClick={onOpen}>
           <Icon name="pencil" />
         </ToolbarButton>
         <ToolbarButton title="Open in Components" onClick={onOpenComponent}>
           <Icon name="blocks" />
         </ToolbarButton>
-        <Divider />
-        <ToolbarButton
-          ref={binRef}
-          // Pressed again it takes the question back, and says so
-          title={confirming ? "Keep this section" : "Remove this section"}
-          style={confirming ? BIN_ACTIVE : undefined}
-          hoverStyle={BIN_ACTIVE}
-          onClick={(event) => {
-            // The second half of a double click would close what the
-            // first half opened
-            if (event.detail > 1) return;
-            if (confirming) cancel();
-            else setConfirming(true);
-          }}
-        >
-          <Icon name="trash" />
-        </ToolbarButton>
-        {confirming && (
-          <ConfirmRemove
-            binRef={binRef}
-            onCancel={cancel}
-            onDismiss={() => setConfirming(false)}
-            onRemove={onRemove}
-          />
+        {onRemove && (
+          <>
+            <Divider />
+            <ToolbarButton
+              ref={binRef}
+              // Pressed again it takes the question back, and says so
+              title={confirming ? "Keep this section" : "Remove this section"}
+              style={confirming ? BIN_ACTIVE : undefined}
+              hoverStyle={BIN_ACTIVE}
+              onClick={(event) => {
+                // The second half of a double click would close what the
+                // first half opened
+                if (event.detail > 1) return;
+                if (confirming) cancel();
+                else setConfirming(true);
+              }}
+            >
+              <Icon name="trash" />
+            </ToolbarButton>
+            {confirming && (
+              <ConfirmRemove
+                binRef={binRef}
+                onCancel={cancel}
+                onDismiss={() => setConfirming(false)}
+                onRemove={onRemove}
+              />
+            )}
+          </>
         )}
       </div>
     </>

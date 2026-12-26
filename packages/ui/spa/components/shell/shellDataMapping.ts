@@ -699,6 +699,7 @@ export function collectNewPageRoutes(root: SitemapItem): {
           existingKeys: [],
           keyDescription: item.keyDescription,
           routeParams: item.routeParams,
+          ...(item.canRenameChild === false ? { noRename: true } : {}),
         });
       }
     }

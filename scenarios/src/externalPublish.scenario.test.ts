@@ -585,3 +585,78 @@ describe.each(["memory", "fs", "http"] as const)(
     });
   },
 );
+
+/**
+ * The Studio does not offer the removal, but one can still be pending: it was
+ * made before the schema said so. There is no `delete` to send it to.
+ */
+describe.each(["memory", "fs", "http"] as const)(
+  "publishing to a record that is .allow({ delete: false }) (%s)",
+  (server) => {
+    test("a change is published, and a removal is refused by name", async () => {
+      const keptVal = c.define(
+        "/content/kept.val.ts",
+        s
+          .record(s.object({ title: s.string() }))
+          .external("kept", "public")
+          .allow({ delete: false }),
+        c.external(),
+      );
+      const KEPT = moduleFilePathOf(keptVal);
+      const rows = new Map([
+        ["a", { title: "A" }],
+        ["b", { title: "B" }],
+      ]);
+      const { entry, modules } = defineExternal({ retry: false });
+      const world = await createWorld({
+        config,
+        modules: [keptVal],
+        server,
+        sourceText: {
+          [KEPT]: `import { c, s } from "../val.config";
+
+export default c.define(
+  "/content/kept.val.ts",
+  s
+    .record(s.object({ title: s.string() }))
+    .external("kept", "public")
+    .allow({ delete: false }),
+  c.external(),
+);
+`,
+        },
+        external: modules([
+          entry(keptVal, {
+            keys: async () => ({ keys: [...rows.keys()], cursor: null }),
+            get: async (keys) =>
+              Object.fromEntries(
+                keys.map((key) => [key, rows.get(key) ?? null]),
+              ),
+            put: async (entries) => {
+              for (const [key, row] of Object.entries(entries)) {
+                rows.set(key, row);
+              }
+            },
+          }),
+        ]),
+      });
+      try {
+        const studio = await world.studio("editor");
+        await studio.edit(keptVal, ["a", "title"], "New A");
+        await world.settle();
+        expect(await studio.publish()).toMatchObject({ status: "published" });
+        expect(rows.get("a")).toEqual({ title: "New A" });
+
+        await studio.write(keptVal, [{ op: "remove", path: ["b"] }]);
+        await world.settle();
+        expect(JSON.stringify(await studio.publish())).toContain(
+          "'b' cannot be removed from 'kept': its schema says nobody may remove an entry.",
+        );
+        await world.settle();
+        expect(rows.has("b")).toBe(true);
+      } finally {
+        await world.dispose();
+      }
+    });
+  },
+);

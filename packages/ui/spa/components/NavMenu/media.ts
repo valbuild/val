@@ -1,4 +1,5 @@
 import {
+  mayAddEntries,
   MediaCollectionType,
   ModuleFilePath,
   SerializedSchema,
@@ -52,6 +53,7 @@ export function collectMediaModules(
       ...(schema.mediaType === "files" && isFontAccept(schema.accept)
         ? { fonts: true }
         : {}),
+      ...(mayAddEntries(schema) ? {} : { noUploads: true }),
       errors: collectErrors(moduleFilePath),
     });
   }

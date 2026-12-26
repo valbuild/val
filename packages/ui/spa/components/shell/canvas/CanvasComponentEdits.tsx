@@ -10,6 +10,12 @@ import type { JSONValue } from "@valbuild/core/patch";
 import type { ValCanvasComponentEdit } from "@valbuild/shared/internal";
 import { useValSystem } from "../../../stores/react/SystemContext";
 import { writePatch } from "../../../stores/react/writePatch";
+import { useAccess } from "../../../hooks/useAccess";
+import {
+  refusedEntryChanges,
+  type RefusedEntryChange,
+} from "../../../utils/refusedEntryChanges";
+import { useWhoCanGrant, whoCanGiveIt } from "../../access/whoCanGrant";
 import { useEmptyOf } from "../../../hooks/useEmptyOf";
 import { useSchemaAtPath } from "../../ValFieldProvider";
 import { useValPortal } from "../../ValPortalProvider";
@@ -20,6 +26,14 @@ import {
   componentInsertPatch,
   listItemSchemaOf,
 } from "../../../utils/componentEdit";
+
+type NotAllowed = Pick<RefusedEntryChange, "action"> & {
+  /**
+   * Whether a permission would allow it. If not, the schema refuses it for
+   * everyone, and there is nobody to ask for access.
+   */
+  byPermission: boolean;
+};
 
 type Insert = Extract<ValCanvasComponentEdit, { op: "insert" }>;
 
@@ -53,12 +67,35 @@ export function useCanvasComponentEdits(): {
     onAdded: OnComponentAdded;
   } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [notAllowed, setNotAllowed] = useState<NotAllowed | null>(null);
+  const { asSeen } = useAccess();
 
   const write = useCallback(
     async (target: ReturnType<typeof componentEditPatch>): Promise<boolean> => {
       if (val === null) {
         setFailure("The Studio is not ready to save edits yet.");
         return false;
+      }
+      // The page leaves out what this person may not do, once the Studio has
+      // told it (`listLimits`): this is for the moment before, and for a page
+      // whose bridge does not know to.
+      const schema = val.system.schemaStore.get(target.moduleFilePath);
+      const source = val.system.sourceStore.moduleSource(target.moduleFilePath);
+      if (schema !== undefined && source !== undefined) {
+        const refused = refusedEntryChanges(
+          source,
+          asSeen(schema),
+          target.patch,
+        )[0];
+        if (refused !== undefined) {
+          setNotAllowed({
+            action: refused.action,
+            // The stored schema only refuses what it refuses everyone.
+            byPermission:
+              refusedEntryChanges(source, schema, target.patch).length === 0,
+          });
+          return false;
+        }
       }
       const res = await writePatch(
         val.system,
@@ -72,7 +109,7 @@ export function useCanvasComponentEdits(): {
       }
       return true;
     },
-    [val],
+    [val, asSeen],
   );
 
   const onComponentEdit = useCallback(
@@ -107,6 +144,9 @@ export function useCanvasComponentEdits(): {
           onAdd={(at, value) => add(at, value, insert.onAdded)}
           onClose={() => setInsert(null)}
         />
+      )}
+      {notAllowed !== null && (
+        <NotAllowedDialog {...notAllowed} onClose={() => setNotAllowed(null)} />
       )}
       {failure !== null && (
         <EditFailedDialog message={failure} onClose={() => setFailure(null)} />
@@ -166,6 +206,49 @@ function PendingInsert({
             Not now
           </Button>
           <Button onClick={() => window.location.reload()}>Reload</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const NOT_ALLOWED: Record<
+  NotAllowed["action"],
+  { verb: string; toIt: string }
+> = {
+  add: { verb: "add", toIt: "add to it" },
+  delete: { verb: "remove", toIt: "remove from it" },
+  move: { verb: "move", toIt: "reorder it" },
+};
+
+/** The list does not take this from the person who asked for it. */
+function NotAllowedDialog({
+  action,
+  byPermission,
+  onClose,
+}: NotAllowed & {
+  onClose: () => void;
+}) {
+  const portalContainer = useValPortal();
+  const admins = useWhoCanGrant();
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        container={portalContainer}
+        className="max-w-md p-6 rounded-lg bg-bg-primary text-fg-primary"
+      >
+        <DialogTitle>
+          You can&apos;t {NOT_ALLOWED[action].verb} sections here
+        </DialogTitle>
+        <p>
+          This list is set up so that {byPermission ? "not everyone" : "nobody"}{" "}
+          can {NOT_ALLOWED[action].toIt}.{" "}
+          {byPermission
+            ? whoCanGiveIt(admins)
+            : "That is decided in the site's code, so it takes a developer to change it."}
+        </p>
+        <div className="flex gap-2 justify-end">
+          <Button onClick={onClose}>Close</Button>
         </div>
       </DialogContent>
     </Dialog>

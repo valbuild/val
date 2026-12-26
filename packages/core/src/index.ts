@@ -72,6 +72,7 @@ export type {
   ExternalItemOf,
   ExternalLabelOf,
   ExternalReadonlyOf,
+  ExternalDeleteAllowedOf,
   ExternalAccess,
   ExternalAccessOf,
 } from "./source/external";
@@ -333,6 +334,14 @@ export {
   accessFlagOf,
   accessFlagApplies,
 } from "./access/accessFlag";
+export {
+  type AllowInput,
+  type AllowValue,
+  type SerializedAllow,
+  mayAddEntries,
+  mayDeleteEntries,
+  mayRenameEntries,
+} from "./access/allow";
 export {
   type PermissionUse,
   type CollectedPermissions,

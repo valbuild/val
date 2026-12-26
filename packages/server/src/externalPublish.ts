@@ -218,6 +218,11 @@ async function planRecord(
         module.entries.get(key)?.kind === "deleted" &&
         stored(key) !== undefined
       ) {
+        if (!binding.deletable) {
+          return {
+            error: `'${key}' cannot be removed from '${binding.label}': its schema says nobody may remove an entry. Discard the change that removes it.`,
+          };
+        }
         group.deletes.add(key);
       }
     }

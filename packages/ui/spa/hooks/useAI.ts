@@ -23,7 +23,12 @@ import React, {
   useState,
 } from "react";
 import type { Json, PatchId, ValidationErrors } from "@valbuild/core";
-import { applyPatch, JSONOps, type JSONValue } from "@valbuild/core/patch";
+import {
+  applyPatch,
+  deepClone,
+  JSONOps,
+  type JSONValue,
+} from "@valbuild/core/patch";
 import { result } from "@valbuild/core/fp";
 import type { AITranscriptEntry, ParentRef } from "@valbuild/shared/internal";
 
@@ -149,6 +154,10 @@ import {
   runConvertSessionImage,
 } from "../utils/convertSessionImage";
 import { encodeImage } from "../utils/encodeImage";
+import {
+  refusedEntryChanges,
+  refusedEntryChangesMessage,
+} from "../utils/refusedEntryChanges";
 import { knownSketchMedia } from "../components/sketchpad/sketchMediaLibrary";
 import { useSketchpadsState } from "../components/sketchpad/SketchpadsState";
 import {
@@ -574,7 +583,7 @@ export function useAI(
    * needs: a tool call answers about the project as it is at that moment, not as
    * it was when the socket handler was created.
    */
-  const { asSeenAll, access } = useAccess();
+  const { asSeen, asSeenAll, access } = useAccess();
   const valReads = useMemo(() => {
     const system = valSystem?.system ?? null;
     return {
@@ -712,7 +721,7 @@ export function useAI(
       ):
         | ValidationErrors
         | {
-            status: "no-source" | "no-schema" | "patch-error";
+            status: "no-source" | "no-schema" | "not-allowed" | "patch-error";
             message: string;
           } {
         if (system === null) {
@@ -728,14 +737,34 @@ export function useAI(
             message: `Content at '${moduleFilePath}' is not yet initialized`,
           };
         }
-        if (system.schemaStore.get(moduleFilePath) === undefined) {
+        const schema = system.schemaStore.get(moduleFilePath);
+        if (schema === undefined) {
           return {
             status: "no-schema",
             message: `Schema not found for '${moduleFilePath}'`,
           };
         }
+        const refused = refusedEntryChanges(
+          currentSource,
+          asSeen(schema),
+          patch,
+        );
+        if (refused.length > 0) {
+          return {
+            status: "not-allowed",
+            message: refusedEntryChangesMessage(moduleFilePath, refused),
+          };
+        }
         // File ops carry bytes, not a value the JSON patch can apply.
-        const patchableOps = patch.filter((op) => op.op !== "file");
+        // Copied: applying an op puts its own value in the document, where the
+        // ops after it would change it, and this patch is still to be made.
+        const patchableOps = patch
+          .filter((op) => op.op !== "file")
+          .map((op) =>
+            op.op === "add" || op.op === "replace"
+              ? { ...op, value: deepClone(op.value) }
+              : op,
+          );
         const patchRes = applyPatch(
           JSON.parse(JSON.stringify(currentSource)) as JSONValue,
           ops,
@@ -793,7 +822,7 @@ export function useAI(
         return patches;
       },
     };
-  }, [valSystem, asSeenAll, access, projectLocales]);
+  }, [valSystem, asSeen, asSeenAll, access, projectLocales]);
   /**
    * The editing tour as the screen is now: which Studio this is, the heading
    * the preview shows, and whether the Sketchpad is open (`editingTour.ts`).

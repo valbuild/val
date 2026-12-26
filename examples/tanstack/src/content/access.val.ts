@@ -2,9 +2,9 @@ import { s, c } from "../../val.config";
 import rosterVal from "./roster.val";
 
 /**
- * `.readonly()` and `.hidden()`, which are easy to get half-right.
+ * `.readonly()`, `.hidden()` and `.allow()`, which are easy to get half-right.
  *
- * Both are schema options with no runtime enforcement behind them: the server
+ * All are schema options with no runtime enforcement behind them: the server
  * will accept a patch for a readonly field, and the Studio is the only thing
  * deciding whether one can be made. So "it looks readonly" and "it IS readonly"
  * are different claims — use them to keep an editor out of a field the build
@@ -31,6 +31,29 @@ export default c.define(
      * from people it is not for, never for keeping something secret.
      */
     canonicalUrl: s.string().nullable().hidden({ unless: "seo:edit" }),
+    /**
+     * `.allow()`: who may ADD entries to a list and who may DELETE them, said
+     * apart from who may change the ones in it. Every plan can be edited, only
+     * holders of `pricing:edit` can add one, and nobody can delete one: the
+     * billing service still has customers on it. Renaming a key takes both, so
+     * it is not offered either.
+     */
+    plans: s
+      .record(
+        s.object({
+          name: s.string(),
+          seats: s.int().min(1),
+        }),
+      )
+      .allow({ add: "pricing:edit", delete: false }),
+    /**
+     * An array that always has the entries it has: each can be edited, and
+     * reordering is a change like any other, so that is still offered.
+     */
+    steps: s
+      .array(s.string())
+      .render({ as: "inline" })
+      .allow({ add: false, delete: false }),
     /** Restricted fields nested in a container, which is a separate path. */
     deploy: s.object({
       commit: s.string().readonly(),
@@ -58,6 +81,11 @@ export default c.define(
     internalNote: "Not on screen",
     price: 49,
     canonicalUrl: null,
+    plans: {
+      team: { name: "Team", seats: 10 },
+      business: { name: "Business", seats: 100 },
+    },
+    steps: ["Pick a plan", "Invite your team", "Publish"],
     deploy: {
       commit: "0000000",
       token: "also not on screen",

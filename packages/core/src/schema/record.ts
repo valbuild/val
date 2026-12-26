@@ -28,6 +28,7 @@ import { HLS_MIME_TYPE } from "../source/media";
 import {
   ExternalAccess,
   ExternalRecordSrc,
+  WithDeleteAllowed,
   isExternal,
   isExternalAccess,
 } from "../source/external";
@@ -53,6 +54,12 @@ import {
   serializeAccessFlags,
   toAccessFlag,
 } from "../access/accessFlag";
+import {
+  AllowInput,
+  AllowValue,
+  mergeAllow,
+  SerializedAllow,
+} from "../access/allow";
 
 /**
  * The route parameter names that say "this segment is a language".
@@ -227,6 +234,8 @@ export type SerializedRecordSchema = {
   readonlyUnless?: string[];
   /** `.hidden({ unless })`: hidden except for holders of one of these. */
   hiddenUnless?: string[];
+  /** `.allow({ add, delete })`: what is not for everyone. See `access/allow.ts`. */
+  allow?: SerializedAllow;
   description?: string;
 };
 
@@ -257,6 +266,21 @@ export type JsonValuesRecordSrc<
   JsonSource<JsonOf<SelectorOfSchema<T>>> | SelectorOfSchema<T>
 >;
 
+/**
+ * Whether anyone may delete after an `.allow({ delete: Delete })`: what it was
+ * when `delete` was left out, and `false` only for the literal `false`. Tuples,
+ * so a `boolean` is not taken apart: a value nobody can read off the type may
+ * be `true`, and then a delete has to work.
+ */
+type DeleteAllowed<
+  Delete extends AllowValue | undefined,
+  Before extends boolean,
+> = [Delete] extends [undefined]
+  ? Before
+  : [Delete] extends [false]
+    ? false
+    : true;
+
 export class RecordSchema<
   T extends Schema<SelectorSource>,
   K extends Schema<string>,
@@ -271,6 +295,12 @@ export class RecordSchema<
    * the adapter's write methods are required or forbidden on the strength of it.
    */
   RO extends boolean = false,
+  /**
+   * Whether anyone may delete entries: `false` only when `.allow()` said
+   * `delete: false`. In the type for the same reason `RO` is. A permission is
+   * `true`, because its holders may.
+   */
+  DEL extends boolean = true,
 > extends Schema<Src> {
   constructor(
     private readonly item: T,
@@ -303,6 +333,8 @@ export class RecordSchema<
     private readonly routeParams: Readonly<
       Record<string, Schema<string | null>>
     > | null = null,
+    /** Set by `.allow(...)`, where it restricts anything. */
+    private readonly allowed?: SerializedAllow,
   ) {
     super();
   }
@@ -326,7 +358,7 @@ export class RecordSchema<
    *   .describe("Button labels, keyed by locale");
    * export default c.define("/example.val.ts", schema, { en: "Read more" });
    */
-  describe(description: string | null): RecordSchema<T, K, Src> {
+  describe(description: string | null): RecordSchema<T, K, Src, RO, DEL> {
     return new RecordSchema(
       this.item,
       this.opt,
@@ -342,6 +374,7 @@ export class RecordSchema<
       this.renderInput,
       this.externalStore,
       this.routeParams,
+      this.allowed,
     );
   }
 
@@ -376,7 +409,7 @@ export class RecordSchema<
    */
   validate(
     validationFunction: (src: Src) => false | string,
-  ): RecordSchema<T, K, Src> {
+  ): RecordSchema<T, K, Src, RO, DEL> {
     return new RecordSchema(
       this.item,
       this.opt,
@@ -392,6 +425,7 @@ export class RecordSchema<
       this.renderInput,
       this.externalStore,
       this.routeParams,
+      this.allowed,
     );
   }
 
@@ -1043,7 +1077,7 @@ export class RecordSchema<
     } as SchemaAssertResult<Src>;
   }
 
-  nullable(): RecordSchema<T, K, Src | null> {
+  nullable(): RecordSchema<T, K, Src | null, RO, DEL> {
     return new RecordSchema(
       this.item,
       true,
@@ -1059,7 +1093,8 @@ export class RecordSchema<
       this.renderInput,
       this.externalStore,
       this.routeParams,
-    ) as RecordSchema<T, K, Src | null>;
+      this.allowed,
+    ) as RecordSchema<T, K, Src | null, RO, DEL>;
   }
 
   /**
@@ -1078,7 +1113,7 @@ export class RecordSchema<
    */
   readonly<B extends boolean = true>(
     isReadonly?: B,
-  ): RecordSchema<T, K, Src, B>;
+  ): RecordSchema<T, K, Src, B, DEL>;
   /**
    * Read-only for everyone except holders of one of these permissions.
    *
@@ -1087,10 +1122,12 @@ export class RecordSchema<
    */
   readonly(flag: {
     unless: string | readonly string[];
-  }): RecordSchema<T, K, Src, false>;
-  readonly(flag: AccessFlagInput = true): RecordSchema<T, K, Src, boolean> {
+  }): RecordSchema<T, K, Src, false, DEL>;
+  readonly(
+    flag: AccessFlagInput = true,
+  ): RecordSchema<T, K, Src, boolean, DEL> {
     const isReadonly = toAccessFlag(flag);
-    return new RecordSchema<T, K, Src, boolean>(
+    return new RecordSchema<T, K, Src, boolean, DEL>(
       this.item,
       this.opt,
       this.customValidateFunctions,
@@ -1105,10 +1142,11 @@ export class RecordSchema<
       this.renderInput,
       this.externalStore,
       this.routeParams,
+      this.allowed,
     );
   }
 
-  hidden(flag: AccessFlagInput = true): RecordSchema<T, K, Src> {
+  hidden(flag: AccessFlagInput = true): RecordSchema<T, K, Src, RO, DEL> {
     const isHidden = toAccessFlag(flag);
     return new RecordSchema(
       this.item,
@@ -1125,6 +1163,66 @@ export class RecordSchema<
       this.renderInput,
       this.externalStore,
       this.routeParams,
+      this.allowed,
+    );
+  }
+
+  /**
+   * Say who may ADD entries to this record and who may DELETE them, apart from
+   * who may change the ones that are there.
+   *
+   * `true` is everyone (and what you get by leaving it out), `false` is
+   * nobody, and a string is a permission: only people whose role grants it.
+   * Duplicating an entry is adding one. Renaming its key takes both, because
+   * the entry under the old key goes and one under the new key arrives.
+   * `.readonly()` is still the way to turn all of it off.
+   *
+   * It decides what the Studio offers. It is not a check on the server.
+   *
+   * On an `.external()` record it also decides what the adapter is: with
+   * `delete: false` it may not have a `delete`, and with a permission it must,
+   * because its holders can. `add: false` leaves `put` required, which is what
+   * saves a change too. It can come before `.external()` or after it.
+   *
+   * @example
+   * // Editors change what is there. Only some people add, and nobody deletes.
+   * const schema = s
+   *   .record(s.object({ title: s.string() }))
+   *   .allow({ add: "videos:add", delete: false });
+   * export default c.define("/example.val.ts", schema, {
+   *   intro: { title: "Introduction" },
+   * });
+   */
+  allow<Delete extends AllowValue | undefined = undefined>(allow: {
+    add?: AllowValue;
+    delete?: Delete;
+  }): RecordSchema<
+    T,
+    K,
+    WithDeleteAllowed<Src, DeleteAllowed<Delete, DEL>>,
+    RO,
+    DeleteAllowed<Delete, DEL>
+  >;
+  // `unknown`, because the marker's new `DEL` is only in the type: there is
+  // nothing here the compiler could check it against. The signature above is
+  // what a caller sees.
+  allow(allow: AllowInput): unknown {
+    return new RecordSchema<T, K, Src, RO, boolean>(
+      this.item,
+      this.opt,
+      this.customValidateFunctions,
+      this.currentRouter,
+      this.keySchema,
+      this.mediaOptions,
+      this.isReadonly,
+      this.isHidden,
+      this.description,
+      this.isJsonValues,
+      this.previewInput,
+      this.renderInput,
+      this.externalStore,
+      this.routeParams,
+      mergeAllow(this.allowed, allow),
     );
   }
 
@@ -1145,7 +1243,7 @@ export class RecordSchema<
    *   "/a-page-slug": { title: "First Page" },
    * });
    */
-  router(router: ValRouter): RecordSchema<T, K, Src> {
+  router(router: ValRouter): RecordSchema<T, K, Src, RO, DEL> {
     assertRenderable(router, this.mediaOptions, this.renderInput);
     return new RecordSchema(
       this.item,
@@ -1162,6 +1260,7 @@ export class RecordSchema<
       this.renderInput,
       this.externalStore,
       this.routeParams,
+      this.allowed,
     );
   }
 
@@ -1189,7 +1288,7 @@ export class RecordSchema<
    *     },
    * });
    */
-  remote(): RecordSchema<T, K, Src> {
+  remote(): RecordSchema<T, K, Src, RO, DEL> {
     return new RecordSchema(
       this.item,
       this.opt,
@@ -1205,6 +1304,7 @@ export class RecordSchema<
       this.renderInput,
       this.externalStore,
       this.routeParams,
+      this.allowed,
     );
   }
 
@@ -1236,7 +1336,7 @@ export class RecordSchema<
    *   "/support/faq": c.json(() => import("./content/faq.val.json")),
    * });
    */
-  jsonValues(): RecordSchema<T, K, JsonValuesRecordSrc<T, K>> {
+  jsonValues(): RecordSchema<T, K, JsonValuesRecordSrc<T, K>, RO, DEL> {
     if (this.mediaOptions) {
       throw new Error(
         ".jsonValues() cannot be used with image/file galleries (s.imagedir()/s.filedir())",
@@ -1261,7 +1361,7 @@ export class RecordSchema<
     // Explicit type args instead of a cast on the result: `previewInput` would
     // otherwise pin inference to `Src`, and the two record source shapes no
     // longer overlap enough for the old assertion.
-    return new RecordSchema<T, K, JsonValuesRecordSrc<T, K>>(
+    return new RecordSchema<T, K, JsonValuesRecordSrc<T, K>, RO, DEL>(
       this.item,
       this.opt,
       // Empty by construction: the guard above rejects any that were registered.
@@ -1278,6 +1378,7 @@ export class RecordSchema<
       this.renderInput,
       this.externalStore,
       this.routeParams,
+      this.allowed,
     );
   }
 
@@ -1326,7 +1427,13 @@ export class RecordSchema<
   external<L extends string, A extends ExternalAccess>(
     label: L,
     access: A,
-  ): RecordSchema<T, K, ExternalRecordSrc<SelectorOfSchema<T>, L, RO, A>, RO> {
+  ): RecordSchema<
+    T,
+    K,
+    ExternalRecordSrc<SelectorOfSchema<T>, L, RO, A, DEL>,
+    RO,
+    DEL
+  > {
     if (this.isJsonValues) {
       throw new Error(
         ".external() cannot be combined with .jsonValues(): entries live in one place or the other, not both.",
@@ -1346,8 +1453,9 @@ export class RecordSchema<
     return new RecordSchema<
       T,
       K,
-      ExternalRecordSrc<SelectorOfSchema<T>, L, RO, A>,
-      RO
+      ExternalRecordSrc<SelectorOfSchema<T>, L, RO, A, DEL>,
+      RO,
+      DEL
     >(
       this.item,
       this.opt,
@@ -1365,6 +1473,7 @@ export class RecordSchema<
       this.renderInput,
       { label, access },
       this.routeParams,
+      this.allowed,
     );
   }
 
@@ -1748,6 +1857,7 @@ export class RecordSchema<
       external: this.externalStore?.label,
       externalAccess: this.externalStore?.access,
       ...serializeAccessFlags(this.isReadonly, this.isHidden),
+      ...(this.allowed !== undefined ? { allow: this.allowed } : {}),
       description: this.description,
     };
     if (this.mediaOptions) {
@@ -1913,7 +2023,7 @@ export class RecordSchema<
    *   ada: { name: "Ada", role: "Engineer" },
    * });
    */
-  preview(select: ItemPreviewInput<Src>): RecordSchema<T, K, Src> {
+  preview(select: ItemPreviewInput<Src>): RecordSchema<T, K, Src, RO, DEL> {
     return new RecordSchema(
       this.item,
       this.opt,
@@ -1929,6 +2039,7 @@ export class RecordSchema<
       this.renderInput,
       this.externalStore,
       this.routeParams,
+      this.allowed,
     );
   }
 
@@ -1946,7 +2057,7 @@ export class RecordSchema<
    * const schema = s.record(s.string()).render({ as: "inline" });
    * export default c.define("/example.val.ts", schema, { en: "Read more" });
    */
-  render(input: FieldRender): RecordSchema<T, K, Src> {
+  render(input: FieldRender): RecordSchema<T, K, Src, RO, DEL> {
     assertRenderable(this.currentRouter, this.mediaOptions, input);
     return new RecordSchema(
       this.item,
@@ -1963,6 +2074,7 @@ export class RecordSchema<
       input,
       this.externalStore,
       this.routeParams,
+      this.allowed,
     );
   }
 }

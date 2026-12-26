@@ -343,7 +343,7 @@ function DiscriminatedUnionFields({
               label={key}
               description={itemSchema.description}
               schema={itemSchema}
-              readonly={readonly}
+              readonly={readonly || selectedSchema.readonly === true}
               compact={compact}
               inline={inline}
               errorDisplay={errorDisplay}

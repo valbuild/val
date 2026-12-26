@@ -489,6 +489,69 @@ can never take effect. That is reported as a **warning** — it is dead, not
 dangerous, and it almost always means the author expected the override this
 rule does not have.
 
+### Lists: who may add, and who may delete
+
+`.readonly()` on a record or an array turns off adding, changing and deleting
+together. `.allow()` says the first and the last apart:
+
+```ts
+s.record(video)
+  .external("videos", "public")
+  .allow({ add: "videos:add", delete: false });
+s.array(step).allow({ add: false, delete: false }); // these, edited in place
+```
+
+Each of `add` and `delete` is `true` (everyone, and what leaving it out means),
+`false` (nobody) or one permission (its holders). It is for content whose
+entries are not Val's to control: a video in Mux, a plan the billing service
+has customers on. `.readonly()` stays the way to turn all of it off.
+
+What each of the Studio's actions is:
+
+| Action                                 | Is                                     |
+| -------------------------------------- | -------------------------------------- |
+| New entry, new page, duplicate, upload | add                                    |
+| Delete                                 | delete                                 |
+| Rename a record's key (a page's URL)   | both: one entry goes and another comes |
+| Reorder an array                       | a change, so `.readonly()`'s           |
+| Clear a list that has entries (`null`) | delete                                 |
+| Move an item to another list           | delete here, add there                 |
+| Delete an entry that has a list in it  | the outer list's to say                |
+| Switch a union to a variant without it | a change                               |
+
+- **It is the list's own, and stops there.** Unlike `hidden` and `readonly` it
+  is not inherited: a list inside an entry says its own. `.readonly()` on the
+  list or above it still wins, since a read-only list takes nothing.
+- **Chaining is per action, last call wins.** `.allow({ add: false })` then
+  `.allow({ delete: false })` turns off both, and `true` puts one back.
+- **It is resolved with the rest.** `schemaAsSeenBy` turns a permission the
+  person does not hold into `false`, so a reader asks `mayAddEntries(schema)`,
+  `mayDeleteEntries(schema)` or `mayRenameEntries(schema)` and never looks at a
+  permission. What is not allowed is not offered, as in "Hide what a person
+  cannot use" below.
+- **A gallery is a record**, so an upload adds an entry, wherever it is made: a
+  field that picks from a gallery one may not add to can still pick.
+- **On the page, and by the assistant.** The canvas tells the page which lists
+  of components take no more, lose none or, being read-only, are not reordered
+  (`listLimits`), and the page leaves those controls out. The assistant writes patches of its own, so its writes
+  are judged by what they do to each list (`refusedEntryChanges.ts`), and
+  refused with the reason. The MCP server checks none of this, as it checks
+  neither `hidden` nor `readonly`.
+- **The adapter of an external record** has no `delete` with `delete: false`:
+  the type refuses one, and so does binding it at startup. A removal that
+  is already pending when the schema says so is not published, and says why. A permission still requires it, because someone holds
+  it. `put` is required with `add: false` too: it saves changes as well as new
+  entries, so there is no separate method to leave out.
+
+**An item schema that is `.readonly()` does not make an entry "fill in once".**
+A new entry of `s.array(item.readonly())` is read-only like the ones before it,
+so it holds the empty value and nobody can fill it in from the Studio
+(duplicating one copies what it holds). Making an exception for new entries
+would need the Studio to remember which entries are new, and to say when they
+stop being. To lock some fields of each entry, put `.readonly()` on those
+fields; to keep exactly the entries there are, and edit them, use
+`.allow({ add: false, delete: false })`.
+
 ## Resolution
 
 A user's effective permissions are the union of the permissions of every role

@@ -14,6 +14,9 @@ import {
   SerializedImageSchema,
   SerializedVideoSchema,
   SourcePath,
+  mayAddEntries,
+  mayDeleteEntries,
+  mayRenameEntries,
 } from "@valbuild/core";
 import {
   useAddPatch,
@@ -68,7 +71,7 @@ import { fetchStreamFile } from "../../utils/video/fetchStreamFile";
 export function ModuleGallery({
   path,
   showChildPath: showChild,
-  readonly,
+  readonly: readonlyProp,
 }: {
   path: SourcePath;
   showChildPath?: SourcePath;
@@ -204,6 +207,16 @@ export function ModuleGallery({
       ? schemaAtPath.data
       : null;
 
+  const readonly = readonlyProp === true || schema?.readonly === true;
+  /*
+   * A file is an entry: uploading one adds it, and renaming one gives it
+   * another key, which takes both. So `.allow()` decides here what it decides
+   * in any other record, and what is not allowed is withheld as `readonly`
+   * withholds it.
+   */
+  const mayUpload = !readonly && schema !== null && mayAddEntries(schema);
+  const mayDelete = !readonly && schema !== null && mayDeleteEntries(schema);
+  const mayRename = !readonly && schema !== null && mayRenameEntries(schema);
   const imageMode = schema?.mediaType === "images";
   const videoMode = schema?.mediaType === "videos";
   const directory = schema?.dir ?? "/public/val";
@@ -751,6 +764,8 @@ export function ModuleGallery({
       e.preventDefault();
       dragCounterRef.current = 0;
       setIsDraggingOver(false);
+      // The file is still caught, so the browser does not open it instead.
+      if (!mayUpload) return;
       if (requireRemote && (!remoteData || !currentRemoteFileBucket)) {
         /**
          * Same distinction as `handleUpload`, and this is the path that needs
@@ -865,6 +880,7 @@ export function ModuleGallery({
       });
     },
     [
+      mayUpload,
       imageMode,
       videoMode,
       uploadVideo,
@@ -927,7 +943,7 @@ export function ModuleGallery({
       onDragEnter={(e) => {
         e.preventDefault();
         dragCounterRef.current++;
-        setIsDraggingOver(true);
+        setIsDraggingOver(mayUpload);
       }}
       onDragLeave={() => {
         dragCounterRef.current--;
@@ -962,13 +978,15 @@ export function ModuleGallery({
           value={progressPercentage ?? 0}
         />
       )}
-      <input
-        ref={inputRef}
-        type="file"
-        hidden
-        accept={inputAccept(accept)}
-        onChange={handleUpload}
-      />
+      {mayUpload && (
+        <input
+          ref={inputRef}
+          type="file"
+          hidden
+          accept={inputAccept(accept)}
+          onChange={handleUpload}
+        />
+      )}
       <MediaGallery
         fillContainer
         kind={kind}
@@ -988,7 +1006,7 @@ export function ModuleGallery({
             navigation.navigate(target);
           }
         }}
-        onUploadClick={readonly ? undefined : () => inputRef.current?.click()}
+        onUploadClick={mayUpload ? () => inputRef.current?.click() : undefined}
         uploadDisabled={!canUpload}
         isDraggingOver={isDraggingOver}
         readonly={readonly}
@@ -1009,15 +1027,17 @@ export function ModuleGallery({
                 : (text) => setDescription(item.ref, text)
             }
             onRename={
-              readonly ? undefined : (newBase) => renameEntry(item.ref, newBase)
+              mayRename
+                ? (newBase) => renameEntry(item.ref, newBase)
+                : undefined
             }
             onDelete={
-              readonly
-                ? undefined
-                : () => {
+              mayDelete
+                ? () => {
                     deleteEntry(item.ref);
                     close();
                   }
+                : undefined
             }
             patchesByAuthorIds={patchesByRef[item.ref] ?? {}}
             profilesByAuthorIds={profilesByAuthorIds}

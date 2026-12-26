@@ -101,7 +101,8 @@ export function RouteSelector({
   };
 
   const canCreatePage = allowCreate && !readonly && pageRouters.length > 0;
-  const canCreateExternal = allowCreate && !readonly && externalRouter !== null;
+  const canCreateExternal =
+    allowCreate && !readonly && externalRouter?.canAdd === true;
 
   // Filter routes based on include/exclude patterns
   const filteredRoutes = React.useMemo(

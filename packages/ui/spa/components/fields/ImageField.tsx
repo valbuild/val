@@ -1,5 +1,6 @@
 import { Internal, Json, ModuleFilePath, SourcePath } from "@valbuild/core";
 import { mediaPickPatch } from "./mediaPickPatch";
+import { galleryTakesUploads } from "./galleryTakesUploads";
 import { getRemoteFilesError } from "./remoteFilesError";
 import { FieldLoading } from "../../components/FieldLoading";
 import { FieldNotFound } from "../../components/FieldNotFound";
@@ -300,6 +301,9 @@ export function ImageField({
       : [];
   const disabled =
     readonly || remoteFileUploadDisabled || missingModules.length > 0;
+  // Uploading here adds an entry to the gallery, so it is the gallery's to
+  // allow. Picking one that is there already is not.
+  const mayUpload = galleryTakesUploads(referencedModuleSchema);
   /**
    * What the summary row says about the file.
    *
@@ -403,19 +407,21 @@ export function ImageField({
         <ModuleMediaPicker
           compact
           footer={
-            <button
-              type="button"
-              disabled={disabled || loading}
-              onClick={() => fileInputRef.current?.click()}
-              className={cn(
-                "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs",
-                "text-fg-secondary hover:bg-bg-secondary hover:text-fg-primary",
-                "disabled:pointer-events-none disabled:opacity-50",
-              )}
-            >
-              <Upload size={13} />
-              Upload into {prettyModuleName(referencedModuleFilePath)}
-            </button>
+            mayUpload ? (
+              <button
+                type="button"
+                disabled={disabled || loading}
+                onClick={() => fileInputRef.current?.click()}
+                className={cn(
+                  "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs",
+                  "text-fg-secondary hover:bg-bg-secondary hover:text-fg-primary",
+                  "disabled:pointer-events-none disabled:opacity-50",
+                )}
+              >
+                <Upload size={13} />
+                Upload into {prettyModuleName(referencedModuleFilePath)}
+              </button>
+            ) : undefined
           }
           modulePath={referencedModuleFilePath}
           selectedRef={source?.path ?? null}
@@ -641,7 +647,7 @@ export function ImageField({
             onOpenPreview={url ? () => setPreviewOpen(true) : undefined}
             uploading={loading}
             progressPercentage={progressPercentage}
-            onDropFile={hideUpload ? undefined : acceptFile}
+            onDropFile={hideUpload || !mayUpload ? undefined : acceptFile}
             dropDisabled={disabled || loading}
             emptyActions={actions}
             actions={actions}

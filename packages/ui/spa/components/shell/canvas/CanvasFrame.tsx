@@ -86,6 +86,7 @@ import {
   type CanvasTextFields,
   NO_CANVAS_TEXT_FIELDS,
 } from "./canvasTextFields";
+import type { CanvasListLimits } from "./canvasListLimits";
 
 /**
  * How the frame is currently doing.
@@ -188,7 +189,7 @@ export type CanvasFrameProps = {
   /** The path to outline, or null for none. */
   highlightedPath: SourcePath | null;
   /** The elements Val tracks on the page, as the page reports them. */
-  onElements?: (elements: ValCanvasElement[]) => void;
+  onElements?: (elements: ValCanvasElement[], lists: SourcePath[]) => void;
   /** Something on the page was picked. */
   onPick?: (paths: SourcePath[]) => void;
   /**
@@ -234,6 +235,11 @@ export type CanvasFrameProps = {
    * text pointable. See `canvasTextFields.ts`.
    */
   textFields?: CanvasTextFields;
+  /**
+   * Which lists of components on the page this person may not add to or
+   * remove from, so the page can leave those controls out.
+   */
+  listLimits?: CanvasListLimits;
   /** Something was typed there: the field's new value, whole. */
   onInlineEdit?: (path: SourcePath, value: InlineEditValue) => void;
   /**
@@ -514,6 +520,7 @@ export function CanvasFrame({
   inlineEditMarks = null,
   onInlineEditPlace,
   textFields,
+  listLimits,
   onPinch,
   onZoom,
   onRefreshingChange,
@@ -913,7 +920,7 @@ export function CanvasFrame({
         // A new document says again what it could not read, if anything.
         onCodeChanged?.([]);
       } else if (message.type === "elements") {
-        onElements?.(message.elements);
+        onElements?.(message.elements, message.lists ?? []);
       } else if (message.type === "refreshing") {
         onRefreshingChange?.(message.pending);
       } else if (message.type === "pinch") {
@@ -1655,6 +1662,19 @@ export function CanvasFrame({
     if (fields === undefined || documentEpoch === 0) return;
     send({ val: VAL_CANVAS_MESSAGE, type: "textFields", ...fields });
   }, [send, textFieldsKey, documentEpoch]);
+
+  // What may be done to the lists on the page, by value for the same reason.
+  const listLimitsKey = useMemo(
+    () => (listLimits === undefined ? null : JSON.stringify(listLimits)),
+    [listLimits],
+  );
+  const listLimitsToSend = useRef(listLimits);
+  listLimitsToSend.current = listLimits;
+  useEffect(() => {
+    const limits = listLimitsToSend.current;
+    if (limits === undefined || documentEpoch === 0) return;
+    send({ val: VAL_CANVAS_MESSAGE, type: "listLimits", ...limits });
+  }, [send, listLimitsKey, documentEpoch]);
 
   // Leaving Select leaves all of it, the caret on the page included.
   useEffect(() => {

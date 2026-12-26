@@ -5,6 +5,7 @@ import {
   type SerializedSchema,
 } from "@valbuild/core";
 import { useValSystem } from "../../stores/react/SystemContext";
+import { useAccess } from "../../hooks/useAccess";
 import { useCreateRouteEntry } from "../useCreateRouteEntry";
 import {
   collectCreatableRouters,
@@ -56,24 +57,29 @@ export function useRichTextExternalPages(
   readonly: boolean | undefined,
 ): RichTextExternalPages | undefined {
   const val = useValSystem();
+  // As this person sees them: whether they may add a page is in it. A context,
+  // so it costs no subscription.
+  const { asSeenAll } = useAccess();
   const createRouteEntry = useCreateRouteEntry();
   return useMemo((): RichTextExternalPages | undefined => {
     if (val === null || !allowsRoute || readonly) return undefined;
-    const router = () => externalRouterOf(val.system.schemaStore.all());
+    const router = () =>
+      externalRouterOf(asSeenAll(val.system.schemaStore.all()));
     return {
       canAdd: (url) => {
         const externalRouter = router();
         return (
           externalRouter !== null &&
+          externalRouter.canAdd &&
           rejectScheme(url, { schemes: externalRouter.schemes }) === null &&
           allowsRoute(url)
         );
       },
       add: (urls) => {
         const externalRouter = router();
-        if (externalRouter === null) return;
+        if (externalRouter === null || !externalRouter.canAdd) return;
         for (const url of urls) createRouteEntry(externalRouter, url);
       },
     };
-  }, [val, allowsRoute, readonly, createRouteEntry]);
+  }, [val, asSeenAll, allowsRoute, readonly, createRouteEntry]);
 }

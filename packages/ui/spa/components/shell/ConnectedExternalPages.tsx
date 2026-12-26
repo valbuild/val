@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { ModuleFilePath } from "@valbuild/core";
+import { mayDeleteEntries, ModuleFilePath } from "@valbuild/core";
 import { AnyField } from "../AnyField";
 import { useSchemas } from "../ValFieldProvider";
 import { externalItemSchema } from "./externalPageDetails";
@@ -84,8 +84,9 @@ export function ConnectedExternalPages({
    * plus `emptyOf` the router's item schema — so it goes through the same
    * function rather than building a second patch that has to agree with it.
    *
-   * Absent when the router is not creatable, which is what makes the dialog
-   * hide the button instead of offering one that cannot work.
+   * Absent when the router is not creatable, or this person may not add to it,
+   * which is what makes the dialog hide the button instead of offering one
+   * that cannot work.
    */
   const onAddPage = useCallback(
     (url: string) => {
@@ -112,6 +113,13 @@ export function ConnectedExternalPages({
     },
     [moduleFilePath, addModuleFilePatch],
   );
+
+  const routerSchema =
+    moduleFilePath !== undefined && "data" in schemas
+      ? schemas.data?.[moduleFilePath]
+      : undefined;
+  const mayRemove =
+    routerSchema?.type === "record" && mayDeleteEntries(routerSchema);
 
   return (
     <ExternalPagesDialog
@@ -150,10 +158,10 @@ export function ConnectedExternalPages({
             )
       }
       onProbe={onProbe}
-      onAddPage={externalRouter === null ? undefined : onAddPage}
+      onAddPage={externalRouter?.canAdd ? onAddPage : undefined}
       schemes={schemes}
       isLoading={isLoading}
-      onRemovePage={moduleFilePath === undefined ? undefined : onRemovePage}
+      onRemovePage={mayRemove ? onRemovePage : undefined}
     />
   );
 }

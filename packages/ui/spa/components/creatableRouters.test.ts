@@ -1,4 +1,8 @@
-import { ModuleFilePath, SerializedSchema } from "@valbuild/core";
+import {
+  ModuleFilePath,
+  SerializedRecordSchema,
+  SerializedSchema,
+} from "@valbuild/core";
 import {
   collectCreatableRouters,
   keepCreatableRouters,
@@ -7,7 +11,7 @@ import {
 const router = (
   routerId: string,
   keyDescription?: string,
-): SerializedSchema => ({
+): SerializedRecordSchema => ({
   type: "record",
   item: { type: "object", items: {}, opt: false },
   opt: false,
@@ -52,6 +56,30 @@ describe("collectCreatableRouters", () => {
       "/docs/[...slug]",
     ]);
     expect(externalRouter?.moduleFilePath).toBe("/content/external.val.ts");
+  });
+
+  test("a router the person may not add to is no place to create a page", () => {
+    const closed: SerializedSchema = {
+      ...router("next-app-router"),
+      allow: { add: false },
+    };
+    const { pageRouters, externalRouter } = collectCreatableRouters(
+      {
+        ["/app/blogs/[blog]/page.val.ts" as ModuleFilePath]: closed,
+        ["/app/docs/[...slug]/page.val.ts" as ModuleFilePath]:
+          router("next-app-router"),
+        ["/content/external.val.ts" as ModuleFilePath]: {
+          ...router("external-url-router"),
+          allow: { add: false },
+        },
+      },
+      {},
+    );
+    expect(pageRouters.map((r) => r.patternString)).toStrictEqual([
+      "/docs/[...slug]",
+    ]);
+    // Still listed: which URLs it accepts is asked of it either way.
+    expect(externalRouter?.canAdd).toBe(false);
   });
 
   test("carries existing keys and the key description through", () => {

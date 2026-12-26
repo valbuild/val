@@ -38,6 +38,7 @@ import { richTextFieldPatch } from "./richTextFieldPatch";
 import { FIELD_WRITE_MAX_WAIT_MS } from "./useDebouncedFieldWrite";
 import { useRoutesOf } from "../useRoutesOf";
 import { useRichTextExternalPages } from "./useRichTextExternalPages";
+import { galleryTakesUploads } from "./galleryTakesUploads";
 
 const DEBOUNCE_MS = 400;
 
@@ -259,7 +260,9 @@ export function RichTextField({
   ]);
 
   const onImageUpload = useMemo(() => {
-    if (!hasImageEnabled) return undefined;
+    if (!hasImageEnabled || !galleryTakesUploads(imageModuleSchema)) {
+      return undefined;
+    }
 
     return async (
       file: File,
@@ -406,6 +409,7 @@ export function RichTextField({
     };
   }, [
     hasImageEnabled,
+    imageModuleSchema,
     patchPath,
     imageRemoteData,
     imageModuleDirectory,

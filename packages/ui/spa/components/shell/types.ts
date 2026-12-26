@@ -182,6 +182,11 @@ export type ShellMediaGallery = {
   /** A files gallery that takes only fonts (`s.fontdir()`). */
   fonts?: boolean;
   /**
+   * This person may not add a file to it (`.readonly()`, or `.allow()`), so it
+   * is not one of the places an upload can go.
+   */
+  noUploads?: true;
+  /**
    * The files in the gallery.
    *
    * A gallery is a record keyed by file path, so its keys *are* its contents —

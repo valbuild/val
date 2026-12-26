@@ -285,6 +285,7 @@ export function useShellData(): ShellDataState {
             moduleFilePath: entry.moduleFilePath,
             mediaType: entry.mediaType,
             ...(entry.fonts ? { fonts: true } : {}),
+            ...(entry.noUploads ? { noUploads: true } : {}),
             itemCount: mediaFiles[index]?.itemCount ?? 0,
             files: mediaFiles[index]?.files,
           }),

@@ -74,7 +74,8 @@ export function modules<Def extends ValModuleDef>(
  *
  * It carries the things an adapter is typed from - the item type, the
  * label it was declared with, and whether the schema said `.readonly()` -
- * and who may read it, which is what a page's hooks are typed from:
+ * who may read it, which is what a page's hooks are typed from, and whether
+ * anyone may delete an entry (`.allow({ delete: false })` says nobody may):
  *
  * @example
  * // content/posts.val.ts
@@ -83,14 +84,15 @@ export function modules<Def extends ValModuleDef>(
  *   s.record(s.object({ title: s.string() })).external("posts", "public"),
  *   c.external(),
  * );
- * // ...is a ValExternalModule<{ title: string }, "posts", false, "public">
+ * // ...is a ValExternalModule<{ title: string }, "posts", false, "public", true>
  */
 export type ValExternalModule<
   Item = unknown,
   Label extends string = string,
   Readonly extends boolean = boolean,
   Access extends ExternalAccess = ExternalAccess,
-> = ValModule<ExternalRecordSrc<Item, Label, Readonly, Access>>;
+  DeleteAllowed extends boolean = boolean,
+> = ValModule<ExternalRecordSrc<Item, Label, Readonly, Access, DeleteAllowed>>;
 
 /** The module a `val.modules.ts` entry imports. */
 type ModuleOfDef<Def> = Def extends {

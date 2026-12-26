@@ -636,7 +636,7 @@ Two things follow, and they are the ones that get forgotten:
 
 The showcase covers, as of writing: every `s.*` factory except `s.union`
 (deprecated); `describe` / `preview` / `render` (on an array) /
-`validate` / `nullable` / `readonly` / `hidden` (both also with `{ unless }`, in `access.val.ts`); `minLength` / `maxLength` /
+`validate` / `nullable` / `readonly` / `hidden` (both also with `{ unless }`, in `access.val.ts`) / `allow` on a record and an array (in `access.val.ts` too); `minLength` / `maxLength` /
 `min` / `max` / `regexp` / `multiline` on strings and numbers, `s.int()` with
 `step` and `render({ as: "slider" })` (and a slider on `s.number()`), `from` / `to` on
 dates, `include` / `exclude` on routes; `s.record(key, item)` and the
