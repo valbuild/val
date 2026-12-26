@@ -354,7 +354,10 @@ export type ValEditorProps<T> = {
   /** The person may not change this object: show it, and offer nothing. */
   readonly: boolean;
   user: ValEditorUser;
-  /** The Studio's colours, for a component that wants to match them. */
+  /**
+   * Whether the Studio is light or dark. Its colours are CSS variables on the
+   * page the component is in: see {@link ValEditorVariable}.
+   */
   mode: "light" | "dark";
   /** Whether the frame fills the Studio: see {@link setExpanded}. */
   expanded: boolean;
@@ -439,14 +442,48 @@ export const VAL_EDITOR_MESSAGES: {
   busy: "val-editor-busy",
 };
 
+/**
+ * EXPERIMENTAL. The Studio's look, as CSS variables on the page an editor
+ * component is in: `background: var(--val-background)`. They follow the
+ * Studio's light and dark mode, and the project's own accent and radius from
+ * its settings.
+ *
+ * Names of their own rather than the Studio's internal ones: these are kept,
+ * whatever the Studio is redesigned to use.
+ */
+export type ValEditorVariable =
+  | "--val-background"
+  /** A surface on the background: a card, a row under the pointer. */
+  | "--val-background-raised"
+  | "--val-foreground"
+  | "--val-foreground-muted"
+  | "--val-border"
+  /** The Studio's main button, and the text on it. */
+  | "--val-accent"
+  | "--val-accent-foreground"
+  /** The outline of what has focus. */
+  | "--val-focus"
+  | "--val-error-background"
+  | "--val-error-foreground"
+  | "--val-radius"
+  /** A `font-family`. The font itself is loaded. */
+  | "--val-font";
+
+/** The Studio's look, as it sends it to an editor component's page. */
+export type EditorTheme = {
+  variables: Record<ValEditorVariable, string>;
+  /** The stylesheet that loads the Studio's font. */
+  fontsUrl: string;
+};
+
 /** What moves while an editor component is open. */
 export type EditorState = {
   value: unknown;
   readonly: boolean;
   user: ValEditorUser;
   expanded: boolean;
-  /** The Studio's own colours, so the component can match them. */
   mode: "light" | "dark";
+  theme: EditorTheme;
 };
 
 /**

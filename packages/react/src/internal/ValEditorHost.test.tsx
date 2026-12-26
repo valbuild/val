@@ -61,6 +61,23 @@ const state: EditorState = {
   user: { id: "1", email: "ada@example.com", name: "Ada", roles: [] },
   expanded: false,
   mode: "dark",
+  theme: {
+    variables: {
+      "--val-background": "#08080a",
+      "--val-background-raised": "#1e1e22",
+      "--val-foreground": "#ffffff",
+      "--val-foreground-muted": "#90909a",
+      "--val-border": "#36363d",
+      "--val-accent": "#085d3a",
+      "--val-accent-foreground": "#dcfae6",
+      "--val-focus": "#47cd89",
+      "--val-error-background": "#af1323",
+      "--val-error-foreground": "#ffebed",
+      "--val-radius": "0.5rem",
+      "--val-font": '"DM Sans", sans-serif',
+    },
+    fontsUrl: "https://fonts.example/css",
+  },
 };
 
 describe("ValEditorHost", () => {
@@ -120,6 +137,33 @@ describe("ValEditorHost", () => {
     await say(init);
     expect(title().value).toBe("Kiln");
     expect(screen.getByText("ada@example.com")).toBeTruthy();
+  });
+
+  test("the Studio's look is on the page as CSS variables, and follows it", async () => {
+    const { unmount } = render(<ValEditorHost valModules={valModules} />);
+    await say(init);
+    const { style } = document.documentElement;
+    expect(style.getPropertyValue("--val-accent")).toBe("#085d3a");
+    expect(style.colorScheme).toBe("dark");
+    const fonts = () =>
+      document.head.querySelectorAll(`link[href="${state.theme.fontsUrl}"]`);
+    expect(fonts()).toHaveLength(1);
+
+    const { theme } = state;
+    await say({
+      type: VAL_EDITOR_MESSAGES.value,
+      ...state,
+      mode: "light",
+      theme: {
+        ...theme,
+        variables: { ...theme.variables, "--val-accent": "#abefc6" },
+      },
+    });
+    expect(style.getPropertyValue("--val-accent")).toBe("#abefc6");
+    expect(style.colorScheme).toBe("light");
+    expect(fonts()).toHaveLength(1);
+    unmount();
+    expect(fonts()).toHaveLength(0);
   });
 
   test("another window or another site is not the Studio", async () => {

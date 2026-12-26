@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { ValEditorProps } from "@valbuild/tanstack";
 import type { t } from "../../../val.config";
 import type { cloudinaryFields } from "../../routes/_site.integrations.val";
-import { Chosen, EditorPanel, ErrorLine, messageOf } from "../editorUi";
+import {
+  Chosen,
+  EditorPanel,
+  ErrorLine,
+  messageOf,
+  ManageLink,
+} from "../editorUi";
 import { getCloudinarySetup } from "./functions";
 import { sized } from "./sized";
 
@@ -100,6 +106,9 @@ export default function CloudinaryEditor({
           </button>
         )
       )}
+      <ManageLink href="https://console.cloudinary.com/">
+        Manage images in Cloudinary
+      </ManageLink>
     </EditorPanel>
   );
 }

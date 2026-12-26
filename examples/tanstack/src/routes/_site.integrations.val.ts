@@ -15,20 +15,28 @@ import { quoteSection } from "./_site.landing.val";
  * and keys are too, and Val knows nothing of them. The editor components run
  * in `src/routes/val-editor.tsx`, in the Studio.
  *
- * `.readonly()` on a field says a person does not type it: the component
- * writes it, together with the id it belongs to. `.raw()` keeps Val's edit tags
- * out of a string that a service or an address is given.
+ * `.hidden()` on a field says a person has no use for it: the component writes
+ * it, together with the id it belongs to, and what is wrong with it is said
+ * under the component. `.raw()` keeps Val's edit tags out of a string that a
+ * service or an address is given.
  *
  * As on /landing, the fields are declared first: a component types its props
  * from them.
  */
+const chosen = (message: string) =>
+  s
+    .string()
+    .raw()
+    .validate((value) => (value ? false : message))
+    .hidden();
+
 export const mapFields = s.object({
   type: s.literal("map"),
   heading: s.string(),
   address: s.string().minLength(1),
-  latitude: s.number().min(-90).max(90).readonly(),
-  longitude: s.number().min(-180).max(180).readonly(),
-  zoom: s.int().min(1).max(19).readonly(),
+  latitude: s.number().min(-90).max(90).hidden(),
+  longitude: s.number().min(-180).max(180).hidden(),
+  zoom: s.int().min(1).max(19).hidden(),
 });
 const mapSection = mapFields
   .describe("A place on a map")
@@ -42,10 +50,10 @@ const mapSection = mapFields
 export const productFields = s.object({
   type: s.literal("product"),
   heading: s.string(),
-  productId: s.string().raw().minLength(1).readonly(),
-  handle: s.string().raw().readonly(),
-  title: s.string().readonly(),
-  image: s.string().raw().readonly(),
+  productId: chosen("Choose a product"),
+  handle: s.string().raw().hidden(),
+  title: s.string().hidden(),
+  image: s.string().raw().hidden(),
 });
 const productSection = productFields
   .describe("A product from the Shopify shop, with today's price")
@@ -59,8 +67,8 @@ const productSection = productFields
 export const muxFields = s.object({
   type: s.literal("mux"),
   title: s.string().minLength(1),
-  playbackId: s.string().raw().minLength(1).readonly(),
-  seconds: s.number().readonly(),
+  playbackId: chosen("Upload a video"),
+  seconds: s.number().hidden(),
 });
 const muxSection = muxFields
   .describe("A video, uploaded to Mux from here")
@@ -73,10 +81,10 @@ const muxSection = muxFields
 
 export const cloudinaryFields = s.object({
   type: s.literal("cloudinary"),
-  publicId: s.string().raw().minLength(1).readonly(),
-  url: s.string().raw().readonly(),
-  width: s.int().readonly(),
-  height: s.int().readonly(),
+  publicId: chosen("Choose an image"),
+  url: s.string().raw().hidden(),
+  width: s.int().hidden(),
+  height: s.int().hidden(),
   alt: s.string(),
 });
 const cloudinarySection = cloudinaryFields
@@ -90,9 +98,9 @@ const cloudinarySection = cloudinaryFields
 
 export const youtubeFields = s.object({
   type: s.literal("youtube"),
-  videoId: s.string().raw().minLength(1).readonly(),
+  videoId: chosen("Choose a video"),
   title: s.string(),
-  channel: s.string().readonly(),
+  channel: s.string().hidden(),
 });
 const youtubeSection = youtubeFields
   .describe("A video from YouTube")
@@ -107,8 +115,8 @@ const youtubeSection = youtubeFields
 export const formFields = s.object({
   type: s.literal("form"),
   heading: s.string(),
-  formId: s.string().raw().minLength(1).readonly(),
-  formName: s.string().readonly(),
+  formId: chosen("Choose a form"),
+  formName: s.string().hidden(),
 });
 const formSection = formFields
   .describe("A HubSpot form, chosen by someone in marketing")
@@ -117,6 +125,34 @@ const formSection = formFields
   .render({
     as: "component",
     editor: () => import("../integrations/hubspot/FormEditor"),
+  });
+
+export const audioFields = s.object({
+  type: s.literal("audio"),
+  title: s.string().minLength(1),
+  audio: s.file({ accept: "audio/mpeg" }),
+});
+const audioSection = audioFields
+  .describe("An mp3, stored in Val")
+  .preview(({ val }) => ({ title: val.title }))
+  .component(() => import("../integrations/audio/AudioSection"))
+  // The player a visitor gets, to listen to what was uploaded
+  .render({ as: "component" });
+
+export const xPostFields = s.object({
+  type: s.literal("x"),
+  postId: chosen("Paste a link to a post"),
+  url: s.string().raw().hidden(),
+  author: s.string().raw().hidden(),
+  text: s.string().raw().hidden(),
+});
+const xPostSection = xPostFields
+  .describe("A post on X")
+  .preview(({ val }) => ({ title: val.author, subtitle: val.text }))
+  .component(() => import("../integrations/x/XPostSection"))
+  .render({
+    as: "component",
+    editor: () => import("../integrations/x/XPostEditor"),
   });
 
 export default c.define(
@@ -138,6 +174,8 @@ export default c.define(
             // No component of its own for editors: the one visitors get, with
             // the fields above it.
             quoteSection.render({ as: "component", fields: "above" }),
+            audioSection,
+            xPostSection,
           ),
         )
         .render({ as: "inline" }),
@@ -193,6 +231,21 @@ export default c.define(
           type: "quote",
           quote: "The mug I reach for every morning.",
           attribution: "A customer in Bergen",
+        },
+        {
+          type: "audio",
+          title: "The sound of the kiln cooling",
+          audio: {
+            path: "/public/val/audio/kiln-cooling_2b769.mp3",
+            mimeType: "audio/mpeg",
+          },
+        },
+        {
+          type: "x",
+          postId: "1001",
+          url: "https://x.com/fjordceramics_demo/status/1001",
+          author: "Fjord Ceramics",
+          text: "Open studio on Saturday, 11 to 4. Come and throw a bowl.",
         },
       ],
     },

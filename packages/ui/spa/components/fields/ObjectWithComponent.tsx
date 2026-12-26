@@ -21,8 +21,12 @@ import { componentNameOf } from "../../utils/collectComponents";
 import { ComponentFrame } from "../componentsView/ComponentFrame";
 import { useTheme } from "../ValThemeProvider";
 import { useAddPatch, useSourceAtPath } from "../ValFieldProvider";
-import { useErrorCountUnder } from "../../stores/react/useValidationErrors";
+import {
+  useErrorCountUnder,
+  useErrorsUnderAny,
+} from "../../stores/react/useValidationErrors";
 import { useNavigation } from "../ValRouter";
+import { FieldErrorList } from "../FieldErrorList";
 import { ComponentFieldLayout } from "./ComponentFieldLayout";
 import { EditorFrame } from "./EditorFrame";
 
@@ -86,6 +90,16 @@ function Connected({
 }) {
   const source = useSourceAtPath(path);
   const errorCount = useErrorCountUnder(path);
+  // A field that is hidden cannot say what is wrong with it. The component is
+  // what writes it, so that is where it is said.
+  const hidden = useMemo(
+    () =>
+      Object.entries(schema.items)
+        .filter(([, item]) => item.hidden)
+        .map(([key]) => sourcePathOfItem(path, key)),
+    [schema, path],
+  );
+  const hiddenErrors = useErrorsUnderAny(path, hidden);
   const { navigate } = useNavigation();
   const { name } = componentNameOf(schema, []);
   if (source.status !== "success") {
@@ -95,7 +109,15 @@ function Connected({
     <ComponentFieldLayout
       fields={editor.fields}
       label={editor.shows === "editor" ? "Editor" : "Preview"}
-      errorCount={errorCount}
+      errorCount={errorCount - hiddenErrors.length}
+      errors={
+        hiddenErrors.length > 0 && (
+          <FieldErrorList
+            validationErrors={hiddenErrors}
+            ariaLabel="Validation errors for this component"
+          />
+        )
+      }
       component={
         editor.shows === "editor" ? (
           <ConnectedEditor

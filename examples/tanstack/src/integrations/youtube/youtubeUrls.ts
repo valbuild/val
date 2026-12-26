@@ -8,7 +8,7 @@ export function videoIdOf(link: string): string | null {
 }
 
 /** A `demo` id is one of the fake YouTube's: see `../mock`. */
-const isDemo = (videoId: string) => videoId.startsWith("demo");
+export const isDemo = (videoId: string) => videoId.startsWith("demo");
 
 export function youtubeThumbnail(videoId: string): string {
   return isDemo(videoId)

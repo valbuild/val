@@ -1,22 +1,17 @@
-/* What the editor components here share: small, and in the Studio's mode.
-   Yours can use your own design system. */
+/* What the editor components here share. The colours, radius and font are the
+   Studio's own, which it sets on this page as `--val-...` variables. */
 body:has(.ie) {
   background: transparent;
 }
 .ie {
-  --line: light-dark(#d9dce1, #33383f);
-  --soft: light-dark(#f4f5f7, #1b1f24);
-  --text: light-dark(#14161a, #e7eaee);
-  --quiet: light-dark(#5b6472, #9aa4b2);
-  --accent: light-dark(#1d4ed8, #7aa5ff);
-  --on-accent: light-dark(#ffffff, #0b0d10);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
   height: 100%;
   padding: 0.75rem;
-  color: var(--text);
+  color: var(--val-foreground);
+  font-family: var(--val-font);
   font-size: 0.875rem;
   line-height: 1.4;
 }
@@ -36,8 +31,8 @@ body:has(.ie) {
   min-width: 0;
   height: 2.25rem;
   padding: 0 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
+  border: 1px solid var(--val-border);
+  border-radius: var(--val-radius);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -48,23 +43,23 @@ body:has(.ie) {
   flex-shrink: 0;
   min-height: 2.25rem;
   padding: 0 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
+  border: 1px solid var(--val-border);
+  border-radius: var(--val-radius);
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
 .ie-button:hover {
-  background: var(--soft);
+  background: var(--val-background-raised);
 }
 .ie-button[data-primary] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+  border-color: var(--val-accent);
+  background: var(--val-accent);
+  color: var(--val-accent-foreground);
 }
 .ie :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--val-focus);
   outline-offset: 1px;
 }
 .ie-row {
@@ -86,7 +81,11 @@ body:has(.ie) {
   overflow-wrap: anywhere;
 }
 .ie-quiet {
-  color: var(--quiet);
+  color: var(--val-foreground-muted);
+  font-size: 0.8125rem;
+}
+.ie-manage {
+  color: var(--val-foreground-muted);
   font-size: 0.8125rem;
 }
 .ie-list {
@@ -95,11 +94,11 @@ body:has(.ie) {
   padding: 0;
   overflow: auto;
   list-style: none;
-  border: 1px solid var(--line);
-  border-radius: 0.375rem;
+  border: 1px solid var(--val-border);
+  border-radius: var(--val-radius);
 }
 .ie-list li + li {
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--val-border);
 }
 .ie-list button {
   display: flex;
@@ -117,16 +116,16 @@ body:has(.ie) {
 }
 .ie-list button:hover,
 .ie-list button[aria-current="true"] {
-  background: var(--soft);
+  background: var(--val-background-raised);
 }
 .ie-error {
   display: flex;
   align-items: center;
   gap: 0.75rem;
   padding: 0.5rem 0.75rem;
-  border-radius: 0.375rem;
-  background: light-dark(#fdecec, #3a1a1c);
-  color: light-dark(#8f1d1d, #ffc9c9);
+  border-radius: var(--val-radius);
+  background: var(--val-error-background);
+  color: var(--val-error-foreground);
 }
 .ie-error p {
   flex: 1;

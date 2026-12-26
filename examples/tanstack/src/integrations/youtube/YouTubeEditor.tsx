@@ -1,7 +1,7 @@
 import type { ValEditorProps } from "@valbuild/tanstack";
 import type { t } from "../../../val.config";
 import type { youtubeFields } from "../../routes/_site.integrations.val";
-import { Chosen, EditorPanel, SearchAndChoose } from "../editorUi";
+import { Chosen, EditorPanel, SearchAndChoose, ManageLink } from "../editorUi";
 import { searchVideos } from "./functions";
 import { youtubeThumbnail } from "./youtubeUrls";
 
@@ -32,6 +32,9 @@ export default function YouTubeEditor({
           }
         />
       )}
+      <ManageLink href="https://studio.youtube.com/">
+        Upload and manage videos in YouTube Studio
+      </ManageLink>
     </EditorPanel>
   );
 }

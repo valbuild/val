@@ -162,12 +162,12 @@ export const fakeYouTube: Service = async (url) => {
     title,
     channelTitle: "Fjord Ceramics",
   });
-  if (pathname.endsWith("/videos")) {
-    return Response.json({
-      items: VIDEOS.filter(([id]) => id === searchParams.get("id")).map(
-        ([id, title]) => ({ id, snippet: snippet(title) }),
-      ),
-    });
+  if (pathname === "/oembed") {
+    const link = searchParams.get("url") ?? "";
+    const video = VIDEOS.find(([id]) => link.endsWith(id));
+    return video
+      ? Response.json({ title: video[1], author_name: "Fjord Ceramics" })
+      : new Response("Not Found", { status: 404 });
   }
   return Response.json({
     items: VIDEOS.filter(([, title]) =>
@@ -177,6 +177,24 @@ export const fakeYouTube: Service = async (url) => {
       snippet: snippet(title),
     })),
   });
+};
+
+/** X's oEmbed answer for the posts of an account that does not exist. */
+export const fakeX: Service = async (url) => {
+  await soon();
+  const link = new URL(url).searchParams.get("url") ?? "";
+  const text = link.endsWith("/1002")
+    ? "Second firing of the week.<br>The blue came out &amp; it is better than last time."
+    : link.endsWith("/1001")
+      ? "Open studio on Saturday, 11 to 4. Come and throw a bowl."
+      : null;
+  return text === null
+    ? new Response(null, { status: 404 })
+    : Response.json({
+        url: link,
+        author_name: "Fjord Ceramics",
+        html: `<blockquote class="twitter-tweet"><p lang="en" dir="ltr">${text}</p>&mdash; Fjord Ceramics (@fjordceramics_demo) <a href="${link}">December 5, 2026</a></blockquote>`,
+      });
 };
 
 export const fakeHubSpot: Service = async () => {

@@ -8,6 +8,7 @@ import {
 import { Loader2, X } from "lucide-react";
 import { cn } from "../designSystem/cn";
 import { Button } from "../designSystem/button";
+import { editorThemeAt } from "../../utils/editorTheme";
 import { setLeaveBusy } from "../../utils/leaveWhileBusy";
 
 /** The route in the host app that renders editor components (`ValEditorHost`). */
@@ -42,7 +43,7 @@ export function EditorFrame({
   title: string;
   /** Read when the frame asks, so it is what the module holds then. */
   init: () => Pick<EditorInit, "path" | "moduleSource">;
-  state: Omit<EditorState, "expanded">;
+  state: Omit<EditorState, "expanded" | "theme">;
   onChange: (next: unknown) => Promise<EditorChangeResult>;
   /** For stories, which have no host app. */
   src?: string;
@@ -59,7 +60,7 @@ export function EditorFrame({
   const [refused, setRefused] = useState<string | null>(null);
 
   const { value, readonly, user, mode } = state;
-  const full = useMemo<EditorState>(
+  const full = useMemo<Omit<EditorState, "theme">>(
     () => ({ value, readonly, user, mode, expanded }),
     [value, readonly, user, mode, expanded],
   );
@@ -73,11 +74,20 @@ export function EditorFrame({
       window.location.origin,
     );
   }, []);
+  /** What the frame is told of the object, and of how the Studio looks now. */
+  const stateNow = useCallback(
+    (box: HTMLElement): EditorState => ({
+      ...latest.current.full,
+      theme: editorThemeAt(box),
+    }),
+    [],
+  );
 
   useEffect(() => {
     const listener = (event: MessageEvent) => {
       const frame = iframeRef.current?.contentWindow;
-      if (!frame || event.source !== frame) return;
+      const box = boxRef.current;
+      if (!frame || !box || event.source !== frame) return;
       if (event.origin !== window.location.origin) return;
       const data: unknown = event.data;
       if (typeof data !== "object" || data === null || !("type" in data)) {
@@ -91,7 +101,7 @@ export function EditorFrame({
         post({
           type: VAL_EDITOR_MESSAGES.init,
           ...latest.current.init(),
-          ...latest.current.full,
+          ...stateNow(box),
           expanded: false,
         });
       } else if (
@@ -123,13 +133,13 @@ export function EditorFrame({
     };
     window.addEventListener("message", listener);
     return () => window.removeEventListener("message", listener);
-  }, [post]);
+  }, [post, stateNow]);
 
   useEffect(() => {
-    if (status === "ready") {
-      post({ type: VAL_EDITOR_MESSAGES.value, ...full });
+    if (status === "ready" && boxRef.current !== null) {
+      post({ type: VAL_EDITOR_MESSAGES.value, ...stateNow(boxRef.current) });
     }
-  }, [status, full, post]);
+  }, [status, full, post, stateNow]);
 
   useEffect(() => {
     if (status !== "loading") return;

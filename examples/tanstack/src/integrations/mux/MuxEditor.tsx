@@ -3,7 +3,13 @@ import MuxUploader from "@mux/mux-uploader-react";
 import type { ValEditorProps } from "@valbuild/tanstack";
 import type { t } from "../../../val.config";
 import type { muxFields } from "../../routes/_site.integrations.val";
-import { Chosen, EditorPanel, ErrorLine, messageOf } from "../editorUi";
+import {
+  Chosen,
+  EditorPanel,
+  ErrorLine,
+  messageOf,
+  ManageLink,
+} from "../editorUi";
 import { createUpload, getUpload } from "./functions";
 import { clock, muxThumbnail } from "./muxUrls";
 
@@ -128,6 +134,10 @@ export default function MuxEditor({
               }
             }}
           />
+          <p className="ie-quiet">
+            The video is added to Mux at once, and stays there if you discard
+            this change.
+          </p>
         </>
       )}
       {step.name === "processing" &&
@@ -141,6 +151,9 @@ export default function MuxEditor({
         ) : (
           <p role="status">Uploaded. Mux is preparing the video…</p>
         ))}
+      <ManageLink href="https://dashboard.mux.com/">
+        Manage videos in Mux
+      </ManageLink>
     </EditorPanel>
   );
 }

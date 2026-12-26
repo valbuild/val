@@ -21,6 +21,7 @@ export function ComponentFieldLayout({
   children,
   hasValue = true,
   errorCount = 0,
+  errors,
   label = "Preview",
 }: {
   fields: EditorFieldsPlacement;
@@ -34,6 +35,8 @@ export function ComponentFieldLayout({
   hasValue?: boolean;
   /** Errors in the fields, said on the tab since the fields may be hidden. */
   errorCount?: number;
+  /** What is wrong with fields that are hidden: said under the component. */
+  errors?: ReactNode;
   /** What the component's tab is called. */
   label?: string;
 }) {
@@ -53,7 +56,9 @@ export function ComponentFieldLayout({
   }, [fields]);
 
   if (fields !== "tabs") {
-    const frame = <ComponentSurface>{component}</ComponentSurface>;
+    const frame = (
+      <ComponentSurface errors={errors}>{component}</ComponentSurface>
+    );
     return (
       <div className="flex min-w-0 flex-col gap-4">
         {fields === "below" && frame}
@@ -103,7 +108,7 @@ export function ComponentFieldLayout({
         forceMount
         className="data-[state=inactive]:hidden"
       >
-        <ComponentSurface>{component}</ComponentSurface>
+        <ComponentSurface errors={errors}>{component}</ComponentSurface>
       </TabsContent>
       <TabsContent
         value="fields"
@@ -139,10 +144,17 @@ function ComponentTabTrigger({
   );
 }
 
-function ComponentSurface({ children }: { children: ReactNode }) {
+function ComponentSurface({
+  errors,
+  children,
+}: {
+  errors: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="min-w-0 overflow-hidden rounded-lg border border-border-primary bg-bg-primary">
       {children}
+      {errors && <div className="px-3 pb-3">{errors}</div>}
     </div>
   );
 }

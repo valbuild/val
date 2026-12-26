@@ -39,6 +39,9 @@ type Resolved =
  * `onChange` goes to the Studio, which checks it against the schema and saves
  * it as any other unpublished change.
  *
+ * It sets the Studio's colours, radius and font as CSS variables on the page
+ * (`ValEditorVariable`), and styles nothing itself.
+ *
  * Nothing here needs a framework or the server, so the route is this and
  * nothing more. Opened outside the Studio it renders a line saying so: the
  * component's code is public, as all of the app's is, and its server
@@ -146,11 +149,26 @@ export function ValEditorHost({ valModules }: { valModules: ValModules }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [expanded]);
 
+  const mode = state?.mode;
+  const theme = state?.theme;
   useEffect(() => {
-    if (state !== null) {
-      document.documentElement.style.colorScheme = state.mode;
+    if (mode === undefined || theme === undefined) return;
+    const { style } = document.documentElement;
+    style.colorScheme = mode;
+    for (const [name, value] of Object.entries(theme.variables)) {
+      style.setProperty(name, value);
     }
-  }, [state]);
+  }, [mode, theme]);
+  // The variable names the Studio's font, and this page has not loaded it
+  const fontsUrl = theme?.fontsUrl;
+  useEffect(() => {
+    if (fontsUrl === undefined) return;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = fontsUrl;
+    document.head.append(link);
+    return () => link.remove();
+  }, [fontsUrl]);
 
   const onChange = useCallback(
     (next: unknown) =>
@@ -249,7 +267,9 @@ function readStudioMessage(data: unknown): StudioMessage | null {
 // The sender is the Studio of this same site and version, already checked by
 // origin: these tell its messages apart from another script's.
 function isEditorState(data: object): data is EditorState {
-  return "value" in data && "readonly" in data && "user" in data;
+  return (
+    "value" in data && "readonly" in data && "user" in data && "theme" in data
+  );
 }
 function isEditorInit(data: object): data is EditorInit {
   return isEditorState(data) && "path" in data && "moduleSource" in data;

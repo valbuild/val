@@ -7,6 +7,13 @@ One folder per service. Each has:
 - `functions.ts`: the server functions behind the editor. They hold the keys,
   and each one starts by asking who is calling: `await requireValEditor()`.
 
+`editor.css` is all the styling there is: it uses the Studio's colours and
+font, which are CSS variables on the editor's page. The components only add
+and choose. Changing and deleting is done in the service, behind a "Manage"
+link, because what is deleted there may be on a published page.
+
+`audio/` has no editor and no service: the mp3 is a file in Val.
+
 **Every service here is faked unless you give it a key.** The functions call
 the service's own address and read its own response; without a key the call is
 answered by `mock/`, in the same shape. Nothing here has been run against the
@@ -20,3 +27,8 @@ real services, so expect to adjust when you add a key.
 | Cloudinary | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` |                       |
 | YouTube    | `YOUTUBE_API_KEY`, `YOUTUBE_CHANNEL_ID`       |                       |
 | HubSpot    | `HUBSPOT_TOKEN`                               |                       |
+| X          | none needed                                   |                       |
+
+A pasted YouTube link needs no key either; searching the channel does. The
+posts and videos that are in the example's content are made up, so those are
+answered by `mock/` whatever you set.

@@ -49,6 +49,8 @@ refused an `.external()` module. The type was the only thing in the way.
 
 ## What is missing
 
+Handed to the work on external records (#1188), which owns these now.
+
 1. **Validation reports every such reference as missing**, which blocks
    publishing and fails `val validate`. `resolveSchemaSourceFixes` looks the
    key up in the module's Source, which is the `c.external()` marker: "Key

@@ -669,9 +669,10 @@ renders them through, one of them named with `.component(load, { name })`. And,
 EXPERIMENTAL too, `.render({ as: "component", editor, fields })` on the
 sections of `/integrations` (`_site.integrations.val.ts`): components for
 editors in `src/integrations/` that choose from a map, Shopify, Mux,
-Cloudinary, YouTube and HubSpot, all faked without a key, behind server
+Cloudinary, YouTube, HubSpot and X, all faked without a key, behind server
 functions that call `requireValEditor`, rendered in the Studio through
-`src/routes/val-editor.tsx` (`e2e/tanstack/editorComponents.spec.ts`, and
+`src/routes/val-editor.tsx`, and an mp3 in an `s.file()` shown in the page's
+own player (`e2e/tanstack/editorComponents.spec.ts`, and
 `e2e/http/valEditor.spec.ts` for who is signed in). What it does NOT cover, and why: `.remote()` on media (and
 `files: { remote: true }` in `val.config.ts`, which turns it on for every media
 schema) and `.external()` on a record, because both need credentials or an

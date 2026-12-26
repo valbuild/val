@@ -44,11 +44,14 @@ export function SearchAndChoose<T extends Found>({
   label,
   search,
   current,
+  hint = "Nothing here yet.",
   onChoose,
 }: {
   label: string;
   search: (query: string) => Promise<T[]>;
   current?: string;
+  /** Said before anything is typed, where there is no list to start with. */
+  hint?: string;
   onChoose: (found: T) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -95,7 +98,7 @@ export function SearchAndChoose<T extends Found>({
         <p className="ie-quiet">Loading…</p>
       ) : found.length === 0 ? (
         <p className="ie-quiet">
-          {query ? `Nothing found for “${query}”.` : "Nothing here yet."}
+          {query ? `Nothing found for “${query}”.` : hint}
         </p>
       ) : (
         <ul className="ie-list">
@@ -125,6 +128,25 @@ export function SearchAndChoose<T extends Found>({
         </ul>
       )}
     </>
+  );
+}
+
+/**
+ * Where the things themselves are looked after. An editor component here only
+ * adds and chooses: what it shows is also used by others, so changing or
+ * deleting it is done in the service, by someone who can see that.
+ */
+export function ManageLink({
+  href,
+  children,
+}: {
+  href: string;
+  children: ReactNode;
+}) {
+  return (
+    <a className="ie-manage" href={href} target="_blank" rel="noreferrer">
+      {children}
+    </a>
   );
 }
 

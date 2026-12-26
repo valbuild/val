@@ -439,6 +439,8 @@ export {
   type EditorChangeResult,
   type EditorInit,
   type EditorState,
+  type EditorTheme,
+  type ValEditorVariable,
   type SerializedEditorRender,
   type ValEditorProps,
   type ValEditorUser,

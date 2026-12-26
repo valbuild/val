@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ValEditorProps } from "@valbuild/tanstack";
 import type { t } from "../../../val.config";
 import type { productFields } from "../../routes/_site.integrations.val";
-import { Chosen, EditorPanel, SearchAndChoose } from "../editorUi";
+import { Chosen, EditorPanel, SearchAndChoose, ManageLink } from "../editorUi";
 import { searchProducts } from "./functions";
 
 const search = (query: string) => searchProducts({ data: query });
@@ -38,6 +38,9 @@ export default function ProductEditor({
           }}
         />
       )}
+      <ManageLink href="https://admin.shopify.com/">
+        Manage products in Shopify
+      </ManageLink>
     </EditorPanel>
   );
 }

@@ -54,8 +54,72 @@ test("a product is chosen from the shop, and only its fields are written", async
       title: "Teapot, graphite",
       image: "/mock/art/tea-pot-graphite.svg",
     });
-  // The Studio's own fields have it too
-  await expect(page.locator('input[value="tea-pot-graphite"]')).toBeVisible();
+  // What the component writes is not a field to type in, and the heading is
+  await expect(
+    page.locator('input[value="This week\'s favourite"]'),
+  ).toBeVisible();
+});
+
+test("a component has the Studio's colours, and follows light and dark", async ({
+  page,
+}) => {
+  const frame = await openSection(page, 1);
+  const button = frame.getByRole("button", { name: "Choose another product" });
+  const colour = () =>
+    button.evaluate((element) => getComputedStyle(element).color);
+  const studio = () =>
+    page
+      .locator('input[value="This week\'s favourite"]')
+      .evaluate((element) => getComputedStyle(element).color);
+  const before = await colour();
+  expect(before).toBe(await studio());
+  await page.getByRole("button", { name: "Account" }).first().click();
+  await page
+    .getByRole("radio", { checked: false, name: /^(light|dark)$/ })
+    .click();
+  await expect.poll(colour).not.toBe(before);
+  expect(await colour()).toBe(await studio());
+});
+
+test("what is wrong with a hidden field is said under its component", async ({
+  page,
+}) => {
+  await openSection(page, 8);
+  await page.getByRole("combobox").first().click();
+  await page.getByRole("option", { name: "mux" }).click();
+  const errors = page.getByLabel("Validation errors for this component");
+  await expect(errors.getByText("Upload a video")).toBeVisible({
+    timeout: 30_000,
+  });
+});
+
+test("a post on X is found by its link, and an mp3 is a file in Val", async ({
+  page,
+  request,
+}) => {
+  const frame = await openSection(page, 8);
+  const link = frame.getByRole("searchbox", { name: /Paste a link/ });
+  await expect(frame.getByText("post's Share menu")).toBeVisible();
+  await link.fill("https://twitter.com/fjordceramics_demo/status/1002?s=20");
+  await frame.getByRole("button", { name: /Second firing/ }).click();
+  await expect
+    .poll(async () => (await sections(request))[8])
+    .toEqual({
+      type: "x",
+      postId: "1002",
+      url: "https://x.com/fjordceramics_demo/status/1002",
+      author: "Fjord Ceramics",
+      text: "Second firing of the week.\nThe blue came out & it is better than last time.",
+    });
+
+  await page.goto("/integrations");
+  // A visitor gets what is published, and with X unreachable, what was said
+  await expect(page.getByText("Open studio on Saturday")).toBeVisible();
+  const audio = page.locator("audio");
+  await audio.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() => audio.evaluate((el: HTMLAudioElement) => el.duration))
+    .toBeGreaterThan(7);
 });
 
 test("a place is found by its address, and its pin dragged", async ({

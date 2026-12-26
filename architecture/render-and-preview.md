@@ -281,8 +281,14 @@ is a component for editors, in `EditorFrame`:
 - **What it hands back is untrusted shape, trusted intent.**
   `patchOfEditorChange` writes only the fields that differ, refuses what does
   not FIT (a rule about content is kept and shown, as for typing), and refuses
-  a field locked by a permission. A plain `.readonly()` is let through: that is
-  how a schema says "the component writes this".
+  a field locked by a permission. A plain `.readonly()` or `.hidden()` is
+  let through: that is how a schema says "the component writes this". A
+  hidden field's errors are said under the component, since nothing else is
+  on screen to say them and they stop a publish.
+- **It has the Studio's look as `--val-...` variables, and no styling from
+  us.** `editorThemeAt` maps them from the Studio's own tokens, computed where
+  the frame is so a project's accent is in them. The names are a contract with
+  apps' CSS; the tokens behind them are not.
 - **Expanding is `popover`, never a move in the DOM.** An iframe that is moved
   loads again and loses its upload, and `position: fixed` alone is caught by a
   sortable row's transform.

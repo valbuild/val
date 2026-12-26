@@ -1,7 +1,7 @@
 import type { ValEditorProps } from "@valbuild/tanstack";
 import type { t } from "../../../val.config";
 import type { formFields } from "../../routes/_site.integrations.val";
-import { Chosen, EditorPanel, SearchAndChoose } from "../editorUi";
+import { Chosen, EditorPanel, SearchAndChoose, ManageLink } from "../editorUi";
 import { listForms } from "./functions";
 
 const search = (query: string) => listForms({ data: query });
@@ -37,6 +37,9 @@ export default function FormEditor({
           ? "Running locally, where nobody signs in"
           : `Signed in as ${who}${user.roles.length > 0 ? ` (${user.roles.join(", ")})` : ""}`}
       </p>
+      <ManageLink href="https://app.hubspot.com/">
+        Manage forms in HubSpot
+      </ManageLink>
     </EditorPanel>
   );
 }

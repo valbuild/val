@@ -84,6 +84,29 @@ export function useErrorCountUnder(sourcePath: SourcePath): number {
   return useSurfacedErrors(sourcePath, read);
 }
 
+/**
+ * The errors at any of `paths`, all in the module of `sourcePath`, and inside
+ * them: for fields that are not on screen to show their own.
+ */
+export function useErrorsUnderAny(
+  sourcePath: SourcePath,
+  paths: readonly SourcePath[],
+): ValidationError[] {
+  const read = useCallback(
+    (surfaced: Record<SourcePath, ValidationError[]> | null) => {
+      if (paths.length === 0) return NO_ERRORS;
+      const found = Object.entries(surfaced ?? {}).flatMap(([path, errors]) =>
+        paths.some((under) => path === under || path.startsWith(`${under}.`))
+          ? errors
+          : [],
+      );
+      return found.length === 0 ? NO_ERRORS : found;
+    },
+    [paths],
+  );
+  return useSurfacedErrors(sourcePath, read);
+}
+
 /** `select` of the errors of the module `sourcePath` is in, kept as above. */
 function useSurfacedErrors<T>(
   sourcePath: SourcePath,
