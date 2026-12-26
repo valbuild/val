@@ -180,16 +180,16 @@ test("a visitor is not told how many entries an editor sees", async () => {
   ]);
   const binding = externalRegistryOf(bound)?.byModule.get(pathOf(postsVal));
   if (binding === undefined) throw new Error("not bound");
-  const readAs = (opts: ExternalCallOpts) =>
-    createExternalReaders(async () => ({
-      status: "ready",
-      binding,
-      module: STORE_ONLY,
-      draft: false,
-      opts,
-    })).count(pathOf(postsVal));
-  expect(await readAs({ author: { id: "editor-1" } })).toMatchObject({
-    count: 2,
-  });
-  expect(await readAs({})).toMatchObject({ count: 1 });
+  // One set of readers, as an app has: who is asking differs by request.
+  let opts: ExternalCallOpts = { author: { id: "editor-1" } };
+  const readers = createExternalReaders(async () => ({
+    status: "ready",
+    binding,
+    module: STORE_ONLY,
+    draft: false,
+    opts,
+  }));
+  expect(await readers.count(pathOf(postsVal))).toMatchObject({ count: 2 });
+  opts = {};
+  expect(await readers.count(pathOf(postsVal))).toMatchObject({ count: 1 });
 });
