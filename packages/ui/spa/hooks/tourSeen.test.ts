@@ -179,6 +179,34 @@ describe("a choice the account has not confirmed", () => {
     expect(tourSeenNow()).toBe("none");
   });
 
+  test("is not sent over the connection of the person before", async () => {
+    // Kari turned it down here earlier, and her account never heard.
+    resetTourSeen();
+    setTourPerson("kari");
+    markTour("dismissed");
+    resetTourSeen();
+
+    // Ada's Studio is open, on a connection signed in as Ada.
+    setTourPerson("ada");
+    const adas = account();
+    registerTourRequester(adas.requester);
+    await flush();
+    // Kari signs in, in another tab: this one learns it, its socket does not.
+    setTourPerson("kari");
+    await flush();
+    markTour("completed");
+    await flush();
+    expect(adas.sent).toEqual([null]);
+    expect(adas.kept()).toBe(null);
+
+    // Her own connection gets it.
+    const karis = account();
+    registerTourRequester(null);
+    registerTourRequester(karis.requester);
+    await flush();
+    expect(karis.sent).toEqual(["completed"]);
+  });
+
   test("made before it is known who this is: kept for them once it is", async () => {
     resetTourSeen();
     markTour("dismissed");

@@ -146,9 +146,13 @@ export function setTourPerson(id: string | null): void {
     unsent = null;
     answered = false;
     set("unknown");
-  } else if (unsent !== null) {
-    writeUnsent(unsent);
+    // Nor the connection: it was opened as the last one, and content puts
+    // what it is told on that account. The next one is this person's; until
+    // then a choice waits, and nothing is offered.
+    requester = null;
+    return;
   }
+  if (unsent !== null) writeUnsent(unsent);
   registerTourRequester(requester);
 }
 
