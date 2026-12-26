@@ -120,6 +120,8 @@ describe("local filesystem mode", () => {
     expect(res.status === "ok" && res.ctx).toEqual({
       auth: null,
       sessionId: null,
+      // Where `run_checks` points its browser: the app this request reached.
+      siteUrl: "http://localhost:3000",
     });
   });
 
@@ -353,6 +355,8 @@ describe("credentials", () => {
     expect(res.status === "ok" && res.ctx).toEqual({
       auth: null,
       sessionId: null,
+      // Where `run_checks` points its browser: the app this request reached.
+      siteUrl: "http://localhost:3000",
     });
   });
 });

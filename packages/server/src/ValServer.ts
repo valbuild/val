@@ -38,7 +38,7 @@ import {
   SelectorSource,
   hasRemoteFileSchema,
 } from "@valbuild/core";
-import { ReifiedPreview } from "@valbuild/core";
+import { ReifiedPreview, extractValModules } from "@valbuild/core";
 import { ProposalCodeModeRead } from "./proposalCodeMode";
 import {
   Api,
@@ -94,6 +94,8 @@ import type { StudioCheckInput } from "./studioValidation";
 import type { ValOpsHttp } from "./ValOpsHttp";
 import type { ValPatchStore } from "./ValOpsMemory";
 import { isFsOps, isHttpOps, isMemoryOps } from "./opsKind";
+import { checksPagesConfig, pageRouterKeys } from "./checksPages";
+import { resolveCheckPages } from "@valbuild/checks";
 import type { ValServerPlatform } from "./platform";
 import {
   IntegratedServerJwtPayload,
@@ -101,6 +103,7 @@ import {
   sessionErrorMessage,
   type SessionAuth,
 } from "./sessionAuth";
+import { setSessionReader } from "./readOnlySession";
 import { result } from "@valbuild/core/fp";
 import type { HistoryError } from "./history/HistoryError";
 import { historyErrorMessage } from "./history/HistoryError";
@@ -129,6 +132,13 @@ import { VAL_CLIENT_HEADERS } from "./valClient";
 import { fetchFresh } from "./crossRequest";
 import { moduleFilePathOfRoute } from "./routePath";
 import { isLastingAnswer } from "./head";
+import {
+  readPlatformChecks,
+  readPlatformScreenshot,
+  readPlatformSuite,
+  startPlatformChecks,
+  type PlatformCredential,
+} from "./platformChecks";
 
 export type ValServerOptions = {
   route: string;
@@ -346,6 +356,47 @@ const studioValidationUnavailable: {
   },
 };
 
+const checksUnavailable: { status: 501; json: { message: string } } = {
+  status: 501,
+  json: {
+    message:
+      "Checks run in local development (fs mode), on your own machine: run `npx val check`, or open the Studio of `pnpm dev`. Running them on Val's platform comes in a later release.",
+  },
+};
+
+const checksNeedStudioHeader: { status: 403; json: { message: string } } = {
+  status: 403,
+  json: { message: `Running checks needs the ${VAL_STUDIO_HEADER} header.` },
+};
+
+/**
+ * The site's own address, from the request that asked for a run: checks run
+ * against the app that serves this Studio. A request whose `Origin` is not
+ * this host is refused (null): a page elsewhere must not point a browser on
+ * this machine at an address of its choosing.
+ */
+export function checksSiteUrl(headers: {
+  host?: string;
+  origin?: string;
+  "x-forwarded-proto"?: string;
+}): string | null {
+  const host = headers.host;
+  if (!host) return null;
+  if (headers.origin !== undefined) {
+    try {
+      const origin = new URL(headers.origin);
+      return origin.host === host ? origin.origin : null;
+    } catch {
+      return null;
+    }
+  }
+  const proto =
+    headers["x-forwarded-proto"]?.split(",")[0]?.trim() === "https"
+      ? "https"
+      : "http";
+  return `${proto}://${host}`;
+}
+
 const valServerParts = (
   valModules: ValModules,
   options: ValServerConfig,
@@ -387,6 +438,51 @@ const valServerParts = (
     ),
   });
   const serverOps = platform.createOps(valModules, options);
+  /**
+   * Val's platform, as a hosted app's Studio reaches it for checks: the app's
+   * key, with the signed-in editor named. Null outside proxy mode, or for
+   * someone not signed in (the reason, for a 401).
+   */
+  const checksPlatform = (
+    cookies: Partial<Record<"val_session", string>>,
+  ):
+    | {
+        status: "ok";
+        contentUrl: string;
+        project: string;
+        credential: PlatformCredential;
+        target: { kind: "site" } | { kind: "proposal"; name: string };
+      }
+    | { status: 401 | 501; message: string } => {
+    if (options.mode !== "http") {
+      return {
+        status: 501,
+        message:
+          "Checks run on Val's platform for a hosted app. Here they run on this machine: the Checks view's local runs.",
+      };
+    }
+    const auth = getAuth(cookies);
+    if (auth.error || !("id" in auth) || auth.id === null) {
+      return {
+        status: 401,
+        message: auth.error ?? "Sign in to run the site's checks.",
+      };
+    }
+    return {
+      status: "ok",
+      contentUrl: options.valContentUrl,
+      project: options.project,
+      credential: { apiKey: options.apiKey, profileId: auth.id },
+      target: options.proposal
+        ? { kind: "proposal", name: options.proposal.name }
+        : { kind: "site" },
+    };
+  };
+  /** For `checks.pages`: the page routers' keys, from the modules. */
+  const checksPageRouters = async () => {
+    const extracted = await extractValModules(valModules);
+    return pageRouterKeys(extracted.serializedSchemas, extracted.sources);
+  };
   /**
    * A read of the chain, with the project version it was read at: the
    * store's own `seq` taken BEFORE the read (fs, memory), so the answer is
@@ -2708,6 +2804,191 @@ const valServerParts = (
             patchId,
           },
         };
+      },
+    },
+    "/checks/platform": {
+      GET: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        const platform = checksPlatform(req.cookies);
+        if (platform.status !== "ok") {
+          return {
+            status: platform.status,
+            json: { message: platform.message },
+          };
+        }
+        const read = await readPlatformChecks({
+          ...platform,
+          proposal:
+            platform.target.kind === "proposal" ? platform.target.name : null,
+        });
+        if (read.status === "error") {
+          return { status: 502, json: { message: read.message } };
+        }
+        return {
+          status: 200,
+          json: { target: platform.target, checks: read.checks },
+        };
+      },
+    },
+    "/checks/platform/run": {
+      POST: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        const platform = checksPlatform(req.cookies);
+        if (platform.status !== "ok") {
+          return {
+            status: platform.status,
+            json: { message: platform.message },
+          };
+        }
+        const started = await startPlatformChecks({
+          ...platform,
+          trigger: req.body.publish
+            ? "publish"
+            : req.body.again
+              ? "run-again"
+              : "run-now",
+          ...(req.body.names ? { names: req.body.names } : {}),
+        });
+        if (started.status === "error") {
+          return { status: 502, json: { message: started.message } };
+        }
+        return { status: 200, json: { suite: started.suite } };
+      },
+    },
+    "/checks/platform/suite": {
+      GET: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        const platform = checksPlatform(req.cookies);
+        if (platform.status !== "ok") {
+          return {
+            status: platform.status,
+            json: { message: platform.message },
+          };
+        }
+        const read = await readPlatformSuite({
+          ...platform,
+          suite: req.query.id,
+        });
+        if (read.status === "error") {
+          return { status: 502, json: { message: read.message } };
+        }
+        return { status: 200, json: { suite: read.suite } };
+      },
+    },
+    "/checks/platform/screenshot": {
+      GET: async (req) => {
+        const platform = checksPlatform(req.cookies);
+        if (platform.status !== "ok") {
+          return {
+            status: platform.status,
+            json: { message: platform.message },
+          };
+        }
+        const shot = await readPlatformScreenshot({
+          ...platform,
+          run: req.query.run,
+        });
+        if (shot.status === "gone") {
+          return { status: 410, json: { message: shot.message } };
+        }
+        if (shot.status === "error") {
+          return { status: 502, json: { message: shot.message } };
+        }
+        return {
+          status: 200,
+          headers: {
+            "Content-Type": "image/png",
+            "Cache-Control": "private, max-age=3600",
+          },
+          body: bufferToReadableStream(shot.bytes),
+        };
+      },
+    },
+    "/checks/pages": {
+      GET: async (req) => {
+        const auth = getAuth(req.cookies);
+        if (auth.error) {
+          return { status: 401, json: { message: auth.error } };
+        }
+        const pages = await checksPagesConfig(
+          options.config ?? null,
+          checksPageRouters,
+        );
+        const failOnConsole = pages?.failOnConsole ?? false;
+        return {
+          status: 200,
+          json: {
+            pages: resolveCheckPages(
+              pages?.patterns ?? [],
+              pages?.routers ?? [],
+            ).map(({ pattern, path, problem }) => ({
+              name: pattern,
+              path,
+              problem,
+            })),
+            failOnConsole:
+              typeof failOnConsole === "boolean"
+                ? failOnConsole
+                : {
+                    allow: failOnConsole.allow.map((re) => ({
+                      source: re.source,
+                      flags: re.flags,
+                    })),
+                  },
+          },
+        };
+      },
+    },
+    "/checks": {
+      GET: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        if (options.mode !== "fs" || !isFsOps(serverOps) || !platform.checks) {
+          return checksUnavailable;
+        }
+        const checks = await platform.checks();
+        const state = await checks.describeLocalChecks({
+          root: options.cwd,
+          config: options.config,
+          routers: checksPageRouters,
+        });
+        return { status: 200, json: state };
+      },
+    },
+    "/checks/run": {
+      POST: async (req) => {
+        if (req.headers[VAL_STUDIO_HEADER] !== "1") {
+          return checksNeedStudioHeader;
+        }
+        if (options.mode !== "fs" || !isFsOps(serverOps) || !platform.checks) {
+          return checksUnavailable;
+        }
+        const url = checksSiteUrl(req.headers);
+        if (url === null) {
+          return {
+            status: 400,
+            json: {
+              message:
+                "Checks run against the app that serves this Studio, and this request did not come from it.",
+            },
+          };
+        }
+        const checks = await platform.checks();
+        const outcome = await checks.runLocalChecks({
+          root: options.cwd,
+          config: options.config,
+          routers: checksPageRouters,
+          url,
+          names: req.body.names,
+        });
+        return { status: 200, json: outcome };
       },
     },
     "/validate": {
@@ -5358,6 +5639,11 @@ const valServerParts = (
       },
     },
   };
+  // The router asks a request's session through this, to refuse a
+  // read-only one what a draft page does not read (`readOnlySession.ts`).
+  setSessionReader(routes, (cookie) =>
+    getAuth(cookie === undefined ? {} : { [VAL_SESSION_COOKIE]: cookie }),
+  );
   return { routes, proposalsApiAs };
 };
 

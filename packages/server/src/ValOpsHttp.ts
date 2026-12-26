@@ -1209,13 +1209,28 @@ export class ValOpsHttp extends ValOps {
    * `/proposals`: list and open, read and rename one, read what its build
    * targets and how far an upgrade's preparation is, render its build as a
    * canary (`verify`), close, reopen and retry its setup, turn code mode on
-   * and off, and commit it to git (both at its own address only, see
+   * and off, set and cancel "Publish when checks pass", read and answer a
+   * site publish's checks (`/publish-jobs/:job/checks`), and commit it to git
+   * (both at its own address only, see
    * {@link ValOpsHttp.proposalFilesWrite}). Not `/save` -- the Studio saves through `/save`, which
    * prepares the commit here -- and not `/patches`, which moves the site's
    * changes into a proposal and has no screen yet.
    */
   private static proposalsApiAllowed(method: string, path: string): boolean {
     if (path === "") return method === "GET" || method === "POST";
+    /*
+     * A site publish's checks before its seal (valbuild/home
+     * `docs/plans/checks.md`, decision 13): read them, and answer a failure
+     * -- Publish anyway, Cancel, Run again. A person's, so through here,
+     * where the profile goes along; content answers them under
+     * `/proposals/publish-jobs/...` too.
+     */
+    const job =
+      /^\/publish-jobs\/[A-Za-z0-9_-]{1,100}\/(checks|checks-answer)$/.exec(
+        path,
+      );
+    if (job !== null)
+      return job[1] === "checks" ? method === "GET" : method === "POST";
     const one = /^\/[0-9a-f]{20}$/.test(path);
     if (one) return method === "GET" || method === "PATCH";
     if (method === "GET")
@@ -1224,7 +1239,7 @@ export class ValOpsHttp extends ValOps {
       );
     return (
       method === "POST" &&
-      /^\/[0-9a-f]{20}\/(close|reopen|setup\/retry|merge|files|lockfile|typecheck|build|quick-preview|verify|update-from-site|restore-code|code-mode|commit|take-push)$/.test(
+      /^\/[0-9a-f]{20}\/(close|reopen|setup\/retry|merge|checks-wait|checks-wait\/cancel|files|lockfile|typecheck|build|quick-preview|verify|update-from-site|restore-code|code-mode|commit|take-push)$/.test(
         path,
       )
     );

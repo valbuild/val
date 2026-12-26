@@ -13,7 +13,11 @@ import {
   type SiteHandoff,
   type ToSite,
 } from "./handoff";
-import { RENEW_EVERY_MS, type StudioJobResult } from "@valbuild/shared/publish";
+import {
+  RENEW_EVERY_MS,
+  type PastChecks,
+  type StudioJobResult,
+} from "@valbuild/shared/publish";
 import { isSettled } from "./publishJobs";
 import { randomUUID } from "../utils/randomUUID";
 import { PUBLISH_TAB_ID } from "./tabId";
@@ -29,6 +33,8 @@ export type PrepareOptions = {
    * before the tap. The tab presses with it, or it would be lost there.
    */
   commitMessage?: string;
+  /** With `merge`: past the site's checks, chosen before the tap. */
+  pastChecks?: PastChecks;
   /**
    * A press this page made already, without a tab, whose job turned out to
    * need a build: the tab presses it again -- idempotent on the id, so it
@@ -251,6 +257,10 @@ export function useSiteHandoff(
               ...(prepareOptions?.merge !== undefined &&
               prepareOptions.commitMessage !== undefined
                 ? { commitMessage: prepareOptions.commitMessage }
+                : {}),
+              ...(prepareOptions?.merge !== undefined &&
+              prepareOptions.pastChecks !== undefined
+                ? { pastChecks: prepareOptions.pastChecks }
                 : {}),
             };
       const handoff = openHandoff({ intent });

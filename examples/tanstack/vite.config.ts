@@ -91,7 +91,8 @@ export default defineConfig({
   plugins: [
     tanstackStart({
       /*
-       * A `*.val.ts` beside a route file is content, not a route.
+       * A `*.val.ts` beside a route file is content, not a route, and a
+       * `*.check.ts` is a check (`@valbuild/checks`), not a route either.
        *
        * The route generator scans every file under `src/routes`, so without
        * this it reads `posts.$postId.val.ts` as a route at
@@ -99,7 +100,7 @@ export default defineConfig({
        * `Route`. The same pattern belongs in `tsr.config.json` for the
        * standalone `tsr generate` CLI.
        */
-      router: { routeFileIgnorePattern: "\\.val\\.[tj]sx?$" },
+      router: { routeFileIgnorePattern: "\\.(val|check)\\.[tj]sx?$" },
     }),
     viteReact(),
   ],

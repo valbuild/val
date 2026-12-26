@@ -122,6 +122,7 @@ import {
   VAL_HOME_ROUTE,
   VAL_HISTORY_ROUTE,
   VAL_COMPONENTS_ROUTE,
+  VAL_CHECKS_ROUTE,
   VAL_REVIEW_ROUTE,
   scrollToStudioPath,
   useNavigation,
@@ -168,6 +169,7 @@ import {
   useGlobalTransientErrors,
   useAddModuleFilePatch,
   useCurrentProfileId,
+  usePublishJobsState,
 } from "../ValProvider";
 import {
   useFilePatchIds,
@@ -203,6 +205,9 @@ import { ReviewPageRoute } from "../../reviewPage/ReviewPageRoute";
 import { CodeChangesConnected } from "../proposals/CodeChangesConnected";
 import { CodeModeStatus } from "../proposals/CodeModeStatus";
 import { AdeptView } from "./AdeptView";
+import { ChecksView } from "../checks/ChecksView";
+import { heldPublishNotices } from "../checks/HeldPublishNotice";
+import { readHeldPublishLink } from "../checks/checksAsk";
 import { LogsInPreviewsPlace, useLogsTarget } from "./Logs";
 import {
   ComponentsContent,
@@ -1818,6 +1823,7 @@ const ValShellBody = memo(function ValShellBody({
     onCompare: openSiteCompare,
     owners: studioAccess.access?.owners ?? NO_OWNERS,
     projectUrl: studioAccess.access?.projectUrl ?? null,
+    assistant: isAIChatEnabled,
   });
   /*
    * Where "Add to home" installs from. A proposal is not added -- its address
@@ -1833,13 +1839,34 @@ const ValShellBody = memo(function ValShellBody({
   }, [inProposal]);
   // Requests made of this person, and the answers to theirs.
   const requestNotices = useRequestNotices();
+  /*
+   * This tab's publishes whose checks run before they go live, or wait for
+   * this person after one failed (valbuild/home `docs/plans/checks.md`,
+   * decision 13). One notice each, while content says so; and the one
+   * somebody asked this person to look at, from the request's link.
+   */
+  const publishRequests = usePublishJobsState().requests;
+  const [askedPublish] = useState(() =>
+    readHeldPublishLink(window.location.search),
+  );
+  const heldCodeMode = proposalsBar?.codeMode !== undefined;
+  const held = useMemo(
+    () =>
+      heldPublishNotices(
+        publishRequests,
+        { codeMode: heldCodeMode, assistant: isAIChatEnabled },
+        askedPublish,
+      ),
+    [publishRequests, heldCodeMode, isAIChatEnabled, askedPublish],
+  );
   const floatingNotices = useMemo(
     () => [
       ...(saveFailedNotice === null ? [] : [saveFailedNotice]),
+      ...held,
       ...proposalNotices,
       ...requestNotices,
     ],
-    [saveFailedNotice, proposalNotices, requestNotices],
+    [saveFailedNotice, held, proposalNotices, requestNotices],
   );
   /*
    * Code mode holds the preview open: what the code changes is seen there,
@@ -2002,6 +2029,7 @@ const ValShellBody = memo(function ValShellBody({
     !navigation.isChangesView &&
     !navigation.isAdeptView &&
     !navigation.isComponentsView &&
+    !navigation.isChecksView &&
     selectionId === null &&
     navigation.currentSourcePath
       ? (navigation.currentSourcePath as SourcePath)
@@ -2057,6 +2085,16 @@ const ValShellBody = memo(function ValShellBody({
   ) : navigation.isAdeptView ? (
     // Unlinked: see VAL_ADEPT_ROUTE.
     <AdeptView />
+  ) : navigation.isChecksView ? (
+    // The project's checks: run on this machine in local development, on
+    // Val's platform for a hosted app. See VAL_CHECKS_ROUTE.
+    <ChecksView
+      access={{
+        // Code mode is offered where `</>` is: see `mayChangeCodeWithAssistant`.
+        codeMode: proposalsBar?.codeMode !== undefined,
+        assistant: isAIChatEnabled,
+      }}
+    />
   ) : navigation.isComponentsView ? (
     // EXPERIMENTAL: see VAL_COMPONENTS_ROUTE. The components themselves are
     // the `stage`, in the preview's place; this is the Content pane beside it.
@@ -2406,6 +2444,19 @@ const ValShellBody = memo(function ValShellBody({
                 })}
                 historyActive={navigation.isHistoryView}
                 onOpenHistory={() => navigation.navigate(VAL_HISTORY_ROUTE)}
+                /*
+                 * Checks run on the developer's machine in local development,
+                 * and on Val's platform for a hosted app. Not in the demo, whose
+                 * server runs in the tab.
+                 */
+                checks={
+                  (mode === "fs" || mode === "http") && demo === null
+                    ? {
+                        active: navigation.isChecksView,
+                        onOpen: () => navigation.navigate(VAL_CHECKS_ROUTE),
+                      }
+                    : undefined
+                }
                 // In the demo the page has only the Studio's own errors to show (its
                 // server has no full check), so the button is there while it has some.
                 onOpenValidate={

@@ -524,6 +524,12 @@ export default defineConfig({
             // fixtures need a content host, which only the proxy-mode copy has.
             env: {
               VAL_E2E_FIXTURES: "true",
+              // The Studio's Run now launches a browser from the app's own
+              // server (`e2e/tanstack/checks.spec.ts`): this one, where it is
+              // not Playwright's own.
+              ...(PREINSTALLED_CHROMIUM !== undefined
+                ? { VAL_CHECK_CHROMIUM: PREINSTALLED_CHROMIUM }
+                : {}),
               VAL_E2E_STORE: externalStoreFile("fs"),
             },
           },

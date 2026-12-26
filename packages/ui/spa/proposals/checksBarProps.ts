@@ -45,6 +45,12 @@ export type ChecksBarViewProps = {
   pageRetry: PageRetry;
   /** Runs the typecheck and lint again; `null` when that cannot help. */
   onRetryChecks: (() => void) | null;
+  /**
+   * "Keep this as a check": the page check passed, so what it looked at can
+   * be kept as a `*.check.ts` that runs before every publish. `null` when
+   * there is no passing page check of this proposal to keep.
+   */
+  onKeepAsCheck: (() => void) | null;
 };
 
 /** Where the checks are, as their stores hold them. */
@@ -61,6 +67,8 @@ export type ChecksBarActions = {
   retryPageCheck: () => void;
   /** Typecheck and lint what is staged again. */
   retryChecks: () => void;
+  /** Sends a message as the person, asking for a passing page check to be kept as a check. */
+  onKeepAsCheck: (summary: string) => void;
 };
 
 /**
@@ -98,7 +106,27 @@ export function checksBarProps(
         ? { status: "available", run: actions.retryPageCheck }
         : { status: canRun },
     onRetryChecks: typecheckRetryable ? actions.retryChecks : null,
+    onKeepAsCheck:
+      page.status === "done" &&
+      page.name === proposalName &&
+      page.notShown === undefined &&
+      page.report.status === "pass"
+        ? () => actions.onKeepAsCheck(page.report.summary)
+        : null,
   };
+}
+
+/**
+ * What "Keep this as a check" sends as the person: the page check's
+ * judgement, made once in this tab, written down as a script that runs
+ * before every publish (decision 16 of the checks plan in valbuild/home).
+ */
+export function keepAsCheckMessage(summary: string): string {
+  return [
+    "Keep what the page check just saw as a check, so it is checked again before every publish.",
+    `It saw: ${summary}`,
+    "Write it as a *.check.ts file with @valbuild/checks, beside the route it checks: open the page, and assert what the page check looked at, by role and visible text rather than by classes. Keep it short. Then run it with run_checks.",
+  ].join("\n\n");
 }
 
 function typecheckStatus(

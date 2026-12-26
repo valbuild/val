@@ -293,7 +293,7 @@ export function initValMcp(
         return {
           status: "ok",
           tools: setup.tools,
-          ctx: { auth: null, sessionId },
+          ctx: { auth: null, sessionId, siteUrl: requestOrigin(request) },
         };
       }
 
@@ -419,6 +419,17 @@ function refuseUnsafeRequest(
 }
 
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+/** The origin the request was addressed to: the app's own address. */
+function requestOrigin(request: Request): string | null {
+  try {
+    const url = new URL(request.url);
+    const host = requestHost(request);
+    return host ? `${url.protocol}//${host}` : url.origin;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Which host the request was addressed to, as `hostname:port`.

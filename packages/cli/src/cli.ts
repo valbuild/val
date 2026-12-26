@@ -14,6 +14,7 @@ import { ciReport } from "./ciReport";
 import { errors } from "./errors";
 import { logs } from "./logs";
 import { checkBuildTools } from "./checkBuildTools";
+import { check } from "./check";
 import { decideCliAction, fullHelp } from "./help";
 
 async function main(): Promise<void> {
@@ -129,6 +130,15 @@ async function main(): Promise<void> {
       search: {
         type: "string",
       },
+      headed: {
+        type: "boolean",
+      },
+      trace: {
+        type: "boolean",
+      },
+      envFile: {
+        type: "string",
+      },
     },
     hardRejection: false,
   });
@@ -158,6 +168,17 @@ async function main(): Promise<void> {
 
   const { command } = action;
   switch (command) {
+    case "check":
+      return check({
+        root: flags.root,
+        url: flags.url,
+        names: action.args ?? [],
+        headed: flags.headed,
+        trace: flags.trace,
+        watch: flags.watch,
+        envFile: flags.envFile,
+        remote: flags.remote,
+      });
     case "list-unused-files":
       if (flags.fix || flags.noEslint) {
         return error(

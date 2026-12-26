@@ -665,7 +665,13 @@ inside a component and a single linked object, all rendered by
 Studio's canvas (`e2e/tanstack/componentEditor.spec.ts`), with a preview
 route of their own in `src/routes/val-preview.tsx`, which the Studio's
 Components view (`/val/components`, `e2e/tanstack/componentsView.spec.ts`)
-renders them through, one of them named with `.component(load, { name })`. And
+renders them through, one of them named with `.component(load, { name })`; and
+checks (`@valbuild/checks`): `*.check.ts` files beside their routes (the route
+generator's `routeFileIgnorePattern` skips `.check.ts` as it does `.val.ts`),
+a `failOnConsole` one, a signed-in one against `_site.dashboard.tsx` through a
+named `signIn` reading `.env.checks`, and `checks.pages` in `val.config.ts`,
+all run by `val check` from `e2e/tanstack/checks.spec.ts`, which also drives
+the local Studio's Checks view (`/val/checks`). And
 `.external(label, "public")` on a record (`src/content/products.val.ts`), with an in-memory adapter in
 `src/val/external.ts`, read by `/products` with `useVal` and `useValKey` and
 referred to with `s.keyOf()` from `src/content/shop.val.ts`

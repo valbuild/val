@@ -325,15 +325,130 @@ const Preparation = z.object({
 });
 export type ProposalPreparation = z.infer<typeof Preparation>;
 const TypecheckAnswer = z.object({ typecheck: TypecheckJson });
+/**
+ * "Publish when checks pass" on a proposal, as content keeps it (valbuild/home
+ * `docs/plans/checks.md`, decision 9). `passed`: the person who set it
+ * publishes, from their Studio.
+ */
+const ChecksWait = z.object({
+  state: z.enum([
+    "waiting",
+    "passed",
+    "failed",
+    "saved",
+    "cancelled",
+    "published",
+  ]),
+  by: z.string(),
+  byMe: z.boolean(),
+  since: z.string(),
+  message: z.string().nullable(),
+});
+export type ChecksWaitJson = z.infer<typeof ChecksWait>;
+
+/**
+ * The `checks` merge check's own part (valbuild/home `docs/plans/checks.md`,
+ * phase 3): what the Publish dialog shows of the site's checks, and may
+ * offer. See content's `ChecksGateJson`.
+ */
+const ChecksGate = z.object({
+  state: z.enum([
+    "not-run",
+    "queued",
+    "running",
+    "comparing",
+    "done",
+    "could-not-run",
+    "out-of-runs",
+    "none",
+  ]),
+  suite: z.string().nullable(),
+  reason: z.string().nullable(),
+  queue: z.object({ ahead: z.number(), seconds: z.number() }).nullable(),
+  summary: z.object({
+    passed: z.number(),
+    failed: z.number(),
+    flaky: z.number(),
+    notRun: z.number(),
+    total: z.number(),
+  }),
+  failing: z.array(
+    z.object({
+      name: z.string(),
+      run: z.string(),
+      message: z.string(),
+      screenshot: z.string().nullable(),
+      onSite: z.enum(["passed", "failed", "none"]),
+      verdict: z.enum(["blocks", "already-failing"]),
+      writes: z.boolean(),
+    }),
+  ),
+  notRun: z.array(z.string()),
+  removed: z.array(z.string()),
+  runsBackAt: z.string().nullable(),
+  overrides: z.boolean(),
+  canPublishAnyway: z.boolean(),
+  canSkipWait: z.boolean(),
+  overriders: z.array(z.string()),
+  owners: z.array(z.string()),
+  // Who can act on a failing check, for Ask; never the person reading.
+  askable: z
+    .array(
+      z.object({
+        profileId: z.string(),
+        name: z.string(),
+        role: z.enum(["owner", "developer"]),
+      }),
+    )
+    .default([]),
+  wait: ChecksWait.nullable(),
+});
+export type ChecksGateJson = z.infer<typeof ChecksGate>;
+
+/**
+ * A site publish's checks before its seal (valbuild/home
+ * `docs/plans/checks.md`, decision 13): where they are, and the failure as
+ * the Publish dialog shows it. See content's `PublishChecksJson`.
+ */
+const PublishChecks = z.object({
+  job: z.string(),
+  state: z.enum([
+    "checking",
+    "waiting",
+    "passed",
+    "skipped",
+    "anyway",
+    "cancelled",
+    "moved",
+    "ended",
+  ]),
+  message: z.string().nullable(),
+  // A gate this Studio cannot read is shown as its message alone.
+  gate: ChecksGate.nullable().catch(null),
+  answeredBy: z.string().nullable(),
+  waitingSince: z.string().nullable(),
+  movesAt: z.string().nullable(),
+});
+export type PublishChecksJson = z.infer<typeof PublishChecks>;
+export type PublishChecksAnswer = "publish-anyway" | "cancel" | "run-again";
+
 const MergeCheck = z.object({
   id: z.string(),
   ok: z.boolean(),
   message: z.string(),
   /** What clears it, when something here does. Unknown actions are none. */
   action: z
-    .enum(["update-from-site", "compute-lockfile", "typecheck", "build"])
+    .enum([
+      "update-from-site",
+      "compute-lockfile",
+      "typecheck",
+      "build",
+      "run-checks",
+    ])
     .optional()
     .catch(undefined),
+  /** The `checks` check's own part; one this Studio cannot read is none. */
+  checks: ChecksGate.optional().catch(undefined),
 });
 export type MergeCheckJson = z.infer<typeof MergeCheck>;
 const MergeChecksAnswer = z.object({
@@ -744,6 +859,28 @@ export type ProposalsClient = {
     name: string,
   ): Promise<{ checks: MergeCheckJson[]; canMerge: boolean }>;
   /**
+   * "Publish when checks pass" (valbuild/home `docs/plans/checks.md`,
+   * decision 9), for what the proposal has saved now. How it stands is in
+   * the `checks` merge check's `checks.wait`.
+   */
+  setChecksWait(name: string): Promise<ChecksWaitJson | null>;
+  /** Cancel it: nothing is published. */
+  cancelChecksWait(name: string): Promise<boolean>;
+  /**
+   * A site publish's checks before its seal, by its job: what the Studio
+   * that published shows while they run or a failure waits. Reading them is
+   * also how Val Build knows the editor is still there.
+   */
+  publishChecks(job: string): Promise<PublishChecksJson>;
+  /**
+   * Answer a site publish's failing checks: Publish anyway (only for those
+   * who hold Publish past failing checks), Cancel, or Run again.
+   */
+  answerPublishChecks(
+    job: string,
+    answer: PublishChecksAnswer,
+  ): Promise<PublishChecksJson>;
+  /**
    * What it holds of the project's files -- every path its saves and
    * stagings wrote, `null` for a delete -- and what is staged. Over the
    * site's source, the proposal's project. valbuild/home
@@ -958,6 +1095,31 @@ export function createProposalsClient(options: {
     retrySetup: (name) => one(`${at(name)}/setup/retry`, "POST", {}),
     mergeChecks: async (name) =>
       MergeChecksAnswer.parse(await call(`${at(name)}/merge-checks`, "GET")),
+    setChecksWait: async (name) =>
+      z
+        .object({ wait: ChecksWait.nullable() })
+        .parse(await call(`${at(name)}/checks-wait`, "POST", {})).wait,
+    cancelChecksWait: async (name) =>
+      z
+        .object({ cancelled: z.boolean() })
+        .parse(await call(`${at(name)}/checks-wait/cancel`, "POST", {}))
+        .cancelled,
+    publishChecks: async (job) =>
+      z
+        .object({ checks: PublishChecks })
+        .parse(
+          await call(`/publish-jobs/${encodeURIComponent(job)}/checks`, "GET"),
+        ).checks,
+    answerPublishChecks: async (job, answer) =>
+      z
+        .object({ checks: PublishChecks })
+        .parse(
+          await call(
+            `/publish-jobs/${encodeURIComponent(job)}/checks-answer`,
+            "POST",
+            { answer },
+          ),
+        ).checks,
     files: async (name) =>
       FilesAnswer.parse(await call(`${at(name)}/files`, "GET")),
     stageFiles: async (name, files, message, basedOn) => {

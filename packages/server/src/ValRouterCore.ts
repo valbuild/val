@@ -1,4 +1,9 @@
 import { Internal } from "@valbuild/core";
+import {
+  isReadOnlySession,
+  readOnlyRefusal,
+  readSession,
+} from "./readOnlySession";
 import { resolveRedirectTo } from "./redirectTo";
 import { refuseUnsafeRequest } from "./requestGuard";
 import {
@@ -80,6 +85,12 @@ export function createValRequestHandler<Res>(
     }
 
     const path = url.pathname.slice(route.length);
+    // A read-only session (a run of the site's checks) reads what a draft
+    // page reads, and nothing of the Studio's: `readOnlySession.ts`.
+    const readOnly = refuseReadOnlySession(valServer, req, path);
+    if (readOnly !== null) {
+      return convert(readOnly);
+    }
     if (path === QUICK_PREVIEW_SERVICE_WORKER_PATH) {
       /*
        * The quick preview worker (`quickPreview.ts` in
@@ -446,6 +457,37 @@ function zodErrorResult(
   };
 }
 
+/**
+ * A cookie's whole value. The one way to read it: what decides that a session
+ * is read-only and what then signs it in must never read two different ones.
+ */
+function cookieOf(req: Request, name: string): string | undefined {
+  const cookie = req.headers
+    ?.get("Cookie")
+    ?.split("; ")
+    .find((part) => part.startsWith(`${name}=`));
+  return cookie === undefined
+    ? undefined
+    : decodeURIComponent(cookie.slice(name.length + 1));
+}
+
+/** The refusal for a read-only session's request, or null. */
+function refuseReadOnlySession(
+  server: object,
+  req: Request,
+  path: string,
+): ValServerGenericResult | null {
+  const cookie = cookieOf(req, "val_session");
+  if (cookie === undefined) {
+    return null;
+  }
+  const auth = readSession(server, cookie);
+  if (auth === null || !isReadOnlySession(auth)) {
+    return null;
+  }
+  return readOnlyRefusal(path, req.method ?? "GET");
+}
+
 // TODO: is this naive implementation is too naive?
 /** The declared headers, by name; `Headers.get` is case-insensitive. */
 function getHeaders(
@@ -479,12 +521,8 @@ function getCookies<
     }>
   | z.ZodSafeParseError<Record<string, string>> {
   const input: Record<string, string> = {};
-  const cookieParts = req.headers?.get("Cookie")?.split("; ");
   for (const name of Object.keys(cookiesDef)) {
-    const cookie = cookieParts?.find((cookie) => cookie.startsWith(`${name}=`));
-    const value = cookie
-      ? decodeURIComponent(cookie?.split("=")[1])
-      : undefined;
+    const value = cookieOf(req, name);
     if (value) {
       input[name.trim()] = value;
     }

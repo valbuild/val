@@ -226,6 +226,9 @@ importers:
       '@types/react-dom':
         specifier: 19.2.5
         version: 19.2.5(@types/react@19.2.18)
+      '@valbuild/checks':
+        specifier: workspace:*
+        version: link:../../packages/checks
       '@valbuild/cli':
         specifier: workspace:*
         version: link:../../packages/cli
@@ -248,8 +251,24 @@ importers:
         specifier: ^8.0.0
         version: 8.2.2(@types/node@26.4.0)(esbuild@0.28.2)(jiti@2.7.0)(less@4.5.1)(terser@5.46.0)(tsx@4.23.12)(yaml@2.9.0)
 
+  packages/checks:
+    dependencies:
+      sucrase:
+        specifier: ^3.35.1
+        version: 3.35.1
+    devDependencies:
+      '@types/jest':
+        specifier: ^30.0.0
+        version: 30.0.0
+      playwright:
+        specifier: 1.62.1
+        version: 1.62.1
+
   packages/cli:
     dependencies:
+      '@valbuild/checks':
+        specifier: workspace:*
+        version: link:../checks
       '@valbuild/core':
         specifier: workspace:*
         version: link:../core
@@ -467,6 +486,9 @@ importers:
       '@types/jest':
         specifier: ^30.0.0
         version: 30.0.0
+      '@valbuild/checks':
+        specifier: workspace:*
+        version: link:../checks
       prettier:
         specifier: ~3.8.5
         version: 3.8.5
@@ -583,6 +605,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@valbuild/checks':
+        specifier: workspace:*
+        version: link:../checks
       '@valbuild/core':
         specifier: workspace:*
         version: link:../core

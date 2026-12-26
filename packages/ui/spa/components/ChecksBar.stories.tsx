@@ -26,6 +26,7 @@ const meta: Meta<typeof ChecksBarView> = {
     onFixIt: () => {},
     pageRetry: { status: "available", run: () => {} },
     onRetryChecks: () => {},
+    onKeepAsCheck: null,
   } satisfies ChecksBarViewProps,
 };
 export default meta;
@@ -80,6 +81,8 @@ export const Passed: Story = {
     typecheck: { status: "ok" },
     lint: { status: "ok" },
     page: { status: "ok" },
+    // The page check passed: what it saw can be kept as a check.
+    onKeepAsCheck: () => {},
   },
 };
 

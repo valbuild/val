@@ -282,7 +282,17 @@ export type ContentPublishApi = {
     };
   };
   "/publish-requests/:requestId": {
-    GET: { res: { request: PublishRequestStatus } };
+    GET: {
+      res: {
+        request: PublishRequestStatus;
+        /**
+         * The job's checks before its seal, while they run or wait for the
+         * editor (valbuild/home `docs/plans/checks.md`, decision 13). Absent
+         * from a content service from before them.
+         */
+        checks?: PublishRequestChecks | null;
+      };
+    };
   };
   "/publish-jobs/next": {
     POST: { body: { tab: string }; res: { job: PublishTabJob | null } };
@@ -400,9 +410,19 @@ export type PublishProblem = {
  * own, or a newer one that contains it; `failed` names what the editor can do.
  * The same shape as `RequestStatus` in `utils/jobPlan.ts`, which decides it.
  */
+/**
+ * A site publish's checks before its seal, beside its status: where they
+ * are, and the job they hold, whose checks the Studio reads and answers.
+ */
+export type PublishRequestChecks = {
+  job: string;
+  state: "checking" | "waiting";
+};
+
 export type PublishRequestStatus =
   | { kind: "queued" }
-  | { kind: "publishing" }
+  /** `checks`: the site's checks run on it, or one failed and it waits. */
+  | { kind: "publishing"; checks?: PublishRequestChecks }
   | { kind: "live"; commit: string }
   | {
       kind: "failed";

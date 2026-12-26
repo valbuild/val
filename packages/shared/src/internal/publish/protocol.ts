@@ -3,6 +3,7 @@ import { fromError } from "zod-validation-error";
 import {
   ContentPublishApi,
   PublishProblem,
+  PublishRequestChecks,
   PublishRequestStatus,
   PublishState,
   PublishTabJob,
@@ -362,7 +363,7 @@ export const parseProjectSource = (body: unknown): ProjectSourceResponse =>
  * the copy in `contentApi.ts`, so a copy brought up to date fails to compile
  * here until these follow it.
  */
-export type { PublishRequestStatus, PublishTabJob };
+export type { PublishRequestChecks, PublishRequestStatus, PublishTabJob };
 
 export type PressResponse =
   ContentPublishApi["/publish-requests"]["POST"]["res"];
@@ -383,9 +384,17 @@ export type JobCancelResponse =
 export type JobDiscardResponse =
   ContentPublishApi["/publish-jobs/:jobId/discard"]["POST"]["res"];
 
+const publishRequestChecks: z.ZodType<PublishRequestChecks> = z.object({
+  job: z.string(),
+  state: z.enum(["checking", "waiting"]),
+});
+
 const requestStatus: z.ZodType<PublishRequestStatus> = z.union([
   z.object({ kind: z.literal("queued") }),
-  z.object({ kind: z.literal("publishing") }),
+  z.object({
+    kind: z.literal("publishing"),
+    checks: publishRequestChecks.optional(),
+  }),
   z.object({ kind: z.literal("live"), commit: z.string() }),
   z.object({
     kind: z.literal("failed"),
@@ -419,6 +428,8 @@ const pressResponse: z.ZodType<PressResponse> = z.object({
 });
 const requestStatusResponse: z.ZodType<RequestStatusResponse> = z.object({
   request: requestStatus,
+  // A state this Studio does not know is no checks to show.
+  checks: publishRequestChecks.nullable().optional().catch(undefined),
 });
 // `/next`, `/prepare` and `/steps` all answer with the job as it now is.
 const jobResponse: z.ZodType<JobStepResponse> = z.object({

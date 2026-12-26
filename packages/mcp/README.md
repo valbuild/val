@@ -44,6 +44,18 @@ Writing:
 | `remove_image_gallery_entry` | drop an image from an `s.imagedir()` gallery        |
 | `upload_image`               | add one — see below                                 |
 
+Checks (local development only, in this release):
+
+| Tool                |                                                                                                      |
+| ------------------- | ---------------------------------------------------------------------------------------------------- |
+| `run_checks`        | run the project's checks (`*.check.ts` and `checks.pages`) in a real browser against the running app |
+| `get_check_results` | the last run, whether `run_checks`, `npx val check` or the Studio ran it                             |
+
+They run in the developer's own Playwright, as `npx val check` does (see
+`@valbuild/checks`), against the address the MCP request reached unless `url`
+says otherwise. A sign-in's secrets come from the file `VAL_CHECK_ENV_FILE`
+names.
+
 Every write is validated against the schema before it is stored, and refused
 rather than saved broken. A patch lands unpublished, exactly where the Studio
 puts an edit, so a human still reviews and publishes it.

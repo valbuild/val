@@ -693,6 +693,8 @@ export type ShellProps = {
   historyActive?: boolean;
   /** Go to it. */
   onOpenHistory?: () => void;
+  /** See `TopBar`'s `checks`. */
+  checks?: { active: boolean; onOpen: () => void };
   /** See `TopBar`'s `onOpenValidate`. */
   onOpenValidate?: () => void;
   /** See `TopBar`'s `upgrade`; on a phone, a row in the account sheet. */
@@ -970,6 +972,7 @@ const ShellFrame = memo(function ShellFrame({
   historyEnabled = false,
   historyActive = false,
   onOpenHistory,
+  checks,
   onOpenValidate,
   upgrade,
   versions,
@@ -2895,6 +2898,7 @@ const ShellFrame = memo(function ShellFrame({
               historyEnabled={historyEnabled}
               historyActive={historyActive}
               onOpenHistory={onOpenHistory}
+              checks={checks}
               onOpenValidate={onOpenValidate}
               upgrade={upgrade}
               validateActive={validateActive}

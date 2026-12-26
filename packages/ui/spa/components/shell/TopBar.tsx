@@ -8,6 +8,7 @@ import {
   GitCompare,
   History,
   Link2,
+  ListChecks,
   LucideIcon,
   Menu,
   PanelRight,
@@ -205,6 +206,12 @@ export type TopBarProps = {
   /** Go to the history page. A navigation, not a panel toggle. */
   onOpenHistory?: () => void;
   /**
+   * The Checks page (`VAL_CHECKS_ROUTE`): the project's checks, run on this
+   * machine. Only where they can run, which is local development (fs mode);
+   * absent elsewhere, so there is no button that opens an apology.
+   */
+  checks?: { active: boolean; onOpen: () => void };
+  /**
    * Go to the Validate page. Shown in every mode: every mode has something to
    * validate. Absent in stories and embeds that do not route.
    */
@@ -349,6 +356,7 @@ export function TopBar({
   historyEnabled = false,
   historyActive = false,
   onOpenHistory,
+  checks,
   onOpenValidate,
   upgrade,
   validateActive = false,
@@ -693,6 +701,15 @@ export function TopBar({
             onClick={onOpenHistory ?? (() => undefined)}
           >
             <History size={16} />
+          </IconButton>
+        )}
+        {checks !== undefined && !isMobile && (
+          <IconButton
+            label="Checks"
+            active={checks.active}
+            onClick={checks.onOpen}
+          >
+            <ListChecks size={16} />
           </IconButton>
         )}
         {/*

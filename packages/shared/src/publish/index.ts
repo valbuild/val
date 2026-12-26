@@ -63,6 +63,7 @@ export {
   MergePrepareAnswer,
   createStudioJobClient,
   isMergeChange,
+  type PastChecks,
   type PreparedJob,
   type StudioJobClient,
 } from "./jobClient";

@@ -17,6 +17,7 @@ import type {
 } from "./defineTool";
 import { readTools } from "./readTools";
 import { writeTools } from "./writeTools";
+import { checksTools } from "./checks";
 import { codeTools } from "./codeTools";
 import {
   VAL_SCOPE_READ,
@@ -66,6 +67,7 @@ export function createValTools(
     ...readTools(),
     ...writeTools(),
     ...codeTools(),
+    ...checksTools(),
     ...extraTools,
   ];
   /*

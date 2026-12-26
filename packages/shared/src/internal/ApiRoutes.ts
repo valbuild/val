@@ -15,6 +15,12 @@ import { SourcePath } from "./zod/SourcePath";
 import { SerializedSchema } from "./zod/SerializedSchema";
 import { ValCommit } from "./zod/ValCommit";
 import { ValDeployment } from "./zod/ValDeployment";
+import {
+  CheckRunJson,
+  LocalChecksStateJson,
+  PlatformChecksJson,
+  PlatformSuiteJson,
+} from "./zod/CheckRun";
 import { ModuleVersionSchema, ProjectVersionSchema } from "./content/version";
 
 /** An `EntryVersion` on the wire. */
@@ -2103,6 +2109,205 @@ export const Api = {
    * schema and its local files against their bytes, on the content the caller
    * is looking at. See `docs/plans/studio-validate.md`.
    */
+  /**
+   * The project's checks, and their last run, for the Studio's Checks view.
+   * Answered by a local (fs mode) server only: checks run on the developer's
+   * machine, in their own Playwright. 501 anywhere else.
+   */
+  "/checks": {
+    GET: {
+      req: {
+        headers: { [VAL_STUDIO_HEADER]: z.string().optional() },
+      },
+      res: z.union([
+        z.object({ status: z.literal(200), json: LocalChecksStateJson }),
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+      ]),
+    },
+  },
+  /**
+   * The checks on Val's platform, for a hosted app's Studio (proxy mode):
+   * each check's latest result where this app is (the site, or the proposal
+   * it serves) and on the site, and the latest runs. Asked of Val Build with
+   * the app's key, as the signed-in editor. 501 in any other mode.
+   */
+  "/checks/platform": {
+    GET: {
+      req: {
+        headers: { [VAL_STUDIO_HEADER]: z.string().optional() },
+        cookies: { val_session: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.object({
+            /** Where this app is: the site, or the proposal it serves. */
+            target: z.union([
+              z.object({ kind: z.literal("site") }),
+              z.object({ kind: z.literal("proposal"), name: z.string() }),
+            ]),
+            checks: PlatformChecksJson,
+          }),
+        }),
+        unauthorizedResponse,
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+        z.object({ status: z.literal(502), json: GenericError }),
+      ]),
+    },
+  },
+  /** Run now, or Run again, on Val's platform: answered at once with the run, `running`. */
+  "/checks/platform/run": {
+    POST: {
+      req: {
+        body: z.object({
+          names: z.array(z.string()).optional(),
+          again: z.boolean().optional(),
+          /**
+           * For a proposal's Publish (valbuild/home `docs/plans/checks.md`,
+           * phase 3): the suite the `checks` merge check waits for.
+           */
+          publish: z.boolean().optional(),
+        }),
+        headers: { [VAL_STUDIO_HEADER]: z.string().optional() },
+        cookies: { val_session: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.object({ suite: PlatformSuiteJson }),
+        }),
+        unauthorizedResponse,
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+        z.object({ status: z.literal(502), json: GenericError }),
+      ]),
+    },
+  },
+  /** One run on Val's platform, for the poll after Run now. */
+  "/checks/platform/suite": {
+    GET: {
+      req: {
+        query: { id: onlyOneStringQueryParam },
+        headers: { [VAL_STUDIO_HEADER]: z.string().optional() },
+        cookies: { val_session: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.object({ suite: PlatformSuiteJson }),
+        }),
+        unauthorizedResponse,
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+        z.object({ status: z.literal(502), json: GenericError }),
+      ]),
+    },
+  },
+  /** A failure's screenshot on Val's platform, while it is kept. */
+  "/checks/platform/screenshot": {
+    GET: {
+      req: {
+        query: { run: onlyOneStringQueryParam },
+        cookies: { val_session: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          body: z.instanceof(ReadableStream),
+        }),
+        unauthorizedResponse,
+        notFoundResponse,
+        z.object({ status: z.literal(410), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+        z.object({ status: z.literal(502), json: GenericError }),
+      ]),
+    },
+  },
+  /**
+   * `checks.pages` from `val.config.ts`, resolved against this app's own page
+   * routers: what Val's platform runs as zero-code checks when it runs the
+   * site's checks (`/blog/*` is the first entry of the blog's router). In
+   * every mode, to a signed-in session -- the platform's read-only one
+   * included.
+   */
+  "/checks/pages": {
+    GET: {
+      req: {
+        cookies: { val_session: z.string().optional() },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.object({
+            pages: z.array(
+              z.object({
+                name: z.string(),
+                path: z.string().nullable(),
+                problem: z.string().nullable(),
+              }),
+            ),
+            failOnConsole: z.union([
+              z.boolean(),
+              z.object({
+                allow: z.array(
+                  z.object({ source: z.string(), flags: z.string() }),
+                ),
+              }),
+            ]),
+          }),
+        }),
+        z.object({ status: z.literal(401), json: GenericError }),
+      ]),
+    },
+  },
+  /**
+   * Run Now: run the checks (all, or `names`) against this very app, and
+   * answer when they are done. The address is the request's own origin.
+   */
+  "/checks/run": {
+    POST: {
+      req: {
+        body: z.object({ names: z.array(z.string()).optional() }),
+        headers: {
+          [VAL_STUDIO_HEADER]: z.string().optional(),
+          host: z.string().optional(),
+          origin: z.string().optional(),
+          "x-forwarded-proto": z.string().optional(),
+        },
+      },
+      res: z.union([
+        z.object({
+          status: z.literal(200),
+          json: z.union([
+            z.object({ status: z.literal("ran"), run: CheckRunJson }),
+            z.object({
+              status: z.literal("invalid"),
+              problems: z.array(z.string()),
+            }),
+            z.object({
+              status: z.literal("unknown-names"),
+              message: z.string(),
+              available: z.array(z.string()),
+            }),
+            z.object({
+              status: z.enum(["no-checks", "unreachable", "busy"]),
+              message: z.string(),
+            }),
+            z.object({
+              status: z.literal("no-playwright"),
+              message: z.string(),
+              installCommand: z.string(),
+            }),
+          ]),
+        }),
+        z.object({ status: z.literal(400), json: GenericError }),
+        z.object({ status: z.literal(403), json: GenericError }),
+        z.object({ status: z.literal(501), json: GenericError }),
+      ]),
+    },
+  },
   "/validate": {
     POST: {
       req: {

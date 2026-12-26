@@ -8,6 +8,7 @@ import type { JwtResult } from "./jwt";
 import type { ProbeResult } from "./linkCheck/probeUrl";
 import type { checkModuleForStudio, fixForStudio } from "./studioValidation";
 import type { TypeScriptKit } from "./patch/ts/loadTypeScriptKit";
+import type * as LocalChecks from "./checks/localChecks";
 
 /**
  * What `ValServer` needs from the machine it runs on.
@@ -72,4 +73,11 @@ export type ValServerPlatform = {
     checkModuleForStudio: typeof checkModuleForStudio;
     fixForStudio: typeof fixForStudio;
   };
+  /**
+   * Running the project's checks on this machine, in the developer's own
+   * Playwright: the local Studio's Run now. A dynamic import, so Playwright
+   * and the runner load only when a local server is asked to run checks, and
+   * never reach a production bundle. Absent in a browser.
+   */
+  checks?: () => Promise<typeof LocalChecks>;
 };

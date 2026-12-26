@@ -8,6 +8,12 @@ export const IntegratedServerJwtPayload = z.object({
   token: z.string(),
   org: z.string(),
   project: z.string(),
+  /**
+   * A read-only session: one Val's platform signs for a run of the site's
+   * checks. It reads what a draft page reads and nothing else
+   * (`readOnlySession.ts`).
+   */
+  ro: z.literal(true).optional(),
 });
 export type IntegratedServerJwtPayload = z.infer<
   typeof IntegratedServerJwtPayload
@@ -38,6 +44,8 @@ export type SessionAuth =
       error?: undefined;
       /** When the session runs out, in seconds since the epoch (the JWT's `exp`). */
       exp?: number;
+      /** `ro: true`: refused everything but a draft page's reads. */
+      readOnly?: true;
     }
   | { error: null; id: null };
 
@@ -85,5 +93,9 @@ export function sessionAuth(
     }
     return { error: "Session invalid. You will need to login again." };
   }
-  return { id: verification.data.sub, exp: verification.data.exp };
+  return {
+    id: verification.data.sub,
+    exp: verification.data.exp,
+    ...(verification.data.ro === true ? { readOnly: true } : {}),
+  };
 }

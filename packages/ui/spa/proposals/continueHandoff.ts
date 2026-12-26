@@ -99,3 +99,40 @@ export function codeModeContinuation(
   }
   return `Code mode is on in “${displayName}”. Carry on with what I asked.`;
 }
+
+/**
+ * The message that applies the fix a diagnosis of a failed check offered
+ * (Apply fix, `components/checks/applyFix.ts`), in the proposal
+ * `displayName` -- or `null` when it is not due: the conversation's last
+ * turn was not a diagnosis, or it was carried on already.
+ *
+ * It asks for what the plan's Apply fix is: stage the fix as any code-mode
+ * change is staged, run the failing check again, and when it is still red,
+ * diagnose again with this attempt in mind rather than start over.
+ */
+export function diagnosisContinuation(
+  messages: Said[],
+  displayName: string,
+): string | null {
+  const asked = messages.filter((m) => m.role === "user").at(-1);
+  if (asked === undefined) return null;
+  if (!asked.toolCalls?.some((call) => call.name === "report_diagnosis")) {
+    return null;
+  }
+  return [
+    `Code mode is on in “${displayName}”. Apply the fix from your diagnosis of the failing check.`,
+    "Stage it with edit_file or write_files, as any code change. Change only what the fix needs; if it changes the check rather than the site, say so in one line.",
+    "Then run the check again with run_checks: it waits for the proposal's build. If it still fails, diagnose again with this attempt in mind -- say what the fix missed -- and fix that, or stop and say what a developer should look at.",
+  ].join("\n\n");
+}
+
+/** The message a hand-off carries on with, of either kind, or `null`. */
+export function handoffContinuation(
+  messages: Said[],
+  displayName: string,
+): string | null {
+  return (
+    diagnosisContinuation(messages, displayName) ??
+    codeModeContinuation(messages, displayName)
+  );
+}

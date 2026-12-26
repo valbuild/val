@@ -34,6 +34,7 @@ export * from "./SharedValConfig";
 export * from "./zod/ValCommit";
 export * from "./zod/History";
 export * from "./zod/ValDeployment";
+export * from "./zod/CheckRun";
 export * from "./getSitemapTree";
 export * from "./parseRoutePattern";
 export * from "./getNextAppRouterSourceFolder";

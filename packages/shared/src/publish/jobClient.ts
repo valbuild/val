@@ -26,6 +26,26 @@ import { callJson, publishApiOf } from "./publishClient";
  * the publish proxy, and the prepare through this server's own route, which is
  * the one place a job's sources can be computed.
  */
+/**
+ * How a merge goes past the site's checks (valbuild/home
+ * `docs/plans/checks.md`, phase 3): `anyway`, Publish anyway over a check
+ * that fails in the proposal, for those who hold Publish past failing
+ * checks; `without-waiting`, "Publish without waiting for checks" while they
+ * have not answered. Content records either, and refuses what the person may
+ * not do.
+ */
+export type PastChecks = "anyway" | "without-waiting";
+
+/** The merge's `anyway`: the person's choices, and Publish anyway over the checks. */
+function anywayOf(
+  anyway: "types"[] | undefined,
+  pastChecks: PastChecks | undefined,
+): { anyway?: ("types" | "checks")[] } {
+  const over: ("types" | "checks")[] = [...(anyway ?? [])];
+  if (pastChecks === "anyway") over.push("checks");
+  return over.length > 0 ? { anyway: over } : {};
+}
+
 export type StudioJobClient = {
   /** A press of Publish. Idempotent on `requestId`. */
   press(requestId: string, tab: string): Promise<PressResponse>;
@@ -50,10 +70,16 @@ export type StudioJobClient = {
      * `studio.commitMessage` setting. Absent: content's default.
      */
     commitMessage?: string,
+    /** Past the site's checks: see {@link PastChecks}. */
+    pastChecks?: PastChecks,
   ): Promise<PressResponse>;
   /** Try again: resume a paused queue and press anew. */
   tryAgain(requestId: string, tab: string): Promise<PressResponse>;
-  /** Where a press is. */
+  /**
+   * Where a press is. Asking is also how content knows the editor is still
+   * there for a publish whose checks failed: it waits for them only while
+   * their Studio asks.
+   */
   requestStatus(requestId: string): Promise<PublishRequestStatus>;
   /** A free tab asking for queued work. */
   next(tab: string): Promise<PublishTabJob | null>;
@@ -123,7 +149,14 @@ export function createStudioJobClient(
         await proxy("/publish-requests", "POST", { requestId, tab }),
         "POST /v1/publish-requests",
       ),
-    pressMerge: async (proposal, requestId, tab, anyway, commitMessage) =>
+    pressMerge: async (
+      proposal,
+      requestId,
+      tab,
+      anyway,
+      commitMessage,
+      pastChecks,
+    ) =>
       parsePress(
         /*
          * Through the proposals proxy, not the publish one: the merge is
@@ -136,7 +169,10 @@ export function createStudioJobClient(
           {
             requestId,
             tab,
-            ...(anyway !== undefined && anyway.length > 0 ? { anyway } : {}),
+            ...anywayOf(anyway, pastChecks),
+            ...(pastChecks === "without-waiting"
+              ? { withoutWaiting: true }
+              : {}),
             ...(commitMessage !== undefined && commitMessage.trim() !== ""
               ? { commitMessage }
               : {}),
@@ -149,13 +185,22 @@ export function createStudioJobClient(
         await proxy("/publish-requests/try-again", "POST", { requestId, tab }),
         "POST /v1/publish-requests/try-again",
       ),
-    requestStatus: async (requestId) =>
-      parseRequestStatus(
+    requestStatus: async (requestId) => {
+      const answer = parseRequestStatus(
         await proxy(
           `/publish-requests/${encodeURIComponent(requestId)}`,
           "GET",
         ),
-      ).request,
+      );
+      /*
+       * Its checks before the seal (valbuild/home `docs/plans/checks.md`,
+       * decision 13), carried on the status they belong to: only a publish
+       * still publishing has any.
+       */
+      return answer.request.kind === "publishing" && answer.checks
+        ? { ...answer.request, checks: answer.checks }
+        : answer.request;
+    },
     next: async (tab) =>
       parseJob(
         await proxy("/publish-jobs/next", "POST", { tab }),

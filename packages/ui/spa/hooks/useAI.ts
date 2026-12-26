@@ -44,7 +44,7 @@ const FOLLOW_UP_SETTLE_MS = 500;
 import { useValSystem } from "../stores/react/SystemContext";
 import { latestRender, mintRender } from "../proposals/renders";
 import {
-  codeModeContinuation,
+  handoffContinuation,
   continuationOf,
   markContinued,
   wasContinued,
@@ -74,6 +74,12 @@ import {
   stagedInputsOf,
 } from "../proposals/backgroundChecks";
 import { createCodeClients } from "../proposals/codeClients";
+import { uploadSessionImage } from "../utils/uploadSessionImage";
+import {
+  RUN_CHECKS_TOOL,
+  runChecksTool,
+} from "../components/checks/runChecksTool";
+import { platformRunClient } from "../components/checks/platformRun";
 import { studioCodeToolDeps } from "../proposals/studioCodeTools";
 import type {
   AIChatHandle,
@@ -3309,6 +3315,35 @@ export function useAI(
               return upload(file);
             },
           }).then((answer) => answerToolCall(messageId, toolCallId, answer));
+        } else if (message.name === RUN_CHECKS_TOOL.name) {
+          // After Apply fix: the checks again, in Val's browsers, once the
+          // proposal's build has the fix (`components/checks/runChecksTool.ts`).
+          const toolCallId = message.toolCallId;
+          const messageId = message.id;
+          const proposalName = currentProposalRef.current?.name ?? null;
+          if (proposalName === null) {
+            answerToolCall(messageId, toolCallId, {
+              result: {
+                success: false,
+                error:
+                  "Checks run in a proposal: on the site there is nothing staged to check.",
+              },
+              isError: true,
+            });
+          } else {
+            void runChecksTool(message.arguments, {
+              readProposal: () => codeClients.proposals.get(proposalName),
+              build: async () => {
+                const outcome = await proposalBuildControl(
+                  proposalBuildRef.current,
+                ).start();
+                return outcome.status === "failed"
+                  ? { error: outcome.message }
+                  : null;
+              },
+              client: platformRunClient(valClient),
+            }).then((answer) => answerToolCall(messageId, toolCallId, answer));
+          }
         } else if (message.name === "quick_preview") {
           // Shown in the shell's canvas, which registered it.
           const toolCallId = message.toolCallId;
@@ -4146,39 +4181,17 @@ export function useAI(
         sessionIdRef.current = sid;
         setCurrentSessionId(sid);
       }
-      const headers: Record<string, string> = {
-        "Content-Type": file.type || "application/octet-stream",
-        "Content-Length": String(file.size),
-      };
-      if (contentAuthNonce) {
-        headers["x-val-auth-nonce"] = contentAuthNonce;
-      }
-      const queryParams = new URLSearchParams();
-      queryParams.set("sessionid", encodeURIComponent(sid));
       // A chat that starts with an image is created by this upload.
-      if (sharedProposalNameRef.current !== null) {
-        queryParams.set("proposal", sharedProposalNameRef.current);
-      }
-      queryParams.set("width", encodeURIComponent(readRes.width || 0));
-      queryParams.set("height", encodeURIComponent(readRes.height || 0));
-      queryParams.set(
-        "mimetype",
-        encodeURIComponent(
-          readRes.mimeType || file.type || "application/octet-stream",
-        ),
-      );
-      const res = await fetch(
-        `${contentBaseUrl}/ai/images?${queryParams.toString()}`,
-        {
-          method: "POST",
-          headers,
-          body: await file.arrayBuffer(),
-        },
-      );
-      if (!res.ok) {
-        throw new Error(`Upload failed: ${res.status} ${res.statusText}`);
-      }
-      const body = (await res.json()) as { key: string };
+      const body = await uploadSessionImage({
+        contentBaseUrl,
+        contentAuthNonce: contentAuthNonce ?? null,
+        sessionId: sid,
+        proposal: sharedProposalNameRef.current,
+        body: file,
+        width: readRes.width || 0,
+        height: readRes.height || 0,
+        mimeType: readRes.mimeType || file.type || "application/octet-stream",
+      });
       // Not if another chat was opened while it uploaded: the URL and the
       // tray are that chat's now.
       if (sessionIdRef.current === sid) bornNow(sid);
@@ -5238,7 +5251,7 @@ export function useAI(
             withoutContinuation(window.location.href),
           );
           if (proposal === null) return;
-          const text = codeModeContinuation(messages, proposal.displayName);
+          const text = handoffContinuation(messages, proposal.displayName);
           if (text !== null) chatRef.current?.sendUserMessage(text);
         });
       }

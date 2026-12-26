@@ -128,7 +128,8 @@ import {
   type CommitOutcome,
 } from "../../proposals/commitProposal";
 import { buildOnTheirPush } from "../../proposals/buildOnTheirPush";
-import { StudioPublishError } from "@valbuild/shared/publish";
+import { StudioPublishError, type PastChecks } from "@valbuild/shared/publish";
+import { usePublishChecks } from "./usePublishChecks";
 import { urlOf } from "@valbuild/shared/internal";
 import { formatRelativeTime } from "../../utils/formatRelativeTime";
 import {
@@ -257,7 +258,10 @@ export function useProposalsBar({
   onCompare,
   owners = [],
   projectUrl = null,
+  assistant = false,
 }: {
+  /** The assistant is on here: Diagnose with AI under a failing check needs it. */
+  assistant?: boolean;
   /** Changes made since the last save: the Save button's count. */
   unsaved: number;
   /**
@@ -1162,6 +1166,22 @@ export function useProposalsBar({
       });
     }
   }, [client, here, currentJson?.changes, unsaved]);
+  /**
+   * The merge checks again, without the dialog saying it is checking: what
+   * the site's checks need while they run (`usePublishChecks`).
+   */
+  const refreshChecks = useCallback(async () => {
+    if (here === null) return null;
+    try {
+      const { checks } = await client.mergeChecks(here.name);
+      setPublishState((now) =>
+        now.kind === "ready" ? { ...now, checks } : now,
+      );
+      return checks;
+    } catch {
+      return null;
+    }
+  }, [client, here]);
 
   /*
    * "Update from the site" (step 8.2): the site's changes since the proposal
@@ -1506,54 +1526,58 @@ export function useProposalsBar({
     [refusedPublish],
   );
 
-  const runPublish = useCallback(async () => {
-    if (here === null) return;
-    const name = here.name;
-    /*
-     * A page that cannot run the bundler -- an iPhone, never cross-origin
-     * isolated -- hands the build to a builder tab, as the site's Publish
-     * does (`publish/handoff.ts`), and the tab has to open in the tap,
-     * before anything here awaits. So a proposal with unsaved changes is
-     * saved first, and Publish asks for a second tap.
-     */
-    const needsBuild = mergeNeedsBuild(currentJson);
-    if (unsaved > 0) {
-      const checks = publishState.kind === "ready" ? publishState.checks : [];
-      setPublishState({ kind: "publishing", step: "saving" });
-      const failed = await save();
-      if (failed !== null) {
-        setPublishState({ kind: "failed", message: failed });
-        return;
+  const runPublish = useCallback(
+    async (pastChecks?: PastChecks) => {
+      if (here === null) return;
+      const name = here.name;
+      /*
+       * A page that cannot run the bundler -- an iPhone, never cross-origin
+       * isolated -- hands the build to a builder tab, as the site's Publish
+       * does (`publish/handoff.ts`), and the tab has to open in the tap,
+       * before anything here awaits. So a proposal with unsaved changes is
+       * saved first, and Publish asks for a second tap.
+       */
+      const needsBuild = mergeNeedsBuild(currentJson);
+      if (unsaved > 0) {
+        const checks = publishState.kind === "ready" ? publishState.checks : [];
+        setPublishState({ kind: "publishing", step: "saving" });
+        const failed = await save();
+        if (failed !== null) {
+          setPublishState({ kind: "failed", message: failed });
+          return;
+        }
+        // Only a merge that builds needs the tab, and so the second tap.
+        if (!canBuildHere() && needsBuild) {
+          setPublishState({
+            kind: "ready",
+            checks,
+            changes: (currentJson?.changes ?? 0) + unsaved,
+            unsaved: 0,
+            note: "Saved. Press Publish again: on this device the site is built in a new tab.",
+          });
+          return;
+        }
       }
-      // Only a merge that builds needs the tab, and so the second tap.
-      if (!canBuildHere() && needsBuild) {
-        setPublishState({
-          kind: "ready",
-          checks,
-          changes: (currentJson?.changes ?? 0) + unsaved,
-          unsaved: 0,
-          note: "Saved. Press Publish again: on this device the site is built in a new tab.",
-        });
-        return;
-      }
-    }
-    const commitMessage = publishMessage.current;
-    await pressMerge(() =>
-      publishProposal(name, {
-        needsBuild,
-        ...(commitMessage !== null ? { commitMessage } : {}),
-      }),
-    );
-  }, [
-    currentJson,
-    currentJson?.changes,
-    here,
-    pressMerge,
-    publishProposal,
-    publishState,
-    save,
-    unsaved,
-  ]);
+      const commitMessage = publishMessage.current;
+      await pressMerge(() =>
+        publishProposal(name, {
+          needsBuild,
+          ...(commitMessage !== null ? { commitMessage } : {}),
+          ...(pastChecks !== undefined ? { pastChecks } : {}),
+        }),
+      );
+    },
+    [
+      currentJson,
+      currentJson?.changes,
+      here,
+      pressMerge,
+      publishProposal,
+      publishState,
+      save,
+      unsaved,
+    ],
+  );
 
   /** Try again, after a failure: the failed publish's own, or a new press. */
   const retryPublish = useCallback(async () => {
@@ -1915,6 +1939,25 @@ export function useProposalsBar({
     [offersNewProposal],
   );
 
+  /*
+   * The site's checks in Publish (valbuild/home `docs/plans/checks.md`,
+   * phase 3): started when it opens, followed while they run, and "Publish
+   * when checks pass" followed after it closes.
+   */
+  const publishChecks = usePublishChecks({
+    proposals: client,
+    name: here?.name ?? null,
+    open: dialog === "publish",
+    checks: publishState.kind === "ready" ? publishState.checks : null,
+    refreshChecks,
+    publish: () => void runPublish(),
+    openPublish: () => {
+      openDialog("publish");
+      void loadChecks();
+    },
+    assistant,
+  });
+
   const siteName = config?.project?.split("/")[1] ?? null;
   const upgrade = useUpgrade({
     enabled: state.status !== "off",
@@ -2100,7 +2143,7 @@ export function useProposalsBar({
             : {})}
           {...(siteName !== null ? { siteName } : {})}
           state={dialogState}
-          onPublish={() => void runPublish()}
+          onPublish={(past) => void runPublish(past)}
           onRetry={() => {
             if (publishState.kind !== "error") return void retryPublish();
             const checkId = publishState.update?.checkId;
@@ -2140,6 +2183,9 @@ export function useProposalsBar({
             : {})}
           onBuild={() => void runBuild().then(() => loadChecks())}
           building={previewUpdateOf(code).state === "updating"}
+          {...(publishChecks !== undefined
+            ? { checksActions: publishChecks }
+            : {})}
           portalContainer={portalContainer}
         />
       )}

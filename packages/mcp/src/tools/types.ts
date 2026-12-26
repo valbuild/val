@@ -133,6 +133,12 @@ export type ValToolContext = {
   auth: ValToolAuth | null;
   /** Groups a run of related edits, when the host has such a notion. */
   sessionId: string | null;
+  /**
+   * The address of the app this request reached, like
+   * `http://localhost:3000`: where `run_checks` points its browser by default.
+   * Set in local development only.
+   */
+  siteUrl?: string | null;
 };
 
 /**

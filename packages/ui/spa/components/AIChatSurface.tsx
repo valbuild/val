@@ -44,6 +44,7 @@ import { toAdminLinks } from "./shell/shellDataMapping";
 import { ShareChatLink } from "./proposals/ShareChatLink";
 import { useAssistantPage } from "./shell/canvas/AssistantPage";
 import { ChecksBar, FIX_IT_MESSAGE } from "./ChecksBar";
+import { keepAsCheckMessage } from "../proposals/checksBarProps";
 import {
   DependencyProgressBar,
   FIX_DEPENDENCIES_MESSAGE,
@@ -369,6 +370,9 @@ function ConnectedChat({ className }: { className?: string }) {
                 retryPageCheck={checks.retryPageCheck}
                 pageCheckCanRun={checks.pageCheckCanRun}
                 retryChecks={checks.retryChecks}
+                onKeepAsCheck={(summary) =>
+                  chatRef.current?.sendUserMessage(keepAsCheckMessage(summary))
+                }
               />
             </>
           ) : undefined

@@ -10,6 +10,7 @@ import {
 import { probeUrl } from "./linkCheck/probeUrl";
 import { checkModuleForStudio, fixForStudio } from "./studioValidation";
 import { loadTypeScriptKit } from "./patch/ts/loadTypeScriptKit";
+import { localChecks } from "./checks/loadLocalChecks";
 
 /** The platform every server on Node runs with. See {@link ValServerPlatform}. */
 export const nodePlatform: ValServerPlatform = {
@@ -26,4 +27,5 @@ export const nodePlatform: ValServerPlatform = {
   resolveRemoteFileAuth,
   studioValidation: { checkModuleForStudio, fixForStudio },
   typescript: loadTypeScriptKit,
+  checks: localChecks,
 };

@@ -30,8 +30,16 @@ import {
 export type { CheckStatus, PageRetry, ChecksBarViewProps };
 
 export function ChecksBarView(props: ChecksBarViewProps) {
-  const { typecheck, lint, page, followUp, onFixIt, pageRetry, onRetryChecks } =
-    props;
+  const {
+    typecheck,
+    lint,
+    page,
+    followUp,
+    onFixIt,
+    pageRetry,
+    onRetryChecks,
+    onKeepAsCheck,
+  } = props;
   const anything =
     typecheck.status !== "idle" ||
     lint.status !== "idle" ||
@@ -57,6 +65,16 @@ export function ChecksBarView(props: ChecksBarViewProps) {
         <CheckChip label="Types" check={typecheck} problems="errors" />
         <CheckChip label="Lint" check={lint} problems="problems" />
         <CheckChip label="Page" check={page} problems="problems" />
+        {onKeepAsCheck !== null && (
+          <Button
+            size="xs"
+            variant="outline"
+            title="Write what the page check saw as a check that runs before every publish"
+            onClick={onKeepAsCheck}
+          >
+            Keep this as a check
+          </Button>
+        )}
         {followUp.status === "fixing" && (
           <span className="flex items-center gap-1">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
@@ -299,9 +317,12 @@ export function ChecksBar({
   retryPageCheck,
   pageCheckCanRun,
   retryChecks,
+  onKeepAsCheck,
 }: {
   proposalName: string;
   onFixIt: () => void;
+  /** Sends {@link keepAsCheckMessage} as the person. */
+  onKeepAsCheck: (summary: string) => void;
   retryPageCheck: () => void;
   /** Read as the bar renders, which it does whenever a check moves. */
   pageCheckCanRun: () => "yes" | "limited" | "no-preview";
@@ -318,7 +339,7 @@ export function ChecksBar({
         { typecheck, lint, page, followUp },
         proposalName,
         pageCheckCanRun(),
-        { onFixIt, retryPageCheck, retryChecks },
+        { onFixIt, retryPageCheck, retryChecks, onKeepAsCheck },
       )}
     />
   );

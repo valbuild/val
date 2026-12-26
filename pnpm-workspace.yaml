@@ -5,6 +5,7 @@ packages:
   - packages/server
   - packages/language-server
   - packages/mcp
+  - packages/checks
   - packages/next
   - packages/tanstack
   - packages/tanstack-build

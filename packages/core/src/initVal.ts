@@ -109,6 +109,27 @@ export type ValConfig = {
   gitCommit?: string;
   gitBranch?: string;
   defaultTheme?: "dark" | "light";
+  /**
+   * Checks without code: pages that should answer 2xx. `npx val check` runs
+   * them with the project's `*.check.ts` files (see `@valbuild/checks`).
+   */
+  checks?: {
+    /**
+     * The pages to check, each a check named by its path. A `*` stands for a
+     * segment: `/blog/*` is the first entry of the page router whose pages it
+     * matches.
+     *
+     * @example
+     * checks: { pages: ["/", "/blog", "/blog/*"] }
+     */
+    pages?: string[];
+    /**
+     * Fail a page on any error the browser's console shows (uncaught and
+     * hydration errors included). `{ allow: [/pattern/] }` lets the ones that
+     * match through. Off by default.
+     */
+    failOnConsole?: boolean | { allow: RegExp[] };
+  };
   ai?: {
     /**
      * The AI commit-message summariser.

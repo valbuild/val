@@ -250,6 +250,26 @@ describe("a merge", () => {
     expect(messages).toEqual(["Spring campaign"]);
   });
 
+  test("is pressed past the site's checks as chosen before the tap", async () => {
+    const past: (string | undefined)[] = [];
+    await pressForPage({
+      intent: { ...merge, pastChecks: "without-waiting" },
+      client: {
+        tryAgain: noTry,
+        requestStatus: neverPressed,
+        pressMerge: async (_p, _r, _t, _anyway, _message, pastChecks) => {
+          past.push(pastChecks);
+          return { request: { kind: "publishing" }, job };
+        },
+      },
+      chain: () => [],
+      publish: async () => {
+        throw new Error("a merge runs no gate");
+      },
+    });
+    expect(past).toEqual(["without-waiting"]);
+  });
+
   test("its try again presses the merge again, not the site's queue", async () => {
     const pressedMerges: string[] = [];
     const outcome = await pressForPage({
