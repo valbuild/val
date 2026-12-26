@@ -111,6 +111,7 @@ const gallery = c.define(
 
 const PAGE = "/page.val.ts" as ModuleFilePath;
 const GALLERY = "/gallery.val.ts" as ModuleFilePath;
+const GALLERY_ROOT = Internal.getValPath(gallery)!;
 const EVERYONE: ResolvedAccess = { kind: "unrestricted" };
 const holding = (...permissions: string[]): ResolvedAccess => ({
   kind: "restricted",
@@ -339,14 +340,14 @@ describe("a gallery", () => {
 
   it("takes uploads from the holder of the permission, and from no one else", async () => {
     const { container, unmount } = await mount(
-      <ModuleGallery path={GALLERY} />,
+      <ModuleGallery path={GALLERY_ROOT} />,
       holding(),
     );
     expect(upload()).toBeNull();
     expect(container.querySelector('input[type="file"]')).toBeNull();
     unmount();
     const { container: allowed } = await mount(
-      <ModuleGallery path={GALLERY} />,
+      <ModuleGallery path={GALLERY_ROOT} />,
       holding("images:add"),
     );
     expect(upload()).not.toBeNull();

@@ -1,4 +1,8 @@
-import { ModuleFilePath, SerializedSchema } from "@valbuild/core";
+import {
+  ModuleFilePath,
+  SerializedRecordSchema,
+  SerializedSchema,
+} from "@valbuild/core";
 import {
   collectCreatableRouters,
   keepCreatableRouters,
@@ -7,7 +11,7 @@ import {
 const router = (
   routerId: string,
   keyDescription?: string,
-): SerializedSchema => ({
+): SerializedRecordSchema => ({
   type: "record",
   item: { type: "object", items: {}, opt: false },
   opt: false,
