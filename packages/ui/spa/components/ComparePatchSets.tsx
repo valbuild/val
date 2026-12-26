@@ -1037,6 +1037,7 @@ function collectModuleAuthorsAndPatches(node: ChangeTreeNode): {
           patchesByAuthorIds[authorId].push({
             createdAt: p.createdAt,
             opType: p.opType,
+            patchId: p.patchId,
           });
         }
       }
@@ -1616,6 +1617,7 @@ function ChangeRow({
     patchesByAuthorIds[authorId] = patches.map((p) => ({
       createdAt: p.createdAt,
       opType: p.opType,
+      patchId: p.patchId,
     }));
   }
 

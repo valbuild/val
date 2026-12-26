@@ -229,6 +229,8 @@ export type MockPatch = {
   patchId: string;
   path: string;
   authorId: string | null;
+  /** The assistant chat that wrote it, as the Studio said. */
+  sessionId: string | null;
   applied: { commitSha: string } | null;
   parentPatchId: string | null;
 };

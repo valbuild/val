@@ -231,9 +231,10 @@ export class PatchStore {
    * Which editing SESSION made each patch, where one said.
    *
    * Client-side like {@link creatorByPatchId}, but for a different reason: this one
-   * is sent to the server, which stores it per patch. It is kept here rather than
-   * on the record because `GET /patches` does not return it, so a record fetched
-   * back would lose it and a record made here would appear to differ.
+   * is sent to the server, which stores it per patch. The record carries it too
+   * (`PatchRecord.sessionId`, which is what the review reads), but this map is
+   * only for patches made HERE, so it stays the one answer to "which session is
+   * this unsaved patch from" whatever a fetched record says.
    *
    * It constrains BATCHING, which is the only reason the store has to know: the
    * `PUT` carries one `sessionId` for the whole request, so patches from different
@@ -1086,6 +1087,10 @@ export class PatchStore {
         // before, which is the one reading of the review screen that is never
         // true.
         authorId: this.authorSource(),
+        // What the server records from the same `PUT`, for the same reason as
+        // the author: a record made here is never fetched back, so without it
+        // an assistant's edit would not say which chat made it until a reload.
+        sessionId: sessionId ?? null,
       };
       this.dataById.set(patchId, record);
       this.originById.set(patchId, "internal");

@@ -253,6 +253,8 @@ type MockPatch = {
   path: string;
   patch: unknown;
   authorId: string | null;
+  /** The assistant chat that wrote it, as `POST /patches` said. */
+  sessionId: string | null;
   baseSha: string;
   createdAt: string;
   parentPatchId: string | null;
@@ -1414,6 +1416,7 @@ const getApplicablePatches: Handler = (req, res, url) => {
       patch: excludeOps ? null : patch.patch,
       patchId: patch.patchId,
       authorId: patch.authorId,
+      sessionId: patch.sessionId,
       baseSha: patch.baseSha,
       createdAt: patch.createdAt,
       applied: patch.applied,
@@ -1495,6 +1498,7 @@ const savePatch: Handler = async (req, res) => {
     path: string;
     patch: unknown;
     authorId: string | null;
+    sessionId?: string | null;
     patchId: string;
     parentPatchId: string | null;
     baseSha: string;
@@ -1556,6 +1560,7 @@ const savePatch: Handler = async (req, res) => {
     path: body.path,
     patch: body.patch,
     authorId: body.authorId ?? null,
+    sessionId: body.sessionId ?? null,
     baseSha: body.baseSha,
     createdAt: nowIso(),
     parentPatchId: body.parentPatchId ?? null,
@@ -5814,6 +5819,7 @@ const controlPlane: Handler = async (req, res, url) => {
         patchId: patch.patchId,
         path: patch.path,
         authorId: patch.authorId,
+        sessionId: patch.sessionId,
         applied: patch.applied,
         parentPatchId: patch.parentPatchId,
       })),
