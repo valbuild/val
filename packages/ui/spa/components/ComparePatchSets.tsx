@@ -2330,6 +2330,7 @@ function FieldChangeDiff({
               path={effectivePath}
               schema={schema}
               readonly
+              ignoreHidden
               compact
               inline
               hideUpload
@@ -2342,6 +2343,7 @@ function FieldChangeDiff({
             path={effectivePath}
             schema={schema}
             readonly
+            ignoreHidden
             compact
             inline
             hideUpload
@@ -2360,6 +2362,7 @@ function FieldChangeDiff({
             path={effectivePath}
             schema={schema}
             readonly
+            ignoreHidden
             compact
             inline
             errorDisplay="compact"
@@ -2378,6 +2381,7 @@ function FieldChangeDiff({
             path={effectivePath}
             schema={schema}
             readonly
+            ignoreHidden
             compact
             inline
             hideUpload
@@ -2390,6 +2394,7 @@ function FieldChangeDiff({
           path={effectivePath}
           schema={schema}
           readonly
+          ignoreHidden
           compact
           inline
           errorDisplay="compact"
@@ -2461,6 +2466,7 @@ function SingleSideContentInner({
               path={sourcePath}
               schema={schema}
               readonly
+              ignoreHidden
               compact
               inline
               hideUpload
@@ -2472,6 +2478,7 @@ function SingleSideContentInner({
             path={sourcePath}
             schema={schema}
             readonly
+            ignoreHidden
             compact
             inline
             errorDisplay="compact"

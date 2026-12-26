@@ -22,6 +22,8 @@ const page = c.define(
     body: s.richtext({ bold: true, h2: true }),
     legal: s.object({ notice: s.string() }).readonly(),
     sections: s.array(s.object({ heading: s.string() })),
+    trackingId: s.string().hidden(),
+    meta: s.object({ note: s.string() }).hidden(),
   }),
   {
     title: "Our people",
@@ -43,6 +45,8 @@ const page = c.define(
     ],
     legal: { notice: "All rights reserved" },
     sections: [{ heading: "Oslo" }, { heading: "Bergen" }],
+    trackingId: "GA-1234",
+    meta: { note: "Internal" },
   },
 );
 
@@ -110,6 +114,17 @@ describe("what a pick offers the page for editing in place", () => {
       candidates([
         '/app/page.val.ts?p="slug"',
         '/app/page.val.ts?p="legal"."notice"',
+      ]),
+    ).toEqual([]);
+  });
+
+  test("nothing that is hidden, or inside something that is", () => {
+    // The page shows it; the Studio offers it nowhere, so neither does the
+    // page.
+    expect(
+      candidates([
+        '/app/page.val.ts?p="trackingId"',
+        '/app/page.val.ts?p="meta"."note"',
       ]),
     ).toEqual([]);
   });

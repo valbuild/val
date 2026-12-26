@@ -1,4 +1,6 @@
 import { CommentPin, commentTargetAttributes } from "./comments/CommentPin";
+import { HiddenFieldErrors } from "./access/HiddenFieldErrors";
+import { useLockAlong } from "../hooks/useLockAlong";
 import type { CommentTarget } from "./comments/assistantComments";
 import {
   Internal,
@@ -68,6 +70,9 @@ export function Module({
   const schemaAtPath = useSchemaAtPath(path);
   // Read-only, or not shown, outside the languages this person works in.
   const localeAccess = useLocaleAccessAt(path);
+  // A record's entry or a list's item opened on its own page: what the
+  // container above says counts here too (`lockAlong`).
+  const lockAbove = useLockAlong(path);
   const { path: maybeParentPath, schema: parentSchema } = useParent(path);
   const validationErrors = useValidationErrors(path);
   const pendingPatchesRes = usePendingPatches(path);
@@ -336,6 +341,7 @@ export function Module({
             // once reached.
             <>
               <PageAccessNote schema={schema} />
+              <HiddenFieldErrors path={path} />
               <LocaleAccessNote {...localeAccess} />
               {localeAccess.level !== null && (
                 <AnyField
@@ -343,7 +349,9 @@ export function Module({
                   path={path}
                   schema={schema}
                   ignoreHidden
-                  readonly={localeAccess.level !== "write"}
+                  readonly={
+                    localeAccess.level !== "write" || lockAbove.readonly
+                  }
                 />
               )}
             </>
