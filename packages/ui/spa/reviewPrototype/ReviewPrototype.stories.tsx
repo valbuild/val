@@ -100,6 +100,19 @@ export const ReviewingAProposal: Story = {
   },
 };
 
+/**
+ * Video, side by side: a new cut and a trim, played in step from one set of
+ * controls, with the poster and caption tracks that changed.
+ */
+export const ReviewingVideo: Story = {
+  args: { start: "review", location: "/product" },
+};
+
+/** An image whose focal point moved, shown as the crop it changes. */
+export const ReviewingImages: Story = {
+  args: { start: "review", location: "/blog/why-we-built-val" },
+};
+
 /** Data has no page: it is reviewed as fields, from the Data tree, and Preview is off. */
 export const ReviewingData: Story = {
   args: { start: "review", location: "/content/navigation.val.ts" },

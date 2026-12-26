@@ -53,6 +53,7 @@ import {
   type ProtoField,
 } from "./fixtures";
 import { ImageDiff } from "./ImageDiff";
+import { VideoDiff } from "./VideoDiff";
 import { SitePage } from "./SitePage";
 
 type Destination = "pages" | "data";
@@ -663,6 +664,18 @@ function DocReview({
             layout={effectiveLayout}
             renderValue={(field) => {
               const proto = changed.find((f) => f.id === field.id);
+              if (
+                proto?.value.kind === "video" &&
+                proto.change?.before.kind === "video"
+              ) {
+                return (
+                  <VideoDiff
+                    before={proto.change.before.video}
+                    after={proto.value.video}
+                    layout={effectiveLayout}
+                  />
+                );
+              }
               if (
                 proto?.value.kind !== "image" ||
                 proto.change?.before.kind !== "image"

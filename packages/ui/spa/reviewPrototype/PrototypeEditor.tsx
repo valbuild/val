@@ -12,6 +12,7 @@ import { cn } from "../components/designSystem/cn";
 import { ProfileAvatar } from "../components/Avatar";
 import { DiffValueView } from "../diff/DiffValue";
 import { ImageDiff } from "./ImageDiff";
+import { VideoDiff } from "./VideoDiff";
 import { listItemChange, type ListItemDiff } from "../diff/types";
 import {
   changedFields,
@@ -256,7 +257,14 @@ function EditorField({
             <p className="mb-1.5 text-[0.6875rem] text-fg-secondary-alt">
               Since it was published
             </p>
-            {field.value.kind === "image" && change.before.kind === "image" ? (
+            {field.value.kind === "video" && change.before.kind === "video" ? (
+              <VideoDiff
+                before={change.before.video}
+                after={field.value.video}
+                layout="inline"
+              />
+            ) : field.value.kind === "image" &&
+              change.before.kind === "image" ? (
               <ImageDiff
                 before={change.before.image}
                 after={field.value.image}
@@ -293,6 +301,41 @@ function FieldInput({
           {value.text}
         </Box>
       );
+    case "video": {
+      const { video } = value;
+      const trimmed =
+        video.startTime !== undefined || video.endTime !== undefined;
+      return (
+        <div className="flex flex-wrap gap-3">
+          <video
+            src={video.src}
+            poster={video.poster.src}
+            controls
+            muted
+            playsInline
+            preload="metadata"
+            className="block aspect-video w-56 shrink-0 rounded-md border border-border-float bg-black"
+          />
+          <div className="min-w-0 flex-1 space-y-1 text-xs text-fg-secondary-alt">
+            <p className="truncate font-mono">/public/val/{video.name}</p>
+            <p>{video.note}</p>
+            {trimmed && (
+              <p>
+                Plays {video.startTime ?? 0}s to{" "}
+                {video.endTime ?? video.duration}s
+              </p>
+            )}
+            <p>Poster at {video.poster.time}s</p>
+            <p>
+              Captions:{" "}
+              {video.captions.length === 0
+                ? "none"
+                : video.captions.map((c) => c.label).join(", ")}
+            </p>
+          </div>
+        </div>
+      );
+    }
     case "image": {
       const { image } = value;
       const at = image.hotspot;

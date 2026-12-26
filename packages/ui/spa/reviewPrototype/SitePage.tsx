@@ -163,6 +163,27 @@ function SiteValue({
           {value.text}
         </p>
       );
+    case "video":
+      return (
+        <video
+          // A new file is a new element, not a new source for the old one.
+          key={value.video.src}
+          src={value.video.src}
+          poster={value.video.poster.src}
+          controls
+          muted
+          playsInline
+          preload="metadata"
+          aria-label={value.video.alt}
+          onLoadedMetadata={(e) => {
+            e.currentTarget.currentTime = value.video.startTime ?? 0;
+          }}
+          className={cn(
+            "block w-full rounded-md bg-black object-cover",
+            device === "desktop" ? "h-64" : "h-44",
+          )}
+        />
+      );
     case "image": {
       // Cropped around its focal point, as a site would draw it.
       const at = value.image.hotspot ?? { x: 0.5, y: 0.5 };

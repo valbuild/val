@@ -13,6 +13,14 @@ import type {
 } from "../diff/types";
 import { profiles as reviewProfiles } from "../reviewPage/fixtures";
 import { ASSISTANT, COVER, OFFICE, TEAM } from "./mockImages";
+import demoPoster1 from "./media/demo-poster_a1b11.jpg";
+import demoPoster2 from "./media/demo-poster_c6e02.jpg";
+import demoClip from "./media/demo_7c2d1.mp4";
+import launchCaptions from "./media/launch-en_5a3f0.vtt?url";
+import launchPoster1 from "./media/launch-poster_1f0a2.jpg";
+import launchPoster2 from "./media/launch-poster_6d8e3.jpg";
+import launchCut1 from "./media/launch_cut1_4e1a0.mp4";
+import launchCut2 from "./media/launch_cut2_9b3c7.mp4";
 
 /**
  * Content for the review prototype: the Shell's own mock site, with a publish
@@ -34,6 +42,7 @@ export type ProtoValue =
   | { kind: "text"; text: string }
   | { kind: "textarea"; text: string }
   | { kind: "image"; image: ProtoImage }
+  | { kind: "video"; video: ProtoVideo }
   | { kind: "list"; items: ProtoItem[] }
   | { kind: "richtext"; blocks: ProtoBlock[] };
 
@@ -46,6 +55,31 @@ export type ProtoImage = {
   alt: string;
   /** Where the crop centres, from 0 to 1 across and down. */
   hotspot?: { x: number; y: number };
+};
+
+/**
+ * A video, as an `s.video()` field holds it: the file, and what was written
+ * about it. Times are seconds into the file.
+ */
+export type ProtoVideo = {
+  name: string;
+  src: string;
+  /** Its size and length: `640 × 360 · 0:12`. */
+  note: string;
+  duration: number;
+  /** Where it starts and stops playing: a trim, without a new file. */
+  startTime?: number;
+  endTime?: number;
+  poster: { name: string; src: string; time: number };
+  captions: ProtoCaption[];
+  alt: string;
+};
+
+export type ProtoCaption = {
+  id: string;
+  srclang: string;
+  label: string;
+  src: string;
 };
 
 export type ProtoItem = { id: string; title: string; subtitle?: string };
@@ -133,6 +167,35 @@ function changedImage(
         kind: "media",
         before: { url: before.src, name: before.name, note: before.note },
         after: { url: after.src, name: after.name, note: after.note },
+      },
+      ...meta,
+    },
+  };
+}
+
+function changedVideo(
+  id: string,
+  label: string,
+  before: ProtoVideo,
+  after: ProtoVideo,
+  meta: Meta,
+): ProtoField {
+  return {
+    id,
+    label,
+    value: { kind: "video", video: after },
+    change: {
+      before: { kind: "video", video: before },
+      // What the Studio's diff draws today, for anything that is not this
+      // prototype's own video diff: the files, by their posters.
+      diff: {
+        kind: "media",
+        before: {
+          url: before.poster.src,
+          name: before.name,
+          note: before.note,
+        },
+        after: { url: after.poster.src, name: after.name, note: after.note },
       },
       ...meta,
     },
@@ -292,6 +355,46 @@ const HERO_AFTER: ProtoImage = {
   note: "2400 × 1260",
   src: TEAM,
   alt: "Two people reviewing a change together",
+};
+
+// A re-cut: a new file, so a new poster, and English captions added. The
+// alt text stays, as it does when a video is replaced in the Studio.
+const LAUNCH_BEFORE: ProtoVideo = {
+  name: "launch_cut1_4e1a0.mp4",
+  src: launchCut1,
+  note: "640 × 360 · 0:12",
+  duration: 12,
+  poster: { name: "launch-poster_1f0a2.jpg", src: launchPoster1, time: 1 },
+  captions: [],
+  alt: "The spring launch film",
+};
+const LAUNCH_AFTER: ProtoVideo = {
+  ...LAUNCH_BEFORE,
+  name: "launch_cut2_9b3c7.mp4",
+  src: launchCut2,
+  note: "640 × 360 · 0:10",
+  duration: 10,
+  poster: { name: "launch-poster_6d8e3.jpg", src: launchPoster2, time: 4 },
+  captions: [
+    { id: "en", srclang: "en", label: "English", src: launchCaptions },
+  ],
+};
+
+// The same file, trimmed, with its poster taken later in it.
+const DEMO_BEFORE: ProtoVideo = {
+  name: "demo_7c2d1.mp4",
+  src: demoClip,
+  note: "640 × 360 · 0:12",
+  duration: 12,
+  poster: { name: "demo-poster_a1b11.jpg", src: demoPoster1, time: 1 },
+  captions: [],
+  alt: "The editor, with a change being reviewed",
+};
+const DEMO_AFTER: ProtoVideo = {
+  ...DEMO_BEFORE,
+  startTime: 2,
+  endTime: 9,
+  poster: { name: "demo-poster_c6e02.jpg", src: demoPoster2, time: 6 },
 };
 
 // The same picture, cropped around its subject instead of its middle.
@@ -466,6 +569,23 @@ const changedDocs: ProtoDoc[] = [
           { id: "q1", title: "Can I change plans later?" },
           { id: "q2", title: "Do you offer discounts for non-profits?" },
         ],
+      }),
+    ],
+  },
+  {
+    id: "/product",
+    kind: "page",
+    title: "Product",
+    location: "/product",
+    fields: [
+      same("title", "Title", text("Product")),
+      changedVideo("intro", "Intro video", LAUNCH_BEFORE, LAUNCH_AFTER, {
+        authorIds: [ADA],
+        when: "40 min ago",
+      }),
+      changedVideo("demo", "Demo video", DEMO_BEFORE, DEMO_AFTER, {
+        authorIds: [LINUS],
+        when: "3 h ago",
       }),
     ],
   },

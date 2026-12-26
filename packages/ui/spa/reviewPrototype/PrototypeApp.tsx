@@ -165,6 +165,20 @@ export const scenarios: Scenario[] = [
     },
   },
   {
+    id: "video",
+    title: "Videos",
+    description:
+      "A new cut and a trim, played side by side from one set of controls, with the poster and captions that changed.",
+    props: { start: "review", location: "/product" },
+  },
+  {
+    id: "images",
+    title: "Images",
+    description:
+      "A focal point that moved, shown as the crop it changes. / has a new picture, and /features/ai new alt text.",
+    props: { start: "review", location: "/blog/why-we-built-val" },
+  },
+  {
     id: "data",
     title: "Reviewing data",
     description: "Data has no page of its own, so it is reviewed as fields.",
