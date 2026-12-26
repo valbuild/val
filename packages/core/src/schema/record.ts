@@ -1364,6 +1364,58 @@ export class RecordSchema<
   }
 
   /**
+   * This record with its entries at hand: what validates entries that were READ
+   * from the store, where the external record itself says that entries written
+   * into its Source are in the wrong place.
+   */
+  private withEntriesAtHand(): RecordSchema<
+    T,
+    K,
+    Record<SelectorOfSchema<K>, SelectorOfSchema<T>>
+  > {
+    return new RecordSchema<
+      T,
+      K,
+      Record<SelectorOfSchema<K>, SelectorOfSchema<T>>
+    >(
+      this.item,
+      this.opt,
+      // None: `.external()` starts without any, and offers no way to add one
+      // that is about the entries.
+      [],
+      this.currentRouter,
+      this.keySchema,
+      this.mediaOptions,
+      this.isReadonly,
+      this.isHidden,
+      this.description,
+      false,
+      null,
+      this.renderInput,
+      null,
+      this.routeParams,
+    );
+  }
+
+  protected override executeValidateRead(
+    path: SourcePath,
+    src: Src,
+  ): ValidationErrors {
+    if (this.externalStore === null || isExternal(src)) {
+      return this.executeValidate(path, src);
+    }
+    return this.withEntriesAtHand().executeValidateEntries(path, src);
+  }
+
+  /** {@link executeValidate} of what a store gave back, which is not typed. */
+  private executeValidateEntries(
+    path: SourcePath,
+    entries: unknown,
+  ): ValidationErrors {
+    return this.executeValidate(path, entries as Src);
+  }
+
+  /**
    * An external record's source is either the `c.external()` marker or entries
    * still written inline in the `.val.ts`.
    *

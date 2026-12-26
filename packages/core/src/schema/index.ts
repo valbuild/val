@@ -126,6 +126,14 @@ export abstract class Schema<Src extends SelectorSource> {
     src: Src,
   ): ValidationErrors;
   /**
+   * Validate what the Studio has READ of a module. The same as
+   * {@link executeValidate}, except for an external record: read, it is entries
+   * its store gave back, and written, entries there are a mistake.
+   */
+  protected executeValidateRead(path: SourcePath, src: Src): ValidationErrors {
+    return this.executeValidate(path, src);
+  }
+  /**
    * Runs the custom validate functions declared on THIS node (not its children)
    * against `src`.
    *

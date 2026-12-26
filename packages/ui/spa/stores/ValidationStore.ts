@@ -25,7 +25,7 @@ import { StoreBus } from "./StoreBus";
 import type { SystemEvent } from "./types";
 import type { SchemaStore } from "./SchemaStore";
 import type { SourceStore } from "./SourceStore";
-import type { ExternalRecords } from "./ExternalRecords";
+import { editedKeysOf, type ExternalRecords } from "./ExternalRecords";
 import type { HostBridge, SchemaValidationBridge } from "./bridges";
 import { noopActivity, type ActivitySink } from "./activity";
 
@@ -135,20 +135,6 @@ function keysOf(source: unknown): string | null {
     return null;
   }
   return JSON.stringify(Object.keys(source).sort());
-}
-
-/**
- * What the pending edits do to an external record's keys, as one comparable
- * value: which entries they add, remove or rename. An edit INSIDE an entry
- * moves nothing here, as with {@link keysOf}.
- */
-function editedKeysOf(content: ModuleContent | undefined): string {
-  const edited: string[] = [];
-  for (const [key, state] of content?.entries ?? []) {
-    if (state.kind === "waiting" && state.from === key) continue;
-    edited.push(`${state.kind === "deleted" ? "-" : "+"}${key}`);
-  }
-  return JSON.stringify(edited.sort());
 }
 
 function isRouterRecord(schema: SerializedSchema | undefined): boolean {
@@ -844,6 +830,34 @@ export class ValidationStore {
     return declared;
   }
 
+  /**
+   * The schema of what the source store holds of this module: for an external
+   * record, the entries read so far as an ordinary record of them, which is
+   * what its edits are checked in. One object per schema.
+   */
+  private asRead(
+    moduleFilePath: ModuleFilePath,
+    schema: SerializedSchema,
+  ): SerializedSchema {
+    if (schema.type !== "record" || schema.external === undefined) {
+      return schema;
+    }
+    const held = this.externalAsRead.get(moduleFilePath);
+    if (held !== undefined && held.declared === schema) return held.asRead;
+    const {
+      external: _external,
+      externalAccess: _externalAccess,
+      ...asRead
+    } = schema;
+    this.externalAsRead.set(moduleFilePath, { declared: schema, asRead });
+    return asRead;
+  }
+
+  private externalAsRead = new Map<
+    ModuleFilePath,
+    { declared: SerializedSchema; asRead: SerializedSchema }
+  >();
+
   private customValidateDeclared = new Map<
     ModuleFilePath,
     { schemaVersion: string; declared: boolean }
@@ -871,7 +885,11 @@ export class ValidationStore {
     // Read BEFORE the awaits below, and compared after. See the note at the
     // bottom of this method.
     const startedAt = this.generation;
-    const serializedSchema = this.schemaStore.get(moduleFilePath);
+    const declaredSchema = this.schemaStore.get(moduleFilePath);
+    const serializedSchema =
+      declaredSchema === undefined
+        ? undefined
+        : this.asRead(moduleFilePath, declaredSchema);
     const source = this.sourceStore.moduleSource(moduleFilePath);
     if (serializedSchema === undefined || source === undefined) {
       // Nothing left to have been right about: the module is gone, or not

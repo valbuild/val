@@ -52,6 +52,25 @@ export type ExternalStoreSeam = {
   >;
 };
 
+/** A store's entries, in the shape `SourceStore` reads entries in. */
+export function entriesOfStore(store: ExternalStoreSeam): FetchJsonEntries {
+  return async (moduleFilePath, keys) => {
+    const answer = await store.entries(moduleFilePath, keys);
+    const results: Record<string, JsonEntryResult> = Object.create(null);
+    for (const key of keys) {
+      const content =
+        answer.status === "success" ? answer.value.get(key) : undefined;
+      results[key] =
+        answer.status === "error"
+          ? { status: "error", message: answer.message }
+          : content === undefined
+            ? { status: "missing" }
+            : { status: "ok", content };
+    }
+    return results;
+  };
+}
+
 /** An entry as a list shows it. */
 export type ExternalRow = {
   key: string;
@@ -64,6 +83,25 @@ export type ExternalRows = {
   /** Pass it back for the next page; `null` on the last. */
   cursor: string | null;
 };
+
+import type {
+  FetchJsonEntries,
+  JsonEntryResult,
+} from "./react/jsonEntriesBatch";
+
+/**
+ * What the pending edits do to an external record's keys, as one comparable
+ * value: which entries they add, remove or rename. An edit INSIDE an entry
+ * moves nothing here.
+ */
+export function editedKeysOf(content: ModuleContent | undefined): string {
+  const edited: string[] = [];
+  for (const [key, state] of content?.entries ?? []) {
+    if (state.kind === "waiting" && state.from === key) continue;
+    edited.push(`${state.kind === "deleted" ? "-" : "+"}${key}`);
+  }
+  return JSON.stringify(edited.sort());
+}
 
 type Kept = { stored: boolean; at: number };
 
@@ -79,9 +117,10 @@ const PAGE = 50;
  * `@valbuild/shared`, which the server's draft readers call too, so the two
  * agree on what is there.
  *
- * Nothing is held but which keys exist, for a while (see {@link ask}): the
- * entries are the store's, it changes on its own clock, and a list is read
- * when it is opened.
+ * Nothing is held here but which keys exist, for a while (see {@link ask}). The
+ * entries read are handed to the source store, which every field reads from, so
+ * opening one that was listed asks nothing, and listing again brings what
+ * changed in the store since.
  */
 export class ExternalRecords {
   private readonly kept = new Map<ModuleFilePath, Map<string, Kept>>();
@@ -95,6 +134,11 @@ export class ExternalRecords {
       moduleFilePath: ModuleFilePath,
       entries: ReadonlyMap<string, Json>,
     ) => ReadonlyMap<string, PreviewItem>,
+    /** Told every entry read from the store, as the store has it. */
+    private readonly onRead: (
+      moduleFilePath: ModuleFilePath,
+      entries: ReadonlyMap<string, Json>,
+    ) => void = () => {},
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -254,9 +298,10 @@ export class ExternalRecords {
     moduleFilePath: ModuleFilePath,
     keys: readonly string[],
   ): Promise<ExternalAnswer<ReadonlyMap<string, Json>>> {
-    return keys.length === 0
-      ? { status: "success", value: new Map() }
-      : this.store.entries(moduleFilePath, keys);
+    if (keys.length === 0) return { status: "success", value: new Map() };
+    const answer = await this.store.entries(moduleFilePath, keys);
+    if (answer.status === "success") this.onRead(moduleFilePath, answer.value);
+    return answer;
   }
 
   private async withRows(

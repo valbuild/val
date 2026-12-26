@@ -1042,6 +1042,27 @@ Entries are edit-tagged one by one at `<module>?p="<key>"`, as a
 record with `res[key] = ...`, where a store's `__proto__` key would set the
 prototype.
 
+#### In the Studio
+
+`ModuleView.source` of an external record is **the entries read so far, as an
+ordinary record**, with the edits applied (`externalViewOf` in `studioView.ts`).
+That is what lets every field, preview, rename and validation read an entry as
+it reads any other. Three things follow:
+
+- **An entry that is not there is not absent.** It is unread (`isUnread`), and a
+  read of it is what asks the store, as with a `.jsonValues()` entry. One the
+  store was asked for and does not have is in `ModuleView.missing`, and only
+  that is absent.
+- **It is never the whole record**, so nothing may treat it as one. It is not
+  relayed to a page (`emitModuleSource`): the page reads its server. It is
+  validated as the entries it is (`ValidationStore.asRead`,
+  `executeValidateRead`), because the external schema says entries in its Source
+  are in the wrong place. And a form that refuses taken keys cannot see them
+  all, so it asks the store first (`useNewKeyCheck`): an `add` at a key that is
+  taken would replace that entry.
+- **A list is `ExternalRecords`**, which hands what it read to the source store:
+  opening a listed entry asks nothing, and listing again brings what changed.
+
 #### Pointing at it: `s.keyOf()`
 
 A `keyOf` is checked against the target's Source everywhere else

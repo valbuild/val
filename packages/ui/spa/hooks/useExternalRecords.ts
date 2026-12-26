@@ -1,6 +1,16 @@
-import type { ModuleFilePath } from "@valbuild/core";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ExternalRow, ExternalRows } from "../stores/ExternalRecords";
+import { Internal, type ModuleFilePath, type SourcePath } from "@valbuild/core";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  editedKeysOf,
+  type ExternalRow,
+  type ExternalRows,
+} from "../stores/ExternalRecords";
 import { useValSystem } from "../stores/react/SystemContext";
 
 /** How long the typing has to pause before the store is searched. */
@@ -128,18 +138,87 @@ export function useExternalList(
     listed.current = null;
   }, [records, moduleFilePath]);
 
+  // An edit that adds, removes or renames an entry changes what is listed.
+  const editedKeys = useEditedKeys(moduleFilePath);
+  useEffect(() => {
+    listed.current = null;
+  }, [editedKeys]);
+
   useEffect(() => {
     void read(false);
     return () => {
       current.current++;
     };
-  }, [read]);
+  }, [read, editedKeys]);
 
   return {
     ...list,
     loadMore: () => void read(true),
     retry: () => void read(list.rows.length > 0),
   };
+}
+
+function useEditedKeys(moduleFilePath: ModuleFilePath): string {
+  const sourceStore = useValSystem()?.system.sourceStore ?? null;
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      sourceStore === null
+        ? () => {}
+        : sourceStore.events.on("source:change", (event) => {
+            if (event.moduleFilePath === moduleFilePath) onChange();
+          }),
+    [sourceStore, moduleFilePath],
+  );
+  const snapshot = () => editedKeysOf(sourceStore?.contentOf(moduleFilePath));
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+/**
+ * Whether a key can be given to a new entry of the record at `path`.
+ *
+ * A form refuses the keys it can see, and of an external record it sees the
+ * ones that were read: a key that is taken in the store would be overwritten.
+ * So the store is asked before the entry is made. `then` runs at once for
+ * every other record.
+ */
+export function useNewKeyCheck(path: SourcePath | ModuleFilePath): {
+  whenFree: (key: string, then: () => void) => void;
+  /** Why the last key was not used. */
+  message: string | null;
+} {
+  const system = useValSystem()?.system ?? null;
+  const [message, setMessage] = useState<string | null>(null);
+  const whenFree = useCallback(
+    (key: string, then: () => void) => {
+      const [moduleFilePath, modulePath] =
+        Internal.splitModuleFilePathAndModulePath(path);
+      const schema = system?.schemaStore.get(moduleFilePath);
+      const records = system?.externalRecords ?? null;
+      if (
+        records === null ||
+        modulePath ||
+        schema?.type !== "record" ||
+        schema.external === undefined
+      ) {
+        then();
+        return;
+      }
+      setMessage(null);
+      void records.row(moduleFilePath, key).then((answer) => {
+        if (answer.status === "error") {
+          setMessage(
+            `Could not check whether '${key}' is taken, so nothing was changed. ${answer.message}`,
+          );
+        } else if (answer.value !== null) {
+          setMessage(`'${key}' is taken. Choose another key.`);
+        } else {
+          then();
+        }
+      });
+    },
+    [system, path],
+  );
+  return { whenFree, message };
 }
 
 /** One entry of an external record, for where it is referred to. */

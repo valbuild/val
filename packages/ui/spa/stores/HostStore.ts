@@ -748,7 +748,7 @@ export class HostStore implements HostBridge {
     this.activity.work("host:execute-validate", moduleFilePath);
     return {
       status: "validated",
-      errors: instance["executeValidate"](
+      errors: instance["executeValidateRead"](
         moduleFilePath as string as SourcePath,
         source as SelectorSource,
       ),
@@ -783,7 +783,7 @@ export class HostStore implements HostBridge {
       // checks. The schema half is already known (the worker computed it), so
       // the caller merges and de-duplicates — see `ValidationStore`.
       this.activity.work("host:execute-validate", moduleFilePath);
-      const errors: ValidationErrors = instance["executeValidate"](
+      const errors: ValidationErrors = instance["executeValidateRead"](
         moduleFilePath as string as SourcePath,
         source as SelectorSource,
       );

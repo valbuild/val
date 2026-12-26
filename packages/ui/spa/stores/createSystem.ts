@@ -13,7 +13,11 @@ import type {
 } from "@valbuild/core";
 import { SchemaValidator } from "../validation/validateModule";
 import { filterBlockingValidationErrors } from "@valbuild/shared/internal";
-import { ExternalRecords, type ExternalStoreSeam } from "./ExternalRecords";
+import {
+  ExternalRecords,
+  entriesOfStore,
+  type ExternalStoreSeam,
+} from "./ExternalRecords";
 import { describeStuckSave } from "../utils/describeStuckSave";
 import { SchemaStore } from "./SchemaStore";
 import { SourceStore, type FetchJsonEntry } from "./SourceStore";
@@ -530,6 +534,9 @@ export function createSystem(options: SystemOptions): System {
       (options.fetchJsonEntry === undefined
         ? undefined
         : oneRequestPerKey(options.fetchJsonEntry)),
+    options.externalStore === undefined
+      ? undefined
+      : entriesOfStore(options.externalStore),
   );
   const stat = new StatStore();
   const status = new StatusStore(activity);
@@ -566,6 +573,8 @@ export function createSystem(options: SystemOptions): System {
           (moduleFilePath) => sourceStore.contentOf(moduleFilePath),
           (moduleFilePath, entries) =>
             host.previewEntries(moduleFilePath, entries),
+          (moduleFilePath, entries) =>
+            sourceStore.receiveExternalEntries(moduleFilePath, entries),
         );
   const validationStore = new ValidationStore(
     schemaStore,

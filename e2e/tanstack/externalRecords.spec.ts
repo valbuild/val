@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { openStudio, patchThroughStore, test } from "../studio";
+import { chainLength, openStudio, patchThroughStore, test } from "../studio";
 
 /**
  * `useVal` of an `.external()` record in a real page: the server render reads
@@ -129,4 +129,44 @@ test("a reference picks an entry of the store, found by searching it", async ({
   await expect(page.getByTestId("featured")).toContainText("Print no. 118", {
     timeout: 20_000,
   });
+});
+
+test("the Studio lists the store's entries, opens one and edits it", async ({
+  page,
+}) => {
+  await openStudio(page, `/val/~${PRODUCTS}`);
+  await expect(page.getByText("Coffee beans")).toBeVisible();
+  await page.getByLabel("Search entries").fill("no. 118");
+  await expect(page.getByText("Coffee beans")).toHaveCount(0);
+  await page.getByText("Print no. 118").click();
+  const title = page.getByRole("textbox").first();
+  await expect(title).toHaveValue("Print no. 118");
+  await title.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(", signed");
+  // Saved: the page is another document, and reads the server's draft.
+  await expect.poll(() => chainLength(page)).toBeGreaterThan(0);
+
+  await page.goto("/api/val/enable?redirect_to=/products");
+  await expect(page.getByTestId("products")).toContainText(
+    "Print no. 118, signed",
+    { timeout: 20_000 },
+  );
+});
+
+test("a new entry does not take a key the store already has", async ({
+  page,
+}) => {
+  await openStudio(page, `/val/~${PRODUCTS}`);
+  await expect(page.getByText("Coffee beans")).toBeVisible();
+  // Past the first page of the list, so the form cannot see that it is taken.
+  await page.locator("button:has(svg.lucide-plus)").first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").fill("print-118");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("is taken");
+
+  await dialog.getByRole("textbox").fill("a-new-print");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(page).toHaveURL(/a-new-print/);
 });

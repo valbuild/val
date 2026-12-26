@@ -1,6 +1,11 @@
-import { initVal } from "@valbuild/core";
+import { initVal, type SourcePath } from "@valbuild/core";
 import { defineExternal, err } from "@valbuild/server";
-import { createWorld, moduleFilePathOf, type World } from "./world/createWorld";
+import {
+  createWorld,
+  moduleFilePathOf,
+  type Studio,
+  type World,
+} from "./world/createWorld";
 import type { ExternalRows } from "../../packages/ui/spa/stores/ExternalRecords";
 
 // See `smoke.scenario.test.ts` and the README for these two.
@@ -25,7 +30,7 @@ const postsVal = c.define(
   s
     .record(
       s
-        .object({ title: s.string() })
+        .object({ title: s.string().minLength(3) })
         .preview(({ val }) => ({ title: val.title.toUpperCase() })),
     )
     .external("posts", "server-only"),
@@ -207,5 +212,64 @@ describe("an external record in the Studio", () => {
       message: "The store for it did not answer.",
       retryable: true,
     });
+  });
+
+  /** A field's read: what it shows, waiting for the store when it has to. */
+  const read = async (studio: Studio, path: string) => {
+    const answer = await studio.system.sourceStore.get(
+      `${POSTS}?p=${path}` as SourcePath,
+      null,
+    );
+    return answer.status === "resolved-head" ? answer.data : answer.status;
+  };
+
+  test("an entry is opened by its address, listed or not, and edited", async () => {
+    const { world, studio } = await start("absent");
+    const path = '"k070"."title"';
+    expect(
+      studio.system.sourceStore.peek(`${POSTS}?p=${path}` as SourcePath),
+    ).toMatchObject({ status: "entry-missing" });
+    expect(await read(studio, path)).toBe("post 070");
+    await studio.edit(postsVal, ["k070", "title"], "Changed");
+    await world.settle();
+    expect(await read(studio, path)).toBe("Changed");
+    // And it is the server's draft too.
+    expect((await world.externalDraft(postsVal)).entries).toMatchObject({
+      k070: { title: "Changed" },
+    });
+  });
+
+  test("an entry nobody has is absent, and not waited for", async () => {
+    const { studio } = await start("absent");
+    expect(await read(studio, '"nowhere"."title"')).toBe("absent");
+    expect(
+      studio.system.sourceStore.peek(
+        `${POSTS}?p="nowhere"."title"` as SourcePath,
+      ),
+    ).toMatchObject({ status: "absent" });
+  });
+
+  test("an edited entry is checked against the item schema, and only it", async () => {
+    const { world, studio } = await start("absent");
+    await studio.edit(postsVal, ["k070", "title"], "no");
+    await world.settle();
+    await studio.system.validationStore.validate(POSTS);
+    expect(Object.keys(studio.system.validationStore.surfacedErrors())).toEqual(
+      [`${POSTS}?p="k070"."title"`],
+    );
+    await studio.edit(postsVal, ["k070", "title"], "fine now");
+    await world.settle();
+    await studio.system.validationStore.validate(POSTS);
+    expect(studio.system.validationStore.surfacedErrors()).toEqual({});
+  });
+
+  test("a renamed entry keeps its content, and its old key is gone", async () => {
+    const { world, studio } = await start("absent");
+    await studio.write(postsVal, [
+      { op: "move", from: ["k070"], path: ["renamed"] },
+    ]);
+    await world.settle();
+    expect(await read(studio, '"renamed"."title"')).toBe("post 070");
+    expect(await read(studio, '"k070"."title"')).toBe("absent");
   });
 });

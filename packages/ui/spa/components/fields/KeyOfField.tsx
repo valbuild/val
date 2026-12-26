@@ -591,8 +591,8 @@ export function KeyOfField({
   // is an undeclared one: an error the moment it is written, and never what
   // the editor meant. Picking from the list is the whole interaction.
   //
-  // Nor an external one, yet: the entry made is empty, and the Studio cannot
-  // open it to be filled in.
+  // Nor an external one: whether its key is free is the store's to say, which
+  // the record's own "Add" asks (`useNewKeyCheck`) and this form does not.
   const creatableRecordSchema =
     !readonly &&
     externalModule === null &&
@@ -719,7 +719,7 @@ export function KeyOfField({
           keyDescription={keyDescription}
           createRoutePattern={createRoutePattern}
         />
-        {source && keyOf?.path && externalModule === null && (
+        {source && keyOf?.path && (
           <button
             title="Go to reference"
             className="px-2"
@@ -734,7 +734,6 @@ export function KeyOfField({
         )}
       </div>
       {inlineRender &&
-        externalModule === null &&
         referencedItemPath !== undefined &&
         referencedItemSchema !== undefined && (
           <div className="mt-1.5 rounded-md border border-border-primary py-1.5 pr-1.5">

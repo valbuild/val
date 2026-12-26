@@ -45,7 +45,8 @@ import {
   engineSchemaKey,
   fetchKeyOf,
   isJsonObject,
-  resolveAt,
+  isUnread,
+  readAt,
   extendBy,
   serverAt,
   viewOf,
@@ -393,6 +394,8 @@ export class SourceStore {
    * Mutated in place, with {@link baseEntriesEpoch} moved each time.
    */
   private baseJsonEntries = new Map<ModuleFilePath, Map<string, Json>>();
+  /** Entries of external records the store was asked for and does not have. */
+  private missingEntries = new Map<ModuleFilePath, Set<string>>();
   private baseEntriesEpoch = new Map<ModuleFilePath, number>();
   /**
    * Per module, which base its `.jsonValues()` entries are being read on:
@@ -517,6 +520,8 @@ export class SourceStore {
     private readonly schemaStore: SchemaStore,
     private readonly activity: ActivitySink = noopActivity,
     private readonly fetchJsonEntries?: FetchJsonEntries,
+    /** The same, for the entries of an external record: from its store. */
+    private readonly fetchExternalEntries?: FetchJsonEntries,
   ) {}
 
   /**
@@ -863,6 +868,7 @@ export class SourceStore {
         this.baseJsonEntries.get(moduleFilePath),
         schema,
         this.resolvedEntries,
+        this.missingEntries.get(moduleFilePath),
       ),
     );
     this.views.set(moduleFilePath, { view, entriesEpoch });
@@ -897,9 +903,9 @@ export class SourceStore {
     return (
       before.source !== after.source ||
       before.entryErrors.size !== after.entryErrors.size ||
-      // An external record's Source is a marker that no edit moves: what its
-      // edits move is the state of its entries.
-      (Internal.isExternal(after.source) &&
+      // An edit can move an external record's entries without one of them
+      // being here to show it (a remove).
+      (Internal.isExternal(after.at.content.source) &&
         before.at.content.entries !== after.at.content.entries)
     );
   }
@@ -993,8 +999,10 @@ export class SourceStore {
   receiveJsonEntries(
     moduleFilePath: ModuleFilePath,
     entries: readonly (readonly [key: string, content: Json])[],
+    /** Other entries turned out not to be there: news of the same kind. */
+    othersMissing = false,
   ): void {
-    if (entries.length === 0) return;
+    if (entries.length === 0 && !othersMissing) return;
     let byKey = this.baseJsonEntries.get(moduleFilePath);
     if (byKey === undefined) {
       byKey = new Map();
@@ -1002,6 +1010,7 @@ export class SourceStore {
     }
     for (const [key, content] of entries) {
       byKey.set(key, content);
+      this.forgetMissing(moduleFilePath, key);
       this.activity.work("source:receive-json-entry", moduleFilePath);
     }
     this.entriesMoved(moduleFilePath);
@@ -1030,6 +1039,35 @@ export class SourceStore {
       withoutModule: [],
       modules: [moduleFilePath],
     });
+  }
+
+  /**
+   * Entries of an external record, read for a list. Only those that are news:
+   * the store changes on its own clock, so an entry can come back changed, and
+   * one that did not must wake nobody.
+   */
+  receiveExternalEntries(
+    moduleFilePath: ModuleFilePath,
+    entries: ReadonlyMap<string, Json>,
+  ): void {
+    const held = this.baseJsonEntries.get(moduleFilePath);
+    this.receiveJsonEntries(
+      moduleFilePath,
+      [...entries].filter(
+        ([key, content]) => !deepEqualJson(held?.get(key), content),
+      ),
+    );
+  }
+
+  /** Whether `key` was known not to be there, and is now unknown again. */
+  private forgetMissing(moduleFilePath: ModuleFilePath, key: string): boolean {
+    const missing = this.missingEntries.get(moduleFilePath);
+    if (missing === undefined || !missing.has(key)) return false;
+    // Replaced: a view holds the set it was made with.
+    const left = new Set(missing);
+    left.delete(key);
+    this.missingEntries.set(moduleFilePath, left);
+    return true;
   }
 
   /** The base entries this module has read moved. */
@@ -1107,6 +1145,7 @@ export class SourceStore {
       for (const key of keys) {
         if (typeof key !== "string") continue;
         forgot = (base?.delete(key) ?? false) || forgot;
+        forgot = this.forgetMissing(record.moduleFilePath, key) || forgot;
         inFlight =
           inFlight ||
           this.loadingEntries.has(entryKey(record.moduleFilePath, key));
@@ -1135,7 +1174,8 @@ export class SourceStore {
     const clearedFailures = this.clearEntryFailures(moduleFilePath);
     // An answer on its way was read from the files as they were.
     this.entryBaseMoved(moduleFilePath);
-    if (!this.baseJsonEntries.has(moduleFilePath)) {
+    const forgotMissing = this.missingEntries.delete(moduleFilePath);
+    if (!this.baseJsonEntries.has(moduleFilePath) && !forgotMissing) {
       if (clearedFailures) this.bump(moduleFilePath);
       return;
     }
@@ -1171,6 +1211,9 @@ export class SourceStore {
    */
   private fetchKey(view: ModuleView, key: string): string | undefined {
     if (!isJsonObject(view.source)) return undefined;
+    if (isUnread(view, key)) {
+      return view.entryErrors.has(key) ? undefined : fetchKeyOf(view, key);
+    }
     if (!Object.prototype.hasOwnProperty.call(view.source, key)) {
       return undefined;
     }
@@ -1205,7 +1248,7 @@ export class SourceStore {
     moduleFilePath: ModuleFilePath,
     keys: readonly string[],
   ): Promise<void> {
-    if (this.fetchJsonEntries === undefined) return;
+    if (this.entryFetchOf(moduleFilePath) === undefined) return;
     await Promise.all(
       this.requestEntries(
         moduleFilePath,
@@ -1249,7 +1292,7 @@ export class SourceStore {
     moduleFilePath: ModuleFilePath,
     options: { signal?: AbortSignal } = {},
   ): Promise<void> {
-    if (this.fetchJsonEntries === undefined) return;
+    if (this.entryFetchOf(moduleFilePath) === undefined) return;
     const { signal } = options;
     if (signal?.aborted === true) return;
     let job = this.bulkLoads.get(moduleFilePath);
@@ -1417,6 +1460,16 @@ export class SourceStore {
     queued.push(...keys);
   }
 
+  /** Where this module's entries are read from, or `undefined` for nowhere. */
+  private entryFetchOf(
+    moduleFilePath: ModuleFilePath,
+  ): FetchJsonEntries | undefined {
+    const schema = this.schemaStore.get(moduleFilePath);
+    return schema?.type === "record" && schema.external !== undefined
+      ? this.fetchExternalEntries
+      : this.fetchJsonEntries;
+  }
+
   /** This entry is being fetched from now on: `peek` says `entry-loading`. */
   private startLoading(moduleFilePath: ModuleFilePath, key: string) {
     const cacheKey = entryKey(moduleFilePath, key);
@@ -1453,7 +1506,7 @@ export class SourceStore {
     let results: Record<string, JsonEntryResult>;
     try {
       // `loadEntries` and `loadAllEntries` start nothing without the seam.
-      results = await this.fetchJsonEntries!(moduleFilePath, keys);
+      results = await this.entryFetchOf(moduleFilePath)!(moduleFilePath, keys);
     } catch (err) {
       // A throwing seam must not leave readers awaiting forever: a read that
       // never settles is the one shape a field can neither render nor retry.
@@ -1520,6 +1573,7 @@ export class SourceStore {
     if (landed === undefined || landed.length === 0) return;
     this.landed.delete(moduleFilePath);
     const received: [string, Json][] = [];
+    const absent: string[] = [];
     const settled: string[] = [];
     const again: string[] = [];
     const base = this.entryBases.get(moduleFilePath) ?? 0;
@@ -1540,6 +1594,8 @@ export class SourceStore {
         };
         if (result.status === "ok") {
           received.push([key, result.content]);
+        } else if (result.status === "missing") {
+          absent.push(key);
         } else {
           this.entryFailures.set(entryKey(moduleFilePath, key), result.message);
           failed = true;
@@ -1547,7 +1603,12 @@ export class SourceStore {
         settled.push(key);
       }
     }
-    this.receiveJsonEntries(moduleFilePath, received);
+    if (absent.length > 0) {
+      const missing = new Set(this.missingEntries.get(moduleFilePath));
+      for (const key of absent) missing.add(key);
+      this.missingEntries.set(moduleFilePath, missing);
+    }
+    this.receiveJsonEntries(moduleFilePath, received, absent.length > 0);
     // A failure reads differently too (`entry-failed`, `entriesStatus`), and
     // a whole-project reader has to hear of it even when nothing arrived.
     if (failed && received.length === 0) this.bump(moduleFilePath);
@@ -1960,7 +2021,7 @@ export class SourceStore {
     moduleFilePath: ModuleFilePath,
     key: string,
   ): Promise<{ status: "ok" } | { status: "error"; message: string }> {
-    if (this.fetchJsonEntries === undefined) {
+    if (this.entryFetchOf(moduleFilePath) === undefined) {
       return {
         status: "error",
         message: `Cannot read inside '${key}' of ${moduleFilePath}: no jsonValues fetch is configured. Refusing rather than reporting the path absent.`,
@@ -2035,7 +2096,7 @@ export class SourceStore {
     if (view === undefined || schema === undefined) {
       return { status: "module-loading" };
     }
-    const resolved = resolveAt(view.source, modulePath);
+    const resolved = readAt(view, modulePath);
     if (resolved.status === "needs-entry") {
       const error = view.entryErrors.get(resolved.key);
       if (error !== undefined) {
@@ -2147,6 +2208,7 @@ export class SourceStore {
         this.baseJsonEntries.get(moduleFilePath),
         schema,
         this.resolvedEntries,
+        this.missingEntries.get(moduleFilePath),
       );
     });
     this.published.set(moduleFilePath, {
@@ -2529,6 +2591,7 @@ export class SourceStore {
             this.baseJsonEntries.delete(moduleFilePath);
             this.entriesMoved(moduleFilePath);
           }
+          this.missingEntries.delete(moduleFilePath);
         }
       }
       if (this.baseSources[moduleFilePath] === undefined) continue;
@@ -2823,6 +2886,7 @@ export class SourceStore {
       this.published.delete(moduleFilePath);
       this.receivedSources.delete(moduleFilePath);
       this.baseJsonEntries.delete(moduleFilePath);
+      this.missingEntries.delete(moduleFilePath);
       this.clearEntryFailures(moduleFilePath);
       this.entryBaseMoved(moduleFilePath);
       this.entriesMoved(moduleFilePath);
@@ -2953,7 +3017,7 @@ export class SourceStore {
       return { status: "module-loading" };
     }
     this.activity.work("source:read-path", path);
-    let resolved = resolveAt(view.source, modulePath);
+    let resolved = readAt(view, modulePath);
     if (resolved.status === "needs-entry") {
       // The READ is the demand signal for entry content, and it waits for it.
       const error = view.entryErrors.get(resolved.key);
@@ -2970,7 +3034,7 @@ export class SourceStore {
       if (loaded === undefined) {
         return { status: "module-loading" };
       }
-      resolved = resolveAt(loaded.source, modulePath);
+      resolved = readAt(loaded, modulePath);
       if (resolved.status === "needs-entry") {
         // At most ONE load per read: `.jsonValues()` is root-only, so one
         // entry is all a path can need. Reaching here means the fetch reported
@@ -3252,7 +3316,10 @@ export class SourceStore {
       for (const op of record.patch) {
         const key = op.path[0];
         if (op.op === "file" || typeof key !== "string") continue;
-        if (Internal.isJson(view.source[key]) && chainTouches(view, key)) {
+        if (
+          chainTouches(view, key) &&
+          (Internal.isJson(view.source[key]) || isUnread(view, key))
+        ) {
           keys.add(key);
         }
       }
@@ -3277,7 +3344,9 @@ export class SourceStore {
     for (const [key, state] of after.at.content.entries) {
       if (state.kind !== "waiting" || state.ops === null) continue;
       if (before?.at.content.entries.get(key) === state) continue;
-      if (Internal.isJson(after.source[key])) keys.push(key);
+      if (Internal.isJson(after.source[key]) || isUnread(after, key)) {
+        keys.push(key);
+      }
     }
     if (keys.length > 0) void this.loadEntries(moduleFilePath, keys);
   }
@@ -3386,8 +3455,8 @@ function sameRead(
   after: ModuleView,
   modulePath: string,
 ): boolean {
-  const a = resolveAt(before.source, modulePath);
-  const b = resolveAt(after.source, modulePath);
+  const a = readAt(before, modulePath);
+  const b = readAt(after, modulePath);
   if (a.status !== b.status) return false;
   if (a.status === "found" && b.status === "found") return a.value === b.value;
   if (a.status === "needs-entry" && b.status === "needs-entry") {
@@ -3531,4 +3600,25 @@ type BulkLoad = {
 /** Cache key for one entry of one module. `\0` cannot occur in either half. */
 function entryKey(moduleFilePath: ModuleFilePath, key: string): string {
   return `${moduleFilePath}\0${key}`;
+}
+
+/** Whether two JSON values are the same, whatever order their keys are in. */
+function deepEqualJson(a: Json | undefined, b: Json): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object") return false;
+  if (a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, i) => deepEqualJson(item, b[i]))
+    );
+  }
+  if (!isJsonObject(a) || !isJsonObject(b)) return false;
+  const keys = Object.keys(b);
+  return (
+    keys.length === Object.keys(a).length &&
+    keys.every((key) => Object.hasOwn(a, key) && deepEqualJson(a[key], b[key]))
+  );
 }

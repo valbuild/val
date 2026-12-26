@@ -669,8 +669,8 @@ renders them through, one of them named with `.component(load, { name })`. And
 `.external(label, "public")` on a record (`src/content/products.val.ts`), with an in-memory adapter in
 `src/val/external.ts`, read by `/products` with `useVal` and `useValKey` and
 referred to with `s.keyOf()` from `src/content/shop.val.ts`
-(`e2e/tanstack/externalRecords.spec.ts`); hidden in the Studio, which does not
-show external records yet. What it does NOT cover, and why: `.remote()` on media (and
+(`e2e/tanstack/externalRecords.spec.ts`); hidden in the Studio, which
+lists and edits it and does not publish it yet. What it does NOT cover, and why: `.remote()` on media (and
 `files: { remote: true }` in `val.config.ts`, which turns it on for every media
 schema), because it needs credentials a plain `pnpm dev` does not have — `examples/next` gates the remote one behind
 `NEXT_PUBLIC_VAL_EXAMPLE_REMOTE_MEDIA`. When you add to the list, add to that

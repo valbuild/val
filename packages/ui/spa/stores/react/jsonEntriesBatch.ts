@@ -85,6 +85,8 @@ export function chunkJsonEntryKeys(
 
 export type JsonEntryResult =
   | { status: "ok"; content: Json }
+  /** An external record's store was asked, and has no such entry. */
+  | { status: "missing" }
   | { status: "error"; message: string };
 
 /**
