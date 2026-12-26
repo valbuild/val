@@ -34,7 +34,7 @@ const PANE: Record<
     tour?: string;
   }
 > = {
-  content: { label: "Content", icon: FileText },
+  content: { label: "Content", icon: FileText, tour: "content" },
   preview: { label: "Preview", icon: Columns2, tour: "preview" },
   sketch: { label: "Sketch", icon: PencilRuler },
   chat: { label: "Assistant", icon: Sparkles, tour: "ai" },

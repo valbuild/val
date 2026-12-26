@@ -1,5 +1,33 @@
 # @valbuild/server
 
+## 0.165.3
+
+### Patch Changes
+
+- Updated dependencies [[`23b598f`](https://github.com/valbuild/val/commit/23b598fdeef4201517ff834cd4849c0433559deb), [`ea052fd`](https://github.com/valbuild/val/commit/ea052fd85b44374b5916eeb59d90dd52c0816833), [`9762a82`](https://github.com/valbuild/val/commit/9762a82ced8d7d7a3078acf91d6728ab1b29427c)]:
+  - @valbuild/ui@0.165.3
+
+## 0.165.2
+
+### Patch Changes
+
+- [#1229](https://github.com/valbuild/val/pull/1229) [`e29b3e8`](https://github.com/valbuild/val/commit/e29b3e81a702072dad9abca6c82140d90e660212) Thanks [@freekh](https://github.com/freekh)! - Dependencies: minimatch 11, which fixes the advisories every minimatch 10 has
+  ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249),
+  [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)) and
+  those of the `brace-expansion` 5.0.9 it pulled in. A site that installs
+  `@valbuild/*` no longer gets a vulnerable minimatch from us, and a security
+  update can now remove it.
+
+  - `@valbuild/mcp` uses minimatch 11 for the `include` / `exclude` globs of
+    `search_content`. The globs match exactly as before.
+  - `@valbuild/server` and `@valbuild/eslint-plugin` no longer depend on
+    minimatch at all: neither used it.
+  - `@valbuild/init` requires semver 7.8.6 or later, which fixes
+    [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
+
+- Updated dependencies []:
+  - @valbuild/ui@0.165.1
+
 ## 0.165.1
 
 ### Patch Changes

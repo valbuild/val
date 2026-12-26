@@ -108,11 +108,14 @@ import {
 } from "../../proposals/finishedProposal";
 import {
   asksForCodeMode,
+  noteCodeModeRefused,
   registerCodeModeTurnOn,
+  turnOnCodeMode,
   registerSiteCodeOpen,
   reportCodeMode,
   reportSiteCode,
   requestCodeModeMenu,
+  requestCodeModeOn,
   setCodeModeBusy,
   useCodeModeState,
   withCodeModeParam,
@@ -152,7 +155,7 @@ import { AlertTriangle, GitCommit } from "lucide-react";
 import { SetupNotOpenedNotice } from "./SetupNotOpenedNotice";
 import { arriveInCodeMode } from "../../proposals/codeModeArrival";
 import {
-  firstVersionBuilding as isFirstVersionBuilding,
+  firstVersionUnfinished as isFirstVersionUnfinished,
   reportStudioLocated,
   useSetupModeFact,
 } from "../../hooks/setupMode";
@@ -162,6 +165,7 @@ import {
   reportProposalUpdating,
 } from "../../hooks/conversationThread";
 import {
+  codeFailure,
   codeOutstanding,
   contentIsWorkingOn,
   proposalCodeState,
@@ -326,7 +330,7 @@ export function useProposalsBar({
    * Setup mode (`setupMode.ts`): the first version is being built here, so
    * code mode goes on by itself and Publish waits for it.
    */
-  const firstVersionBuilding = useSetupModeFact(isFirstVersionBuilding);
+  const firstVersionUnfinished = useSetupModeFact(isFirstVersionUnfinished);
   /*
    * Nothing is known about where this Studio is yet: the bar says it is
    * loading rather than showing the site's switcher and Publish, which at a
@@ -536,9 +540,10 @@ export function useProposalsBar({
   }, [listed, currentJson, listedSiteUrl, domainsUrl]);
   // Any code not served yet holds setup mode's ready, not only a build.
   const updatingName = codeOutstanding(code) ? (here?.name ?? null) : null;
+  const buildError = codeFailure(code);
   useEffect(() => {
-    reportProposalUpdating(updatingName);
-  }, [updatingName]);
+    reportProposalUpdating(updatingName, buildError);
+  }, [updatingName, buildError]);
   const waitingOnContent = here !== null && contentIsWorkingOn(currentJson);
   useEffect(() => {
     if (!waitingOnContent) return;
@@ -628,15 +633,11 @@ export function useProposalsBar({
       overlay: jobState(currentJson?.overlay),
       renderCheck: jobState(currentJson?.renderCheck),
       publishBlockedBy:
-        (firstVersionBuilding
-          ? "Publish opens when the first version is done."
-          : null) ??
         publishBlockedByStatus(currentJson?.status) ??
         publishBlockedByUpgrade(currentJson?.upgrade),
       code,
     };
   }, [
-    firstVersionBuilding,
     here,
     currentJson,
     viewer,
@@ -818,13 +819,17 @@ export function useProposalsBar({
    * reason it did not, or `null` when it did.
    */
   const setCodeMode = useCallback(
-    async (on: boolean): Promise<string | null> => {
+    /** `turnOn`: on, until the signal gives up on it; off without one. */
+    async (turnOn: AbortSignal | null): Promise<string | null> => {
       if (here === null) return "Code mode is turned on in a proposal.";
       setCodeModeBusy(true);
       try {
-        await client.setCodeMode(here.name, on);
+        await (turnOn === null
+          ? client.setCodeMode(here.name, false)
+          : requestCodeModeOn(client, here.name, turnOn));
         return null;
       } catch (error) {
+        if (turnOn !== null) noteCodeModeRefused(here.name);
         return error instanceof Error ? error.message : String(error);
       } finally {
         setCodeModeBusy(false);
@@ -835,7 +840,8 @@ export function useProposalsBar({
   );
   const toggleCodeMode = useCallback(
     async (on: boolean) => {
-      const failed = await setCodeMode(on);
+      // On, through the one request that everybody who asks for it shares.
+      const failed = await (on ? turnOnCodeMode() : setCodeMode(null));
       if (failed === null) return;
       toast.error(
         on
@@ -857,7 +863,7 @@ export function useProposalsBar({
   // The assistant's `request_code_mode` card turns it on the same way.
   useEffect(() => {
     if (here === null) return;
-    registerCodeModeTurnOn(() => setCodeMode(true));
+    registerCodeModeTurnOn(setCodeMode);
     return () => registerCodeModeTurnOn(null);
   }, [here, setCodeMode]);
   /*
@@ -875,7 +881,7 @@ export function useProposalsBar({
      * Setup mode (`setupMode.ts`) asks without a parameter: the first
      * version is built in code mode, and the person is not shown the switch.
      */
-    if (!asked && !firstVersionBuilding) return;
+    if (!asked && !firstVersionUnfinished) return;
     codeModeAsked.current = true;
     if (asked) {
       window.history.replaceState(
@@ -885,7 +891,7 @@ export function useProposalsBar({
       );
     }
     if (!codeOn) void toggleCodeMode(true);
-  }, [ownRead, codeOn, toggleCodeMode, firstVersionBuilding]);
+  }, [ownRead, codeOn, toggleCodeMode, firstVersionUnfinished]);
 
   /*
    * Save, and update the preview: Save is the proposal's one main button,
