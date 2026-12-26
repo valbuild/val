@@ -196,6 +196,134 @@ describe("a list inside an entry", () => {
   });
 });
 
+describe("a list inside something read-only", () => {
+  const schema = s.object({
+    group: s.object({ list: s.array(s.string()) }).readonly(),
+    open: s.array(s.string()),
+  });
+  const source = { group: { list: ["a"] }, open: ["b"] };
+
+  test("takes no adding and no deleting", () => {
+    expect(
+      refusedIn(
+        schema,
+        source,
+        { op: "add", path: ["group", "list", "1"], value: "c" },
+        { op: "remove", path: ["group", "list", "0"] },
+      ),
+    ).toEqual(["add group/list", "delete group/list"]);
+  });
+
+  test("nor when what is around it is replaced", () => {
+    expect(
+      refusedIn(schema, source, {
+        op: "replace",
+        path: [],
+        value: { group: { list: [] }, open: [] },
+      }),
+    ).toEqual(["delete group/list"]);
+  });
+});
+
+test.each([null, false, 0, ""])("%p is an entry like any other", (item) => {
+  const schema = s.object({
+    from: s.array(s.string().nullable()).allow({ delete: false }),
+    to: s.array(s.string().nullable()).allow({ add: false }),
+  });
+  const source = { from: [item], to: [] };
+  expect(
+    refusedIn(schema, source, {
+      op: "copy",
+      from: ["from", "0"],
+      path: ["to", "0"],
+    }),
+  ).toEqual(["add to"]);
+  expect(
+    refusedIn(schema, source, {
+      op: "move",
+      from: ["from", "0"],
+      path: ["to", "0"],
+    }),
+  ).toEqual(["delete from", "add to"]);
+});
+
+test("a move lands where the path points once the item is gone from where it was", () => {
+  const schema = s.array(
+    s.discriminatedUnion(
+      "type",
+      s.object({ type: s.literal("leaf") }),
+      s.object({ type: s.literal("open"), children: s.array(s.string()) }),
+      s.object({
+        type: s.literal("locked"),
+        children: s.array(s.string()).allow({ add: false }),
+      }),
+    ),
+  );
+  const source: Json = [
+    { type: "leaf" },
+    { type: "open", children: [] },
+    { type: "locked", children: [] },
+  ];
+  expect(
+    refusedIn(schema, source, {
+      op: "move",
+      from: ["0"],
+      path: ["1", "children", "0"],
+    }),
+  ).toEqual(["add 1/children"]);
+  expect(
+    refusedIn(schema, source, {
+      op: "move",
+      from: ["0"],
+      path: ["0", "children", "0"],
+    }),
+  ).toEqual([]);
+});
+
+describe("an array replaced by a longer or shorter one", () => {
+  const group = s.object({
+    logos: s.array(s.string()).allow({ delete: false }),
+  });
+  const keepsEntries = s.array(group).allow({ delete: false });
+  const replaceWith = (
+    schema: Schema<SelectorSource>,
+    had: Json,
+    value: Json,
+  ) =>
+    refusedIn(schema, had, {
+      op: "replace",
+      path: [],
+      value: JSON.parse(JSON.stringify(value)),
+    });
+
+  test("does not hide what was deleted inside an entry", () => {
+    expect(
+      replaceWith(
+        keepsEntries,
+        [{ logos: ["a"] }],
+        [{ logos: [] }, { logos: ["b"] }],
+      ),
+    ).toEqual(["delete 0/logos"]);
+  });
+
+  test("an entry that is still there is itself, wherever it is", () => {
+    expect(
+      replaceWith(
+        keepsEntries,
+        [{ logos: ["a"] }, { logos: ["b", "c"] }],
+        [{ logos: [] }, { logos: ["b", "c"] }, { logos: ["a"] }],
+      ),
+    ).toEqual([]);
+    expect(
+      replaceWith(
+        s.array(group),
+        [{ logos: ["a", "b"] }, { logos: ["c"] }],
+        [{ logos: ["c"] }],
+      ),
+    ).toEqual([]);
+  });
+});
+
 test("the assistant is told which list, and what it may not do to it", () => {
   const message = refusedEntryChangesMessage(
     "/content/page.val.ts" as ModuleFilePath,

@@ -45,8 +45,12 @@ export function canvasListLimits(
       resolved === null ? root : resolved.success ? resolved.schema : undefined;
     // A page ahead of or behind this Studio's schemas: refused when it asks.
     if (schema?.type !== "array") continue;
-    if (!mayAddEntries(schema)) limits.noAdd.push(path);
-    if (!mayDeleteEntries(schema)) limits.noRemove.push(path);
+    // A list inside something read-only is read-only too.
+    const readonly =
+      resolved?.success === true &&
+      resolved.allResolved.some((part) => part.schema.readonly === true);
+    if (readonly || !mayAddEntries(schema)) limits.noAdd.push(path);
+    if (readonly || !mayDeleteEntries(schema)) limits.noRemove.push(path);
   }
   return limits;
 }

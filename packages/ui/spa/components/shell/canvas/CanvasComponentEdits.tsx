@@ -27,7 +27,13 @@ import {
   listItemSchemaOf,
 } from "../../../utils/componentEdit";
 
-type NotAllowed = Pick<RefusedEntryChange, "action">;
+type NotAllowed = Pick<RefusedEntryChange, "action"> & {
+  /**
+   * Whether a permission would allow it. If not, the schema refuses it for
+   * everyone, and there is nobody to ask for access.
+   */
+  byPermission: boolean;
+};
 
 type Insert = Extract<ValCanvasComponentEdit, { op: "insert" }>;
 
@@ -75,13 +81,21 @@ export function useCanvasComponentEdits(): {
       // whose bridge does not know to.
       const schema = val.system.schemaStore.get(target.moduleFilePath);
       const source = val.system.sourceStore.moduleSource(target.moduleFilePath);
-      const refused =
-        schema === undefined || source === undefined
-          ? undefined
-          : refusedEntryChanges(source, asSeen(schema), target.patch)[0];
-      if (refused !== undefined) {
-        setNotAllowed(refused);
-        return false;
+      if (schema !== undefined && source !== undefined) {
+        const refused = refusedEntryChanges(
+          source,
+          asSeen(schema),
+          target.patch,
+        )[0];
+        if (refused !== undefined) {
+          setNotAllowed({
+            action: refused.action,
+            // The stored schema only refuses what it refuses everyone.
+            byPermission:
+              refusedEntryChanges(source, schema, target.patch).length === 0,
+          });
+          return false;
+        }
       }
       const res = await writePatch(
         val.system,
@@ -132,10 +146,7 @@ export function useCanvasComponentEdits(): {
         />
       )}
       {notAllowed !== null && (
-        <NotAllowedDialog
-          action={notAllowed.action}
-          onClose={() => setNotAllowed(null)}
-        />
+        <NotAllowedDialog {...notAllowed} onClose={() => setNotAllowed(null)} />
       )}
       {failure !== null && (
         <EditFailedDialog message={failure} onClose={() => setFailure(null)} />
@@ -204,9 +215,9 @@ function PendingInsert({
 /** The list does not take this from the person who asked for it. */
 function NotAllowedDialog({
   action,
+  byPermission,
   onClose,
-}: {
-  action: NotAllowed["action"];
+}: NotAllowed & {
   onClose: () => void;
 }) {
   const portalContainer = useValPortal();
@@ -223,9 +234,11 @@ function NotAllowedDialog({
             : "You can't remove sections here"}
         </DialogTitle>
         <p>
-          This list is set up so that not everyone can{" "}
-          {action === "add" ? "add to it" : "remove from it"}. You can still
-          edit the sections in it. {whoCanGiveIt(admins)}
+          This list is set up so that {byPermission ? "not everyone" : "nobody"}{" "}
+          can {action === "add" ? "add to it" : "remove from it"}.{" "}
+          {byPermission
+            ? whoCanGiveIt(admins)
+            : "That is decided in the site's code, so it takes a developer to change it."}
         </p>
         <div className="flex gap-2 justify-end">
           <Button onClick={onClose}>Close</Button>
