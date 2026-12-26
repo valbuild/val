@@ -1,19 +1,24 @@
 /** @jest-environment jsdom */
 import "../../stores/react/testPolyfills";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { PublishChecksJson } from "../../proposals/proposalsClient";
 import { FRONT_PAGE_FAILS, GATE } from "../proposals/publishChecksFixtures";
-import { HeldPublishView, heldPublishNotices } from "./HeldPublishNotice";
+import {
+  HELD_POLL_MS,
+  HeldPublishNotice,
+  HeldPublishView,
+  heldPublishNotices,
+} from "./HeldPublishNotice";
 
 // The container's hooks reach the whole Studio; the view and the notices
 // need none of them.
 jest.mock("../ValProvider", () => ({ useClient: jest.fn() }));
 jest.mock("./useDiagnosis", () => ({ useDiagnosis: jest.fn() }));
 jest.mock("./useApplyFix", () => ({ useApplyFix: jest.fn() }));
-jest.mock("./CheckDiagnosis", () => ({ CheckDiagnosis: () => null }));
-jest.mock("../../requests/useRequestsApi", () => ({
-  useRequestsApi: jest.fn(),
+jest.mock("./platformRun", () => ({
+  platformRunClient: () => ({ read: async () => null }),
 }));
+jest.mock("./CheckDiagnosis", () => ({ CheckDiagnosis: () => null }));
 
 /*
  * A site publish held by its checks (valbuild/home `docs/plans/checks.md`,
@@ -43,7 +48,7 @@ const view = (
       busy={null}
       onAnswer={onAnswer}
       screenshotUrl={(run) => `/shot/${run}`}
-      ask={null}
+      ask={false}
     />,
   );
 
@@ -68,6 +73,69 @@ test("only publishes whose checks run or wait get a notice, and a failure is new
     ["held-publish:J7:checking", "Checking this publish"],
     ["held-publish:J8:waiting", "A check fails: this publish waits"],
   ]);
+});
+
+test("a publish someone asked this person to look at gets a notice, once, even where it is their own", () => {
+  const access = { codeMode: false, assistant: false };
+  expect(heldPublishNotices([], access, "J7").map((n) => n.id)).toEqual([
+    "held-publish-asked:J7",
+  ]);
+  expect(
+    heldPublishNotices(
+      [
+        {
+          status: {
+            kind: "publishing",
+            checks: { job: "J7", state: "waiting" },
+          },
+        },
+      ],
+      access,
+      "J7",
+    ).map((n) => n.id),
+  ).toEqual(["held-publish:J7:waiting"]);
+});
+
+test("the person asked can answer it, and it stops reading once it is answered", async () => {
+  jest.useFakeTimers();
+  try {
+    const publishChecks = jest.fn(async () => ({
+      ...WAITING,
+      gate: { ...WAITING.gate!, canPublishAnyway: true },
+    }));
+    const answerPublishChecks = jest.fn(
+      async (): Promise<PublishChecksJson> => ({
+        ...WAITING,
+        state: "anyway",
+        answeredBy: "Kari",
+        movesAt: null,
+      }),
+    );
+    render(
+      <HeldPublishNotice
+        job="J7"
+        access={{ codeMode: false, assistant: false }}
+        asked
+        proposals={{ publishChecks, answerPublishChecks }}
+      />,
+    );
+    await act(async () => {});
+    // Not theirs: nothing is said about them leaving, or a mail.
+    expect(
+      screen.getByText(/This publish waits for an answer\. If nobody answers/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Publish anyway" }));
+    await act(async () => {});
+    expect(answerPublishChecks).toHaveBeenCalledWith("J7", "publish-anyway");
+    expect(screen.getByText("Publishing anyway, as Kari chose")).toBeTruthy();
+    const reads = publishChecks.mock.calls.length;
+    await act(async () => {
+      jest.advanceTimersByTime(HELD_POLL_MS * 5);
+    });
+    expect(publishChecks).toHaveBeenCalledTimes(reads);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test("while they run it says so, with nothing to answer", () => {

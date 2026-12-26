@@ -101,6 +101,12 @@ export type StudioDeployResult =
       status: "failed";
       message: string;
       problems: PublishProblem[];
+      /**
+       * Content's `blocked`: something outside the changes stood in the way
+       * (a developer's push not live yet), and they are still pending. Not
+       * an error to show as one.
+       */
+      blocked?: true;
     };
 
 export interface StudioDeployOptions {

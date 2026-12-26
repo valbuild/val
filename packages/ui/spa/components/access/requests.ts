@@ -18,7 +18,17 @@ export type StudioRequest = {
   link: { label: string; path: string };
   /** What was asked for, so the Studio can tell when it has been given. */
   want: AccessWant | null;
+  /** The proposal it is about, by name: the button opens there. */
+  proposal?: string | null;
+  /**
+   * What it is about, so asking again is the same request: Val Build adds
+   * the new people to the open one and emails only them.
+   */
+  about?: RequestAbout | null;
 };
+
+/** What a request is about: `{ kind: "apply-fix", key: <run id> }`. */
+export type RequestAbout = { kind: string; key: string };
 
 /**
  * What an access request asks for, in a form the Studio can check against
@@ -98,9 +108,25 @@ export function accessRequestOf(input: {
   };
 }
 
+/**
+ * What sends a request: the browser's `fetch`, or a test's stand-in. Only
+ * what these functions read of the answer, so a stand-in needs no
+ * `Response`, which jsdom does not have.
+ */
+export type StudioFetch = (
+  url: string,
+  init: RequestInit,
+) => Promise<Pick<Response, "ok" | "status" | "json">>;
+
 /** How a request went, in what the Studio shows. */
 export type RequestOutcome =
-  | { kind: "sent"; sent: string[]; failed: string[] }
+  | {
+      kind: "sent";
+      sent: string[];
+      failed: string[];
+      /** Asked already by the same request: not emailed again. */
+      alreadyAsked: string[];
+    }
   | { kind: "refused"; message: string; field: string | null }
   | { kind: "failed"; message: string };
 
@@ -112,7 +138,7 @@ export type RequestOutcome =
 export async function sendStudioRequest(
   project: string,
   request: StudioRequest,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: StudioFetch = fetch,
 ): Promise<RequestOutcome> {
   const [org, name] = project.split("/");
   if (!org || !name) {
@@ -121,7 +147,7 @@ export async function sendStudioRequest(
       message: "This Studio does not know which project it is in.",
     };
   }
-  let response: Response;
+  let response: Awaited<ReturnType<StudioFetch>>;
   try {
     response = await fetchImpl(
       `/api/val/admin/proxy/orgs/${encodeURIComponent(org)}/projects/${encodeURIComponent(name)}/requests`,
@@ -143,6 +169,7 @@ export async function sendStudioRequest(
       kind: "sent",
       sent: namesIn(get(json, "sent")),
       failed: namesIn(get(json, "failed")),
+      alreadyAsked: namesIn(get(json, "alreadyAsked")),
     };
   }
   const message = get(json, "message");
@@ -211,8 +238,17 @@ export type ListedRequest = {
   kind: string;
   title: string;
   message: string;
-  link: { label: string; path: string };
+  /**
+   * `url` is where the button goes, as Val Build made it: at a proposal's
+   * address for a request about one. Null from a Val Build that does not
+   * say; then `path`, on this Studio's own site.
+   */
+  link: { label: string; path: string; url: string | null };
   want: unknown;
+  /** The proposal it is about, or null. */
+  proposal: string | null;
+  /** What it is about, or null. */
+  about: RequestAbout | null;
   status: "open" | "granted" | "declined" | "withdrawn";
   createdAt: string;
   resolvedAt: string | null;
@@ -262,8 +298,20 @@ export function parseListedRequests(json: unknown): ListedRequest[] {
         kind,
         title,
         message,
-        link: { label, path },
+        link: {
+          label,
+          path,
+          url:
+            typeof get(link, "url") === "string"
+              ? String(get(link, "url"))
+              : null,
+        },
         want: get(each, "want") ?? null,
+        proposal:
+          typeof get(each, "proposal") === "string"
+            ? String(get(each, "proposal"))
+            : null,
+        about: aboutOf(get(each, "about")),
         status,
         createdAt,
         resolvedAt: typeof resolvedAt === "string" ? resolvedAt : null,
@@ -281,6 +329,14 @@ export function parseListedRequests(json: unknown): ListedRequest[] {
   });
 }
 
+function aboutOf(value: unknown): RequestAbout | null {
+  const kind = get(value, "kind");
+  const key = get(value, "key");
+  return typeof kind === "string" && typeof key === "string"
+    ? { kind, key }
+    : null;
+}
+
 function person(value: unknown): { profileId: string; name: string } | null {
   const profileId = get(value, "profileId");
   const name = get(value, "name");
@@ -292,7 +348,7 @@ function person(value: unknown): { profileId: string; name: string } | null {
 /** The project's requests that are this person's business. */
 export async function listStudioRequests(
   project: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: StudioFetch = fetch,
 ): Promise<ListedRequest[] | null> {
   const base = requestsBase(project);
   if (base === null) return null;
@@ -312,7 +368,7 @@ export async function answerStudioRequest(
   project: string,
   id: string,
   status: "granted" | "declined" | "withdrawn",
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: StudioFetch = fetch,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const base = requestsBase(project);
   if (base === null) {

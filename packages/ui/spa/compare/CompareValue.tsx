@@ -106,6 +106,10 @@ function Value({ path, side }: { path: SourcePath; side: "before" | "after" }) {
       path={path}
       schema={schemaAtPath.data}
       readonly
+      // The change being compared is the thing looked at: a hidden field's
+      // change is shown, as its row in the list of changes already is
+      // (`docs/plans/permissions.md`, "Staged content is always visible").
+      ignoreHidden
       compact
       inline
       hideUpload

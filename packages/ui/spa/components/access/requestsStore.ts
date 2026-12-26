@@ -39,6 +39,12 @@ export function createRequestsStore(api: {
   const listeners = new Set<() => void>();
   let inFlight: Promise<void> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  /**
+   * Moves with every answer. A list asked for before an answer says what
+   * was true before it, and would bring a declined request back: it is
+   * dropped, and asked for again.
+   */
+  let answers = 0;
 
   const set = (next: RequestsState) => {
     state = next;
@@ -47,9 +53,16 @@ export function createRequestsStore(api: {
 
   const refresh = (): Promise<void> => {
     if (inFlight !== null) return inFlight;
+    const asked = answers;
+    let again = false;
     inFlight = api
       .list()
       .then((requests) => {
+        if (asked !== answers) {
+          // Answered meanwhile: this list is from before that.
+          again = true;
+          return;
+        }
         if (requests !== null) {
           set({ status: "ready", requests });
         } else if (state.status !== "loading") {
@@ -58,6 +71,7 @@ export function createRequestsStore(api: {
       })
       .finally(() => {
         inFlight = null;
+        if (again) void refresh();
       });
     return inFlight;
   };
@@ -87,6 +101,7 @@ export function createRequestsStore(api: {
     refresh,
     async answer(id, status) {
       const answered = await api.answer(id, status);
+      if (answered.ok) answers++;
       if (answered.ok && state.status !== "loading") {
         // Shown at once: the next list says the same, a moment later.
         set({

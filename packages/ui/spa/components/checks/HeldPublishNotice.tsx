@@ -23,8 +23,8 @@ import {
   type PublishChecksJson,
 } from "../../proposals/proposalsClient";
 import { useClient } from "../ValProvider";
-import { useRequestsApi } from "../../requests/useRequestsApi";
-import type { RequestsApi } from "../../requests/requestsApi";
+import { useAccessRequests } from "../../hooks/useAccess";
+import { heldPublishAskTarget } from "./checksAsk";
 import { platformRunClient } from "./platformRun";
 import { CheckDiagnosis } from "./CheckDiagnosis";
 import { useDiagnosis } from "./useDiagnosis";
@@ -46,20 +46,29 @@ import type { CodeChangeAccess } from "./applyFix";
  * Reading the checks is also how Val Build knows the editor is still here:
  * once this Studio stops asking for a few minutes, or nobody answers in half
  * an hour, the changes move into a proposal and the editor gets a mail.
+ *
+ * Someone who was asked opens the same notice in their own Studio, from the
+ * request's button (`heldPublishAskTarget`), and can answer it there.
  */
 
 /** How often the notice reads the checks while it is shown. */
 export const HELD_POLL_MS = 3_000;
 
-/** The notices for this tab's publishes whose checks run or wait. */
+/**
+ * The notices for this tab's publishes whose checks run or wait, and for the
+ * one publish somebody asked this person to look at, if any.
+ */
 export function heldPublishNotices(
   requests: readonly { status: PublishRequestStatus }[],
   access: CodeChangeAccess,
+  askedJob: string | null = null,
 ): FloatingNoticeItem[] {
   const notices: FloatingNoticeItem[] = [];
+  let own = false;
   for (const { status } of requests) {
     if (status.kind !== "publishing" || status.checks === undefined) continue;
     const { job, state } = status.checks;
+    if (job === askedJob) own = true;
     notices.push({
       // A new state is news again: a failure comes back if a "checking"
       // notice was dismissed.
@@ -77,6 +86,14 @@ export function heldPublishNotices(
       content: <HeldPublishNotice job={job} access={access} />,
     });
   }
+  if (askedJob !== null && !own) {
+    notices.push({
+      id: `held-publish-asked:${askedJob}`,
+      label: "A publish you were asked to look at",
+      icon: <ShieldAlert size={14} />,
+      content: <HeldPublishNotice job={askedJob} access={access} asked />,
+    });
+  }
   return notices;
 }
 
@@ -84,10 +101,13 @@ export function heldPublishNotices(
 export function HeldPublishNotice({
   job,
   access,
+  asked = false,
   proposals: given,
 }: {
   job: string;
   access: CodeChangeAccess;
+  /** Someone else published, and asked this person to look at it. */
+  asked?: boolean;
   /** For tests and stories. */
   proposals?: Pick<ProposalsClient, "publishChecks" | "answerPublishChecks">;
 }) {
@@ -96,7 +116,7 @@ export function HeldPublishNotice({
     [given],
   );
   const client = useClient();
-  const requests = useRequestsApi();
+  const canAsk = useAccessRequests() !== null;
   const diagnoser = useDiagnosis();
   const applyFix = useApplyFix({ where: { kind: "site" }, access });
   const [checks, setChecks] = useState<PublishChecksJson | null>(null);
@@ -121,15 +141,21 @@ export function HeldPublishNotice({
     }
   }, [proposals, job]);
 
+  // Answered, or its checks let it go: nothing more to read.
+  const settled =
+    checks !== null &&
+    checks.state !== "checking" &&
+    checks.state !== "waiting";
   useEffect(() => {
     stopped.current = false;
+    if (settled) return;
     void read();
     const timer = setInterval(() => void read(), HELD_POLL_MS);
     return () => {
       stopped.current = true;
       clearInterval(timer);
     };
-  }, [read]);
+  }, [read, settled]);
 
   // The failing runs, for Diagnose with AI under each failure.
   const suite = checks?.gate?.suite ?? null;
@@ -167,7 +193,8 @@ export function HeldPublishNotice({
       busy={busy}
       onAnswer={(choice) => void answer(choice)}
       screenshotUrl={screenshotUrl}
-      ask={requests}
+      ask={canAsk}
+      asked={asked}
       diagnosis={(failure) => {
         const result =
           results.find((r) => r.id === failure.run) ??
@@ -208,6 +235,7 @@ export function HeldPublishView({
   onAnswer,
   screenshotUrl,
   ask,
+  asked = false,
   diagnosis,
 }: {
   checks: PublishChecksJson | null;
@@ -217,7 +245,9 @@ export function HeldPublishView({
   onAnswer: (answer: PublishChecksAnswer) => void;
   screenshotUrl: ((run: string) => string) | null;
   /** Ask, where Val Build can deliver it. */
-  ask: RequestsApi | null;
+  ask: boolean;
+  /** Someone else published, and asked this person to look at it. */
+  asked?: boolean;
   diagnosis?: (failing: ChecksGateJson["failing"][number]) => ReactNode;
 }) {
   const waiting = checks?.state === "waiting";
@@ -261,11 +291,7 @@ export function HeldPublishView({
           onRunAgain={() => onAnswer("run-again")}
           screenshotUrl={screenshotUrl}
           diagnosis={waiting ? diagnosis : undefined}
-          ask={
-            ask === null
-              ? null
-              : { api: ask, proposal: null, link: "/val/checks" }
-          }
+          ask={ask ? heldPublishAskTarget(checks.job) : null}
           onCancelWait={() => undefined}
         />
       )}
@@ -274,10 +300,9 @@ export function HeldPublishView({
       )}
       {waiting && checks.movesAt !== null && (
         <p className="text-xs text-fg-secondary">
-          This publish waits for you. If nobody answers by{" "}
-          {clock(checks.movesAt)}, or you leave the Studio, the changes move
-          into a proposal, where they can be fixed and published, and you get a
-          mail.
+          {asked
+            ? `This publish waits for an answer. If nobody answers by ${clock(checks.movesAt)}, the changes move into a proposal, where they can be fixed and published.`
+            : `This publish waits for you. If nobody answers by ${clock(checks.movesAt)}, or you leave the Studio, the changes move into a proposal, where they can be fixed and published, and you get a mail.`}
         </p>
       )}
       {problem !== null && (

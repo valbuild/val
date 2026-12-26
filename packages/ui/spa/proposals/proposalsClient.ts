@@ -391,6 +391,16 @@ const ChecksGate = z.object({
   canSkipWait: z.boolean(),
   overriders: z.array(z.string()),
   owners: z.array(z.string()),
+  // Who can act on a failing check, for Ask; never the person reading.
+  askable: z
+    .array(
+      z.object({
+        profileId: z.string(),
+        name: z.string(),
+        role: z.enum(["owner", "developer"]),
+      }),
+    )
+    .default([]),
   wait: ChecksWait.nullable(),
 });
 export type ChecksGateJson = z.infer<typeof ChecksGate>;
@@ -776,7 +786,7 @@ export type ProposalsClient = {
     siteUrl: string | null;
     siteCodeMode: boolean;
   }>;
-  get(name: string): Promise<ProposalJson>;
+  get(name: string, signal?: AbortSignal): Promise<ProposalJson>;
   create(input: {
     displayName: string;
     description?: string;
@@ -816,7 +826,11 @@ export type ProposalsClient = {
    * proposal's own address, Val's server saves every pending change first
    * when it is turned on. Nothing is discarded when it is turned off.
    */
-  setCodeMode(name: string, on: boolean): Promise<ProposalJson>;
+  setCodeMode(
+    name: string,
+    on: boolean,
+    signal?: AbortSignal,
+  ): Promise<ProposalJson>;
   /**
    * Commit the proposal as it was last saved to its git branch, as one
    * commit, in a connected project. `save`: the last save the person saw
@@ -1022,11 +1036,13 @@ export function createProposalsClient(options: {
     path: string,
     method: "GET" | "POST" | "PATCH",
     body?: unknown,
+    signal?: AbortSignal,
   ): Promise<unknown> => {
     const res = await fetchImpl(`${base}${path}`, {
       method,
       // The session cookie is the whole credential this end has.
       credentials: "same-origin",
+      ...(signal === undefined ? {} : { signal }),
       ...(body === undefined
         ? {}
         : {
@@ -1050,7 +1066,8 @@ export function createProposalsClient(options: {
     path: string,
     method: "GET" | "POST" | "PATCH",
     body?: unknown,
-  ) => OneAnswer.parse(await call(path, method, body)).proposal;
+    signal?: AbortSignal,
+  ) => OneAnswer.parse(await call(path, method, body, signal)).proposal;
   const at = (name: string) => `/${encodeURIComponent(name)}`;
   return {
     list: async () => {
@@ -1061,11 +1078,12 @@ export function createProposalsClient(options: {
         siteCodeMode: answer.siteCodeMode ?? false,
       };
     },
-    get: (name) => one(at(name), "GET"),
+    get: (name, signal) => one(at(name), "GET", undefined, signal),
     create: (input) => one("", "POST", input),
     openSiteCode: (input) => one("", "POST", { ...input, kind: "site-code" }),
     rename: (name, displayName) => one(at(name), "PATCH", { displayName }),
-    setCodeMode: (name, on) => one(`${at(name)}/code-mode`, "POST", { on }),
+    setCodeMode: (name, on, signal) =>
+      one(`${at(name)}/code-mode`, "POST", { on }, signal),
     commit: async (name, input) =>
       CommitAnswer.parse(await call(`${at(name)}/commit`, "POST", input)),
     takePush: async (name, sha) =>

@@ -15,7 +15,8 @@ import { CheckDiagnosis } from "../checks/CheckDiagnosis";
 import { useDiagnosis } from "../checks/useDiagnosis";
 import { useApplyFix } from "../checks/useApplyFix";
 import type { DiagnosisWhere } from "../checks/diagnose";
-import { useRequestsApi } from "../../requests/useRequestsApi";
+import { useAccessRequests } from "../../hooks/useAccess";
+import { proposalAskTarget } from "../checks/checksAsk";
 import type {
   MergeCheckView,
   PublishChecksActions,
@@ -75,7 +76,7 @@ export function usePublishChecks({
   assistant: boolean;
 }): PublishChecksActions | undefined {
   const client = useClient();
-  const requests = useRequestsApi();
+  const canAsk = useAccessRequests() !== null;
   const diagnoser = useDiagnosis();
   const where: DiagnosisWhere | null =
     name === null ? null : { kind: "proposal", name };
@@ -236,10 +237,7 @@ export function usePublishChecks({
               />
             );
           },
-    ask:
-      requests === null
-        ? null
-        : { api: requests, proposal: name, link: "/val/checks" },
+    ask: canAsk ? proposalAskTarget(name) : null,
     onPublishWhenPass: () => {
       setWaitBusy(true);
       void proposals

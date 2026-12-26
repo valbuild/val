@@ -1,12 +1,24 @@
 import type { ValModules } from "@valbuild/core";
 import { z } from "zod";
-import { type ValOps, type ValServerConfig } from "@valbuild/server";
+import {
+  createValProposalsApi,
+  type AuthorId,
+  type ValOps,
+  type ValServerConfig,
+  type ValServerProposalsApi,
+} from "@valbuild/server";
 import { valRuntime } from "@valbuild/server";
 import type { SerializedSchema, ModuleFilePath } from "@valbuild/core";
-import type { ValToolDeps, ValToolImpl, ValToolState } from "./defineTool";
+import type {
+  ValCodeToolImpl,
+  ValToolDeps,
+  ValToolImpl,
+  ValToolState,
+} from "./defineTool";
 import { readTools } from "./readTools";
 import { writeTools } from "./writeTools";
 import { checksTools } from "./checks";
+import { codeTools } from "./codeTools";
 import {
   VAL_SCOPE_READ,
   VAL_SCOPE_WRITE,
@@ -51,13 +63,29 @@ export function createValTools(
    * not rebuilt per call.
    */
   const ops: ValOps = valRuntime(valModules, options).ops;
-  const tools = [
+  const tools: (ValToolImpl | ValCodeToolImpl)[] = [
     ...readTools(),
     ...writeTools(),
+    ...codeTools(),
     ...checksTools(),
     ...extraTools,
   ];
-  const byName = new Map<string, ValToolImpl>();
+  /*
+   * The proposals API, for the code tools: made by the first that needs it,
+   * since it builds a Val server (`createValProposalsApi`) over the same
+   * runtime as `ops`. Only where proposals are -- a project on Val Build,
+   * in http mode.
+   */
+  let proposalsApi: ((profileId: AuthorId) => ValServerProposalsApi) | null =
+    null;
+  const proposals =
+    options.mode === "http"
+      ? (profileId: AuthorId): ValServerProposalsApi => {
+          proposalsApi ??= createValProposalsApi(valModules, options);
+          return proposalsApi(profileId);
+        }
+      : null;
+  const byName = new Map<string, ValToolImpl | ValCodeToolImpl>();
   for (const tool of tools) {
     if (byName.has(tool.name)) {
       // Refused rather than resolved either way. A host that shadows
@@ -75,17 +103,20 @@ export function createValTools(
 
   return {
     list(): ValToolDefinition[] {
-      return tools.map(({ handler: _handler, ...definition }) => definition);
+      return tools.map(definitionOf);
     },
 
     listJsonSchema(): ValToolDefinitionJson[] {
-      return tools.map(({ handler: _handler, inputSchema, ...rest }) => ({
-        ...rest,
-        // zod 4 derives this itself, so there is no JSON-Schema-to-zod
-        // converter anywhere in the stack and no second description of the
-        // same input to keep in step.
-        inputSchema: z.toJSONSchema(inputSchema, { io: "input" }),
-      }));
+      return tools.map((tool) => {
+        const { inputSchema, ...rest } = definitionOf(tool);
+        return {
+          ...rest,
+          // zod 4 derives this itself, so there is no JSON-Schema-to-zod
+          // converter anywhere in the stack and no second description of the
+          // same input to keep in step.
+          inputSchema: z.toJSONSchema(inputSchema, { io: "input" }),
+        };
+      });
     },
 
     async call(
@@ -124,6 +155,14 @@ export function createValTools(
       }
 
       try {
+        if ("content" in tool) {
+          return await tool.handler(parsed.data, {
+            ops,
+            config: options,
+            ctx,
+            proposals,
+          });
+        }
         const state = await loadState(ops);
         if (state.status === "error") {
           return state.result;
@@ -216,7 +255,7 @@ function refuseCaller(
       status: "error",
       code: "forbidden",
       message:
-        "This Val project talks to the Val content backend, so every call needs an access token from the Val authorization server. If this endpoint is not asking clients to authorize, it has no `oauth` config — give `initValMcp` one, or run the project in local filesystem mode for development.",
+        "This Val project talks to the Val content backend, so every call needs an access token from the Val authorization server. If this endpoint is not asking clients to authorize, it has no `oauth` config — set VAL_OAUTH_ISSUER and VAL_MCP_RESOURCE (Val's hosting supplies both), give `initValMcp` one, or run the project in local filesystem mode for development.",
     };
   }
   if (!options.apiKey) {
@@ -317,6 +356,19 @@ export async function loadState(
       // `unappliedPatchesFor`.
       unappliedPatches: tree.ok.errors,
     },
+  };
+}
+
+/** A tool as it is listed: what it is, not how it runs. */
+function definitionOf(tool: ValToolImpl | ValCodeToolImpl): ValToolDefinition {
+  return {
+    name: tool.name,
+    ...(tool.title !== undefined ? { title: tool.title } : {}),
+    description: tool.description,
+    inputSchema: tool.inputSchema,
+    ...(tool.annotations !== undefined
+      ? { annotations: tool.annotations }
+      : {}),
   };
 }
 

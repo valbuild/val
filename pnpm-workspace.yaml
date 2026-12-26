@@ -67,6 +67,9 @@ overrides:
   # cross a major. Reached solely through Storybook's webpack, which the
   # shipped ui build (vite + rollup) does not use.
   serialize-javascript: ">=7.0.5 <8"
+  semver@5: ">=5.7.3 <6"
+  semver@6: ">=6.3.2 <7"
+  semver@7: ">=7.8.6 <8"
   shell-quote: ">=1.9.0 <2"
   svgo@2: ">=2.8.3 <3"
   tmp: ">=0.2.6 <0.3"

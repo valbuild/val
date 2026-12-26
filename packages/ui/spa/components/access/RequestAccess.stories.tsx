@@ -55,6 +55,7 @@ export const Sends: StoryObj = {
         kind: "sent",
         sent: ["Ada Lovelace", "Erik Nordahl"],
         failed: [],
+        alreadyAsked: [],
       })}
       onDone={() => {}}
     />

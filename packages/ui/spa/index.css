@@ -745,6 +745,68 @@
   }
 }
 
+/*
+ * Setup mode's one "working" signal (`components/setup/SetupMode.tsx`): a
+ * calm breathing dot, never a spinner, as the prompt card is drawn on
+ * val.build. And the build's progress, a segment per step.
+ */
+.val-pulse {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #38cd98;
+}
+.val-pulse::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  background: inherit;
+  opacity: 0.25;
+  animation: val-breathe 1.8s ease-in-out infinite;
+}
+@keyframes val-breathe {
+  0%,
+  100% {
+    transform: scale(0.6);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 0.12;
+  }
+}
+.val-build-seg {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-float);
+}
+.val-build-seg[data-state="done"] {
+  background: #38cd98;
+}
+/* As full as what was done makes it: it moves on news, never by itself. */
+.val-build-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: #38cd98;
+  opacity: 0.8;
+  transition: width 600ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .val-pulse::after {
+    animation: none;
+  }
+  .val-build-fill {
+    transition: none;
+  }
+}
+
 @keyframes val-scroll-highlight {
   0%,
   50% {

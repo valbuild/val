@@ -98,6 +98,43 @@ export type CustomValidateFunction<Src extends SelectorSource> = (
   ctx: { path: SourcePath },
 ) => false | string;
 /**
+ * The validators a schema hands to its `.nullable()` copy.
+ *
+ * A validator is only called with values its parameter type admits. One
+ * declared before `.nullable()` is typed against the non-null value, so on the
+ * copy it is skipped when there is no value. `undefined` counts as no value,
+ * as it does wherever a nullable schema is validated: a missing key.
+ *
+ * `alreadyNullable` is the schema's own `opt`. Where it is set, the validators
+ * are kept as they are: the ones that could not take null were wrapped by the
+ * first `.nullable()`, and those declared since are typed to take it. Wrapping
+ * again would silence them.
+ *
+ * Every path that runs validators (`executeValidate`, and the Studio's
+ * `executeCustomValidateAt`) reads the list this returns, so they cannot
+ * disagree about null.
+ *
+ * A function and not a method on {@link Schema}: returning validators from a
+ * method would make `Schema<Src>` invariant in `Src`, see
+ * `executeCustomValidateAt`.
+ */
+export function customValidatorsOfNullable<Src extends SelectorSource>(
+  customValidateFunctions: CustomValidateFunction<Src>[],
+  alreadyNullable: boolean,
+): CustomValidateFunction<Src | null>[] {
+  if (alreadyNullable) {
+    // `Src` already includes null here, which only the `opt` flag knows.
+    return customValidateFunctions as CustomValidateFunction<Src | null>[];
+  }
+  return customValidateFunctions.map(
+    (customValidateFunction): CustomValidateFunction<Src | null> =>
+      (src, ctx) =>
+        src === null || src === undefined
+          ? false
+          : customValidateFunction(src, ctx),
+  );
+}
+/**
  * A locale scope's path, as something to read in a message.
  *
  * The walk names the item of an array or record `*`, which says nothing to
@@ -345,38 +382,24 @@ export abstract class Schema<Src extends SelectorSource> {
    * The editor gets a way to clear the field, and the type of the source
    * widens to include `null` — so consuming code has to handle it.
    *
-   * `.validate(...)` may be declared before or after `.nullable()`: the
-   * validator is carried over either way. Declared before, its argument is
-   * typed as non-null even though `null` can reach it, so guard for it.
+   * `.validate(...)` may be declared before or after `.nullable()`, and the
+   * order decides who answers for `null`. A validator declared before it is
+   * typed for the non-null value and is skipped when the value is `null`. One
+   * declared after it is typed to take `null` and is called with it, so that is
+   * where a rule about `null` goes.
    *
-   * Implementations MUST carry `customValidateFunctions` over to the new
-   * instance. `.nullable()` returns a copy, so dropping them there silently
-   * un-declares the user's `.validate(...)` whenever it was written before the
-   * `.nullable()` — which is the order most people write it in. Thirteen schema
-   * classes passed `[]` here until this was fixed; `nullableCustomValidate.test.ts`
-   * pins one instance of every factory on `s` against that, and does not compile
-   * until a newly added schema is listed in it.
+   * Implementations MUST pass `customValidateFunctions` through
+   * {@link customValidatorsOfNullable}. `.nullable()` returns a copy, so
+   * dropping them there silently un-declares the user's `.validate(...)`, and
+   * passing them on as they are calls them with a `null` their type rules out.
+   * `nullableCustomValidate.test.ts` pins every factory on `s` against both,
+   * and does not compile until a newly added schema is listed in it.
    *
-   * The validators keep running when the value IS null: a nullable schema's
-   * validator sees `Src | null` and decides for itself. That is what the
-   * classes that never dropped them (string, record, route, file, image) have
-   * always done.
-   *
-   * Carrying them over needs a cast, because `Src` sits in a PARAMETER position
-   * of {@link CustomValidateFunction} and so `CustomValidateFunction<Src>[]` is
-   * not assignable to `CustomValidateFunction<Src | null>[]`. Widening what the
-   * functions can be CALLED with is the intent here rather than something the
-   * cast gets away with: `null` is handed to them, and the paragraph above is
-   * the behaviour that buys.
-   *
-   * A validator's parameter type was never a runtime guarantee to begin with.
-   * `executeValidate` runs the custom validators BEFORE the structural checks
-   * (see {@link CustomValidateFunction}'s callers, e.g. `NumberSchema`, which
-   * calls them ahead of its `typeof src !== "number"`), so one can already be
-   * called with a value of the wrong type entirely — hand-written content, or
-   * a node the Studio's walker reached before its type was checked. That is why
-   * {@link executeCustomValidateFunctions} catches what a validator throws and
-   * reports it as a `schemaError` instead of letting it escape.
+   * This is about `null` in a NULLABLE schema only. `executeValidate` runs the
+   * custom validators before the structural checks, so one can still be called
+   * with a value of the wrong type entirely, e.g. hand-written content. That is
+   * why {@link executeCustomValidateFunctions} catches what a validator throws
+   * and reports it as a `schemaError` instead of letting it escape.
    *
    * @example
    * const schema = s.object({

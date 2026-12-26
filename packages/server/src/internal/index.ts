@@ -40,7 +40,9 @@ export {
   readDraftChanges,
   serverDraftSource,
 } from "../draftReads";
-export type { DraftModuleRead, ReaderRuntime } from "../draftReads";
+// Light: the verifier itself is reached through the runtime.
+export { readBearerToken } from "../valBuildToken";
+export type { DraftModuleRead, DraftToken, ReaderRuntime } from "../draftReads";
 export {
   layeredSnapshot,
   proposalAsBuilt,

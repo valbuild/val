@@ -1,6 +1,24 @@
 import type { HandoffState } from "../components/shell/PublishHandoff";
+import type { PublishRequestStatus } from "@valbuild/shared/internal";
 import type { PublishJobsState } from "./publishJobs";
 import { publishFailure } from "./publishFailure";
+
+/**
+ * The card for a request that failed, as this page learned it: the one
+ * answer for the overlay's own publishes and for those a builder tab handed
+ * on (`useSiteHandoff`), so the two cannot disagree about a failure. A
+ * `blocked` one did nothing wrong, and says so (`waiting`).
+ */
+export function failedCard(
+  status: Extract<PublishRequestStatus, { kind: "failed" }>,
+): HandoffState {
+  return {
+    kind: "failed",
+    ...publishFailure(status.message),
+    followed: true,
+    ...(status.blocked === true ? { waiting: true } : {}),
+  };
+}
 
 /**
  * What the overlay's card says about a publish this page made by itself.
@@ -46,14 +64,7 @@ export function ownPublishCard(
         },
       };
     case "failed":
-      return {
-        requestId,
-        card: {
-          kind: "failed",
-          ...publishFailure(status.message),
-          followed: true,
-        },
-      };
+      return { requestId, card: failedCard(status) };
     case "cancelled":
     case "nothing-to-publish":
       return null;

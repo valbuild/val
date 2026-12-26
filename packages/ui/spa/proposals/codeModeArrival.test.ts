@@ -1,5 +1,8 @@
 import { arriveInCodeMode, codeModeArrival } from "./codeModeArrival";
-import type { ConversationThread } from "../hooks/conversationThread";
+import type {
+  ConversationThread,
+  ThreadQuery,
+} from "../hooks/conversationThread";
 
 describe("?mode=code on the site", () => {
   test("opens the proposal the setup built, while it builds", () => {
@@ -87,6 +90,8 @@ describe("arriving on the site with ?mode=code", () => {
         features: [],
         progress: [],
         proposal,
+        card: null,
+        firstVersion: null,
       },
       segments: [],
     };
@@ -96,9 +101,7 @@ describe("arriving on the site with ?mode=code", () => {
     const did: string[] = [];
     const deps = {
       siteCodeMode,
-      readThread: async (
-        query: { setupId: string } | { sessionId: string },
-      ) => {
+      readThread: async (query: ThreadQuery) => {
         did.push(`read ${JSON.stringify(query)}`);
         return found;
       },

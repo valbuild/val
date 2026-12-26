@@ -1,5 +1,97 @@
 # @valbuild/ui
 
+## 0.165.3
+
+### Patch Changes
+
+- [#1225](https://github.com/valbuild/val/pull/1225) [`23b598f`](https://github.com/valbuild/val/commit/23b598fdeef4201517ff834cd4849c0433559deb) Thanks [@freekh](https://github.com/freekh)! - The Studio's assistant can now show a one-minute tour of how editing works. When a new site's first version is ready, "Your site is ready" has a **Take a tour** button, and when someone asks how the Studio works or how to publish, the assistant opens it, at the one step that answers them where that is enough. Six short steps, each pointing at the real thing on screen: clicking the page's own heading to edit it, the same content as fields, the proposal your changes are kept in, the assistant, Publish, and writing a page together. Next, Back, End tour and Esc all work, and you can ask the assistant something mid-tour and carry on.
+
+  Whether you finished the tour or said Not now is remembered on your account, so it is not offered again in every proposal. A project that turned the Studio tour off (`studio.tour` in settings) is not offered this one either.
+
+  When you ask the assistant to write something with you, like a new page or a big section, it now asks first whether to sketch it together in the Sketchpad: it writes a first draft, highlights the parts it wants your input on, and builds it when you press Build. Say **Just build it** and it builds straight away, and stops asking in that chat.
+
+- [#1230](https://github.com/valbuild/val/pull/1230) [`ea052fd`](https://github.com/valbuild/val/commit/ea052fd85b44374b5916eeb59d90dd52c0816833) Thanks [@freekh](https://github.com/freekh)! - **A new site says "Your site is ready" once.** Reloading the Studio after your first version was done announced it again every time. Now you hear it in the visit where the site got ready, and after that the Studio opens as an ordinary proposal. If the connection drops at the moment it gets ready, the Studio keeps trying until that is saved.
+
+  **Setup no longer gets stuck on "building".** If the assistant finished, or was stopped, while the Studio was closed, the next visit now shows that: the site is ready, or it stopped and you can press **Try again**. If what the assistant made could not be built, you also get **Try again** instead of a Studio that waits for ever.
+
+  **An answer that finishes while your connection is down shows up when you are back.** The assistant used to look busy until you reloaded. This goes for every chat, not only the setup.
+
+  **Your prompt from val.build is no longer lost.** If the connection dropped, or free AI ran out, just as the Studio was sending it, the site waited for ever. Now it is sent as soon as the assistant can take it, once. If you open another chat or turn off code mode before it has gone, the Studio says that it stopped, and **Try again** sends it.
+
+  **You can edit while your first version is being built.** The Studio used to be read-only until it was done. Now only the card over the preview tells you it is being built: close it, and every field works, and Publish follows its usual checks.
+
+  **A first version that stopped no longer holds you back.** Close the card and carry on in the assistant. **Try again** stays over the preview, also after a reload, until it works or you dismiss it. If you finish it from another tab, every tab knows. If code mode was turned off in the meantime, **Try again** turns it on first.
+
+  **The "Your site is ready" label over the preview is gone.** The assistant tells you instead.
+
+  **Opening the proposal from the list shows its setup too.** While the first version is being built, it no longer matters whether you came by the link from val.build or picked the proposal yourself.
+
+  **Reloading while your first version is being built keeps the Studio in setup** from the first moment, instead of briefly showing the full Studio.
+
+- [#1231](https://github.com/valbuild/val/pull/1231) [`9762a82`](https://github.com/valbuild/val/commit/9762a82ced8d7d7a3078acf91d6728ab1b29427c) Thanks [@freekh](https://github.com/freekh)! - **You can now see what is going on while the first version of a new site is built.**
+
+  - **Your prompt card has a small window with what the assistant is doing**, one line at a time: what it read, which page it is writing and for how long, and what it says itself. "Show all" opens the whole list, and it is still there after a reload.
+  - **The progress bar shows real progress.** It moves each time the assistant has done something, and it is full only when your site can be seen: the last part is the preview being built. It used to be full while the preview was still on its way.
+  - **A long wait is explained.** If nothing has arrived for half a minute, the card says that it is still working, and if the connection to the assistant is lost, it says that it is reconnecting.
+  - **If something goes wrong, you are never stuck.** The card says what happened, with "Try again" and "Continue in the assistant", where you have the conversation and what was built. "Try again" stays there after a reload too.
+  - **Out of free AI? The card says so, with the ways to get more**: upgrade, or use a key of your own. Your prompt waits, and the build starts by itself once you have.
+  - **When your site is ready, the card says what you can do next**: continue in the assistant, take a one-minute tour, or use a coding agent of your own. "Use your own coding agent" has the steps for Claude Code, Codex, Cursor and any other agent, ready to copy. The card used to close by itself.
+  - **The page says "Opening your site…"** under the spinner while the Studio loads.
+
+## 0.165.1
+
+### Patch Changes
+
+- [#1222](https://github.com/valbuild/val/pull/1222) [`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae) Thanks [@freekh](https://github.com/freekh)! - When one of your project's AI keys is turned down by its provider (revoked or out of credit, say), the assistant no longer picks that provider's model as its default. It starts on a model from a provider that answered.
+
+- [#1221](https://github.com/valbuild/val/pull/1221) [`7d82455`](https://github.com/valbuild/val/commit/7d8245520b4efa5a8d89c6ffdc74aa65df496006) Thanks [@freekh](https://github.com/freekh)! - **Requests in the Studio.**
+
+  - A request about a proposal now opens at the proposal's own address, where the work is, rather than on the site.
+  - Declining a request no longer lets an earlier refresh bring it back for a moment.
+  - When many notices are open at once, the stack now scrolls rather than reaching above the window.
+
+- [#1222](https://github.com/valbuild/val/pull/1222) [`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae) Thanks [@freekh](https://github.com/freekh)! - **Opening a new site from val.build no longer flashes the full Studio first.** Until the Studio knows whether your first version is still being built, it shows only the preview and your prompt card, so it never jumps from the full Studio to the card. If there is nothing to build, the Studio opens as usual, with the panel and preview your link asked for.
+
+  **When your first version is done while the card is still open, the card moves into the assistant by itself,** just as it does when you close it, and stays closed after a reload. If the build stopped, the card stays open so you can try again.
+
+  **The progress bar on a new site's first version only moves forward.** If the assistant adds more steps partway through, the part already filled stays filled and the new steps share the rest. Reloading the page shows the same progress or more.
+
+## 0.165.0
+
+### Patch Changes
+
+- [#1218](https://github.com/valbuild/val/pull/1218) [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816) Thanks [@freekh](https://github.com/freekh)! - MCP: agents can change an app's code, not only its content. On a project on Val Build, the app's MCP endpoint now has the code tools the Studio's assistant has:
+
+  - `create_proposal` opens a proposal for one piece of work, named by the agent ("New gallery page"), and `proposal_status` says where it is.
+  - `list_files`, `read_file` and `search_code` read the app's code.
+  - `write_files` and `edit_file` change it, and `build_proposal` builds it on Val Build.
+
+  Code only ever changes in a proposal, never on the site, and an agent never publishes it: a person reviews and publishes the proposal from the Studio or admin.val.build. The writes and the build run at the proposal's own address, which admin.val.build's `call_app_tool` reaches with `proposal: "<name>"`. Writes need the `val:write` scope.
+
+  Also fixed: at a proposal's address, the MCP endpoint now acts in that proposal. Before, a content edit made through it went to the site's pending changes.
+
+  For other hosts, `@valbuild/server` exports `createValProposalsApi`: the proposals API as a verified person, through the same code the Studio's `/proposals-api` route uses.
+
+## 0.164.0
+
+### Patch Changes
+
+- [#1215](https://github.com/valbuild/val/pull/1215) [`85f8f98`](https://github.com/valbuild/val/commit/85f8f98826a50c23fec06e3e6df4cd4a2b52ef42) Thanks [@freekh](https://github.com/freekh)! - Fix: a code field (`s.code()`) with a long line no longer pushes "On this page" wider than its column. Before, the longest line set the width of every row around it, so the whole column scrolled sideways and cut off its fields. Now the editor is as wide as the column, and a long line scrolls inside it.
+
+- [#1214](https://github.com/valbuild/val/pull/1214) [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f) Thanks [@freekh](https://github.com/freekh)! - **A developer's push no longer reads as "Publishing broke the site".** On a site connected to GitHub, when a developer has pushed a change to the content files that is not live yet, Val does not publish on top of it. The Studio used to show that as a red "Publishing broke the site" and point you to a proposal. Now it says **Not published yet** and names the file the developer changed. Your changes stay where they are, and **Try again** publishes them once the developer's change is live. The status bar shows it as waiting, not as an error. A branch protection that refuses Val's push is shown the same way.
+
+  This needs the matching change on Val Build. Until it is live, the Studio shows these publishes as before.
+
+## 0.163.0
+
+### Patch Changes
+
+- [#1210](https://github.com/valbuild/val/pull/1210) [`aafccf6`](https://github.com/valbuild/val/commit/aafccf6326aeb2011fc452e5e8f4e7cf488bfa28) Thanks [@freekh](https://github.com/freekh)! - **A new site's first version is built in front of you.** When you make a site on val.build from a prompt, the Studio now opens on it with only the preview showing and your prompt in a card over it. The card shows the assistant building the first version, step by step. Close the card (or press Esc) to follow along in the assistant, where your prompt is the first message. The card stays closed after a reload.
+
+  Until the first version is done, fields are read-only and say why, Publish says when it opens, and anything you ask the assistant waits until the build is finished. When it is done, the Studio says your site is ready and everything is editable. If the build stops, Try again lets the assistant carry on from where it got to.
+
+  Sites made before this, and projects whose content service does not know about first versions, open as they always have.
+
 ## 0.161.2
 
 ### Patch Changes

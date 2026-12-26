@@ -179,6 +179,17 @@ export const ValApp = ({
   }, [inMessageMode, loadingTheme]);
 
   /*
+   * Opened for a site being set up on val.build (`?setup=`): the person has
+   * been waiting for a site, so the loading screen says that it is on its
+   * way. After the first render, never in it: the server does not know the
+   * address, and what it rendered is what hydration has to find.
+   */
+  const [openingSite, setOpeningSite] = useState(false);
+  useEffect(() => {
+    setOpeningSite(new URLSearchParams(location.search).has("setup"));
+  }, []);
+
+  /*
    * The loading screen stays up until the Studio's stylesheet has loaded, as
    * an overlay above the Studio mounting underneath it. It used to be rendered
    * INSTEAD of the Studio and dropped at hydration, which was before the
@@ -235,6 +246,21 @@ export const ValApp = ({
             <path d="M21 12a9 9 0 1 1-6.219-8.56" />
           </svg>
         </span>
+        {openingSite && (
+          <span
+            role="status"
+            style={{
+              // Under the spinner without moving it: it is there before the
+              // words are.
+              position: "absolute",
+              top: "calc(50% + 2rem)",
+              fontFamily: "system-ui, sans-serif",
+              fontSize: "0.875rem",
+            }}
+          >
+            Opening your site…
+          </span>
+        )}
       </div>
     );
   if (isClientSIde && loadingScreen !== null) {

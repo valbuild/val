@@ -2,6 +2,7 @@ import {
   CommentsFollowChat,
   CommentsProvider,
 } from "../comments/CommentsContext";
+import { reportPreviewLocation, reportPreviewPaths } from "./editingTour";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ValBuildAccess } from "./useValBuildAccess";
@@ -206,6 +207,7 @@ import { CodeModeStatus } from "../proposals/CodeModeStatus";
 import { AdeptView } from "./AdeptView";
 import { ChecksView } from "../checks/ChecksView";
 import { heldPublishNotices } from "../checks/HeldPublishNotice";
+import { readHeldPublishLink } from "../checks/checksAsk";
 import { LogsInPreviewsPlace, useLogsTarget } from "./Logs";
 import {
   ComponentsContent,
@@ -224,9 +226,6 @@ import {
   type ComponentsCode,
 } from "../componentsView/componentsCode";
 import { ContentAnalyticsProvider } from "../../analytics/ContentAnalyticsProvider";
-import { useRequestsForMe } from "../../requests/useRequests";
-import { useRequestsApi } from "../../requests/useRequestsApi";
-import { requestNotices as askNoticesOf } from "../../requests/RequestNotice";
 
 /**
  * The Val studio on the floating shell.
@@ -1133,6 +1132,10 @@ const ValShellBody = memo(function ValShellBody({
    * Studio a second time, for a list that said what it had said.
    */
   const [canvasPaths, setCanvasPaths] = useState<SourcePath[]>([]);
+  // What the editing tour finds the page's heading in (`editingTour.ts`).
+  useEffect(() => {
+    reportPreviewPaths(canvasPaths);
+  }, [canvasPaths]);
   const setCanvasElements = useCallback((elements: ValCanvasElement[]) => {
     const seen = new Set<string>();
     const ordered: SourcePath[] = [];
@@ -1554,6 +1557,7 @@ const ValShellBody = memo(function ValShellBody({
           (isPicking && inlineEditingPath === null ? focusedPath : null)
         }
         onElements={setCanvasElements}
+        onLocation={reportPreviewLocation}
         /*
          * Two things happen on a pick, and they belong to different owners.
          * The shell opens the field, because it owns navigation; the canvas is
@@ -1834,32 +1838,26 @@ const ValShellBody = memo(function ValShellBody({
     if (inProposal) leaveProposalOffHomeScreen();
   }, [inProposal]);
   // Requests made of this person, and the answers to theirs.
-  // Requests made of this person, and the answers to theirs.
   const requestNotices = useRequestNotices();
-  /*
-   * What people asked of the signed-in person through the Ask picker, from
-   * Val Build: one notice each, until they follow it or say no (valbuild/home
-   * `docs/features/requests.md`). Nothing where the Studio is not connected.
-   */
-  const asksForMe = useRequestsForMe(useRequestsApi());
-  const askedOfMe = useMemo(
-    () => askNoticesOf(asksForMe.requests, asksForMe),
-    [asksForMe],
-  );
   /*
    * This tab's publishes whose checks run before they go live, or wait for
    * this person after one failed (valbuild/home `docs/plans/checks.md`,
-   * decision 13). One notice each, while content says so.
+   * decision 13). One notice each, while content says so; and the one
+   * somebody asked this person to look at, from the request's link.
    */
   const publishRequests = usePublishJobsState().requests;
+  const [askedPublish] = useState(() =>
+    readHeldPublishLink(window.location.search),
+  );
   const heldCodeMode = proposalsBar?.codeMode !== undefined;
   const held = useMemo(
     () =>
-      heldPublishNotices(publishRequests, {
-        codeMode: heldCodeMode,
-        assistant: isAIChatEnabled,
-      }),
-    [publishRequests, heldCodeMode, isAIChatEnabled],
+      heldPublishNotices(
+        publishRequests,
+        { codeMode: heldCodeMode, assistant: isAIChatEnabled },
+        askedPublish,
+      ),
+    [publishRequests, heldCodeMode, isAIChatEnabled, askedPublish],
   );
   const floatingNotices = useMemo(
     () => [
@@ -1867,9 +1865,8 @@ const ValShellBody = memo(function ValShellBody({
       ...held,
       ...proposalNotices,
       ...requestNotices,
-      ...askedOfMe,
     ],
-    [saveFailedNotice, held, proposalNotices, requestNotices, askedOfMe],
+    [saveFailedNotice, held, proposalNotices, requestNotices],
   );
   /*
    * Code mode holds the preview open: what the code changes is seen there,

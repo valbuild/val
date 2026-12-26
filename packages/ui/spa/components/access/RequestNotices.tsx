@@ -80,7 +80,9 @@ export function useRequestNotices(): FloatingNoticeItem[] {
             id: `request:${request.id}:${request.status}`,
             label:
               request.status === "granted"
-                ? "Request granted"
+                ? request.kind === "access"
+                  ? "Request granted"
+                  : "Request done"
                 : "Request declined",
             icon:
               request.status === "granted" ? (
@@ -113,7 +115,15 @@ function AskedNotice({
 }) {
   const settings = useShellPanelLink("settings");
   const [error, setError] = useState<string | null>(null);
-  const [declining, setDeclining] = useState(false);
+  const [answering, setAnswering] = useState<"declined" | "granted" | null>(
+    null,
+  );
+  const answer = async (status: "declined" | "granted") => {
+    setAnswering(status);
+    const answered = await store.answer(request.id, status);
+    setAnswering(null);
+    setError(answered.ok ? null : answered.message);
+  };
   const note = firstParagraph(request.message);
   const isAccess =
     request.kind === "access" &&
@@ -141,17 +151,24 @@ function AskedNotice({
       <div className="flex justify-end gap-1.5">
         <button
           type="button"
-          disabled={declining}
-          onClick={async () => {
-            setDeclining(true);
-            const answered = await store.answer(request.id, "declined");
-            setDeclining(false);
-            setError(answered.ok ? null : answered.message);
-          }}
+          disabled={answering !== null}
+          onClick={() => void answer("declined")}
           className={BUTTON}
         >
-          {declining ? "Declining…" : "Decline"}
+          {answering === "declined" ? "Declining…" : "Decline"}
         </button>
+        {request.kind !== "access" && (
+          // Access is marked granted by the asker's Studio once it is
+          // published. Nothing can tell for the rest, so they say so.
+          <button
+            type="button"
+            disabled={answering !== null}
+            onClick={() => void answer("granted")}
+            className={BUTTON}
+          >
+            {answering === "granted" ? "Marking as done…" : "Mark as done"}
+          </button>
+        )}
         {isAccess ? (
           <a
             href={settings.href}
@@ -170,7 +187,18 @@ function AskedNotice({
             {request.link.label}
           </a>
         ) : (
-          <a href={request.link.path} className={PRIMARY}>
+          // A request about a proposal opens at the proposal's address,
+          // where the work is: Val Build's `url`. Any other opens on this
+          // Studio's own site, at its path -- `url` there may be the
+          // project's page in admin, for a site with no address set.
+          <a
+            href={
+              request.proposal !== null && request.link.url !== null
+                ? request.link.url
+                : request.link.path
+            }
+            className={PRIMARY}
+          >
             {request.link.label}
           </a>
         )}
@@ -183,11 +211,18 @@ function AnsweredNotice({ request }: { request: ListedRequest }) {
   return (
     <section role="status" className={CARD}>
       <p className="font-medium text-fg-primary">
-        {request.status === "granted" ? "Granted" : "Declined"}: {request.title}
+        {request.status === "declined"
+          ? "Declined"
+          : request.kind === "access"
+            ? "Granted"
+            : "Done"}
+        : {request.title}
       </p>
       <p className="text-fg-secondary">
         {request.status === "granted"
-          ? "It is published, so you have it now."
+          ? request.kind === "access"
+            ? "It is published, so you have it now."
+            : "It has been done."
           : "Their email to you says why, if they wrote one. You can reply to it."}
       </p>
     </section>

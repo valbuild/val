@@ -1,5 +1,124 @@
 # @valbuild/mcp
 
+## 0.165.3
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.165.3
+
+## 0.165.2
+
+### Patch Changes
+
+- [#1229](https://github.com/valbuild/val/pull/1229) [`e29b3e8`](https://github.com/valbuild/val/commit/e29b3e81a702072dad9abca6c82140d90e660212) Thanks [@freekh](https://github.com/freekh)! - Dependencies: minimatch 11, which fixes the advisories every minimatch 10 has
+  ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249),
+  [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4)) and
+  those of the `brace-expansion` 5.0.9 it pulled in. A site that installs
+  `@valbuild/*` no longer gets a vulnerable minimatch from us, and a security
+  update can now remove it.
+
+  - `@valbuild/mcp` uses minimatch 11 for the `include` / `exclude` globs of
+    `search_content`. The globs match exactly as before.
+  - `@valbuild/server` and `@valbuild/eslint-plugin` no longer depend on
+    minimatch at all: neither used it.
+  - `@valbuild/init` requires semver 7.8.6 or later, which fixes
+    [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6).
+
+- Updated dependencies [[`e29b3e8`](https://github.com/valbuild/val/commit/e29b3e81a702072dad9abca6c82140d90e660212)]:
+  - @valbuild/server@0.165.2
+
+## 0.165.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.165.1
+
+## 0.165.0
+
+### Minor Changes
+
+- [#1218](https://github.com/valbuild/val/pull/1218) [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816) Thanks [@freekh](https://github.com/freekh)! - MCP: agents can change an app's code, not only its content. On a project on Val Build, the app's MCP endpoint now has the code tools the Studio's assistant has:
+
+  - `create_proposal` opens a proposal for one piece of work, named by the agent ("New gallery page"), and `proposal_status` says where it is.
+  - `list_files`, `read_file` and `search_code` read the app's code.
+  - `write_files` and `edit_file` change it, and `build_proposal` builds it on Val Build.
+
+  Code only ever changes in a proposal, never on the site, and an agent never publishes it: a person reviews and publishes the proposal from the Studio or admin.val.build. The writes and the build run at the proposal's own address, which admin.val.build's `call_app_tool` reaches with `proposal: "<name>"`. Writes need the `val:write` scope.
+
+  Also fixed: at a proposal's address, the MCP endpoint now acts in that proposal. Before, a content edit made through it went to the site's pending changes.
+
+  For other hosts, `@valbuild/server` exports `createValProposalsApi`: the proposals API as a verified person, through the same code the Studio's `/proposals-api` route uses.
+
+### Patch Changes
+
+- Updated dependencies [[`6babce4`](https://github.com/valbuild/val/commit/6babce47d0e4e5fcdb8031ce9a78c48ce6694173), [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816)]:
+  - @valbuild/core@0.165.0
+  - @valbuild/server@0.165.0
+  - @valbuild/shared@0.165.0
+
+## 0.164.0
+
+### Patch Changes
+
+- [#1217](https://github.com/valbuild/val/pull/1217) [`415eb47`](https://github.com/valbuild/val/commit/415eb474b1fa5167c1755ca18a3a1cf725910197) Thanks [@freekh](https://github.com/freekh)! - An agent can now read a page of your TanStack Start site with its drafts.
+
+  admin.val.build's MCP has a new tool, `view_draft_page`. It reads a page of your site as it will look once the pending changes are published, so an agent can check an edit it just made. Val Build fetches the page with a five-minute, read-only token signed for your project, and gives the agent only the page's text. The token never reaches the agent.
+
+  Your site shows the drafts for that token when:
+
+  - it runs this version of `@valbuild/tanstack`, in proxy mode (with an API key);
+  - it knows its own project: `project` in `val.config`, or `VAL_PROJECT`.
+
+  A page read this way answers `cache-control: private, no-store`, so no cache keeps it, and `x-val-draft: shown` once the drafts were read (`x-val-draft: failed` when they could not be, and the page fell back to the published content). A token for another project, another site or another Val Build is ignored, and the page is the published one. Nothing changes for visitors or editors.
+
+  Next.js sites are not supported yet: a server component cannot set the response header that says the drafts were shown.
+
+  `@valbuild/mcp` now checks access tokens with the same code, moved to `@valbuild/server` (`verifyValBuildToken`). Its behaviour is unchanged.
+
+- Updated dependencies [[`415eb47`](https://github.com/valbuild/val/commit/415eb474b1fa5167c1755ca18a3a1cf725910197), [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f)]:
+  - @valbuild/server@0.164.0
+  - @valbuild/shared@0.164.0
+
+## 0.163.0
+
+### Minor Changes
+
+- [#1211](https://github.com/valbuild/val/pull/1211) [`f6078e2`](https://github.com/valbuild/val/commit/f6078e2d87174e82d4c06c78114801584f6c92f1) Thanks [@freekh](https://github.com/freekh)! - The MCP endpoint works on Val's hosting with no setup. Before, a site deployed there with no variables answered `POST /api/mcp` with a 500 ("this MCP endpoint has no `oauth` config") and `/.well-known/oauth-protected-resource` with a 404, until somebody set `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`.
+
+  `initValMcp` now finds its OAuth settings itself, the first of these that answers:
+
+  1. `oauth` passed to `initValMcp`;
+  2. `VAL_OAUTH_ISSUER` and `VAL_MCP_RESOURCE`, both set;
+  3. on Val's hosting: Val's authorization server (`VAL_BUILD_URL`, else `https://admin.val.build`), and `/api/mcp` at the address the request came to, so the project's own address, its custom domains and its proposal addresses all work. Either variable still wins for its half. Pass `path` to `initValMcp` if the endpoint is mounted somewhere else.
+
+  Local development is unchanged: with none of these the endpoint serves local filesystem mode without auth.
+
+  You no longer need to read the two variables in your app and pass them as `oauth`. Code that still does keeps working.
+
+  New: `VAL_MCP=off` turns the endpoint off. `/api/mcp` and the protected-resource document then answer 404 with the header `Val-Mcp: off`, so Val Build can tell a site that turned MCP off from one that is missing the route.
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.163.0
+
+## 0.162.0
+
+### Minor Changes
+
+- [#1207](https://github.com/valbuild/val/pull/1207) [`838ba3b`](https://github.com/valbuild/val/commit/838ba3b87e6945e57fde4733c7584b79e743f485) Thanks [@freekh](https://github.com/freekh)! - The MCP endpoint now accepts an access token only for its own project. A token's `val_project` claim has to match the app's `project` (from `val.config` or `VAL_PROJECT`). A token for another project, or one with no project, is refused with `invalid_token`.
+
+  Before, the endpoint checked only the token's audience, which is the endpoint's address. Anyone could create a Val Build project, set its address to a site that wasn't theirs, and get tokens that site would accept. Val Build's authorization server now puts the project in every token it signs for an app, so no change is needed in your app.
+
+### Patch Changes
+
+- [#1208](https://github.com/valbuild/val/pull/1208) [`f4a0d83`](https://github.com/valbuild/val/commit/f4a0d83cb994a0dc4a820bc6b79a794a7b0cadb7) Thanks [@freekh](https://github.com/freekh)! - Fix: on sites hosted by Val Build, the MCP endpoint refused every valid access token with "The access token's signature could not be verified", so Claude and other MCP clients could not connect. The signature is now checked with WebCrypto, which works the same in Node and in Cloudflare's workerd, where Val Build runs apps.
+- Updated dependencies [[`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461), [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77)]:
+  - @valbuild/shared@0.162.0
+  - @valbuild/server@0.162.0
+
 ## 0.161.2
 
 ### Patch Changes

@@ -1,6 +1,10 @@
 /** @jest-environment jsdom */
 import "../../stores/react/testPolyfills";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { AccessRequestsContext } from "../../hooks/useAccess";
+import { createRequestsStore } from "../access/requestsStore";
+import type { StudioRequest } from "../access/requests";
+import { proposalAskTarget } from "../checks/checksAsk";
 import {
   PublishProposalDialog,
   type MergeCheckView,
@@ -493,6 +497,65 @@ describe("Publish and the site's checks (valbuild/home docs/plans/checks.md, pha
     expect(onCancelWait).toHaveBeenCalledTimes(1);
   });
 
+  test("Ask: the people who can publish past it, sent as a request about that check on this proposal", async () => {
+    const sent: StudioRequest[] = [];
+    const proposal = "0123456789abcdef0123";
+    render(
+      <AccessRequestsContext.Provider
+        value={{
+          people: [],
+          admins: [],
+          requester: { key: "eve", name: "Eve" },
+          send: async (request) => {
+            sent.push(request);
+            return {
+              kind: "sent",
+              sent: ["Kari"],
+              failed: [],
+              alreadyAsked: [],
+            };
+          },
+          store: createRequestsStore({
+            list: async () => [],
+            answer: async () => ({ ok: true }),
+          }),
+        }}
+      >
+        <PublishProposalDialog
+          open
+          onOpenChange={() => {}}
+          displayName="Spring campaign"
+          state={ready([FAILING])}
+          onPublish={() => {}}
+          onRetry={() => {}}
+          checksActions={{ ...NO_ACTIONS, ask: proposalAskTarget(proposal) }}
+        />
+      </AccessRequestsContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      expect.stringMatching(/Kari.*Developer/),
+      expect.stringMatching(/Ola.*Owner/),
+    ]);
+    fireEvent.click(screen.getByText("Kari"));
+    fireEvent.click(screen.getByRole("button", { name: "Ask Kari" }));
+    expect(
+      await screen.findByText(
+        /You asked Kari to look at the failing check, at/,
+      ),
+    ).toBeTruthy();
+    expect(sent).toEqual([
+      expect.objectContaining({
+        to: ["kari"],
+        proposal,
+        link: { label: "Open the failure", path: "/val/checks" },
+        about: { kind: "failing-check", key: `${proposal}:Front page` },
+      }),
+    ]);
+  });
+
   test("a check the proposal broke: what failed, Run again, and who can publish anyway, by name", () => {
     const onRunAgain = jest.fn();
     withChecks(FAILING, () => {}, { onRunAgain });
@@ -553,7 +616,7 @@ describe("Publish and the site's checks (valbuild/home docs/plans/checks.md, pha
     );
     expect(
       screen.getByText(
-        "Publishing past failing checks is switched off for this project. Ola can switch it back on, in Settings → Checks.",
+        "Publishing past failing checks is switched off for this project. Ola can switch it back on, in the project's Checks section in Val Build.",
       ),
     ).toBeTruthy();
   });

@@ -26,7 +26,7 @@ const meta: Meta<typeof HeldPublishView> = {
     busy: null,
     onAnswer: () => undefined,
     screenshotUrl: () => "#",
-    ask: null,
+    ask: false,
   },
   decorators: [
     (Story) => (

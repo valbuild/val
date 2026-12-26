@@ -56,6 +56,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
+import { setTourPerson } from "../hooks/tourSeen";
 import {
   hasRemoteFileSchema,
   ImageMetadata,
@@ -362,7 +363,7 @@ type ValContextValue = {
    * Ask again which models the project's keys reach — after the AI setup
    * (`<val-ai-setup>`) saves or removes a key — without reconnecting.
    */
-  refreshAiModels: () => Promise<void>;
+  refreshAiModels: (what?: { credits: boolean }) => Promise<boolean>;
   aiGetSessions: (opts?: {
     limit?: number;
     cursor?: { updatedAt: string; id: string };
@@ -392,6 +393,8 @@ type ValContextValue = {
   selectAiModel: (model: AIModel) => void;
   /** Free AI from Val, or null without it: see `useAICredits`. */
   aiCredits: AICredits | null;
+  /** Whether the service has said: see `useAICreditsKnown`. */
+  aiCreditsKnown: boolean;
   aiSessionImagesToPatchFile: (args: {
     patchId: PatchId;
     parentRef: ParentRef;
@@ -590,6 +593,7 @@ export function ValProvider({
     selectedModel: selectedAiModel,
     selectModel: selectAiModel,
     credits: aiCredits,
+    creditsKnown: aiCreditsKnown,
   } = useAIWebSocket(wsEnabled, client);
 
   const aiGetSessions = useCallback(
@@ -744,6 +748,8 @@ export function ValProvider({
    */
   const statProfileId =
     "data" in stat && stat.data ? stat.data.profileId : null;
+  // Whose account a tour finished or turned down belongs on (`tourSeen.ts`).
+  useEffect(() => setTourPerson(statProfileId), [statProfileId]);
   /**
    * Unpublished changes the server threw away because it could not read them.
    *
@@ -1406,7 +1412,15 @@ export function ValProvider({
     };
     // In the person's terms, with what content wrote for the log folded away.
     const told = publishFailure(status.message);
-    toast.error("Could not publish", {
+    /*
+     * Blocked: nothing is wrong with the changes -- a developer's push that is
+     * not live yet stands in the way, or the repository's rules -- and they
+     * are still pending. Not an error, then: the message says what is in the
+     * way, and Try again is the one action (content offers no Discard).
+     */
+    const blocked = status.blocked === true;
+    const show = blocked ? toast : toast.error;
+    show(blocked ? "Not published yet" : "Could not publish", {
       id,
       description:
         told.details === undefined ? (
@@ -1657,6 +1671,11 @@ export function ValProvider({
         profilesData.status === "auth-error"),
     where: proposal !== null ? "proposal" : "main",
   });
+  // The publish gate reads the schemas as this person sees them, so it does
+  // not wait for an error in a field they cannot change.
+  useEffect(() => {
+    system.setSchemasAsSeen(accessView.asSeenAll);
+  }, [system, accessView.asSeenAll]);
   // Who can give someone access, by name: what every "you can't" names.
   const accessAdmins = useMemo(
     () => namesOfAdmins(accessView.settings, profiles),
@@ -1718,6 +1737,7 @@ export function ValProvider({
       selectedAiModel,
       selectAiModel,
       aiCredits,
+      aiCreditsKnown,
       aiSessionImagesToPatchFile,
     }),
     [
@@ -1764,6 +1784,7 @@ export function ValProvider({
       selectedAiModel,
       selectAiModel,
       aiCredits,
+      aiCreditsKnown,
       aiSessionImagesToPatchFile,
     ],
   );
@@ -2407,6 +2428,15 @@ export function useAIModelSelection(): {
 export function useAICredits(): AICredits | null {
   const { aiCredits } = useContext(ValContext);
   return aiCredits;
+}
+
+/**
+ * Whether {@link useAICredits} is what the service answered, or did not
+ * answer in time. What the Studio sends by itself waits for it: refused for
+ * credits, it would have to be sent again.
+ */
+export function useAICreditsKnown(): boolean {
+  return useContext(ValContext).aiCreditsKnown;
 }
 
 export function useDeployments() {
@@ -4466,7 +4496,9 @@ export function useAIConnectionError(): {
 }
 
 /** See `refreshAiModels`. */
-export function useRefreshAIModels(): () => Promise<void> {
+export function useRefreshAIModels(): (what?: {
+  credits: boolean;
+}) => Promise<boolean> {
   return useContext(ValContext).refreshAiModels;
 }
 

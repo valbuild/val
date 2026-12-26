@@ -1,5 +1,89 @@
 # @valbuild/cli
 
+## 0.165.3
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.165.3
+  - @valbuild/language-server@0.165.3
+
+## 0.165.2
+
+### Patch Changes
+
+- Updated dependencies [[`e29b3e8`](https://github.com/valbuild/val/commit/e29b3e81a702072dad9abca6c82140d90e660212)]:
+  - @valbuild/server@0.165.2
+  - @valbuild/eslint-plugin@0.165.2
+  - @valbuild/language-server@0.165.2
+
+## 0.165.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.165.1
+  - @valbuild/language-server@0.165.1
+
+## 0.165.0
+
+### Patch Changes
+
+- Updated dependencies [[`6babce4`](https://github.com/valbuild/val/commit/6babce47d0e4e5fcdb8031ce9a78c48ce6694173), [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816)]:
+  - @valbuild/core@0.165.0
+  - @valbuild/server@0.165.0
+  - @valbuild/shared@0.165.0
+  - @valbuild/language-server@0.165.0
+
+## 0.164.0
+
+### Patch Changes
+
+- [#1093](https://github.com/valbuild/val/pull/1093) [`235e13c`](https://github.com/valbuild/val/commit/235e13c65d048726561191df9d4089ad786cba43) Thanks [@freekh](https://github.com/freekh)! - `val publish` fixes, from moving a real TanStack Start site onto Val:
+
+  - **`@config` / `@plugin` with a relative path works.** `@config "../tailwind.config.js"`
+    in `src/styles.css` is resolved from the stylesheet, as under Vite. When it
+    cannot be resolved, the error says whether the file does not exist or the
+    package is not installed.
+  - **No warning for TanStack Start's `tanstack-start-manifest:v`.** It is
+    left external on purpose, and the publish no longer prints an
+    `UNRESOLVED_IMPORT` for it.
+  - **Build tools in `dependencies` are left out of the dependency layer.** A
+    Vite plugin, `vite` or `tailwindcss` that nothing imports is no longer
+    bundled, and the publish says to move it to `devDependencies`. So does the
+    warning for any dependency nothing imports that cannot be bundled.
+
+- Updated dependencies [[`415eb47`](https://github.com/valbuild/val/commit/415eb474b1fa5167c1755ca18a3a1cf725910197), [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f), [`235e13c`](https://github.com/valbuild/val/commit/235e13c65d048726561191df9d4089ad786cba43)]:
+  - @valbuild/server@0.164.0
+  - @valbuild/shared@0.164.0
+  - @valbuild/tanstack-build@0.164.0
+  - @valbuild/language-server@0.164.0
+
+## 0.163.0
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @valbuild/server@0.163.0
+  - @valbuild/language-server@0.163.0
+
+## 0.162.0
+
+### Patch Changes
+
+- [#1198](https://github.com/valbuild/val/pull/1198) [`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461) Thanks [@freekh](https://github.com/freekh)! - `val publish` no longer rebuilds the dependency layer when nothing it is built from has changed. It hashes the lockfile, the installed versions of the dependencies the site imports, their stylesheets, the platform's base layer and the builder's version, and declares that key with the layer. When Val Build hands the same key back, the publish names the layer Val Build already holds instead of building it, which saves several seconds per publish on a CI runner.
+
+  A project without a lockfile, or with a dependency linked in from a workspace rather than installed, always builds its layer. `val publish --rebuild-layer` builds it regardless.
+
+- [#1197](https://github.com/valbuild/val/pull/1197) [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77) Thanks [@freekh](https://github.com/freekh)! - `val publish --timings` prints how long each step of the publish took once it ends: validating, typechecking, building the dependency layer and the site, uploading, and content's check of the build. `--timings-file <path>` writes the same steps as JSON, with when each one started, so a CI job can keep them. Both work on a publish that fails too. Where content reports how long its own verify and promote steps took, they are listed under each.
+
+- [#1197](https://github.com/valbuild/val/pull/1197) [`bd6326c`](https://github.com/valbuild/val/commit/bd6326c419da35a861a29e92df984f86d10fc3c9) Thanks [@freekh](https://github.com/freekh)! - `val publish` typechecks the project while it builds the dependency layer and the site, instead of before them, on a worker thread. A type error still stops the publish before anything is sent to Val. On a CI runner this saves a few seconds per publish: about 2–3 s on 2 cores, and about 4 s on 4.
+- Updated dependencies [[`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461), [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77)]:
+  - @valbuild/tanstack-build@0.162.0
+  - @valbuild/shared@0.162.0
+  - @valbuild/language-server@0.162.0
+  - @valbuild/server@0.162.0
+
 ## 0.161.2
 
 ### Patch Changes

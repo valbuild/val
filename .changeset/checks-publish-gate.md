@@ -8,7 +8,7 @@
 
 If a check fails that passes on the live site, nothing goes live yet, and the notice shows the failure: its screenshot, **Diagnose with AI** (whose fix opens in a new proposal) and **Run again**. Then:
 
-- **Publish anyway**, if you are a developer or an owner and the project allows it. Everyone else sees who can, by name, and can **Ask** them.
+- **Publish anyway**, if you are a developer or an owner and the project allows it. Everyone else sees who can, by name, and can **Ask** them. The button in the request opens the held publish in their Studio, where they can answer it.
 - **Cancel** leaves your changes unpublished, exactly as they were.
 
 The publish waits for you only while you are there. If you leave the Studio, or nobody answers within half an hour, your changes move into a proposal, where they can be fixed and published, and you get an email with a link to it.

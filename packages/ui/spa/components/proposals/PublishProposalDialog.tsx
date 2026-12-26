@@ -17,7 +17,7 @@ import type {
   ProposalUpgrade,
 } from "../../proposals/proposalsClient";
 import type { PastChecks } from "@valbuild/shared/publish";
-import type { RequestsApi } from "../../requests/requestsApi";
+import type { ChecksAskTarget } from "../checks/checksAsk";
 import { PublishChecks, SkipWaitCheckbox } from "./PublishChecks";
 import { describeUpgrade } from "./UpgradeProposalNotice";
 import { cn } from "../designSystem/cn";
@@ -74,7 +74,7 @@ export type PublishChecksActions = {
   onRunAgain: () => void;
   screenshotUrl: ((run: string) => string) | null;
   diagnosis?: (failing: ChecksGateJson["failing"][number]) => ReactNode;
-  ask: { api: RequestsApi; proposal: string; link: string } | null;
+  ask: ChecksAskTarget | null;
   onPublishWhenPass: () => void;
   onCancelWait: () => void;
   waitBusy?: boolean;

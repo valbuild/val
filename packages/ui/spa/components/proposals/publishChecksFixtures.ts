@@ -24,6 +24,10 @@ export const GATE: ChecksGateJson = {
   canSkipWait: true,
   overriders: ["Kari", "Ola"],
   owners: ["Ola"],
+  askable: [
+    { profileId: "kari", name: "Kari", role: "developer" },
+    { profileId: "ola", name: "Ola", role: "owner" },
+  ],
   wait: null,
 };
 

@@ -195,6 +195,24 @@ export const OverlayFailed: OverlayStory = {
   ),
 };
 
+/**
+ * Blocked, not broken: a developer's push to the content files is not live
+ * yet, so Val did not publish on top of it. The changes are kept.
+ */
+export const OverlayBlockedByADevelopersPush: OverlayStory = {
+  render: () => (
+    <OverlayScene
+      state={{
+        kind: "failed",
+        message:
+          "A developer changed src/content/deck.val.ts, and the site is not built from their change yet. Your changes are kept: publish again once the Studio has updated with theirs.",
+        followed: true,
+        waiting: true,
+      }}
+    />
+  ),
+};
+
 export const OverlayBuildingLight: OverlayStory = {
   render: () => (
     <OverlayScene

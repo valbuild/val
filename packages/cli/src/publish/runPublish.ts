@@ -57,6 +57,12 @@ export type PublishOptions = {
    * stops the publish: see `buildArtifacts`.
    */
   typecheck?: boolean;
+  /**
+   * Build the dependency layer even when content holds one built from the
+   * same inputs (`--rebuild-layer`): for a layer that is wrong in a way its
+   * inputs do not show.
+   */
+  rebuildLayer?: boolean;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
@@ -248,10 +254,16 @@ export async function runPublish(
             `so the site saves its edits to ${wiredBranch}.`,
         );
       }
+      // What the held layer was built from goes beside the target, not in
+      // it: the target is part of the site build's name, and a key there
+      // would make the same build a different one.
+      const { inputKey, ...heldLayer } = target.project;
       const build = await timer.step("build", (building) =>
         buildArtifacts({
           root,
-          target,
+          target: { ...target, project: heldLayer },
+          heldLayerKey: inputKey ?? null,
+          ...(options.rebuildLayer ? { rebuildLayer: true } : {}),
           project: project ?? "",
           contentHost,
           git: { commit: git.commit, branch: wiredBranch },
@@ -301,6 +313,11 @@ export async function runPublish(
         // Only for a build made here: one handed over with `--artifacts` was
         // built against a base layer this run never saw.
         ...(built ? { baseRev: built.baseRev } : {}),
+        // What the layer was built from, so the next publish can name it.
+        // Not for a layer named by hand: that names one this run did not see.
+        ...(built?.layerInputKey && options.layerRev === undefined
+          ? { layerInputKey: built.layerInputKey }
+          : {}),
         linksOwnCss: options.linksOwnCss ?? built?.linksOwnCss ?? null,
         artifacts: collected.artifacts.map(({ key, sha256, bytes }) => ({
           key,

@@ -100,6 +100,41 @@ async function main() {
       files,
     );
 
+    // Build tools: left out when nothing imports them, kept when something
+    // does, and the rest of what is declared kept either way.
+    const tooling = {
+      dependencies: {
+        "@tailwindcss/vite": "4.0.0",
+        "@tanstack/devtools-vite": "0.3.0",
+        tailwindcss: "4.0.0",
+        vite: "7.0.0",
+        "date-fns": "4.0.0",
+      },
+    };
+    // Every TanStack Start project's vite.config.ts imports both: the build
+    // reads it, the site never loads it.
+    const withViteConfig = {
+      ...files,
+      "vite.config.ts":
+        'import { defineConfig } from "vite";\n' +
+        'import tailwindcss from "@tailwindcss/vite";\n' +
+        "export default defineConfig({ plugins: [tailwindcss()] });\n",
+    };
+    const layerDepsWithBuildTools = layerDepsOf(tooling, withViteConfig);
+    const layerDepsImportingVite = layerDepsOf(tooling, {
+      ...withViteConfig,
+      "src/server.ts": 'import { createServer } from "vite";\n',
+    });
+    // A build tool's name, loaded at runtime by a CommonJS file the app has.
+    const layerDepsRequiringPostcss = layerDepsOf(
+      { dependencies: { ...tooling.dependencies, postcss: "8.0.0" } },
+      {
+        ...withViteConfig,
+        "src/legacy.cjs":
+          'const postcss = require("postcss");\nmodule.exports = postcss;\n',
+      },
+    );
+
     const built = await buildUserApp({
       files,
       target: target(css),
@@ -110,6 +145,9 @@ async function main() {
       JSON.stringify({
         specifiers,
         layerDeps,
+        layerDepsWithBuildTools,
+        layerDepsImportingVite,
+        layerDepsRequiringPostcss,
         assetNames: Object.keys(assets),
         assetBase64: Object.values(assets),
         fontBase64: FONT_BYTES.toString("base64"),

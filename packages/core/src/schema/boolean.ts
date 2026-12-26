@@ -4,6 +4,7 @@ import {
   Schema,
   SchemaAssertResult,
   SerializedSchema,
+  customValidatorsOfNullable,
 } from ".";
 import { ItemPreviewInput, PreviewItem } from "../preview";
 import { ModuleFilePath, SourcePath } from "../val";
@@ -84,6 +85,10 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
    * Write the check as a ternary, not as `ok || "message"`: that returns `true`
    * when the value is fine, and `true` is not one of the two answers.
    *
+   * On a nullable field the order matters: declared before `.nullable()`, the
+   * function is skipped when the value is `null`; declared after it, it is
+   * called with `null`.
+   *
    * Validation runs in the Studio as you type, in `npx val validate` and
    * before a publish.
    *
@@ -107,8 +112,11 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
   }
 
   protected executeValidate(path: SourcePath, src: Src): ValidationErrors {
+    // The boolean's own validators: like `ArraySchema`, this used to leave them
+    // to the Studio's walk alone, so `val validate` never reported them.
+    const errors = this.executeCustomValidateAt(path, src);
     if (this.opt && (src === null || src === undefined)) {
-      return false;
+      return errors.length > 0 ? { [path]: errors } : false;
     }
     if (typeof src !== "boolean") {
       return {
@@ -117,7 +125,7 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
         ],
       } as ValidationErrors;
     }
-    return false;
+    return errors.length > 0 ? { [path]: errors } : false;
   }
 
   protected executeAssert(
@@ -165,7 +173,7 @@ export class BooleanSchema<Src extends boolean | null> extends Schema<Src> {
   nullable(): BooleanSchema<Src | null> {
     return new BooleanSchema<Src | null>(
       true,
-      this.customValidateFunctions as CustomValidateFunction<Src | null>[],
+      customValidatorsOfNullable(this.customValidateFunctions, this.opt),
       this.isReadonly,
       this.isHidden,
       this.description,

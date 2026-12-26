@@ -1,4 +1,4 @@
-import type { Meta, StoryObj } from "@storybook/react";
+import type { Decorator, Meta, StoryObj } from "@storybook/react";
 import { action } from "storybook/actions";
 import { useEffect, useState } from "react";
 import {
@@ -7,7 +7,9 @@ import {
   type PublishChecksActions,
   type PublishProposalState,
 } from "../PublishProposalDialog";
-import type { AskPerson, RequestsApi } from "../../../requests/requestsApi";
+import { AccessRequestsContext } from "../../../hooks/useAccess";
+import { createRequestsStore } from "../../access/requestsStore";
+import { proposalAskTarget } from "../../checks/checksAsk";
 import {
   COULD_NOT_RUN,
   FAILING,
@@ -421,41 +423,32 @@ export const Interactive: Story = {
  * 3). Kari and Ola are the developers and owners; Eve, an editor, is
  * publishing. Ask sends through a stand-in for Val Build.
  */
-const ASKABLE: AskPerson[] = [
-  { id: "kari", name: "Kari", role: "developer", avatarUrl: null },
-  { id: "ola", name: "Ola", role: "owner", avatarUrl: null },
-];
-const askStandIn: RequestsApi = {
-  people: async (roles) => ({
-    ok: true,
-    value: ASKABLE.filter((p) => roles.includes(p.role)),
-  }),
-  listFromMe: async () => ({ ok: true, value: [] }),
-  listForMe: async () => ({ ok: true, value: [] }),
-  ask: async (body) => ({
-    ok: true,
-    value: {
-      status: "requested",
-      id: "r1",
-      at: new Date().toISOString(),
-      to: body.to.map((id) => ({
-        id,
-        name: id === "kari" ? "Kari" : "Ola",
-        mailedAt: new Date().toISOString(),
-        seenAt: null,
-        dismissedAt: null,
-      })),
-      alreadyAsked: [],
-    },
-  }),
-  seen: async () => ({ ok: true, value: true }),
-  dismiss: async () => ({ ok: true, value: true }),
-  withdraw: async () => ({ ok: true, value: true }),
-};
+const withRequests: Decorator = (Story) => (
+  <AccessRequestsContext.Provider
+    value={{
+      people: [],
+      admins: [],
+      requester: { key: "eve", name: "Eve" },
+      send: async (request) => ({
+        kind: "sent",
+        sent: request.to.map((id) => (id === "kari" ? "Kari" : "Ola")),
+        failed: [],
+        alreadyAsked: [],
+      }),
+      store: createRequestsStore({
+        list: async () => [],
+        answer: async () => ({ ok: true }),
+      }),
+    }}
+  >
+    <Story />
+  </AccessRequestsContext.Provider>
+);
 const withChecks = (
   check: MergeCheckView,
   actions: Partial<PublishChecksActions> = {},
 ): Story => ({
+  decorators: [withRequests],
   args: {
     state: {
       kind: "ready",
@@ -499,11 +492,7 @@ export const PublishQueued = withChecks(
 export const ChecksFailing = withChecks(FAILING);
 /** ask-picker: the same, where Val Build can deliver an ask. */
 export const ChecksFailingAsk = withChecks(FAILING, {
-  ask: {
-    api: askStandIn,
-    proposal: "0123456789abcdef0123",
-    link: "/val/checks",
-  },
+  ask: proposalAskTarget("0123456789abcdef0123"),
 });
 /** For a developer or an owner: Publish anyway. */
 export const ChecksFailingPublishAnyway = withChecks(
@@ -521,11 +510,7 @@ export const ChecksFailingOverridesOff = withChecks(
     false,
   ),
   {
-    ask: {
-      api: askStandIn,
-      proposal: "0123456789abcdef0123",
-      link: "/val/checks",
-    },
+    ask: proposalAskTarget("0123456789abcdef0123"),
   },
 );
 /** Already failing on the site: said, and not blocking. */

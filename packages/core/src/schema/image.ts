@@ -1,4 +1,9 @@
-import { CustomValidateFunction, Schema, SchemaAssertResult } from ".";
+import {
+  CustomValidateFunction,
+  Schema,
+  SchemaAssertResult,
+  customValidatorsOfNullable,
+} from ".";
 import {
   GalleryImageSource,
   ImageSource,
@@ -198,6 +203,10 @@ export class ImageSchema<Src extends ImageSource | null> extends Schema<Src> {
    *
    * Write the check as a ternary, not as `ok || "message"`: that returns `true`
    * when the value is fine, and `true` is not one of the two answers.
+   *
+   * On a nullable field the order matters: declared before `.nullable()`, the
+   * function is skipped when the value is `null`; declared after it, it is
+   * called with `null`.
    *
    * Validation runs in the Studio as you type, in `npx val validate` and
    * before a publish.
@@ -532,7 +541,7 @@ export class ImageSchema<Src extends ImageSource | null> extends Schema<Src> {
       this.options,
       true,
       this.isRemote,
-      this.customValidateFunctions as CustomValidateFunction<Src | null>[],
+      customValidatorsOfNullable(this.customValidateFunctions, this.opt),
       this.moduleMetadata,
       this.isReadonly,
       this.isHidden,

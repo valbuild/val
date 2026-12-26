@@ -32,6 +32,30 @@ describe("valRuntime", () => {
     );
   });
 
+  test("two Val Builds never share a runtime, so a token is checked against the issuer it was told", () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const http = (valBuildUrl: string): ValServerConfig => ({
+        mode: "http",
+        route: "/api/val",
+        project: "acme/site",
+        apiKey: "key",
+        valContentUrl: "https://content.example",
+        valBuildUrl,
+        config,
+      });
+      const first = valRuntime(valModules, http("https://admin.example"));
+      expect(valRuntime(valModules, http("https://admin.example/"))).toBe(
+        first,
+      );
+      expect(valRuntime(valModules, http("https://other.example"))).not.toBe(
+        first,
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("a host that makes a store per call does not make the process keep every runtime", () => {
     const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
     try {

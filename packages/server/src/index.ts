@@ -27,7 +27,13 @@ export type {
   ReadonlyRecordHasNoWrites,
   Returns,
 } from "./externalRecords";
-export { createValApiRouter, createValServer, safeReadGit } from "./ValRouter";
+export {
+  createValApiRouter,
+  createValProposalsApi,
+  createValServer,
+  safeReadGit,
+} from "./ValRouter";
+export type { ValServerProposalsApi } from "./ValServer";
 export {
   contentFromEnv,
   proposalFromEnv,
@@ -45,6 +51,14 @@ export { initHandlerOptions, createValOps } from "./valServerConfig";
 // with the API and the readers. Here rather than in `./internal`, which the
 // readers import on every page and must not evaluate the data layer.
 export { valRuntime, type ValRuntime } from "./valRuntime";
+export {
+  verifyValBuildToken,
+  readBearerToken,
+  clearValBuildTokenCache,
+  VAL_BUILD_SCOPE_READ,
+  type ValBuildTokenCheck,
+  type ValBuildTokenResult,
+} from "./valBuildToken";
 // Which credential talks to the content host about remote files: the app's api
 // key, else the developer's own `val login` token off disk. Exported for
 // `@valbuild/mcp`'s image tool, which needs the same answer the Studio's api

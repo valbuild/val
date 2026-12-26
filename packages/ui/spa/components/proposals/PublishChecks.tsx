@@ -12,9 +12,13 @@ import {
 import { cn } from "../designSystem/cn";
 import { Spinner } from "../designSystem/spinner";
 import { Checkbox } from "../designSystem/checkbox";
-import { AskPicker } from "../../requests/AskPicker";
-import { joinNames } from "../../requests/AskPicker";
-import type { RequestsApi } from "../../requests/requestsApi";
+import { AskPicker } from "../access/AskPicker";
+import { listOf } from "../access/requests";
+import {
+  askableOf,
+  checksAskRequest,
+  type ChecksAskTarget,
+} from "../checks/checksAsk";
 import type { ChecksGateJson } from "../../proposals/proposalsClient";
 import { queuedWords } from "../checks/PlatformChecksSurface";
 
@@ -61,7 +65,7 @@ export function PublishChecks({
   /** Diagnose with AI under a failure (`CheckDiagnosis`); absent: not offered. */
   diagnosis?: (failing: ChecksGateJson["failing"][number]) => ReactNode;
   /** Ask, where Val Build can deliver it; null: names only. */
-  ask: { api: RequestsApi; proposal: string | null; link: string } | null;
+  ask: ChecksAskTarget | null;
   /**
    * What is checked: a proposal (its Publish dialog), or a site publish held
    * before its seal (`HeldPublishNotice`, decision 13).
@@ -234,7 +238,7 @@ function AnywayLine({
   subject,
 }: {
   gate: ChecksGateJson;
-  ask: { api: RequestsApi; proposal: string | null; link: string } | null;
+  ask: ChecksAskTarget | null;
   subject: "proposal" | "publish";
   asking: boolean;
   onAsk: () => void;
@@ -244,20 +248,18 @@ function AnywayLine({
   if (gate.canPublishAnyway) return null;
   const overridesOff = !gate.overrides;
   const who = overridesOff ? gate.owners : gate.overriders;
-  const names = (failing.length === 1 ? failing : failing.slice(0, 3))
-    .map((name) => `‘${name}’`)
-    .join(", ");
+  const people = askableOf(gate);
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border-float px-3 py-2 text-fg-secondary">
       <span className="flex items-start gap-2">
         <AlertTriangle size={13} className="mt-px shrink-0" />
         <span>
           {overridesOff
-            ? `Publishing past failing checks is switched off for this project. ${who.length === 0 ? "An owner" : joinNames(who)} can switch it back on, in Settings → Checks.`
-            : `Only developers and owners can publish anyway${who.length === 0 ? "." : `: ${joinNames(who)}.`}`}
+            ? `Publishing past failing checks is switched off for this project. ${who.length === 0 ? "An owner" : listOf(who)} can switch it back on, in the project's Checks section in Val Build.`
+            : `Only developers and owners can publish anyway${who.length === 0 ? "." : `: ${listOf(who)}.`}`}
         </span>
       </span>
-      {ask !== null && !asking && who.length > 0 && (
+      {ask !== null && !asking && people.length > 0 && (
         <button
           type="button"
           onClick={onAsk}
@@ -268,8 +270,7 @@ function AnywayLine({
       )}
       {ask !== null && asking && (
         <AskPicker
-          api={ask.api}
-          roles={overridesOff ? ["owner"] : ["owner", "developer"]}
+          people={people}
           title={
             overridesOff
               ? "Ask someone to switch Publish past failing checks on"
@@ -282,17 +283,15 @@ function AnywayLine({
           }
           what={
             overridesOff
-              ? "to switch Publish past failing checks on"
-              : "to look at the failing check"
+              ? "switch Publish past failing checks on"
+              : "look at the failing check"
           }
-          message={
-            overridesOff
-              ? `${names} fails in this ${subject}, and publishing past failing checks is switched off. Can you switch it on, or help fix the check?`
-              : `${names} fails in this ${subject} and passes on the site. Can you look at it, and publish it anyway if that is right?`
-          }
-          link={{ label: "Open the failure", path: ask.link }}
-          proposal={ask.proposal}
-          about={{ kind: "checks", key: ask.proposal ?? "site" }}
+          request={checksAskRequest({
+            target: ask,
+            failing,
+            overrides: gate.overrides,
+            subject,
+          })}
           onCancel={onCancelAsk}
         />
       )}

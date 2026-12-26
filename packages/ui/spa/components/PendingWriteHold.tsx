@@ -26,6 +26,11 @@ import { createContext, ReactNode, useContext } from "react";
  */
 const PendingWriteHoldContext = createContext(false);
 
+/**
+ * Holds add up: a provider inside another can add a hold and never lift
+ * one. The pending changes landing release their own hold, not the one
+ * setup mode puts on the whole Studio while a first version is built.
+ */
 export function PendingWriteHoldProvider({
   held,
   children,
@@ -33,8 +38,9 @@ export function PendingWriteHoldProvider({
   held: boolean;
   children: ReactNode;
 }) {
+  const outer = useContext(PendingWriteHoldContext);
   return (
-    <PendingWriteHoldContext.Provider value={held}>
+    <PendingWriteHoldContext.Provider value={held || outer}>
       {children}
     </PendingWriteHoldContext.Provider>
   );

@@ -131,7 +131,17 @@ export function CodeEditor({
         }}
         theme={theme}
         placeholder={placeholder}
-        className={cn(className, "max-h-[300px] overflow-y-auto")}
+        // `contain: inline-size`, so the longest line does not set how wide
+        // the editor is. Code is never wrapped, and without it that line is
+        // the editor's min-content width, which a grid or flex item above
+        // (an object field's `grid`, for one) takes as its own minimum: a long
+        // line widened every row of "On this page" past the column, and the
+        // whole column scrolled sideways. With it, the editor is as wide as
+        // where it is put, and the long line scrolls inside it.
+        className={cn(
+          className,
+          "max-h-[300px] overflow-y-auto [contain:inline-size]",
+        )}
         root={root}
         basicSetup={{
           lineNumbers: false,

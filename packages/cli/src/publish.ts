@@ -35,6 +35,8 @@ export async function publish(options: {
   strict?: boolean;
   /** `false` (`--no-typecheck`): build without typechecking the project. */
   typecheck?: boolean;
+  /** Build the dependency layer even when content holds one of the same inputs. */
+  rebuildLayer?: boolean;
   /** Repair what `val validate --fix` repairs before validating. */
   fix?: boolean;
   /** Print how long each step took, when the publish ends (`--timings`). */
@@ -205,6 +207,7 @@ async function publishSteps(
       : { linksOwnCss: options.linksOwnCss }),
     ...(options.dryRun ? { dryRun: options.dryRun } : {}),
     ...(options.typecheck === false ? { typecheck: false } : {}),
+    ...(options.rebuildLayer ? { rebuildLayer: true } : {}),
     log: (line) => console.log(pc.dim(line)),
     timer,
   });

@@ -7,6 +7,12 @@ import { initVal, type SourcePath } from "@valbuild/core";
 import { createSystem, type System } from "../stores/createSystem";
 import { ValSystemProvider } from "../stores/react/SystemContext";
 import { ValFieldProvider, useAddPatch } from "./ValFieldProvider";
+import {
+  resetConversationThreads,
+  setConversationThread,
+} from "../hooks/conversationThread";
+import { resetSetupTab } from "../hooks/setupMode";
+import { reportCodeMode } from "../proposals/codeMode";
 
 /**
  * `useAddPatch` is the single choke point for field writes.
@@ -144,5 +150,69 @@ describe("useAddPatch", () => {
     expect(errors).toHaveLength(1);
     expect(String(errors[0])).toContain("no store system is mounted");
     consoleError.mockRestore();
+  });
+
+  /**
+   * Setup mode locks nothing: its card is what says the first version is
+   * being built, and the Studio around it is an ordinary one.
+   */
+  it("writes from the Studio while the first version is built", async () => {
+    const system = setUp();
+    reportCodeMode({ name: "p1", displayName: "First version", on: true });
+    setConversationThread({
+      setup: {
+        id: "setup-1",
+        brief: "A bakery",
+        picture: null,
+        summary: "",
+        features: [],
+        progress: [],
+        proposal: {
+          name: "p1",
+          status: "building",
+          reason: null,
+          removing: [],
+        },
+        card: { closed: true },
+        firstVersion: { status: "building", proposal: "p1" },
+      },
+      segments: [],
+    });
+    let write: (() => void) | null = null;
+    function Writer() {
+      const { patchPath, addPatch } = useAddPatch(TITLE);
+      write = () =>
+        addPatch(
+          [{ op: "replace", path: patchPath, value: "Meanwhile" }],
+          "string",
+        );
+      return null;
+    }
+    try {
+      await act(async () => {
+        render(
+          <ValFieldProvider
+            getDirectFileUploadSettings={noUploadSettings}
+            config={undefined}
+          >
+            <ValSystemProvider system={system}>
+              <Writer />
+            </ValSystemProvider>
+          </ValFieldProvider>,
+        );
+      });
+      await act(async () => {
+        write?.();
+      });
+      expect(system.sourceStore.peek(TITLE)).toMatchObject({
+        data: "Meanwhile",
+      });
+      expect(system.patchStore.allRecords()).toHaveLength(1);
+    } finally {
+      resetConversationThreads();
+      resetSetupTab();
+      reportCodeMode(null);
+      system.dispose();
+    }
   });
 });

@@ -1,5 +1,61 @@
 # @valbuild/react
 
+## 0.165.3
+
+### Patch Changes
+
+- Updated dependencies [[`23b598f`](https://github.com/valbuild/val/commit/23b598fdeef4201517ff834cd4849c0433559deb), [`ea052fd`](https://github.com/valbuild/val/commit/ea052fd85b44374b5916eeb59d90dd52c0816833), [`9762a82`](https://github.com/valbuild/val/commit/9762a82ced8d7d7a3078acf91d6728ab1b29427c)]:
+  - @valbuild/ui@0.165.3
+
+## 0.165.2
+
+### Patch Changes
+
+- [#1228](https://github.com/valbuild/val/pull/1228) [`7a2a2bf`](https://github.com/valbuild/val/commit/7a2a2bf8603367e0dbb30e594131879292661cbb) Thanks [@freekh](https://github.com/freekh)! - Removing a section on the page, in a list rendered by `ValComponentEditor`, now asks in a small box under the bin, with **Cancel** and **Remove**. The toolbar stays as it is while it asks. Escape cancels, a double click on the bin no longer removes the section, and the toolbar's buttons show when they are hovered or focused.
+
+- [#1226](https://github.com/valbuild/val/pull/1226) [`aa0f94a`](https://github.com/valbuild/val/commit/aa0f94ab3fc9d54dfd03d2da26529c298d20f0b3) Thanks [@freekh](https://github.com/freekh)! - Fix: in the Studio's canvas, the outline around a component rendered by `ValComponentEditor` now goes around the boxes of the fields inside it. Before, a field that filled its component had a box that was bigger than the component's own.
+- Updated dependencies []:
+  - @valbuild/ui@0.165.1
+
+## 0.165.1
+
+### Patch Changes
+
+- Updated dependencies [[`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae), [`7d82455`](https://github.com/valbuild/val/commit/7d8245520b4efa5a8d89c6ffdc74aa65df496006), [`88a365a`](https://github.com/valbuild/val/commit/88a365ae2092658ae629eea2e7d0a00517cd80ae)]:
+  - @valbuild/ui@0.165.1
+
+## 0.165.0
+
+### Patch Changes
+
+- Updated dependencies [[`6babce4`](https://github.com/valbuild/val/commit/6babce47d0e4e5fcdb8031ce9a78c48ce6694173), [`0542c4a`](https://github.com/valbuild/val/commit/0542c4a5ed805287d6493099a878f2a99e0c6816)]:
+  - @valbuild/core@0.165.0
+  - @valbuild/shared@0.165.0
+  - @valbuild/ui@0.165.0
+
+## 0.164.0
+
+### Patch Changes
+
+- Updated dependencies [[`85f8f98`](https://github.com/valbuild/val/commit/85f8f98826a50c23fec06e3e6df4cd4a2b52ef42), [`9e2c5f9`](https://github.com/valbuild/val/commit/9e2c5f9896d6aa70a899110051690e553272b60f)]:
+  - @valbuild/ui@0.164.0
+  - @valbuild/shared@0.164.0
+
+## 0.163.0
+
+### Patch Changes
+
+- Updated dependencies [[`aafccf6`](https://github.com/valbuild/val/commit/aafccf6326aeb2011fc452e5e8f4e7cf488bfa28)]:
+  - @valbuild/ui@0.163.0
+
+## 0.162.0
+
+### Patch Changes
+
+- Updated dependencies [[`3d7d717`](https://github.com/valbuild/val/commit/3d7d717578150618c5d5e85a896d50d4dbaf3461), [`f5119c7`](https://github.com/valbuild/val/commit/f5119c7b2d87eb8c4bdc874f0a711c779773fe77)]:
+  - @valbuild/shared@0.162.0
+  - @valbuild/ui@0.161.2
+
 ## 0.161.2
 
 ### Patch Changes
