@@ -106,13 +106,29 @@ export function PrototypeEditor({
     );
   }, [current, focusKey]);
 
-  const toggleOpen = (id: string) =>
+  const toggleOpen = (id: string) => {
+    /*
+     * Closing one of the changes being stepped through ends stepping: the
+     * reader has taken over, and a stepper that walks into a change they
+     * just closed would open it again behind their back. The rest stay
+     * open as stepping left them, so the page does not jump.
+     */
+    if (focusIds !== null && focusIds.includes(id)) {
+      setOpened((prev) => {
+        const next = new Set([...prev, ...focusIds]);
+        next.delete(id);
+        return next;
+      });
+      onFocusChange(null);
+      return;
+    }
     setOpened((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+  };
   return (
     <article ref={articleRef}>
       <header className="mb-8 border-b border-border-float pb-7">
