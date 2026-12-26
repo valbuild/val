@@ -1148,7 +1148,15 @@ function BarDivider() {
 }
 
 /**
- * Review, first of the three actions and to the left of Preview.
+ * Review, first of the three actions and to the left of Preview: its icon, and
+ * a badge with the number of changes.
+ *
+ * With nothing pending at all it is there but disabled, and says why when
+ * hovered: there is nothing to review, and a button that opens a page saying
+ * so is a click spent learning what the bar could have said. `aria-disabled`
+ * rather than `disabled`, so it stays focusable and in the accessibility tree
+ * with its name -- the question "is anything of mine unpublished?" is still
+ * answered from the bar, by a dimmed button -- and so its tooltip still shows.
  *
  * Offered whether or not anything is pending. It used to be `invisible` with
  * nothing queued — present in the layout so the bar would not reflow, but
@@ -1191,7 +1199,15 @@ function ReviewButton({
   return (
     <button
       type="button"
-      onClick={onCompare}
+      // Everything reverted is still work: Discard lives in review, so only
+      // nothing pending at all disables it. See above.
+      onClick={hasWork ? onCompare : undefined}
+      aria-disabled={hasWork ? undefined : true}
+      title={
+        hasWork
+          ? "Review what publishing would change"
+          : "Nothing to review: everything is published"
+      }
       data-val-tour="review"
       aria-label={
         showCount
@@ -1199,13 +1215,14 @@ function ReviewButton({
           : "Review changes"
       }
       className={cn(
-        "relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md shrink-0",
-        "text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary",
+        "relative grid place-items-center w-8 h-8 rounded-md shrink-0",
+        hasWork
+          ? "text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+          : "cursor-default text-fg-disabled",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus",
       )}
     >
       <GitCompare size={15} />
-      <span className="text-[0.8125rem]">Review</span>
       {showCount && (
         // The notification bell's badge, to the pixel: two counters in one bar
         // that are shaped differently read as two different kinds of thing.

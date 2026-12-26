@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,17 +15,15 @@ import {
   ChevronRight,
   Columns2,
   GitBranch,
-  LocateFixed,
   Database,
   Eye,
   File,
-  Monitor,
+  FilePen,
+  Globe,
+  Hash,
   Pencil,
-  Smartphone,
-  Sparkles,
 } from "lucide-react";
 import { cn } from "../components/designSystem/cn";
-import { ProfileAvatar } from "../components/Avatar";
 import { LeftRail } from "../components/shell/LeftRail";
 import { PreviewButton } from "../components/shell/TopBar";
 import { FloatingPanel } from "../components/shell/FloatingPanel";
@@ -47,14 +46,16 @@ import {
   changedLocations,
   docFor,
   isChanged,
-  profiles,
   totalChangeCount,
   type ProtoDoc,
   type ProtoField,
 } from "./fixtures";
+import { ChangeAuthors } from "./ChangeAuthors";
 import { ImageDiff } from "./ImageDiff";
 import { VideoDiff } from "./VideoDiff";
 import { SitePage } from "./SitePage";
+import { CanvasDeviceButtons } from "../components/shell/canvas/CanvasToolbar";
+import type { CanvasDevice } from "../components/shell/canvas/types";
 
 type Destination = "pages" | "data";
 type Filter = "changed" | "all";
@@ -137,7 +138,7 @@ export function ReviewMode({
   const [layout, setLayout] = useState<DiffLayout>("inline");
   const [side, setSide] = useState<Side>(initialSide);
   const [marked, setMarked] = useState(true);
-  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
+  const [device, setDevice] = useState<CanvasDevice>("desktop");
   const [active, setActive] = useState<ActiveField | null>(
     initialFieldId === null ? null : { id: initialFieldId, from: "link" },
   );
@@ -500,8 +501,8 @@ function DocReview({
   labels: SideLabels;
   marked: boolean;
   onMarkedChange: (marked: boolean) => void;
-  device: "desktop" | "mobile";
-  onDeviceChange?: (device: "desktop" | "mobile") => void;
+  device: CanvasDevice;
+  onDeviceChange?: (device: CanvasDevice) => void;
   active: ActiveField | null;
   onActiveChange: (active: ActiveField | null) => void;
   compact: boolean;
@@ -522,6 +523,38 @@ function DocReview({
     ...(labels.canCompare ? [compareOption] : []),
     { value: "after", label: labels.after },
   ];
+
+  // Flipping versions keeps the field being read where it was on screen, as
+  // flipping a page would: the versions differ in height above it, so the
+  // same scroll offset lands somewhere else -- 284 px became 130.
+  const anchor = useRef<{ id: string; offset: number } | null>(null);
+  const rememberAnchor = () => {
+    const scroller = pageRef.current;
+    if (!scroller) return;
+    const top = scroller.getBoundingClientRect().top;
+    const first = [
+      ...scroller.querySelectorAll<HTMLElement>("[data-site-field]"),
+    ].find((el) => el.getBoundingClientRect().bottom > top);
+    anchor.current =
+      first?.dataset.siteField === undefined
+        ? null
+        : {
+            id: first.dataset.siteField,
+            offset: first.getBoundingClientRect().top - top,
+          };
+  };
+  useLayoutEffect(() => {
+    const scroller = pageRef.current;
+    const was = anchor.current;
+    if (!scroller || !was) return;
+    const el = scroller.querySelector<HTMLElement>(
+      `[data-site-field="${was.id}"]`,
+    );
+    if (!el) return;
+    const offset =
+      el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTop += offset - was.offset;
+  }, [side]);
   const comparing = preview && side === "compare";
   // A phone has room for one: with Preview on, it is the page. Compare needs
   // the width of two pages, so below a desktop it has the screen to itself.
@@ -662,6 +695,7 @@ function DocReview({
           <DiffFields
             fields={toFieldDiffs(changed)}
             layout={effectiveLayout}
+            summaries={false}
             renderValue={(field) => {
               const proto = changed.find((f) => f.id === field.id);
               if (
@@ -694,8 +728,9 @@ function DocReview({
               const proto = changed.find((f) => f.id === field.id);
               if (proto === undefined) return null;
               const number = changed.indexOf(proto) + 1;
+              // Its name and who: everything else is behind the faces.
               return (
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-1.5">
                   {preview && (
                     <button
                       type="button"
@@ -703,21 +738,29 @@ function DocReview({
                         onActiveChange({ id: field.id, from: "list" })
                       }
                       title="Show this change on the page"
+                      aria-label={`Show change ${number} on the page`}
                       className={cn(
-                        "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs",
+                        "grid h-5 min-w-5 place-items-center rounded-full px-1 text-[0.625rem] font-semibold text-white",
                         active?.id === field.id
-                          ? "border-sky-500 bg-sky-500/15 text-fg-primary"
-                          : "border-border-float text-fg-secondary hover:text-fg-primary",
+                          ? "bg-sky-500 ring-2 ring-sky-300"
+                          : "bg-sky-500/80 hover:bg-sky-500",
                       )}
                     >
-                      <span className="grid h-4 w-4 place-items-center rounded-full bg-sky-500 text-[0.625rem] font-semibold text-white">
-                        {number}
-                      </span>
-                      <LocateFixed size={12} aria-hidden />
-                      <span className="sr-only">Show on page</span>
+                      {number}
                     </button>
                   )}
-                  <ChangeMeta field={proto} />
+                  {proto.change !== undefined && (
+                    <ChangeAuthors
+                      change={proto.change}
+                      actions={[
+                        {
+                          label: "Edit this field",
+                          icon: <Pencil size={13} />,
+                          onClick: onEdit,
+                        },
+                      ]}
+                    />
+                  )}
                 </span>
               );
             }}
@@ -753,48 +796,6 @@ function DocReview({
             !showList ? "flex-1" : comparing ? "flex-1" : "w-1/2 shrink-0",
           )}
         >
-          <div className="flex flex-wrap items-center gap-2 border-b border-border-float px-2 py-1.5">
-            <Segmented
-              label="Version"
-              value={side}
-              onChange={onSideChange}
-              options={versionOptions}
-            />
-            <label
-              className="inline-flex h-7 cursor-pointer items-center gap-1.5 text-xs text-fg-secondary"
-              title="Outline and number what changed"
-            >
-              <input
-                type="checkbox"
-                checked={marked}
-                disabled={side === "before"}
-                onChange={(e) => onMarkedChange(e.target.checked)}
-                className="accent-sky-500"
-              />
-              Mark changes
-            </label>
-            {onDeviceChange !== undefined && (
-              <span className="ml-auto">
-                <Segmented
-                  label="Width"
-                  value={device}
-                  onChange={onDeviceChange}
-                  options={[
-                    {
-                      value: "desktop",
-                      label: "Desktop",
-                      icon: <Monitor size={13} />,
-                    },
-                    {
-                      value: "mobile",
-                      label: "Mobile",
-                      icon: <Smartphone size={13} />,
-                    },
-                  ]}
-                />
-              </span>
-            )}
-          </div>
           {comparing ? (
             <div className="grid min-h-0 flex-1 grid-cols-2 gap-px bg-border-float">
               {/*
@@ -811,7 +812,7 @@ function DocReview({
                   <SitePage
                     doc={doc}
                     side="before"
-                    device={device}
+                    device={layoutOf(device)}
                     marked={false}
                     activeFieldId={null}
                     onPick={() => {}}
@@ -827,7 +828,7 @@ function DocReview({
                   <SitePage
                     doc={doc}
                     side="after"
-                    device={device}
+                    device={layoutOf(device)}
                     marked={marked}
                     activeFieldId={active?.id ?? null}
                     onPick={(id) => onActiveChange({ id, from: "page" })}
@@ -838,24 +839,34 @@ function DocReview({
           ) : (
             <div
               ref={pageRef}
+              onScroll={rememberAnchor}
               className="min-h-0 flex-1 overflow-y-auto bg-bg-canvas p-4 scrollbar-slim"
             >
-              <SitePage
-                doc={doc}
-                side={side === "before" ? "before" : "after"}
-                device={device}
-                marked={marked}
-                activeFieldId={active?.id ?? null}
-                onPick={(id) => onActiveChange({ id, from: "page" })}
-              />
+              <div
+                className="mx-auto"
+                style={{ maxWidth: isMobile ? undefined : PAGE_WIDTH[device] }}
+              >
+                <SitePage
+                  doc={doc}
+                  side={side === "before" ? "before" : "after"}
+                  device={layoutOf(device)}
+                  marked={marked}
+                  activeFieldId={active?.id ?? null}
+                  onPick={(id) => onActiveChange({ id, from: "page" })}
+                />
+              </div>
             </div>
           )}
-          {!isMobile && (
-            <p className="border-t border-border-float px-3 py-1.5 text-[0.6875rem] text-fg-secondary-alt">
-              <Kbd>B</Kbd> flips between {labels.before.toLowerCase()} and{" "}
-              {labels.after.toLowerCase()}. Click a number to find its change.
-            </p>
-          )}
+          <PreviewToolbar
+            docked={isMobile}
+            side={side}
+            onSideChange={onSideChange}
+            versions={versionOptions}
+            marked={marked}
+            onMarkedChange={onMarkedChange}
+            device={device}
+            onDeviceChange={onDeviceChange}
+          />
         </section>
       )}
     </div>
@@ -903,10 +914,10 @@ function ScaledPage({
   device,
   children,
 }: {
-  device: "desktop" | "mobile";
+  device: CanvasDevice;
   children: ReactNode;
 }) {
-  const width = device === "desktop" ? 1100 : 390;
+  const width = PAGE_WIDTH[device];
   const outerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ scale: 1, height: 0 });
@@ -945,41 +956,6 @@ function toFieldDiffs(fields: ProtoField[]): FieldDiff[] {
     field.change === undefined
       ? []
       : [{ id: field.id, label: field.label, value: field.change.diff }],
-  );
-}
-
-function ChangeMeta({
-  field,
-  compact = false,
-}: {
-  field: ProtoField;
-  compact?: boolean;
-}) {
-  const change = field.change;
-  if (change === undefined) return null;
-  return (
-    <span className="flex items-center gap-2 text-xs text-fg-secondary-alt">
-      {change.session !== undefined && !compact && (
-        <span
-          title={`Made by the assistant in "${change.session}"`}
-          className="inline-flex h-6 max-w-44 items-center gap-1 rounded-full border border-border-float px-2"
-        >
-          <Sparkles size={12} aria-hidden />
-          <span className="truncate">{change.session}</span>
-        </span>
-      )}
-      <span className="flex -space-x-1.5">
-        {change.authorIds.map((id) => (
-          <ProfileAvatar
-            key={id}
-            profile={profiles[id] ?? null}
-            mode="http"
-            className="ring-2 ring-bg-canvas"
-          />
-        ))}
-      </span>
-      {!compact && <span>{change.when}</span>}
-    </span>
   );
 }
 
@@ -1244,6 +1220,124 @@ function Empty({ children }: { children: ReactNode }) {
   return (
     <div className="rounded-lg border border-dashed border-border-float px-6 py-10 text-center text-sm text-fg-secondary">
       {children}
+    </div>
+  );
+}
+
+/** The page widths the Studio's canvas uses, and the layout each one gets. */
+const PAGE_WIDTH: Record<CanvasDevice, number> = {
+  desktop: 1100,
+  tablet: 820,
+  mobile: 390,
+};
+
+function layoutOf(device: CanvasDevice): "desktop" | "mobile" {
+  return device === "mobile" ? "mobile" : "desktop";
+}
+
+const VERSION_ICON: Record<Side, ReactNode> = {
+  before: <Globe size={14} />,
+  compare: <Columns2 size={14} />,
+  after: <FilePen size={14} />,
+};
+
+/**
+ * The preview's controls, as the Studio's canvas has them: a strip of
+ * buttons under the page that scrolls sideways when it runs out of room, and
+ * on a phone a full-width row docked to the page's bottom edge
+ * (`CanvasToolbar`). The widths are the canvas's own buttons.
+ *
+ * Buttons rather than a segmented switch, because that is what the canvas
+ * is made of, and a version is one more thing the page is shown as -- like a
+ * width -- rather than a setting.
+ */
+function PreviewToolbar({
+  docked,
+  side,
+  onSideChange,
+  versions,
+  marked,
+  onMarkedChange,
+  device,
+  onDeviceChange,
+}: {
+  docked: boolean;
+  side: Side;
+  onSideChange: (side: Side) => void;
+  versions: { value: Side; label: string }[];
+  marked: boolean;
+  onMarkedChange: (marked: boolean) => void;
+  device: CanvasDevice;
+  onDeviceChange?: (device: CanvasDevice) => void;
+}) {
+  const size = docked ? "h-10" : "h-7";
+  const button = (pressed: boolean) =>
+    cn(
+      "inline-flex items-center gap-1.5 rounded-md px-2 text-xs",
+      size,
+      pressed
+        ? "bg-bg-float-raised text-fg-primary"
+        : "text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary",
+    );
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 justify-center",
+        docked ? "border-t border-border-float" : "px-2 py-2",
+      )}
+    >
+      <div
+        role="toolbar"
+        aria-label="Preview"
+        className={cn(
+          "flex items-center gap-1 overflow-x-auto scrollbar-none [&>*]:shrink-0",
+          docked
+            ? "w-full justify-center bg-bg-float px-2 py-1"
+            : "max-w-full rounded-lg border border-border-float bg-bg-float p-1 shadow-lg",
+        )}
+      >
+        {versions.map((version) => (
+          <button
+            key={version.value}
+            type="button"
+            aria-pressed={side === version.value}
+            title={`${version.label} (B flips)`}
+            onClick={() => onSideChange(version.value)}
+            className={button(side === version.value)}
+          >
+            {VERSION_ICON[version.value]}
+            {version.label}
+          </button>
+        ))}
+        <span aria-hidden className="mx-0.5 h-5 w-px bg-border-float" />
+        <button
+          type="button"
+          aria-pressed={marked}
+          aria-label="Number the changes"
+          title="Outline and number what changed"
+          disabled={side === "before"}
+          onClick={() => onMarkedChange(!marked)}
+          className={cn(
+            "grid place-items-center rounded-md disabled:opacity-40",
+            docked ? "h-10 w-10" : "h-7 w-7",
+            marked && side !== "before"
+              ? "bg-bg-float-raised text-sky-400"
+              : "text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary",
+          )}
+        >
+          <Hash size={14} />
+        </button>
+        {onDeviceChange !== undefined && (
+          <>
+            <span aria-hidden className="mx-0.5 h-5 w-px bg-border-float" />
+            <CanvasDeviceButtons
+              device={device}
+              onDeviceChange={onDeviceChange}
+              size={docked ? "h-10 w-10" : "h-7 w-7"}
+            />
+          </>
+        )}
+      </div>
     </div>
   );
 }

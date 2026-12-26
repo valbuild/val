@@ -1,7 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   GitCompareArrows,
+  X,
   GripVertical,
   ChevronDown,
   Link2,
@@ -9,44 +11,51 @@ import {
   Undo2,
 } from "lucide-react";
 import { cn } from "../components/designSystem/cn";
-import { ProfileAvatar } from "../components/Avatar";
 import { DiffValueView } from "../diff/DiffValue";
+import { ChangeAuthors } from "./ChangeAuthors";
 import { ImageDiff } from "./ImageDiff";
 import { VideoDiff } from "./VideoDiff";
 import { listItemChange, type ListItemDiff } from "../diff/types";
 import {
   changedFields,
-  profiles,
   type ProtoDoc,
   type ProtoField,
   type ProtoValue,
 } from "./fixtures";
 
 /**
+ * What the editor is pointing at: every change on the page, stepped through
+ * from the Changes badge, or the ones the assistant picked (`highlight_changes`).
+ */
+export type Focus =
+  | { by: "badge" }
+  | { by: "assistant"; location: string; fieldIds: string[] };
+
+/**
  * The editor as it is every day, with the changes made visible on request.
  *
  * Changes are not a mode. Each changed field carries a marker beside its label
  * all the time, which is enough to say "this is not published yet" without
- * getting in the way; clicking it opens that field's diff in place. The
- * Changes button in the heading opens every one at once and quietens the
- * fields that did not change, so a page with three changes reads as three
- * changes. Nothing leaves the editor: every field stays editable, and the way
- * to the whole publish is one link ("Review all").
+ * getting in the way; clicking it opens that field's diff in place.
+ *
+ * The Changes badge in the heading does not explain anything: it GOES. It
+ * opens every change, quietens the fields that did not change, and takes the
+ * reader to the first one, outlined; the badge becomes "‹ 1 of 4 ›" to step
+ * through the rest, and ✕ puts the page back. Review of the whole publish is
+ * the top bar's, so the page does not offer it again. The assistant points at
+ * changes the same way, with its own list.
  */
 export function PrototypeEditor({
   doc,
-  showChanges,
-  onShowChangesChange,
+  focus,
+  onFocusChange,
   onOpenReview,
-  totalChanges,
 }: {
   doc: ProtoDoc;
-  showChanges: boolean;
-  onShowChangesChange: (show: boolean) => void;
+  focus: Focus | null;
+  onFocusChange: (focus: Focus | null) => void;
   /** Open review on this document, at a field when one is given. */
   onOpenReview: (fieldId: string | null) => void;
-  /** Changes across the whole publish, for "Review all". */
-  totalChanges: number;
 }) {
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [reverted, setReverted] = useState<Set<string>>(new Set());
@@ -56,6 +65,44 @@ export function PrototypeEditor({
       : field,
   );
   const changed = changedFields({ ...doc, fields });
+  const changedIds = changed.map((f) => f.id);
+  // What the stepper walks: every change, or the assistant's, on this page.
+  const focusIds: string[] | null =
+    focus === null
+      ? null
+      : focus.by === "badge"
+        ? changedIds
+        : focus.location === doc.location
+          ? focus.fieldIds.filter((id) => changedIds.includes(id))
+          : null;
+  const focusKey = focus === null ? "" : JSON.stringify(focus);
+  const [step, setStep] = useState({ key: focusKey, index: 0 });
+  const index = step.key === focusKey ? step.index : 0;
+  const current =
+    focusIds !== null && focusIds.length > 0
+      ? focusIds[Math.min(index, focusIds.length - 1)]
+      : null;
+  const go = (to: number) => setStep({ key: focusKey, index: to });
+
+  // Taken there, and shown where it is. Again on every step, and when the
+  // assistant points somewhere else.
+  const articleRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (current === null) return;
+    const el = articleRef.current?.querySelector<HTMLElement>(
+      `[data-field-id="${current}"]`,
+    );
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.animate(
+      [
+        { boxShadow: "0 0 0 6px rgb(14 165 233 / 0.45)" },
+        { boxShadow: "0 0 0 6px rgb(14 165 233 / 0)" },
+      ],
+      { duration: 1100, easing: "ease-out" },
+    );
+  }, [current, focusKey]);
+
   const toggleOpen = (id: string) =>
     setOpened((prev) => {
       const next = new Set(prev);
@@ -64,7 +111,7 @@ export function PrototypeEditor({
       return next;
     });
   return (
-    <article>
+    <article ref={articleRef}>
       <header className="mb-8 border-b border-border-float pb-7">
         <div className="mb-2.5 flex items-center gap-2">
           <span className="inline-flex h-5 items-center rounded bg-bg-float-raised px-1.5 font-mono text-[0.6875rem] text-fg-secondary-alt">
@@ -76,22 +123,20 @@ export function PrototypeEditor({
             </span>
           )}
           <span className="ml-auto">
-            {changed.length > 0 ? (
+            {focusIds !== null && focusIds.length > 0 ? (
+              <ChangeStepper
+                index={Math.min(index, focusIds.length - 1)}
+                count={focusIds.length}
+                byAssistant={focus?.by === "assistant"}
+                onGo={go}
+                onClose={() => onFocusChange(null)}
+              />
+            ) : changed.length > 0 ? (
               <button
                 type="button"
-                aria-pressed={showChanges}
-                onClick={() => onShowChangesChange(!showChanges)}
-                title={
-                  showChanges
-                    ? "Hide what changed"
-                    : "Show what changed since it was published"
-                }
-                className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs",
-                  showChanges
-                    ? "border-sky-500/60 bg-sky-500/15 text-fg-primary"
-                    : "border-border-float text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary",
-                )}
+                onClick={() => onFocusChange({ by: "badge" })}
+                title="Go to what changed since it was published"
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-float px-2 text-xs text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
               >
                 <GitCompareArrows size={13} aria-hidden />
                 Changes
@@ -109,42 +154,93 @@ export function PrototypeEditor({
         <h1 className="text-[1.75rem] font-semibold leading-tight tracking-[-0.02em]">
           {doc.title}
         </h1>
-        {showChanges && changed.length > 0 && (
-          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-fg-secondary">
-            <span>
-              {changed.length} of the fields below{" "}
-              {changed.length === 1 ? "has" : "have"} changes that are not
-              published yet.
-            </span>
-            <button
-              type="button"
-              onClick={() => onOpenReview(null)}
-              className="ml-auto inline-flex items-center gap-1 font-medium text-fg-primary hover:underline"
-            >
-              Review all {totalChanges} changes
-              <ArrowRight size={12} aria-hidden />
-            </button>
-          </div>
-        )}
       </header>
 
       <div className="space-y-8">
-        {fields.map((field) => (
-          <EditorField
-            key={field.id}
-            field={field}
-            open={
-              field.change !== undefined &&
-              (showChanges || opened.has(field.id))
-            }
-            quiet={showChanges && field.change === undefined}
-            onToggle={() => toggleOpen(field.id)}
-            onRevert={() => setReverted((prev) => new Set(prev).add(field.id))}
-            onOpenReview={() => onOpenReview(field.id)}
-          />
-        ))}
+        {fields.map((field) => {
+          const focused = focusIds?.includes(field.id) ?? false;
+          return (
+            <EditorField
+              key={field.id}
+              field={field}
+              open={
+                field.change !== undefined && (focused || opened.has(field.id))
+              }
+              quiet={focusIds !== null && !focused}
+              current={current === field.id}
+              onToggle={() => toggleOpen(field.id)}
+              onRevert={() =>
+                setReverted((prev) => new Set(prev).add(field.id))
+              }
+              onOpenReview={() => onOpenReview(field.id)}
+            />
+          );
+        })}
       </div>
     </article>
+  );
+}
+
+/**
+ * "‹ 2 of 4 ›" where the Changes badge was: the way through, and ✕ out.
+ * Find-in-page, which everyone already knows.
+ */
+function ChangeStepper({
+  index,
+  count,
+  byAssistant,
+  onGo,
+  onClose,
+}: {
+  index: number;
+  count: number;
+  byAssistant: boolean;
+  onGo: (index: number) => void;
+  onClose: () => void;
+}) {
+  return (
+    <span
+      role="group"
+      aria-label={byAssistant ? "Changes the assistant pointed out" : "Changes"}
+      className="inline-flex h-7 items-center rounded-md border border-sky-500/60 bg-sky-500/10 text-xs text-fg-primary"
+    >
+      {byAssistant && (
+        <Sparkles size={12} className="ml-2 text-violet-400" aria-hidden />
+      )}
+      <button
+        type="button"
+        aria-label="Previous change"
+        disabled={index === 0}
+        onClick={() => onGo(index - 1)}
+        className="grid h-full w-7 place-items-center hover:bg-sky-500/15 disabled:opacity-40"
+      >
+        <ChevronLeft size={14} />
+      </button>
+      <span
+        className="min-w-[3.25rem] text-center tabular-nums"
+        aria-live="polite"
+      >
+        {index + 1} of {count}
+      </span>
+      <button
+        type="button"
+        aria-label="Next change"
+        disabled={index === count - 1}
+        onClick={() => onGo(index + 1)}
+        className="grid h-full w-7 place-items-center hover:bg-sky-500/15 disabled:opacity-40"
+      >
+        <ChevronRight size={14} />
+      </button>
+      <button
+        type="button"
+        aria-label="Stop showing changes"
+        title="Stop showing changes"
+        onClick={onClose}
+        className="grid h-full w-7 place-items-center border-l border-sky-500/40 hover:bg-sky-500/15"
+      >
+        <X size={13} />
+      </button>
+    </span>
   );
 }
 
@@ -152,6 +248,7 @@ function EditorField({
   field,
   open,
   quiet,
+  current,
   onToggle,
   onRevert,
   onOpenReview,
@@ -160,6 +257,8 @@ function EditorField({
   open: boolean;
   /** Changes are showing and this field has none: step back. */
   quiet: boolean;
+  /** The change the stepper is on. */
+  current: boolean;
   onToggle: () => void;
   onRevert: () => void;
   onOpenReview: () => void;
@@ -168,8 +267,9 @@ function EditorField({
   return (
     <section
       className={cn(
-        "relative transition-opacity",
+        "relative scroll-my-24 rounded-md transition-opacity",
         quiet && "opacity-45 hover:opacity-100",
+        current && "outline outline-2 outline-offset-8 outline-sky-500/70",
       )}
       data-field-id={field.id}
     >
@@ -201,48 +301,22 @@ function EditorField({
           </button>
         )}
         {open && change !== undefined && (
-          <span className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1 whitespace-nowrap text-[0.6875rem] text-fg-secondary-alt">
-            {change.session !== undefined && (
-              <span
-                title={`Made by the assistant in "${change.session}"`}
-                className="inline-flex h-5 min-w-0 max-w-44 items-center gap-1 rounded-full border border-border-float px-1.5"
-              >
-                <Sparkles size={11} aria-hidden />
-                <span className="truncate">{change.session}</span>
-              </span>
-            )}
-            <span className="flex shrink-0 -space-x-1.5">
-              {change.authorIds.map((id) => (
-                <ProfileAvatar
-                  key={id}
-                  profile={profiles[id] ?? null}
-                  mode="http"
-                  className="ring-2 ring-bg-canvas"
-                />
-              ))}
-            </span>
-            <span>{change.when}</span>
-            <button
-              type="button"
-              onClick={onRevert}
-              title="Put back what is published"
-              aria-label="Revert"
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 hover:bg-bg-float-raised hover:text-fg-primary"
-            >
-              <Undo2 size={12} aria-hidden />
-              {/* A phone has room for the icon, not the word. */}
-              <span className="hidden sm:inline">Revert</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenReview}
-              title="See this change in review, with the rest of the publish"
-              aria-label="In review"
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded px-1.5 hover:bg-bg-float-raised hover:text-fg-primary"
-            >
-              <GitCompareArrows size={12} aria-hidden />
-              <span className="hidden sm:inline">In review</span>
-            </button>
+          <span className="ml-auto">
+            <ChangeAuthors
+              change={change}
+              actions={[
+                {
+                  label: "Revert to what is published",
+                  icon: <Undo2 size={13} />,
+                  onClick: onRevert,
+                },
+                {
+                  label: "See it in review",
+                  icon: <GitCompareArrows size={13} />,
+                  onClick: onOpenReview,
+                },
+              ]}
+            />
           </span>
         )}
       </div>

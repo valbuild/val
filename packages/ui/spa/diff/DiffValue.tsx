@@ -44,6 +44,7 @@ export function DiffFields({
   layout,
   renderMeta,
   renderValue,
+  summaries = true,
   nested = false,
 }: {
   fields: FieldDiff[];
@@ -55,6 +56,11 @@ export function DiffFields({
    * does. `undefined` draws it as usual.
    */
   renderValue?: (field: FieldDiff) => ReactNode | undefined;
+  /**
+   * `1 moved · 1 added` beside a list's name, and the same for rich text.
+   * Off where the heading has room for its name and little else.
+   */
+  summaries?: boolean;
   /** Inside a list item or an object, where the headings are quieter. */
   nested?: boolean;
 }) {
@@ -83,12 +89,12 @@ export function DiffFields({
               >
                 {field.label}
               </h3>
-              {field.value.kind === "list" && (
+              {summaries && field.value.kind === "list" && (
                 <span className="truncate text-xs text-fg-tertiary">
                   {listSummary(field.value.items)}
                 </span>
               )}
-              {field.value.kind === "richtext" && (
+              {summaries && field.value.kind === "richtext" && (
                 <span className="truncate text-xs text-fg-tertiary">
                   {richTextSummary(field.value.blocks)}
                 </span>

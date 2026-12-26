@@ -2,8 +2,15 @@ import { useRef, useState } from "react";
 import { Layers, X } from "lucide-react";
 import { Shell, type ShellSelection } from "../components/shell/Shell";
 import { cn } from "../components/designSystem/cn";
-import { docFor, findPage, protoShellData, totalChangeCount } from "./fixtures";
-import { PrototypeEditor } from "./PrototypeEditor";
+import {
+  docFor,
+  findPage,
+  protoShellData,
+  totalChangeCount,
+  type ProtoDoc,
+} from "./fixtures";
+import { PrototypeAssistant } from "./PrototypeAssistant";
+import { PrototypeEditor, type Focus } from "./PrototypeEditor";
 import { ReviewMode } from "./ReviewMode";
 
 export type PrototypeProps = {
@@ -20,8 +27,8 @@ export type PrototypeProps = {
 };
 
 /**
- * The editor and review mode, with the way between them: Review (or "Review
- * all" / "In review") goes in, "Back to editing" comes out on the page you
+ * The editor and review mode, with the way between them: Review (or "See it
+ * in review" on a change) goes in, "Back to editing" comes out on the page you
  * were looking at, with its changes showing.
  */
 export function Prototype({
@@ -40,7 +47,12 @@ export function Prototype({
       ? { at: "edit", location }
       : { at: "review", location, fieldId },
   );
-  const [showChanges, setShowChanges] = useState(initialShowChanges);
+  const [focus, setFocus] = useState<Focus | null>(
+    initialShowChanges ? { by: "badge" } : null,
+  );
+  // The shell's selection, held here so the assistant can move it.
+  const [selectedId, setSelectedId] = useState(() => selectionIdOf(location));
+  const currentDoc = useRef<ProtoDoc | null>(null);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   // Where the editor is now, so Review opens on the same page.
   const current = useRef(location);
@@ -59,8 +71,11 @@ export function Prototype({
         onExit={(back) => {
           // Back from review, the changes stay visible: that is where the
           // reviewer's attention was.
-          setShowChanges(true);
-          setMode({ at: "edit", location: back ?? current.current });
+          const to = back ?? current.current;
+          setFocus({ by: "badge" });
+          setSelectedId(selectionIdOf(to));
+          current.current = to;
+          setMode({ at: "edit", location: to });
         }}
       />
     );
@@ -76,32 +91,53 @@ export function Prototype({
       data={protoShellData}
       theme={theme}
       onThemeChange={setTheme}
-      initialSelectionId={selectionIdOf(mode.location)}
+      selectionId={selectedId}
       pendingChanges={totalChangeCount}
       reviewCount={totalChangeCount}
       onCompare={() => openReview(null)}
       onSelectionChange={(selection) => {
         current.current = locationOf(selection);
+        setSelectedId(selection.id);
       }}
-      renderEditor={(selection) =>
-        selection.kind === "page" || selection.kind === "data" ? (
+      aiEnabled
+      aiSlot={
+        <PrototypeAssistant
+          currentDoc={() => currentDoc.current}
+          onHighlight={(to, fieldIds) => {
+            current.current = to;
+            setSelectedId(selectionIdOf(to));
+            setFocus({ by: "assistant", location: to, fieldIds });
+          }}
+        />
+      }
+      renderEditor={(selection) => {
+        if (selection.kind !== "page" && selection.kind !== "data") {
+          currentDoc.current = null;
+          return (
+            <p className="text-sm text-fg-secondary">
+              Media and external pages are not part of this prototype.
+            </p>
+          );
+        }
+        const doc = docFor(
+          locationOf(selection),
+          selection.title,
+          selection.kind,
+        );
+        currentDoc.current = doc;
+        return (
           <PrototypeEditor
             key={selection.id}
-            doc={docFor(locationOf(selection), selection.title, selection.kind)}
-            showChanges={showChanges}
-            onShowChangesChange={setShowChanges}
+            doc={doc}
+            focus={focus}
+            onFocusChange={setFocus}
             onOpenReview={(fieldId) => {
               current.current = locationOf(selection);
               openReview(fieldId);
             }}
-            totalChanges={totalChangeCount}
           />
-        ) : (
-          <p className="text-sm text-fg-secondary">
-            Media and external pages are not part of this prototype.
-          </p>
-        )
-      }
+        );
+      }}
     />
   );
 }
@@ -134,7 +170,7 @@ export const scenarios: Scenario[] = [
     id: "editing",
     title: "Changes in the editor",
     description:
-      "Tap Changed beside a field to see what changed, in place. Changes in the heading shows them all.",
+      "Changes in the heading takes you to each change in turn. Tap a face for who and when. Ask the Assistant what changed, and it points them out.",
     props: { start: "edit", location: "/" },
   },
   {
