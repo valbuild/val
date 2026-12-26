@@ -70,6 +70,9 @@ export default modules(config, [
   { def: () => import("./src/content/kb.val") },
   // Entries in the app's own store, behind an adapter: src/val/external.ts.
   { def: () => import("./src/content/products.val") },
+  // One the Studio only shows, and one only the server reads.
+  { def: () => import("./src/content/suppliers.val") },
+  { def: () => import("./src/content/stockNotes.val") },
   // ...and a reference into them.
   { def: () => import("./src/content/shop.val") },
   // The two ways content says what language it is in.

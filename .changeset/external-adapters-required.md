@@ -5,6 +5,20 @@
 "@valbuild/tanstack": patch
 ---
 
+**Breaking, for code that uses `.external()` or `defineExternal`.** Two calls that compiled before do not any more:
+
+```ts
+// before
+s.record(post).external("posts");
+modules({ posts: entry(postsVal, adapter) });
+
+// now
+s.record(post).external("posts", "public"); // or "server-only"
+modules([entry(postsVal, adapter)]);
+```
+
+`defineExternal` threw when it was called before this release, so no running site changes. Nothing changes for a project without external records.
+
 A project with `s.record(...).external("label", "public")` modules is now told at compile time when their adapters are missing.
 
 - `initValServer` and the content readers (`initValContent` in `@valbuild/tanstack/server`, `initValRsc` in `@valbuild/next/rsc`) require an `external` option when `val.modules.ts` registers an external module, and it has to bind every label those modules declare. Leaving it out, or binding only some of them, is a type error that names the missing label. A project with no external modules is asked for nothing.

@@ -678,7 +678,10 @@ own player (`e2e/tanstack/editorComponents.spec.ts`, and
 `src/val/external.ts`, read by `/products` with `useVal` and `useValKey` and
 referred to with `s.keyOf()` from `src/content/shop.val.ts`
 (`e2e/tanstack/externalRecords.spec.ts`), which the Studio lists, edits and
-publishes to that store. What it does NOT cover, and why: `.remote()` on media (and
+publishes to that store (`externalRecordsDay.spec.ts`, in `e2e/tanstack/` and
+in proxy mode in `e2e/tanstack-http/`); one that is `.readonly()`
+(`src/content/suppliers.val.ts`) and one that is `"server-only"`
+(`src/content/stockNotes.val.ts`). What it does NOT cover, and why: `.remote()` on media (and
 `files: { remote: true }` in `val.config.ts`, which turns it on for every media
 schema), because it needs credentials a plain `pnpm dev` does not have — `examples/next` gates the remote one behind
 `NEXT_PUBLIC_VAL_EXAMPLE_REMOTE_MEDIA`. When you add to the list, add to that

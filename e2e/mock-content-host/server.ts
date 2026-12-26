@@ -253,6 +253,8 @@ type MockPatch = {
   path: string;
   patch: unknown;
   authorId: string | null;
+  /** The assistant chat that wrote it, as `POST /patches` said. */
+  sessionId: string | null;
   baseSha: string;
   createdAt: string;
   parentPatchId: string | null;
@@ -763,6 +765,8 @@ type State = {
    * The canary could not be published (503)." Cleared once used.
    */
   failNextSeal: string | null;
+  /** The next `POST /commit` is answered 500 with this, and records nothing. */
+  failNextCommit: string | null;
   /**
    * Make the patch endpoints answer 500, as a content service that THROWS
    * does: `save` is `POST /patches`, `read` is `GET /applicable/patches`.
@@ -866,6 +870,7 @@ function emptyState(): State {
     aiSessionSha256: true,
     publishJobsEnabled: false,
     failNextSeal: null,
+    failNextCommit: null,
     failPatches: { save: false, read: false },
     publishTokens: new Set(),
     publishRequests: new Map(),
@@ -1455,6 +1460,7 @@ const getApplicablePatches: Handler = (req, res, url) => {
       patch: excludeOps ? null : patch.patch,
       patchId: patch.patchId,
       authorId: patch.authorId,
+      sessionId: patch.sessionId,
       baseSha: patch.baseSha,
       createdAt: patch.createdAt,
       applied: patch.applied,
@@ -1536,6 +1542,7 @@ const savePatch: Handler = async (req, res) => {
     path: string;
     patch: unknown;
     authorId: string | null;
+    sessionId?: string | null;
     patchId: string;
     parentPatchId: string | null;
     baseSha: string;
@@ -1597,6 +1604,7 @@ const savePatch: Handler = async (req, res) => {
     path: body.path,
     patch: body.patch,
     authorId: body.authorId ?? null,
+    sessionId: body.sessionId ?? null,
     baseSha: body.baseSha,
     createdAt: nowIso(),
     parentPatchId: body.parentPatchId ?? null,
@@ -1866,6 +1874,12 @@ const commit: Handler = async (req, res) => {
   const body = await readJsonBody<CommitBody>(req);
   if (!body) {
     json(res, 400, { message: "Invalid commit body" });
+    return;
+  }
+  if (state.failNextCommit !== null) {
+    const message = state.failNextCommit;
+    state.failNextCommit = null;
+    json(res, 500, { message });
     return;
   }
   const recorded = recordCommit(body);
@@ -5683,6 +5697,12 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { ok: true });
     return;
   }
+  if (action === "fail-next-commit" && req.method === "POST") {
+    const body = await readJsonBody<{ message?: string }>(req);
+    state.failNextCommit = body?.message ?? null;
+    json(res, 200, { ok: true });
+    return;
+  }
   if (action === "ai-server-tools" && req.method === "POST") {
     const body = await readJsonBody<{ enabled?: boolean }>(req);
     state.aiServerTools = body?.enabled !== false;
@@ -5952,6 +5972,7 @@ const controlPlane: Handler = async (req, res, url) => {
         patchId: patch.patchId,
         path: patch.path,
         authorId: patch.authorId,
+        sessionId: patch.sessionId,
         applied: patch.applied,
         parentPatchId: patch.parentPatchId,
       })),

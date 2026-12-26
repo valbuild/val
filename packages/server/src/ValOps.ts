@@ -1,7 +1,11 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
-import type { ExternalBinding, ExternalRegistry } from "./externalRegistry";
+import type {
+  ExternalBinding,
+  ExternalCallOpts,
+  ExternalRegistry,
+} from "./externalRegistry";
 import {
-  ExternalCounts,
+  externalCounts,
   draftExternal,
   externalLabelOf,
   readExternalEntries,
@@ -94,7 +98,7 @@ import {
   ValDeployment,
   externalReferenceOf,
   settleExternalReferences,
-  type AskExternalKeys,
+  type ExternalKeysAnswer,
   resolveSchemaSourceFixForError,
   isSchemaSourceFixError,
   type SchemaSourceSnapshot,
@@ -501,8 +505,8 @@ export abstract class ValOps {
     return this.options?.external ?? null;
   }
 
-  /** The derived counts kept for this instance's bindings. */
-  readonly externalCounts = new ExternalCounts();
+  /** The derived counts kept, which a page's readers read too. */
+  readonly externalCounts = externalCounts;
 
   /**
    * Why a patch to an external record cannot be taken, or `null`.
@@ -544,7 +548,11 @@ export abstract class ValOps {
    * Which entries an external record has, with the pending edits counted: what
    * a `keyOf` into one is checked against. See `settleExternalReferences`.
    */
-  readonly askExternalKeys: AskExternalKeys = async (path, keys) => {
+  private async askExternalKeys(
+    path: ModuleFilePath,
+    keys: readonly string[],
+    opts: ExternalCallOpts,
+  ): Promise<ExternalKeysAnswer> {
     const draft = await draftExternal(this, path);
     if (draft.status === "not-external") {
       return {
@@ -556,7 +564,7 @@ export abstract class ValOps {
     const read =
       draft.status === "error"
         ? draft
-        : await readExternalEntries(draft.binding, draft.module, keys);
+        : await readExternalEntries(draft.binding, draft.module, keys, opts);
     if (read.status === "error") {
       Internal.log.warn(
         `could not check references into '${path}': ${read.error.message}`,
@@ -573,7 +581,7 @@ export abstract class ValOps {
       if (entry.kind !== "missing") present.add(key);
     }
     return { status: "answered", present };
-  };
+  }
 
   private externalSetupErrors(schemas: Schemas): ModulesError[] {
     const serialized = new Map<ModuleFilePath, SerializedSchema>();
@@ -1827,6 +1835,11 @@ export abstract class ValOps {
      * Validate page listed a file it had just fixed, on every check.
      */
     jsonEntries?: Partial<Record<ModuleFilePath, Record<string, Json>>>,
+    /**
+     * Who the check is for. An adapter answers an editor with entries it
+     * keeps from a visitor, and a reference to one of those is not missing.
+     */
+    external: ExternalCallOpts = {},
   ): Promise<{
     errors: Record<
       ModuleFilePath,
@@ -2077,7 +2090,7 @@ export abstract class ValOps {
     const settled = await settleExternalReferences(
       all,
       snapshot.schemas,
-      this.askExternalKeys,
+      (path, keys) => this.askExternalKeys(path, keys, external),
     );
     if (settled !== all) {
       for (const [pathS, moduleErrors] of Object.entries(errors)) {
@@ -4321,6 +4334,12 @@ export type OrderedPatches = {
     patch: Patch;
     createdAt: string;
     authorId: AuthorId | null;
+    /**
+     * The assistant chat that made this patch: what `PUT /patches` was given
+     * as `sessionId`. `null` for a patch made by hand; absent where the store
+     * does not keep it (a content service that predates it).
+     */
+    sessionId?: string | null;
     baseSha: BaseSha;
     appliedAt: {
       commitSha: CommitSha;

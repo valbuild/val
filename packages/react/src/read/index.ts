@@ -67,6 +67,7 @@ export {
   externalModulePath,
   getJsonEntryStegaRoot,
   isExternalModule,
+  viewedExternalModule,
   isJsonValuesRecordSchema,
 } from "./jsonValues";
 export {
@@ -75,6 +76,7 @@ export {
   type ExternalKeysPage,
   recordReaders,
   type RecordModule,
+  recordIn,
   type RecordReaderFunctions,
   type ExternalSource,
 } from "./external";

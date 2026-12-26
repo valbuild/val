@@ -839,7 +839,11 @@ export class ValidationStore {
     moduleFilePath: ModuleFilePath,
     schema: SerializedSchema,
   ): SerializedSchema {
-    if (schema.type !== "record" || schema.external === undefined) {
+    if (
+      schema.type !== "record" ||
+      schema.external === undefined ||
+      this.sourceStore.hasInlineEntries(moduleFilePath)
+    ) {
       return schema;
     }
     const held = this.externalAsRead.get(moduleFilePath);

@@ -748,10 +748,7 @@ export class HostStore implements HostBridge {
     this.activity.work("host:execute-validate", moduleFilePath);
     return {
       status: "validated",
-      errors: instance["executeValidateRead"](
-        moduleFilePath as string as SourcePath,
-        source as SelectorSource,
-      ),
+      errors: this.validateAs(moduleFilePath, instance, source),
     };
   }
 
@@ -783,10 +780,7 @@ export class HostStore implements HostBridge {
       // checks. The schema half is already known (the worker computed it), so
       // the caller merges and de-duplicates — see `ValidationStore`.
       this.activity.work("host:execute-validate", moduleFilePath);
-      const errors: ValidationErrors = instance["executeValidateRead"](
-        moduleFilePath as string as SourcePath,
-        source as SelectorSource,
-      );
+      const errors = this.validateAs(moduleFilePath, instance, source);
       return { status: "validated", errors };
     } catch (error) {
       return {
@@ -794,6 +788,18 @@ export class HostStore implements HostBridge {
         message: error instanceof Error ? error.message : String(error),
       };
     }
+  }
+
+  /** An external record's entries as they were read, unless they are inline. */
+  private validateAs(
+    moduleFilePath: ModuleFilePath,
+    instance: Schema<SelectorSource>,
+    source: Json,
+  ): ValidationErrors {
+    const path = moduleFilePath as string as SourcePath;
+    return this.sourceStore.hasInlineEntries(moduleFilePath)
+      ? instance["executeValidate"](path, source as SelectorSource)
+      : instance["executeValidateRead"](path, source as SelectorSource);
   }
 
   /** For a preview/validation store deciding whether asking is worth it. */

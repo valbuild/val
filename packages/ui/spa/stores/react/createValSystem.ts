@@ -1,10 +1,7 @@
 import { reportFinishedAtThisAddress } from "../../proposals/finishedProposal";
 import type { Json, ModuleFilePath, PatchId } from "@valbuild/core";
 import { Internal } from "@valbuild/core";
-import {
-  JSON_ENTRIES_BATCH_MAX,
-  type ValClient,
-} from "@valbuild/shared/internal";
+import { type ValClient } from "@valbuild/shared/internal";
 import { statSnapshotOf } from "./statSnapshotOf";
 import { manifestAnswerOf } from "../manifestSource";
 import { createSystem, type System } from "../createSystem";
@@ -22,7 +19,7 @@ import {
   type ImportRegistry,
   type ReloadStudio,
 } from "../buildCode";
-import type { JsonEntryResult } from "./jsonEntriesBatch";
+import { chunkJsonEntryKeys, type JsonEntryResult } from "./jsonEntriesBatch";
 import {
   isRecord,
   jsonOrUndefined,
@@ -415,6 +412,9 @@ export function createValSystem(
             patch: patch.patch,
             createdAt: patch.createdAt,
             authorId: patch.authorId ?? undefined,
+            ...(patch.sessionId !== undefined
+              ? { sessionId: patch.sessionId }
+              : {}),
             appliedAt: patch.appliedAt ?? null,
           });
         }
@@ -495,11 +495,11 @@ export function createValSystem(
       },
       entries: async (moduleFilePath, keys) => {
         const value = new Map<string, Json>();
-        for (let at = 0; at < keys.length; at += JSON_ENTRIES_BATCH_MAX) {
+        for (const chunk of chunkJsonEntryKeys(keys)) {
           const res = await client("/external/entries", "GET", {
             query: {
               path: moduleFilePath,
-              keys: keys.slice(at, at + JSON_ENTRIES_BATCH_MAX),
+              keys: chunk,
             },
           });
           if (res.status !== 200) return externalFailure(res);

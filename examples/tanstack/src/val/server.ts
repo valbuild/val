@@ -67,6 +67,8 @@ const {
   fetchValKeyStega: fetchValKey,
   fetchValRouteStega: fetchValRoute,
   fetchValRouteUrl,
+  fetchValEntries,
+  fetchValCount,
   fetchValDraft,
   requireValEditor,
 } = initValContent({ ...config, external }, valModules, {
@@ -108,6 +110,8 @@ export {
   fetchValKey,
   fetchValRoute,
   fetchValRouteUrl,
+  fetchValEntries,
+  fetchValCount,
   fetchValDraft,
   fetchValAnalytics,
   // EXPERIMENTAL: who is signed in to Val, for the server functions behind the

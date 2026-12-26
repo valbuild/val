@@ -228,6 +228,7 @@ function authorshipOf(patchSet: PatchSetMetadata): CompareAuthorship {
     (authorship[key] ??= []).push({
       opType: patch.opType,
       createdAt: patch.createdAt,
+      patchId: patch.patchId,
     });
   }
   return authorship;

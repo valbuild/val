@@ -1466,6 +1466,20 @@ export class SourceStore {
     return schema?.type === "record" && schema.external !== undefined;
   }
 
+  /**
+   * Is it external, with entries still written in the `.val.ts`? They are in
+   * the wrong place, which its own schema says, so nothing reads them as the
+   * store's.
+   */
+  hasInlineEntries(moduleFilePath: ModuleFilePath): boolean {
+    const base = this.baseSources[moduleFilePath];
+    return (
+      this.isExternal(moduleFilePath) &&
+      base !== undefined &&
+      !Internal.isExternal(base)
+    );
+  }
+
   /** Where this module's entries are read from, or `undefined` for nowhere. */
   private entryFetchOf(
     moduleFilePath: ModuleFilePath,

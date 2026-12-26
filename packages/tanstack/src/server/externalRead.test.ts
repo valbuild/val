@@ -8,6 +8,7 @@ import {
 import { InMemoryPatchStore } from "@valbuild/server";
 import { createValRuntime, defineExternal } from "@valbuild/server/internal";
 import { encodeJwt } from "../../../server/src/jwt";
+import { initValContent } from "./initValContent";
 import { initValServer } from "./initValServer";
 
 /**
@@ -39,6 +40,11 @@ const postsVal = c.define(
 const secretVal = c.define(
   "/content/secret.val.ts",
   s.record(s.object({ title: s.string() })).external("secret", "server-only"),
+  c.external(),
+);
+const oneVal = c.define(
+  "/content/one.val.ts",
+  s.record(s.object({ title: s.string() })).external("one", "server-only"),
   c.external(),
 );
 const plainVal = c.define(
@@ -292,4 +298,32 @@ test("a visitor is not told the store's own words when it fails", async () => {
     message: "This content could not be loaded right now.",
     retryable: false,
   });
+});
+
+test("the server's readers read a view of a store's record as the record", async () => {
+  const pageVal = c.define(
+    "/content/page.val.ts",
+    s.object({ posts: s.view(oneVal) }),
+    { posts: { view: "/content/one.val.ts" } },
+  );
+  const { entry, modules: collect } = defineExternal();
+  const external = collect([
+    entry(oneVal, {
+      keys: async () => ({ keys: ["a"], cursor: null }),
+      get: async () => ({ a: { title: "A" } }),
+      put: async () => {},
+      delete: async () => {},
+    }),
+  ]);
+  const read = initValContent(
+    { ...config, external },
+    modules(config, [
+      { def: async () => ({ default: oneVal }) },
+      { def: async () => ({ default: pageVal }) },
+    ]),
+  );
+  const { posts } = await read.fetchValStega(pageVal);
+  expect(await read.fetchValStega(posts)).toEqual({ a: { title: "A" } });
+  expect(await read.fetchValKeyStega(posts, "a")).toEqual({ title: "A" });
+  expect(await read.fetchValCount(posts)).toEqual({ count: 1, exact: true });
 });

@@ -229,6 +229,8 @@ export type MockPatch = {
   patchId: string;
   path: string;
   authorId: string | null;
+  /** The assistant chat that wrote it, as the Studio said. */
+  sessionId: string | null;
   applied: { commitSha: string } | null;
   parentPatchId: string | null;
 };
@@ -691,6 +693,14 @@ function mockOf(target: HttpTarget) {
      */
     async failNextSeal(message: string): Promise<void> {
       await control(target, "fail-next-seal", {
+        method: "POST",
+        body: { message },
+      });
+    },
+
+    /** The next commit fails on the content service's side, with `message`. */
+    async failNextCommit(message: string): Promise<void> {
+      await control(target, "fail-next-commit", {
         method: "POST",
         body: { message },
       });

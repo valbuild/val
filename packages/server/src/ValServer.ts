@@ -328,6 +328,9 @@ type SaveAnswer = Awaited<ReturnType<ValServer["/save"]["POST"]>>;
  */
 const FILES_DIRECTORY = "/public/val";
 
+const NO_PUBLISH_JOB =
+  "This deployment cannot prepare a publish job for this project.";
+
 /**
  * `/validate` and `/validate/fix` on a platform without the full check (a
  * server in a browser tab). 501: nothing the caller does makes it available,
@@ -837,6 +840,22 @@ const valServerParts = (
     }
   };
 
+  /** Why this deployment cannot prepare a publish job, or `null`. */
+  const publishJobRefusal = async (): Promise<string | null> => {
+    // A fresh isolate's server has heard nothing yet: ask, rather than refuse.
+    if (isHttpOps(serverOps)) {
+      await serverOps.learnProjectExpectation();
+    }
+    if (
+      !isHttpOps(serverOps) ||
+      !serverOps.publishesAsJobs() ||
+      (serverOps.sourceMode() === "managed" && !serverOps.embedsSource())
+    ) {
+      return NO_PUBLISH_JOB;
+    }
+    return serverOps.publishRefusal()?.message ?? null;
+  };
+
   /** The label of an external record one of these patches changes, or `null`. */
   const externalAmong = async (
     patchIds: readonly PatchId[],
@@ -935,8 +954,15 @@ const valServerParts = (
       requested.patches,
       externalOptsOf(auth),
     );
-    if ("error" in external) {
-      return { status: 400, json: { message: external.error, details: [] } };
+    /*
+     * Locally, a change to a store that cannot be published stays pending and
+     * the rest is saved: a database that is down must not stop every other
+     * edit from reaching its file. Everywhere else a publish is one thing.
+     */
+    const { failures } = external.plan;
+    const [cannot] = failures;
+    if (cannot !== undefined && !serverOps.patchesAreLocal) {
+      return { status: 400, json: { message: cannot.message, details: [] } };
     }
     const patches = { ...requested, patches: external.content };
     /*
@@ -1094,28 +1120,43 @@ const valServerParts = (
         },
       };
     }
-    const notRemovable = await external.plan.refusal({
-      ...analysis,
-      ...patches,
-    });
-    if (notRemovable !== null) {
-      return { status: 400, json: { message: notRemovable, details: [] } };
+    const content = { ...analysis, ...patches };
+    const referenced = await external.plan.stillReferenced(content);
+    if (referenced.length > 0 && !serverOps.patchesAreLocal) {
+      return {
+        status: 400,
+        json: {
+          message: `${referenced[0].message} Nothing was published.`,
+          details: [],
+        },
+      };
     }
     // Local: what is saved is what runs, so nothing waits for a deploy.
     const waiting = serverOps.patchesAreLocal
-      ? []
+      ? referenced
       : await external.plan.waitForDeploy();
     // Step 1 of 3. The commit is step 2, and the removals step 3.
-    const stored = await external.plan.write();
-    if ("error" in stored) {
-      return { status: 500, json: { message: stored.error } };
+    const written = await external.plan.write(!serverOps.patchesAreLocal);
+    const stored = written.step;
+    const unwritten = [...failures, ...written.failures];
+    const stops = serverOps.patchesAreLocal
+      ? // Except what the rest needs: it would point at an entry nobody has.
+        await external.plan.neededBy(content, unwritten)
+      : unwritten[0];
+    if (stops) {
+      return { status: 500, json: { message: stops.message } };
     }
     /** For a failure from here on: the store was written, and says so. */
     const live = alreadyLive(stored.published.length > 0);
     /** What the answer says of the external records, once they are done. */
     const storedAnswer = (removed: ExternalStep) => {
       const published = [...stored.published, ...removed.published];
-      const kept = [...waiting, ...stored.kept, ...removed.kept];
+      const kept = [
+        ...unwritten.map(({ patchIds, message }) => ({ patchIds, message })),
+        ...waiting,
+        ...stored.kept,
+        ...removed.kept,
+      ];
       return {
         ...(published.length > 0 ? { externalPublished: published } : {}),
         ...(kept.length > 0 ? { kept } : {}),
@@ -1758,6 +1799,7 @@ const valServerParts = (
         // The same chain `sources` was made from, for `.jsonValues()`
         // entries: not the newest, which a save since may have moved.
         chain: patchOps.patches,
+        external: externalOptsOf(auth),
       },
     };
   };
@@ -3114,6 +3156,7 @@ const valServerParts = (
           parentRef: ParentRef;
           createdAt: string;
           authorId: AuthorId | null;
+          sessionId?: string | null;
           appliedAt: { commitSha: CommitSha } | null;
         }[] = [];
         for (const [patchIdS, patchData] of Object.entries(
@@ -3401,6 +3444,12 @@ const valServerParts = (
         if (isHttpOps(serverOps) && !("id" in auth && auth.id !== null)) {
           return { status: 401, json: { message: "Unauthorized" } };
         }
+        // Before anything is written: a deployment that cannot publish this
+        // project would refuse the job, with the store already changed.
+        const refusal = await publishJobRefusal();
+        if (refusal !== null) {
+          return { status: 409, json: { message: refusal } };
+        }
         const chain = await serverOps.fetchPatches({
           patchIds: req.body.patchIds,
           excludePatchOps: false,
@@ -3413,16 +3462,20 @@ const valServerParts = (
           chain.patches,
           externalOptsOf(auth),
         );
-        if ("error" in external) {
-          return { status: 400, json: { message: external.error } };
+        const [cannot] = external.plan.failures;
+        if (cannot !== undefined) {
+          return { status: 400, json: { message: cannot.message } };
         }
-        const refusal = await external.plan.refusal({
+        const [referenced] = await external.plan.stillReferenced({
           ...serverOps.analyzePatches(external.content, chain.commits, commit),
           ...chain,
           patches: external.content,
         });
-        if (refusal !== null) {
-          return { status: 400, json: { message: refusal } };
+        if (referenced !== undefined) {
+          return {
+            status: 400,
+            json: { message: `${referenced.message} Nothing was published.` },
+          };
         }
         const [used] = await external.plan.waitForDeploy();
         if (used !== undefined) {
@@ -3433,9 +3486,9 @@ const valServerParts = (
             },
           };
         }
-        const stored = await external.plan.write();
-        if ("error" in stored) {
-          return { status: 500, json: { message: stored.error } };
+        const { step: stored, failures } = await external.plan.write(true);
+        if (failures.length > 0) {
+          return { status: 500, json: { message: failures[0].message } };
         }
         const removed = await external.plan.remove();
         const headVersion = removed.headVersion ?? stored.headVersion;
@@ -3641,26 +3694,9 @@ const valServerParts = (
         if (auth.error) {
           return { status: 401, json: { message: auth.error } };
         }
-        // A fresh isolate's server has heard nothing yet: ask, rather than refuse.
-        if (isHttpOps(serverOps)) {
-          await serverOps.learnProjectExpectation();
-        }
-        if (
-          !isHttpOps(serverOps) ||
-          !serverOps.publishesAsJobs() ||
-          (serverOps.sourceMode() === "managed" && !serverOps.embedsSource())
-        ) {
-          return {
-            status: 409,
-            json: {
-              message:
-                "This deployment cannot prepare a publish job for this project.",
-            },
-          };
-        }
-        const refusal = serverOps.publishRefusal();
-        if (refusal) {
-          return { status: 409, json: { message: refusal.message } };
+        const refusal = await publishJobRefusal();
+        if (refusal !== null || !isHttpOps(serverOps)) {
+          return { status: 409, json: { message: refusal ?? NO_PUBLISH_JOB } };
         }
         const { jobId, tab, patchIds } = req.body;
         const external = await externalAmong(patchIds);

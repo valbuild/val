@@ -10,7 +10,7 @@ import {
 import { z } from "zod";
 import { defineTool, err, type ValToolImpl } from "./defineTool";
 import { savePatch } from "./writePath";
-import type { ValToolResult } from "./types";
+import { refuseExternal, type ValToolResult } from "./types";
 
 /**
  * The tools that change content.
@@ -90,6 +90,11 @@ export function writeTools(): ValToolImpl[] {
             `No Val module at ${JSON.stringify(modulePath)}.`,
           );
         }
+        const external = refuseExternal(
+          deps.state.serializedSchemas,
+          modulePath,
+        );
+        if (external !== null) return external;
         const built = buildDuplicatePatch(
           { sourcePath, destinationPath },
           schema,
@@ -125,6 +130,11 @@ export function writeTools(): ValToolImpl[] {
             `No Val module at ${JSON.stringify(modulePath)}.`,
           );
         }
+        const external = refuseExternal(
+          deps.state.serializedSchemas,
+          modulePath,
+        );
+        if (external !== null) return external;
         const built = buildEmptyAtPathPatch(
           { destinationPath },
           schema,

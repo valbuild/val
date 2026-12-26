@@ -103,7 +103,15 @@ export function editedKeysOf(content: ModuleContent | undefined): string {
   return JSON.stringify(edited.sort());
 }
 
-type Kept = { stored: boolean; at: number };
+type Kept = {
+  stored: boolean;
+  at: number;
+  /**
+   * A pending change touched it when it was last asked about. Once that is
+   * gone it was published or discarded, by anyone, and the store is what knows.
+   */
+  edited: boolean;
+};
 
 /** Long enough that typing on a page does not ask per keystroke. */
 const KEPT_FOR_MS = 30_000;
@@ -158,9 +166,15 @@ export class ExternalRecords {
   ): Promise<ExternalKeysAnswer> => {
     const kept = this.kept.get(moduleFilePath) ?? new Map<string, Kept>();
     this.kept.set(moduleFilePath, kept);
+    const isEdited = (key: string) =>
+      this.editsOf(moduleFilePath)?.entries.has(key) === true;
     const unknown = keys.filter((key) => {
       const answer = kept.get(key);
-      return answer === undefined || this.now() - answer.at >= KEPT_FOR_MS;
+      return (
+        answer === undefined ||
+        this.now() - answer.at >= KEPT_FOR_MS ||
+        (answer.edited && !isEdited(key))
+      );
     });
     if (unknown.length > 0) {
       const answer = await this.store.entries(moduleFilePath, unknown);
@@ -172,11 +186,19 @@ export class ExternalRecords {
         };
       }
       for (const key of unknown) {
-        kept.set(key, { stored: answer.value.has(key), at: this.now() });
+        kept.set(key, {
+          stored: answer.value.has(key),
+          at: this.now(),
+          edited: false,
+        });
       }
     }
     // Read after the wait: an edit can have landed during it.
     const edits = this.editsOf(moduleFilePath)?.entries;
+    for (const key of keys) {
+      const answer = kept.get(key);
+      if (answer !== undefined) answer.edited = edits?.has(key) === true;
+    }
     return {
       status: "answered",
       present: new Set(

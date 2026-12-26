@@ -53,7 +53,7 @@ describe("s.record().external()", () => {
     const paths = Object.keys(byPath) as SourcePath[];
     expect(paths).toHaveLength(1);
     expect(byPath[paths[0]][0].fixes).toEqual(["external:upload"]);
-    expect(byPath[paths[0]][0].message).toContain("val external upload");
+    expect(byPath[paths[0]][0].message).toContain("c.external()");
   });
 
   test("every inline entry is reported, at its own path", () => {

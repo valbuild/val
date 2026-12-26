@@ -5,8 +5,10 @@ import {
   type ResolvableModule,
   type SelectorSource,
   type SourceObject,
+  type ExternalRecordSrc,
   type ValExternalModule,
   type ValModule,
+  type ValView,
 } from "@valbuild/core";
 import type { RecordEntryOf } from "../stega/stegaEncode";
 import {
@@ -14,6 +16,7 @@ import {
   encodeExternalRecord,
   externalModulePath,
   isExternalModule,
+  viewedExternalModule,
   isJsonValuesRecordSchema,
 } from "./jsonValues";
 
@@ -89,7 +92,31 @@ export function externalReaders(source: () => ExternalSource) {
 }
 
 /** A record module, wherever its entries are. */
-export type RecordModule = ResolvableModule | ValExternalModule;
+export type RecordModule =
+  | ResolvableModule
+  | ValExternalModule
+  /** A view of one (`s.view()`). */
+  | ValView<ExternalRecordSrc>;
+
+function isViewOfExternal(
+  module: RecordModule,
+): module is ValView<ExternalRecordSrc> {
+  return !isExternalModule(module) && viewedExternalModule(module) !== null;
+}
+
+/** Where a record is read from, itself or through a view of it. */
+export function recordIn(
+  module: RecordModule,
+):
+  | { external: ValModule<SelectorSource> }
+  | { external: null; repository: ResolvableModule } {
+  const external = viewedExternalModule(module);
+  if (external !== null) return { external };
+  if (isExternalModule(module) || isViewOfExternal(module)) {
+    throw new Error("unreachable: an external record was just looked for");
+  }
+  return { external: null, repository: module };
+}
 
 /** How a framework binding reads a record that is not external. */
 export type RepositoryRecordReads = {
@@ -143,27 +170,31 @@ export function recordReaders(
     keys: readonly string[],
   ): Promise<Map<string, unknown>> {
     const out = new Map<string, unknown>();
-    if (isExternalModule(module)) {
-      const read = await source().entries(externalModulePath(module), keys);
+    const at = recordIn(module);
+    if (at.external !== null) {
+      const { external } = at;
+      const read = await source().entries(externalModulePath(external), keys);
       for (const [key, content] of read.entries) {
-        out.set(key, encodeExternalEntry(module, key, content, read.draft));
+        out.set(key, encodeExternalEntry(external, key, content, read.draft));
       }
       return out;
     }
     if (
       isJsonValuesRecordSchema(
-        Internal.getSchema(Internal.resolveViewedModule<SourceObject>(module)),
+        Internal.getSchema(
+          Internal.resolveViewedModule<SourceObject>(at.repository),
+        ),
       )
     ) {
       const read = await Promise.all(
-        keys.map((key) => repository.entry(module, key)),
+        keys.map((key) => repository.entry(at.repository, key)),
       );
       keys.forEach((key, i) => {
         if (read[i] !== undefined) out.set(key, read[i]);
       });
       return out;
     }
-    const entries = await entriesOf(module);
+    const entries = await entriesOf(at.repository);
     for (const key of keys) {
       if (entries.has(key)) out.set(key, entries.get(key));
     }
@@ -182,10 +213,18 @@ export function recordReaders(
     ): Promise<ExternalKeysPage> {
       const cursor = opts.cursor ?? null;
       const limit = Math.max(1, opts.limit ?? 100);
-      if (isExternalModule(module)) {
-        return source().keys(externalModulePath(module), { cursor, limit });
+      const at = recordIn(module);
+      if (at.external !== null) {
+        return source().keys(externalModulePath(at.external), {
+          cursor,
+          limit,
+        });
       }
-      return pageOf([...(await entriesOf(module)).keys()], cursor, limit);
+      return pageOf(
+        [...(await entriesOf(at.repository)).keys()],
+        cursor,
+        limit,
+      );
     },
 
     /**
@@ -199,9 +238,10 @@ export function recordReaders(
      * `"unavailable"` when an external record's adapter has `count: false`.
      */
     async fetchValCount(module: RecordModule): Promise<ExternalCount> {
-      return isExternalModule(module)
-        ? source().count(externalModulePath(module))
-        : { count: (await entriesOf(module)).size, exact: true };
+      const at = recordIn(module);
+      return at.external !== null
+        ? source().count(externalModulePath(at.external))
+        : { count: (await entriesOf(at.repository)).size, exact: true };
     },
   };
 }

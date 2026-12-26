@@ -1,7 +1,12 @@
 import { initVal, modules, type ValConfig } from "@valbuild/core";
 import { defineExternal } from "./externalRecords";
 import { createExternalReaders, externalReadContext } from "./externalReaders";
-import { externalRegistryOf, serializedSchemaOf } from "./externalRegistry";
+import {
+  externalRegistryOf,
+  serializedSchemaOf,
+  type ExternalCallOpts,
+} from "./externalRegistry";
+import { STORE_ONLY } from "./externalReads";
 import { createValRuntime } from "./createValRuntime";
 import { InMemoryPatchStore } from "./ValPatchStore";
 
@@ -159,4 +164,32 @@ test("a server-only record is read by the server's readers and refused to a page
     "a",
   ]);
   expect(await readers.count(path)).toEqual({ count: 1, exact: true });
+});
+
+test("a visitor is not told how many entries an editor sees", async () => {
+  const bound = collect([
+    entry(postsVal, {
+      keys: async (_args, { author }) => ({
+        keys: author === undefined ? ["a"] : ["a", "unlisted"],
+        cursor: null,
+      }),
+      get: async () => ({}),
+      put: async () => {},
+      delete: async () => {},
+    }),
+  ]);
+  const binding = externalRegistryOf(bound)?.byModule.get(pathOf(postsVal));
+  if (binding === undefined) throw new Error("not bound");
+  // One set of readers, as an app has: who is asking differs by request.
+  let opts: ExternalCallOpts = { author: { id: "editor-1" } };
+  const readers = createExternalReaders(async () => ({
+    status: "ready",
+    binding,
+    module: STORE_ONLY,
+    draft: false,
+    opts,
+  }));
+  expect(await readers.count(pathOf(postsVal))).toMatchObject({ count: 2 });
+  opts = {};
+  expect(await readers.count(pathOf(postsVal))).toMatchObject({ count: 1 });
 });

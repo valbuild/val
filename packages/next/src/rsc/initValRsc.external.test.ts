@@ -35,8 +35,11 @@ const codePostsVal = c.define(
 );
 const pageVal = c.define(
   "/content/page.val.ts",
-  s.object({ posts: s.view(codePostsVal) }),
-  { posts: { view: "/content/codePosts.val.ts" } },
+  s.object({ posts: s.view(codePostsVal), stored: s.view(postsVal) }),
+  {
+    posts: { view: "/content/codePosts.val.ts" },
+    stored: { view: "/content/posts.val.ts" },
+  },
 );
 const valModules = modules(config, [
   { def: async () => ({ default: postsVal }) },
@@ -102,6 +105,32 @@ test("fetchVal reads the whole store, untagged for a visitor", async () => {
   const all = await readers(false).fetchValStega(postsVal);
   expect(titles(all)).toEqual({ a: "A", b: "B", c: "C" });
   expect(all.a.title).toBe("A");
+});
+
+test("what fetchVal gives can be passed to a Client Component", async () => {
+  // React refuses an object of any other kind.
+  expect(
+    Object.getPrototypeOf(await readers(false).fetchValStega(postsVal)),
+  ).toBe(Object.prototype);
+});
+
+test("a view of a store's record is read as the record", async () => {
+  const read = readers(false);
+  const { stored } = await read.fetchValStega(pageVal);
+  expect(titles(await read.fetchValStega(stored))).toEqual({
+    a: "A",
+    b: "B",
+    c: "C",
+  });
+  expect(await read.fetchValKeyStega(stored, "b")).toEqual({ title: "B" });
+  expect((await read.fetchValKeys(stored, { limit: 2 })).keys).toEqual([
+    "a",
+    "b",
+  ]);
+  expect((await read.fetchValEntries(stored, ["c"])).get("c")).toEqual({
+    title: "C",
+  });
+  expect(await read.fetchValCount(stored)).toEqual({ count: 3, exact: true });
 });
 
 test("in draft mode the entries carry edit tags", async () => {

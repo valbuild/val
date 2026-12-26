@@ -53,6 +53,27 @@ describe("buildValidateGroups", () => {
     expect(openRowCount(res.groups)).toBe(1);
   });
 
+  test("offers no command for entries a command cannot move", () => {
+    const res = build({
+      results: new Map<ModuleFilePath, ModuleCheckResult>([
+        [
+          MEDIA,
+          {
+            status: "ok",
+            errors: {
+              [at(MEDIA, '"hello"')]: [
+                { message: "In the file", fixes: ["external:upload"] },
+              ],
+            },
+          },
+        ],
+      ]),
+    });
+    expect(rowsOf(res)).toMatchObject([
+      { message: "In the file", action: { kind: "open" } },
+    ]);
+  });
+
   test("offers Fix only for the fixes the Studio can make, and the command for the rest", () => {
     const hero = at(MEDIA, '"hero"');
     const remote = at(MEDIA, '"remote"');

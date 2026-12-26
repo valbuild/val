@@ -18,7 +18,7 @@ import {
   type ValToolImpl,
   type ValToolState,
 } from "./defineTool";
-import type { ValToolResult } from "./types";
+import { externalOptsOf, refuseExternal, type ValToolResult } from "./types";
 import { searchContentTool } from "./searchContent";
 import { siteErrorsTool } from "./siteErrors";
 import { siteLogsTool } from "./siteLogs";
@@ -72,6 +72,8 @@ export function readTools(): ValToolImpl[] {
         if (!(path in state.serializedSchemas)) {
           return err("not-found", unknownModuleMessage(path, state));
         }
+        const external = refuseExternal(state.serializedSchemas, path);
+        if (external !== null) return external;
         const source = state.sources[path];
         return ok(source === undefined ? null : source);
       },
@@ -197,7 +199,7 @@ export function readTools(): ValToolImpl[] {
         }),
         annotations: { readOnlyHint: true },
       },
-      async ({ moduleFilePath }, { ops, state }) => {
+      async ({ moduleFilePath }, { ops, state, ctx }) => {
         const validation = await ops.validateSources(
           state.schemas,
           state.sources,
@@ -207,6 +209,9 @@ export function readTools(): ValToolImpl[] {
           // having checked anything. Scoping to one module, when asked, is done
           // on the results below.
           undefined,
+          undefined,
+          undefined,
+          externalOptsOf(ctx),
         );
         // `validateSources` hands back the files it could not check on its own;
         // running them is what turns "this path holds a file" into "that file is
@@ -377,6 +382,8 @@ function describeContainer(
       result: err("not-found", unknownModuleMessage(modulePath, state)),
     };
   }
+  const external = refuseExternal(state.serializedSchemas, modulePath);
+  if (external !== null) return { kind: "error", result: external };
   const described = describeContainerAtPath(
     schema,
     state.sources[modulePath],
