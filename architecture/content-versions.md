@@ -1062,6 +1062,11 @@ through the adapter, the Studio's `ValidationStore` through `/external/entries`.
 - **Pending edits count**, by the rule the key list uses (`isExternalKeyPresent`).
   An external record announces `source:change` when its entries' states move:
   its Source, the marker, never does.
+- **The picker is `ExternalRecords`** (`ui/spa/stores`), which is every read the
+  Studio makes of an external record: the seam is `/external/*`, the merging is
+  `externalOverlay.ts`, and an entry is named by running the record's preview over
+  the page that was read (`HostStore.previewEntries`). It holds no entries: a
+  list is read when it is opened.
 - **Where nobody can ask** (the CLI, the language server, a site's self-check) the
   reference is passed over. `val validate` says how many it did not check.
 

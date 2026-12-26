@@ -13,7 +13,12 @@ import { c, s } from "../../val.config";
 export default c.define(
   "/src/content/products.val.ts",
   s
-    .record(s.object({ title: s.string(), price: s.int() }))
+    .record(
+      s.object({ title: s.string(), price: s.int() }).preview(({ val }) => ({
+        title: val.title,
+        subtitle: `${val.price} kr`,
+      })),
+    )
     .hidden()
     .external("products", "public"),
   c.external(),

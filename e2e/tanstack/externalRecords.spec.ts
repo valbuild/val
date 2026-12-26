@@ -104,3 +104,29 @@ test("an editor in draft mode sees their edit, and a visitor does not", async ({
   await expect(theirs.getByTestId("featured")).toContainText("Coffee beans");
   await visitor.close();
 });
+
+test("a reference picks an entry of the store, found by searching it", async ({
+  page,
+}) => {
+  await openStudio(page, "/val/~/src/content/shop.val.ts");
+  const field = page.getByRole("combobox").filter({ hasText: "Coffee beans" });
+  // What the entry is called, from its own preview: not its key.
+  await expect(field).toContainText("129 kr");
+  await field.click();
+  const options = page.getByRole("listbox", { name: "Entries" });
+  await expect(
+    options.getByRole("option", { name: /Print no\. 1 / }),
+  ).toBeVisible();
+  // Past the first page, so only the store can find it.
+  await page.getByPlaceholder("Search entries...").fill("no. 118");
+  await expect(options.getByRole("option")).toHaveCount(1);
+  await options.getByRole("option", { name: /Print no\. 118/ }).click();
+  await expect(
+    page.getByRole("combobox").filter({ hasText: "Print no. 118" }),
+  ).toBeVisible();
+
+  await page.goto("/api/val/enable?redirect_to=/products");
+  await expect(page.getByTestId("featured")).toContainText("Print no. 118", {
+    timeout: 20_000,
+  });
+});

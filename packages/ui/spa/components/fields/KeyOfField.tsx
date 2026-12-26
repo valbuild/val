@@ -39,6 +39,8 @@ import {
   isExternalRouter,
   routePatternOfRouterModule,
 } from "../creatableRouters";
+import { ExternalKeyOptions } from "./ExternalKeyOptions";
+import { useExternalRow } from "../../hooks/useExternalRecords";
 import { useEmptyOf } from "../../hooks/useEmptyOf";
 
 export type KeyPreview = {
@@ -75,6 +77,16 @@ export interface KeySelectorProps {
    * key is asked for per segment rather than as a free string.
    */
   createRoutePattern?: RoutePattern[] | null;
+  /**
+   * The list, when the keys are not all here: an external record's, whose
+   * entries are read from its store (`ExternalKeyOptions`).
+   */
+  renderOptions?: (props: {
+    value: string | null;
+    search: string;
+    onSearchChange: (search: string) => void;
+    onChoose: (key: string) => void;
+  }) => React.ReactNode;
 }
 
 export function KeySelector({
@@ -89,6 +101,7 @@ export function KeySelector({
   onCreate,
   keyDescription,
   createRoutePattern,
+  renderOptions,
 }: KeySelectorProps) {
   const [open, setOpen] = React.useState(false);
   const [creating, setCreating] = React.useState(false);
@@ -118,6 +131,15 @@ export function KeySelector({
     setOpen(false);
     setCreating(false);
     setSearch("");
+  };
+  const onChoose = (key: string) => {
+    onChange(key);
+    // `closeAndReset`, not `setOpen(false)`: Radix calls `onOpenChange` for ITS
+    // own closes, not for a programmatic one, so closing this way skipped the
+    // reset and left the search text in state - and the create form, which
+    // starts from it, then opened prefilled with whatever was typed the time
+    // before.
+    closeAndReset();
   };
   const createLabel = createRoutePattern ? "New page" : "New entry";
   const onCreateSubmit = (key: string) => {
@@ -221,6 +243,8 @@ export function KeySelector({
               onCancel={() => setCreating(false)}
             />
           )
+        ) : renderOptions !== undefined ? (
+          renderOptions({ value, search, onSearchChange: setSearch, onChoose })
         ) : (
           <KeyOptions
             keys={keys}
@@ -229,15 +253,7 @@ export function KeySelector({
             search={search}
             onSearchChange={setSearch}
             isLoading={isLoading}
-            onChoose={(key) => {
-              onChange(key);
-              // `closeAndReset`, not `setOpen(false)`: Radix calls
-              // `onOpenChange` for ITS own closes, not for a programmatic one,
-              // so closing this way skipped the reset and left the search text
-              // in state - and the create form, which starts from it, then
-              // opened prefilled with whatever was typed the time before.
-              closeAndReset();
-            }}
+            onChoose={onChoose}
             // Shown whatever the search: a search that matches nothing is how
             // the editor establishes that the key does not exist yet, and the
             // moment they need this option most.
@@ -454,6 +470,21 @@ export function KeyOfField({
     () => buildKeyPreviews(referencedPreview),
     [referencedPreview],
   );
+  // The entries of an `.external()` record are in its store: what is here is a
+  // marker, with no keys of its own to offer.
+  const externalModule =
+    "data" in referencedSchemaAtPath &&
+    keyOf?.path !== undefined &&
+    referencedSchemaAtPath.data?.type === "record" &&
+    referencedSchemaAtPath.data.external !== undefined
+      ? Internal.splitModuleFilePathAndModulePath(keyOf.path)[0]
+      : null;
+  const externalRow = useExternalRow(
+    externalModule,
+    "data" in sourceAtPath && typeof sourceAtPath.data === "string"
+      ? sourceAtPath.data
+      : null,
+  );
   if (schemaAtPath.status === "error") {
     return (
       <FieldSchemaError path={path} error={schemaAtPath.error} type={type} />
@@ -559,8 +590,12 @@ export function KeyOfField({
   // set and every entry already exists, so the only key this form could create
   // is an undeclared one: an error the moment it is written, and never what
   // the editor meant. Picking from the list is the whole interaction.
+  //
+  // Nor an external one, yet: the entry made is empty, and the Studio cannot
+  // open it to be filled in.
   const creatableRecordSchema =
     !readonly &&
+    externalModule === null &&
     keyOf?.path !== undefined &&
     referencedSchema?.type === "record" &&
     !referencedSchema.readonly &&
@@ -647,8 +682,24 @@ export function KeyOfField({
     <div id={path}>
       <div className="flex justify-between items-center">
         <KeySelector
-          keys={keys ?? []}
-          previews={previews}
+          keys={externalModule !== null ? [] : (keys ?? [])}
+          previews={
+            externalModule === null
+              ? previews
+              : source !== null && externalRow?.preview
+                ? { [source]: externalRow.preview }
+                : undefined
+          }
+          renderOptions={
+            externalModule === null
+              ? undefined
+              : (list) => (
+                  <ExternalKeyOptions
+                    moduleFilePath={externalModule}
+                    {...list}
+                  />
+                )
+          }
           value={source}
           onChange={(key) => {
             addPatch(
@@ -668,7 +719,7 @@ export function KeyOfField({
           keyDescription={keyDescription}
           createRoutePattern={createRoutePattern}
         />
-        {source && keyOf?.path && (
+        {source && keyOf?.path && externalModule === null && (
           <button
             title="Go to reference"
             className="px-2"
@@ -683,6 +734,7 @@ export function KeyOfField({
         )}
       </div>
       {inlineRender &&
+        externalModule === null &&
         referencedItemPath !== undefined &&
         referencedItemSchema !== undefined && (
           <div className="mt-1.5 rounded-md border border-border-primary py-1.5 pr-1.5">

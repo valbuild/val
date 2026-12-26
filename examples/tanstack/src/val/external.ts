@@ -60,5 +60,22 @@ export const external = modules([
     delete: async (keys) => {
       for (const key of keys) rows.delete(key);
     },
+    // Optional: `WHERE title ILIKE ...`. Without it the Studio searches what it
+    // has listed so far, and says so.
+    search: async ({ text, cursor, limit }, { author }) => {
+      const hits = [...rows]
+        .filter(([, row]) => author !== undefined || !row.draft)
+        .filter(([, row]) =>
+          row.title.toLowerCase().includes(text.toLowerCase()),
+        )
+        .map(([key]) => ({ key }))
+        .filter(({ key }) => cursor === null || key > cursor)
+        .sort((a, b) => a.key.localeCompare(b.key));
+      const page = hits.slice(0, limit);
+      return {
+        hits: page,
+        cursor: page.length < hits.length ? page[page.length - 1].key : null,
+      };
+    },
   }),
 ]);

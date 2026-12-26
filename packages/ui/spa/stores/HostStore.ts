@@ -3,6 +3,7 @@ import {
   previewScope,
   type Json,
   type ModuleFilePath,
+  type PreviewItem,
   type Schema,
   type SelectorSource,
   type SerializedSchema,
@@ -691,6 +692,33 @@ export class HostStore implements HostBridge {
         status: "error",
         message: error instanceof Error ? error.message : String(error),
       };
+    }
+  }
+
+  /**
+   * What these entries of an external record are called: the item schema's own
+   * `.preview()`, run by the record's as for entries in its Source, which an
+   * external record does not have. An entry whose preview throws, and a
+   * schema with none, give nothing.
+   */
+  previewEntries(
+    moduleFilePath: ModuleFilePath,
+    entries: ReadonlyMap<string, Json>,
+  ): ReadonlyMap<string, PreviewItem> {
+    const instance = this.instances[moduleFilePath];
+    if (!instance || entries.size === 0) return new Map();
+    const source: Record<string, Json> = Object.create(null);
+    for (const [key, value] of entries) {
+      Object.defineProperty(source, key, { value, enumerable: true });
+    }
+    try {
+      const reified = instance["executePreview"](moduleFilePath, source);
+      const root = reified[moduleFilePath];
+      const rows = root?.status === "success" ? root.data.rows : undefined;
+      return new Map(rows?.parent === "record" ? rows.items : []);
+    } catch (error) {
+      Internal.log.debug(`previewing '${moduleFilePath}' failed`, error);
+      return new Map();
     }
   }
 

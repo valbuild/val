@@ -12,11 +12,8 @@ import type {
   ValidationErrors,
 } from "@valbuild/core";
 import { SchemaValidator } from "../validation/validateModule";
-import {
-  filterBlockingValidationErrors,
-  type AskExternalKeys,
-} from "@valbuild/shared/internal";
-import { ExternalKeys } from "./ExternalKeys";
+import { filterBlockingValidationErrors } from "@valbuild/shared/internal";
+import { ExternalRecords, type ExternalStoreSeam } from "./ExternalRecords";
 import { describeStuckSave } from "../utils/describeStuckSave";
 import { SchemaStore } from "./SchemaStore";
 import { SourceStore, type FetchJsonEntry } from "./SourceStore";
@@ -158,6 +155,8 @@ export type HostRealm = {
   patchSync: PatchSync;
   previewStore: PreviewStore;
   validationStore: ValidationStore;
+  /** External records as the Studio shows them; `null` with no store to ask. */
+  externalRecords: ExternalRecords | null;
 };
 
 /**
@@ -361,11 +360,12 @@ export type SystemOptions = {
    */
   fetchJsonEntries?: FetchJsonEntries;
   /**
-   * Which entries an external record's STORE has (`GET /external/entries`).
+   * The stores behind external records (`GET /external/*`).
    *
-   * Omitting it means references into external records are not checked.
+   * Omitting it means their entries are not shown, and references into them
+   * are not checked.
    */
-  askExternalKeys?: AskExternalKeys;
+  externalStore?: ExternalStoreSeam;
   /**
    * Where a local patch is written back to (`PUT /patches`).
    *
@@ -558,17 +558,22 @@ export function createSystem(options: SystemOptions): System {
     schemaStore,
     activity,
   );
+  const externalRecords =
+    options.externalStore === undefined
+      ? null
+      : new ExternalRecords(
+          options.externalStore,
+          (moduleFilePath) => sourceStore.contentOf(moduleFilePath),
+          (moduleFilePath, entries) =>
+            host.previewEntries(moduleFilePath, entries),
+        );
   const validationStore = new ValidationStore(
     schemaStore,
     sourceStore,
     options.schemaValidation ?? new InProcessSchemaValidation(),
     hostBridge,
     activity,
-    options.askExternalKeys === undefined
-      ? null
-      : new ExternalKeys(options.askExternalKeys, (moduleFilePath) =>
-          sourceStore.contentOf(moduleFilePath),
-        ),
+    externalRecords,
   );
 
   // --- worker realm ---------------------------------------------------------
@@ -1398,6 +1403,7 @@ export function createSystem(options: SystemOptions): System {
     patchSync,
     previewStore,
     validationStore,
+    externalRecords,
     searchStore,
     patchSetStore,
     referenceStore,

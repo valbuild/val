@@ -1,5 +1,5 @@
 import { reportFinishedAtThisAddress } from "../../proposals/finishedProposal";
-import type { ModuleFilePath, PatchId } from "@valbuild/core";
+import type { Json, ModuleFilePath, PatchId } from "@valbuild/core";
 import { Internal } from "@valbuild/core";
 import {
   JSON_ENTRIES_BATCH_MAX,
@@ -477,34 +477,51 @@ export function createValSystem(
       return results;
     },
 
-    askExternalKeys: async (moduleFilePath, keys) => {
-      const present = new Set<string>();
-      for (let at = 0; at < keys.length; at += JSON_ENTRIES_BATCH_MAX) {
-        const res = await client("/external/entries", "GET", {
+    externalStore: {
+      keys: async (moduleFilePath, { cursor, limit }) => {
+        const res = await client("/external/keys", "GET", {
           query: {
             path: moduleFilePath,
-            keys: keys.slice(at, at + JSON_ENTRIES_BATCH_MAX),
+            cursor: cursor ?? undefined,
+            limit,
           },
         });
-        if (res.status !== 200) {
-          return {
-            status: "unavailable",
-            message:
-              res.status === null
-                ? "Your site did not answer."
-                : "The store for it did not answer.",
-            // The adapter's own word, where it said; a request that never
-            // reached the site is worth making again.
-            retryable:
-              res.status === null ||
-              ("retryable" in res.json && res.json.retryable === true),
-          };
+        return res.status === 200
+          ? {
+              status: "success",
+              value: { keys: res.json.keys, cursor: res.json.cursor },
+            }
+          : externalFailure(res);
+      },
+      entries: async (moduleFilePath, keys) => {
+        const value = new Map<string, Json>();
+        for (let at = 0; at < keys.length; at += JSON_ENTRIES_BATCH_MAX) {
+          const res = await client("/external/entries", "GET", {
+            query: {
+              path: moduleFilePath,
+              keys: keys.slice(at, at + JSON_ENTRIES_BATCH_MAX),
+            },
+          });
+          if (res.status !== 200) return externalFailure(res);
+          for (const { key, content } of res.json.entries) {
+            if (content !== null) value.set(key, content);
+          }
         }
-        for (const entry of res.json.entries) {
-          if (entry.content !== null) present.add(entry.key);
-        }
-      }
-      return { status: "answered", present };
+        return { status: "success", value };
+      },
+      search: async (moduleFilePath, { text, cursor, limit }) => {
+        const res = await client("/external/search", "GET", {
+          query: {
+            path: moduleFilePath,
+            text,
+            cursor: cursor ?? undefined,
+            limit,
+          },
+        });
+        return res.status === 200
+          ? { status: "success", value: res.json.search }
+          : externalFailure(res);
+      },
     },
 
     mode: options?.mode,
@@ -793,5 +810,25 @@ function savedPatchesOf(json: SavedPatches): SavedPatches {
     ...(json.headVersion !== undefined
       ? { headVersion: json.headVersion }
       : {}),
+  };
+}
+
+/** Why a store did not answer, in an editor's words. */
+function externalFailure(res: { status: number | null; json: object }): {
+  status: "error";
+  message: string;
+  retryable: boolean;
+} {
+  return {
+    status: "error",
+    message:
+      res.status === null
+        ? "Your site did not answer."
+        : "The store for it did not answer.",
+    // The adapter's own word, where it said; a request that never reached the
+    // site is worth making again.
+    retryable:
+      res.status === null ||
+      ("retryable" in res.json && res.json.retryable === true),
   };
 }

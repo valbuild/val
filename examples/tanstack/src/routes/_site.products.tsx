@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Suspense } from "react";
 import { useVal, useValKey } from "../val/client";
 import productsVal from "../content/products.val";
+import shopVal from "../content/shop.val";
 
 /**
  * Content from the app's own store, read with the same hooks as any other
@@ -27,9 +28,10 @@ function ProductsPage() {
   );
 }
 
-/** One entry, and no other: `useValKey`. */
+/** One entry, and no other: `useValKey`, by the key an editor picked. */
 function Featured() {
-  const product = useValKey(productsVal, "coffee-beans");
+  const { featured } = useVal(shopVal);
+  const product = useValKey(productsVal, featured);
   return product ? (
     <p data-testid="featured">
       Featured: {product.title}, {product.price} kr

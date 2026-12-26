@@ -25,7 +25,7 @@ import { StoreBus } from "./StoreBus";
 import type { SystemEvent } from "./types";
 import type { SchemaStore } from "./SchemaStore";
 import type { SourceStore } from "./SourceStore";
-import type { ExternalKeys } from "./ExternalKeys";
+import type { ExternalRecords } from "./ExternalRecords";
 import type { HostBridge, SchemaValidationBridge } from "./bridges";
 import { noopActivity, type ActivitySink } from "./activity";
 
@@ -282,7 +282,7 @@ export class ValidationStore {
      * Who to ask about references into external records. Without one they are
      * not checked: a system with no server has nobody to ask.
      */
-    private readonly externalKeys: ExternalKeys | null = null,
+    private readonly externalRecords: ExternalRecords | null = null,
   ) {}
 
   /**
@@ -996,11 +996,11 @@ export class ValidationStore {
    * here too: a change being tried out before it is made.
    */
   async settle(errors: ValidationErrors): Promise<ValidationErrors> {
-    if (errors === false || this.externalKeys === null) return errors;
+    if (errors === false || this.externalRecords === null) return errors;
     const settled = await settleExternalReferences(
       errors,
       this.schemaStore.all(),
-      this.externalKeys.ask,
+      this.externalRecords.ask,
     );
     return Object.keys(settled).length === 0 ? false : settled;
   }
@@ -1012,8 +1012,8 @@ export class ValidationStore {
    * publish does this first, and it is what Try again does.
    */
   recheckExternalReferences(modules?: ReadonlySet<ModuleFilePath>): void {
-    if (this.externalKeys === null) return;
-    this.externalKeys.forget();
+    if (this.externalRecords === null) return;
+    this.externalRecords.forget();
     const dependents: ModuleFilePath[] = [];
     for (const [moduleFilePath, inputs] of this.resolvedAgainst) {
       if (
