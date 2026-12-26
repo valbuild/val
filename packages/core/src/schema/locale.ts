@@ -1,4 +1,10 @@
-import { Schema, SchemaAssertResult, SerializedSchema } from ".";
+import {
+  Schema,
+  SchemaAssertResult,
+  SerializedSchema,
+  customValidatorsOfNullable,
+  CustomValidateFunction,
+} from ".";
 import { ItemPreviewInput, PreviewItem } from "../preview";
 import { SourcePath } from "../val";
 import {
@@ -55,9 +61,7 @@ export class LocaleSchema<Src extends string | null> extends Schema<Src> {
 
   constructor(
     private readonly opt: boolean = false,
-    private readonly customValidateFunctions: ((
-      src: Src,
-    ) => false | string)[] = [],
+    private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
     private readonly isReadonly: AccessFlag = false,
     private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
@@ -99,6 +103,10 @@ export class LocaleSchema<Src extends string | null> extends Schema<Src> {
    * two answers are a complaint and no complaint, so write the check as a
    * ternary rather than as `ok || "message"`, which returns `true` and `true`
    * is neither.
+   *
+   * On a nullable field the order matters: declared before `.nullable()`, the
+   * function is skipped when the value is `null`; declared after it, it is
+   * called with `null`.
    *
    * @example
    * const schema = s.object({
@@ -185,11 +193,11 @@ export class LocaleSchema<Src extends string | null> extends Schema<Src> {
 
   nullable(): LocaleSchema<Src | null> {
     // Asserted whole, exactly as `RouteSchema.nullable` does: the source type
-    // widens by `null` while the caller's validators and preview stay typed
-    // against the value, and `executeValidate` returns before either sees one.
+    // widens by `null` while the caller's preview stays typed against the
+    // value: a null is never previewed.
     return new LocaleSchema(
       true,
-      this.customValidateFunctions,
+      customValidatorsOfNullable(this.customValidateFunctions, this.opt),
       this.isReadonly,
       this.isHidden,
       this.description,
