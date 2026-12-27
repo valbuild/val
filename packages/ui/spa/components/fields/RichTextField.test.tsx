@@ -40,6 +40,9 @@ jest.mock("../RichTextEditor", () => {
         reset: (data?: EditorDocument) => {
           mockEditorDocument = data ?? [];
         },
+        restore: (data: EditorDocument) => {
+          mockEditorDocument = data;
+        },
       }));
       return null;
     },

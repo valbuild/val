@@ -46,6 +46,7 @@ import { PreviewStore } from "./PreviewStore";
 import { PatchSetStore, type PatchSetRequest } from "./PatchSetStore";
 import { PatchSetChain, type PatchSetPlan } from "./PatchSetChain";
 import type { PatchErrorEntry, PatchRecord } from "./types";
+import { UndoStack } from "./UndoStack";
 import { ValidationStore } from "./ValidationStore";
 import {
   SearchStore,
@@ -150,6 +151,8 @@ export type HostRealm = {
   schemaStore: SchemaStore;
   sourceStore: SourceStore;
   patchStore: PatchStore;
+  /** Undo and redo for the edits made in this Studio. */
+  undoStack: UndoStack;
   /**
    * Everything the editor is TOLD — errors, the network, whether the schema it
    * holds is still the server's. Host realm: it is announcements, not content.
@@ -1465,6 +1468,7 @@ export function createSystem(options: SystemOptions): System {
     schemaStore,
     sourceStore,
     patchStore,
+    undoStack: new UndoStack(patchStore, sourceStore),
     patchSync,
     previewStore,
     validationStore,

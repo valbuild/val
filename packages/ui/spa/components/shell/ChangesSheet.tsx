@@ -9,6 +9,7 @@ import {
   Save,
   Upload,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { FloatingPanel } from "./FloatingPanel";
 import { SheetHeading, SheetRow } from "./PhoneSheet";
 import type { TopBarProposals } from "./TopBar";
@@ -44,6 +45,7 @@ export function ChangesSheet({
   onDiscardAll,
   discardAllDescription,
   portalContainer,
+  redo,
   onClose,
 }: {
   breakpoint: ShellBreakpoint;
@@ -54,6 +56,8 @@ export function ChangesSheet({
   onDiscardAll?: () => void;
   discardAllDescription?: string;
   portalContainer?: HTMLElement | null;
+  /** Redo, which the phone's top bar has no room for. */
+  redo?: ReactNode;
   onClose: () => void;
 }) {
   const here =
@@ -126,6 +130,7 @@ export function ChangesSheet({
       }
     >
       <div className="py-1 pb-4">
+        {redo}
         {proposals !== undefined && here !== null && here.unsaved > 0 && (
           <>
             {blocked !== null ? (

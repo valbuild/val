@@ -28,12 +28,16 @@ import {
 export function buildKeymap(
   schema: Schema,
   features?: ResolvedEditorFeatures,
+  /** Whether the editor has a history to undo in. */
+  ownHistory: boolean = true,
 ): Plugin[] {
   const keys: Record<string, Command> = {};
 
-  keys["Mod-z"] = undo;
-  keys["Mod-y"] = redo;
-  keys["Mod-Shift-z"] = redo;
+  if (ownHistory) {
+    keys["Mod-z"] = undo;
+    keys["Mod-y"] = redo;
+    keys["Mod-Shift-z"] = redo;
+  }
 
   if (schema.marks.bold && (!features || features.bold)) {
     keys["Mod-b"] = toggleMark(schema.marks.bold);

@@ -34,6 +34,7 @@ import { readImageFromFile } from "../../utils/readImage";
 import type { ReadImageEncode } from "../../utils/readImage";
 import { resolveEncodeSettings } from "../../utils/encodeImage";
 import { createFilePatch } from "./createFilePatch";
+import { UNDOABLE_TEXT, useUndoableField } from "./useUndoableField";
 import { richTextFieldPatch } from "./richTextFieldPatch";
 import { FIELD_WRITE_MAX_WAIT_MS } from "./useDebouncedFieldWrite";
 import { useRoutesOf } from "../useRoutesOf";
@@ -484,6 +485,19 @@ export function RichTextField({
     [clearRunTimers],
   );
 
+  useUndoableField(path, {
+    flush: () => {
+      if (!hasUnsentEditRef.current) return;
+      clearRunTimers();
+      writePendingRef.current();
+    },
+    restore: (value) => {
+      const doc = (value ?? []) as unknown as EditorDocument;
+      sourceRef.current = doc;
+      editorRef.current?.restore(doc);
+    },
+  });
+
   if (schemaAtPath.status === "error") {
     return (
       <FieldSchemaError path={path} error={schemaAtPath.error} type={type} />
@@ -525,9 +539,11 @@ export function RichTextField({
     );
   }
   return (
-    <div id={path} className="m-1">
+    <div id={path} className="m-1" {...UNDOABLE_TEXT}>
       <RichTextEditor
         ref={editorRef}
+        // The Studio has one undo, for every field: see `UndoStack`.
+        ownHistory={false}
         /**
          * The document the editor MOUNTS with.
          *

@@ -318,6 +318,11 @@ export type TopBarProps = {
    * on a desktop; the shell puts it above the editor below that.
    */
   planStatus?: ReactNode;
+  /**
+   * Undo and Redo, beside Save. On a phone only Undo, with Redo in the sheet
+   * behind the caret (`ChangesSheet`): see `UndoControls`.
+   */
+  undoSlot?: ReactNode;
 };
 
 /** `blocked` means validation errors are stopping the publish. */
@@ -375,6 +380,7 @@ export function TopBar({
   previewHref,
   proposals,
   planStatus,
+  undoSlot,
 }: TopBarProps) {
   const proposalLocation =
     proposals?.location.kind === "proposal" ? proposals.location : null;
@@ -450,7 +456,9 @@ export function TopBar({
   return (
     <header
       className={cn(
-        "absolute z-full top-3 h-11 flex items-center gap-1.5 px-2 rounded-lg",
+        "absolute z-full top-3 h-11 flex items-center px-2 rounded-lg",
+        // A phone's bar is full: with the location chip it only just fits.
+        isMobile ? "gap-0.5" : "gap-1.5",
         /*
          * While one of the bar's own menus is open, the bar goes above the
          * panels. They are `z-full` too and come later in the shell, so a
@@ -528,6 +536,7 @@ export function TopBar({
       )}
       {/* On a phone Search sits on the right, beside the account. */}
       {layout === "phone" && <div className="flex-1" />}
+      {layout === "phone" && undoSlot}
       <SearchTrigger breakpoint={breakpoint} onClick={onOpenSearch} />
       {/* Where you are, in the middle of the bar. */}
       {layout === "centered" && (
@@ -553,7 +562,12 @@ export function TopBar({
           {inProposal?.progress}
         </div>
       )}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div
+        className={cn(
+          "flex items-center shrink-0",
+          isMobile ? "gap-0.5" : "gap-1.5",
+        )}
+      >
         {/*
          * Who else is here, and a way to bring more people in. Above mobile it
          * leads the cluster, to the left of the locale: it is about the
@@ -599,6 +613,7 @@ export function TopBar({
                 />
               </span>
             )}
+            {undoSlot}
             <span data-val-tour="publish" className="inline-flex">
               {inProposal !== null ? (
                 // In a proposal, Save -- then Publish -- is where Publish is

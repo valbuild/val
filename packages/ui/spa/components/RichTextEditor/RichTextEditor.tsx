@@ -188,6 +188,11 @@ export interface RichTextEditorProps {
   onChange?: (payload: EditorChangePayload) => void;
   onDirty?: () => void;
   readOnly?: boolean;
+  /**
+   * Undo with a history of the editor's own. Read when the editor mounts.
+   * `false` where something outside it undoes, through `restore`.
+   */
+  ownHistory?: boolean;
   features?: Partial<EditorFeatures>;
   diffBase?: EditorDocument;
   errors?: EditorError[];
@@ -253,6 +258,7 @@ export const RichTextEditor = forwardRef(function RichTextEditor(
     onChange,
     onDirty,
     readOnly = false,
+    ownHistory = true,
     features: featuresProp,
     diffBase,
     errors,
@@ -284,6 +290,9 @@ export const RichTextEditor = forwardRef(function RichTextEditor(
   const containerRef = useRef<HTMLDivElement>(null);
   const fixedToolbarMountRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const ownHistoryRef = useRef(ownHistory);
+  /** While `restore` runs: what it changes is not somebody typing. */
+  const isRestoring = useRef(false);
   const markTypeRef = useRef<MarkType | null>(null);
   const prevDocRef = useRef<EditorDocument>([]);
   const onChangeRef = useRef(onChange);
@@ -479,9 +488,9 @@ export const RichTextEditor = forwardRef(function RichTextEditor(
     const getPortalContainer = () => portalContainerRef.current ?? null;
 
     const plugins = [
-      ...buildKeymap(schema, features),
+      ...buildKeymap(schema, features, ownHistoryRef.current),
       buildInputRules(schema, features),
-      history(),
+      ...(ownHistoryRef.current ? [history()] : []),
       dropCursor(),
       gapCursor(),
       createDiffPlugin(),
@@ -659,7 +668,7 @@ export const RichTextEditor = forwardRef(function RichTextEditor(
         const newState = view.state.apply(tr);
         view.updateState(newState);
 
-        if (tr.docChanged) {
+        if (tr.docChanged && !isRestoring.current) {
           onDirtyRef.current?.();
 
           if (onChangeRef.current) {
@@ -890,11 +899,46 @@ export const RichTextEditor = forwardRef(function RichTextEditor(
     [schema],
   );
 
-  useImperativeHandle(ref, () => ({ getDocument, getPatches, reset }), [
-    getDocument,
-    getPatches,
-    reset,
-  ]);
+  /**
+   * Only what differs is replaced, so the caret ends up where the change was
+   * and everything else on screen stays as it is.
+   */
+  const restore = useCallback(
+    (data: EditorDocument) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const newDoc = parseEditorDocument(data, schema);
+      const { doc } = view.state;
+      const start = doc.content.findDiffStart(newDoc.content);
+      const end = doc.content.findDiffEnd(newDoc.content);
+      prevDocRef.current = data;
+      if (start === null || end === null) return;
+      // The two searches can cross, when what changed repeats what is beside it.
+      const overlap = Math.max(0, start - Math.min(end.a, end.b));
+      const to = end.a + overlap;
+      const newTo = end.b + overlap;
+      const tr = view.state.tr.replace(start, to, newDoc.slice(start, newTo));
+      tr.setSelection(
+        Selection.near(
+          tr.doc.resolve(Math.min(newTo, tr.doc.content.size)),
+          -1,
+        ),
+      );
+      isRestoring.current = true;
+      try {
+        view.dispatch(tr);
+      } finally {
+        isRestoring.current = false;
+      }
+    },
+    [schema],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({ getDocument, getPatches, reset, restore }),
+    [getDocument, getPatches, reset, restore],
+  );
 
   const applyLink = useCallback((href: string | null) => {
     const view = viewRef.current;

@@ -14,6 +14,7 @@ import { FieldSchemaMismatchError } from "../../components/FieldSchemaMismatchEr
 import { PreviewLoading, PreviewNull } from "../../components/Preview";
 import { ReadonlyGuard } from "./ReadonlyGuard";
 import { NumberFix, NumberSliderPure } from "./NumberSlider";
+import { UNDOABLE_TEXT } from "./useUndoableField";
 import { useDebouncedFieldWrite } from "./useDebouncedFieldWrite";
 
 export function NumberField({
@@ -85,7 +86,7 @@ export function NumberField({
         />
       </div>
     ) : (
-      <div id={path}>
+      <div id={path} {...UNDOABLE_TEXT}>
         <Input
           inputMode={rules.integer ? "numeric" : "decimal"}
           value={source || 0}

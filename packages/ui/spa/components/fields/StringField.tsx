@@ -13,6 +13,7 @@ import { AutoGrowingTextarea } from "../AutoGrowingTextarea";
 import { ReadonlyGuard } from "./ReadonlyGuard";
 import { useDebouncedFieldWrite } from "./useDebouncedFieldWrite";
 import { stringFieldPatch } from "./stringFieldPatch";
+import { UNDOABLE_TEXT, useUndoableField } from "./useUndoableField";
 
 export function StringField({
   path,
@@ -44,6 +45,11 @@ export function StringField({
    */
   const write = useDebouncedFieldWrite<string>((value) => {
     addPatch(stringFieldPatch(patchPath, value), type);
+  });
+  useUndoableField(path, {
+    flush: write.flush,
+    restore: (value) =>
+      setCurrentValue(typeof value === "string" ? value : null),
   });
   const maybeSourceData = "data" in sourceAtPath && sourceAtPath.data;
   const maybeClientSideOnly =
@@ -151,7 +157,7 @@ export function StringField({
   let content: React.ReactNode;
   if (multiline) {
     content = (
-      <div id={path}>
+      <div id={path} {...UNDOABLE_TEXT}>
         <AutoGrowingTextarea
           className="pr-6 sm:pr-8 sm:w-[calc(100%-0.5rem)]"
           autoFocus={autoFocus}
@@ -171,7 +177,7 @@ export function StringField({
     );
   } else {
     content = (
-      <div id={path}>
+      <div id={path} {...UNDOABLE_TEXT}>
         <Input
           className="pr-6 sm:pr-8 sm:w-[calc(100%-0.5rem)]"
           autoFocus={autoFocus}

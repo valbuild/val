@@ -27,7 +27,8 @@ export async function writePatch(
     fileType?: "image" | "file";
   } = {},
 ): Promise<WritePatchResult> {
-  const res = await system.patchStore.createPatch(
+  const recordUndo = system.undoStack.begin(target, patch);
+  const creating = system.patchStore.createPatch(
     target,
     patch,
     undefined,
@@ -37,6 +38,10 @@ export async function writePatch(
     undefined,
     options.fileType,
   );
+  // Before the wait: a patch without files is applied already, and an undo in
+  // the same turn (the shortcut writes what is typed first) has to see it.
+  recordUndo();
+  const res = await creating;
   if (res.status !== "created") {
     return { status: "error", message: res.message };
   }
