@@ -14,6 +14,7 @@ import {
   type Patch,
 } from "@valbuild/core/patch";
 import { result } from "@valbuild/core/fp";
+import { sourcePathOfChild } from "@valbuild/shared/internal";
 import type { PatchStore } from "./PatchStore";
 import type { SourceStore } from "./SourceStore";
 
@@ -30,6 +31,8 @@ type UndoEntry = {
   backward: Patch;
   /** Everything the edit changed is at or below this patch path. */
   scope: string[];
+  /** {@link scope}, as the path a person can be shown and taken to. */
+  path: SourcePath;
   before: Lookup;
   after: Lookup;
 };
@@ -44,12 +47,15 @@ export type UndoableField = {
 };
 
 /**
- * - `done`: a patch was written.
+ * - `done`: a patch was written, for an edit at `path`.
  * - `empty`: there was nothing to undo.
- * - `conflict`: somebody else changed the same place since. Nothing was
+ * - `conflict`: somebody else changed what is at `path` since. Nothing was
  *   written, and the step is forgotten.
  */
-export type UndoOutcome = "done" | "empty" | "conflict";
+export type UndoOutcome =
+  | { status: "done"; path: SourcePath }
+  | { status: "empty" }
+  | { status: "conflict"; path: SourcePath };
 
 /**
  * Undo and redo for every edit made in this Studio, in the order they were
@@ -71,11 +77,26 @@ export class UndoStack {
   private undos: UndoEntry[] = [];
   private redos: UndoEntry[] = [];
   private readonly fields = new Set<UndoableField>();
+  private readonly listeners = new Set<() => void>();
 
   constructor(
     private readonly patchStore: Pick<PatchStore, "createPatch">,
     private readonly sourceStore: Pick<SourceStore, "peek">,
   ) {}
+
+  /** Hear about it when {@link next} may have another answer. */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** Where the edit is that this would go back (or forward) across. */
+  next(direction: "undo" | "redo"): SourcePath | null {
+    const steps = direction === "undo" ? this.undos : this.redos;
+    return steps.at(-1)?.path ?? null;
+  }
 
   /** Tell the stack about a mounted field. Returns how to take it back. */
   register(field: UndoableField): () => void {
@@ -102,6 +123,7 @@ export class UndoStack {
         forward: patch,
         backward: reversed.patch,
         scope: reversed.scope,
+        path: sourcePathOf(moduleFilePath, before, reversed.scope),
         before: lookup(before, reversed.scope),
         after: lookup(source, reversed.scope),
       };
@@ -109,6 +131,7 @@ export class UndoStack {
       if (sameLookup(entry.before, entry.after)) return;
       this.undos = [...this.undos, entry].slice(-UNDO_LIMIT);
       this.redos = [];
+      this.changed();
     };
   }
 
@@ -120,7 +143,17 @@ export class UndoStack {
     return this.step("redo");
   }
 
+  private changed(): void {
+    for (const listener of [...this.listeners]) listener();
+  }
+
   private step(direction: "undo" | "redo"): UndoOutcome {
+    const outcome = this.take(direction);
+    this.changed();
+    return outcome;
+  }
+
+  private take(direction: "undo" | "redo"): UndoOutcome {
     // What is typed and unwritten is the newest edit there is.
     for (const field of [...this.fields]) field.flush();
     const [from, to] =
@@ -129,22 +162,23 @@ export class UndoStack {
         : [this.redos, this.undos];
     for (;;) {
       const entry = from.pop();
-      if (entry === undefined) return "empty";
+      if (entry === undefined) return { status: "empty" };
+      const { path } = entry;
       const [expected, target, patch] =
         direction === "undo"
           ? [entry.after, entry.before, entry.backward]
           : [entry.before, entry.after, entry.forward];
       const source = this.moduleSource(entry.moduleFilePath);
-      if (source === undefined) return "conflict";
+      if (source === undefined) return { status: "conflict", path };
       const current = lookup(source, entry.scope);
       // Already there, because the edit was discarded in Review.
       if (sameLookup(current, target)) continue;
-      if (!sameLookup(current, expected)) return "conflict";
+      if (!sameLookup(current, expected)) return { status: "conflict", path };
       // Applied before this returns: only a patch with files waits.
       void this.patchStore.createPatch(entry.moduleFilePath, patch);
       to.push(entry);
       this.restoreFields(entry.moduleFilePath);
-      return "done";
+      return { status: "done", path };
     }
   }
 
@@ -285,6 +319,27 @@ function commonPrefix(a: string[], b: string[]): string[] {
     length++;
   }
   return a.slice(0, length);
+}
+
+/**
+ * Quoted by what holds each key rather than by how the key looks: a record's
+ * key can be `"0"`, and an index cannot.
+ */
+function sourcePathOf(
+  moduleFilePath: ModuleFilePath,
+  doc: Json,
+  path: string[],
+): SourcePath {
+  const [, root] = Internal.splitModuleFilePathAndModulePath(moduleFilePath);
+  let at = Internal.joinModuleFilePathAndModulePath(moduleFilePath, root);
+  for (const [index, key] of path.entries()) {
+    const parent = lookup(doc, path.slice(0, index));
+    at = sourcePathOfChild(
+      at,
+      parent.found && Array.isArray(parent.value) ? Number(key) : key,
+    );
+  }
+  return at;
 }
 
 function lookup(doc: Json, path: string[]): Lookup {

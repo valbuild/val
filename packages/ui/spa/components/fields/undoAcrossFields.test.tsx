@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 // FIRST, and it must stay first: see `valFieldHooks.test.tsx`.
 import "../../stores/react/testPolyfills";
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
   initVal,
   type ModuleFilePath,
@@ -14,6 +14,9 @@ import { ValSystemProvider } from "../../stores/react/SystemContext";
 import { writePatch } from "../../stores/react/writePatch";
 import { useUndoShortcut } from "../useUndoShortcut";
 import { ValThemeProvider } from "../ValThemeProvider";
+import { ValRouter } from "../ValRouter";
+import { TooltipProvider } from "../designSystem/tooltip";
+import { renderUndoControls } from "../shell/UndoControls";
 import { ValPortalProvider } from "../ValPortalProvider";
 import { ValRemoteProvider } from "../ValRemoteProvider";
 import { RichTextField } from "./RichTextField";
@@ -57,6 +60,7 @@ function Studio() {
       <RichTextField path={at("body")} />
       <input data-testid="search" />
       <button>Somewhere else</button>
+      {renderUndoControls("top-bar")}
     </>
   );
 }
@@ -88,7 +92,11 @@ function open() {
       <ValSystemProvider system={system}>
         <ValPortalProvider>
           <ValRemoteProvider remoteFiles={{ status: "not-asked" }}>
-            <Studio />
+            <TooltipProvider>
+              <ValRouter>
+                <Studio />
+              </ValRouter>
+            </TooltipProvider>
           </ValRemoteProvider>
         </ValPortalProvider>
       </ValSystemProvider>
@@ -249,5 +257,26 @@ describe("Ctrl+Z across a string, a rich text and a list", () => {
     expect(undo(studio.search)).toBe(true);
     expect(studio.title.value).toBe("Title one");
     expect(undo(studio.title)).toBe(false);
+  });
+
+  test("the buttons say which edit is next, and are off with none", async () => {
+    const studio = open();
+    const button = (name: string) => screen.getByRole("button", { name });
+    expect(button("Nothing to undo").getAttribute("aria-disabled")).toBe(
+      "true",
+    );
+
+    studio.typeTitle(" one");
+    pause();
+    await studio.removeSection();
+
+    fireEvent.click(button("Undo: Sections"));
+    expect(studio.sections()).toEqual(["A", "B"]);
+    fireEvent.click(button("Undo: Title"));
+    expect(studio.title.value).toBe("Title");
+    button("Nothing to undo");
+
+    fireEvent.click(button("Redo: Title"));
+    expect(studio.title.value).toBe("Title one");
   });
 });

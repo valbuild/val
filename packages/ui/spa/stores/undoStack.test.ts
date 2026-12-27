@@ -1,6 +1,7 @@
 import { initVal, type ModuleFilePath, type PatchId } from "@valbuild/core";
 import type { Patch } from "@valbuild/core/patch";
 import { createSystem, type System } from "./createSystem";
+import { describeUndoStep } from "../utils/describeUndoStep";
 import { writePatch } from "./react/writePatch";
 
 /**
@@ -63,23 +64,23 @@ describe("one undo for every edit", () => {
     await edit(system, [{ op: "remove", path: ["sections", "1"] }]);
     await edit(system, title("Changed"), OTHER);
 
-    expect(system.undoStack.undo()).toBe("done");
+    expect(system.undoStack.undo().status).toBe("done");
     expect(content(OTHER)).toEqual({ title: "Other" });
     expect(content()).toMatchObject({
       title: "Hello you",
       sections: [{ name: "A" }, { name: "C" }],
     });
 
-    expect(system.undoStack.undo()).toBe("done");
+    expect(system.undoStack.undo().status).toBe("done");
     expect(content()).toMatchObject({
       title: "Hello you",
       sections: [{ name: "A" }, { name: "B" }, { name: "C" }],
     });
 
-    expect(system.undoStack.undo()).toBe("done");
+    expect(system.undoStack.undo().status).toBe("done");
     expect(content()).toEqual(start);
 
-    expect(system.undoStack.undo()).toBe("empty");
+    expect(system.undoStack.undo().status).toBe("empty");
   });
 
   test("redo goes forward again, and a new edit clears it", async () => {
@@ -93,7 +94,7 @@ describe("one undo for every edit", () => {
     expect(content()).toMatchObject({ title: "One" });
 
     await edit(system, title("Three"));
-    expect(system.undoStack.redo()).toBe("empty");
+    expect(system.undoStack.redo().status).toBe("empty");
     expect(content()).toMatchObject({ title: "Three" });
   });
 
@@ -112,7 +113,7 @@ describe("one undo for every edit", () => {
     // Not through `writePatch`: not an edit made with this Studio's fields.
     await system.patchStore.createPatch(PAGE, title("Theirs"));
 
-    expect(system.undoStack.undo()).toBe("conflict");
+    expect(system.undoStack.undo().status).toBe("conflict");
     expect(content()).toMatchObject({ title: "Theirs" });
   });
 
@@ -123,7 +124,7 @@ describe("one undo for every edit", () => {
       { op: "replace", path: ["links", "home"], value: "/theirs" },
     ]);
 
-    expect(system.undoStack.undo()).toBe("done");
+    expect(system.undoStack.undo().status).toBe("done");
     expect(content()).toMatchObject({
       title: "Hello",
       links: { home: "/theirs" },
@@ -139,7 +140,7 @@ describe("one undo for every edit", () => {
     if (removed.status !== "ok") throw new Error(removed.message);
     system.patchStore.drop([removed.patchId]);
 
-    expect(system.undoStack.undo()).toBe("done");
+    expect(system.undoStack.undo().status).toBe("done");
     expect(content()).toMatchObject({ title: "Hello" });
   });
 
@@ -191,9 +192,73 @@ describe("one undo for every edit", () => {
     const after = content();
     expect(after).not.toEqual(before);
 
-    expect(system.undoStack.undo()).toBe("done");
+    expect(system.undoStack.undo().status).toBe("done");
     expect(content()).toEqual(before);
-    expect(system.undoStack.redo()).toBe("done");
+    expect(system.undoStack.redo().status).toBe("done");
     expect(content()).toEqual(after);
+  });
+});
+
+describe("what the next step is", () => {
+  test("is told as a path and a name, and moves with every step", async () => {
+    const { system } = open();
+    const { undoStack } = system;
+    const heard = jest.fn();
+    const stop = undoStack.subscribe(heard);
+    expect(undoStack.next("undo")).toBe(null);
+
+    await edit(system, [
+      { op: "replace", path: ["sections", "1", "name"], value: "Z" },
+    ]);
+    const path = `${PAGE}?p="sections".1."name"`;
+    expect(undoStack.next("undo")).toBe(path);
+    expect(undoStack.next("redo")).toBe(null);
+    expect(heard).toHaveBeenCalledTimes(1);
+
+    expect(undoStack.undo()).toEqual({ status: "done", path });
+    expect(undoStack.next("undo")).toBe(null);
+    expect(undoStack.next("redo")).toBe(path);
+    expect(heard).toHaveBeenCalledTimes(2);
+
+    stop();
+    undoStack.redo();
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  test("keeps a record key that looks like an index quoted", async () => {
+    const { system } = open();
+    await edit(system, [{ op: "add", path: ["links", "0"], value: "/zero" }]);
+    await edit(system, [
+      { op: "replace", path: ["links", "0"], value: "/nought" },
+    ]);
+    expect(system.undoStack.next("undo")).toBe(`${PAGE}?p="links"."0"`);
+  });
+
+  test.each<[string, Patch, string]>([
+    ["a field", title("One"), "Title"],
+    [
+      "a field in a list",
+      [{ op: "replace", path: ["sections", "1", "name"], value: "Z" }],
+      "Name",
+    ],
+    [
+      "a list with a row taken out",
+      [{ op: "remove", path: ["sections", "1"] }],
+      "Sections",
+    ],
+    [
+      "a record's entry",
+      [{ op: "replace", path: ["links", "home"], value: "/x" }],
+      "home",
+    ],
+  ])("%s is named", async (_, patch, name) => {
+    const { system } = open();
+    await edit(system, patch);
+    const path = system.undoStack.next("undo");
+    if (path === null) throw Error("No step");
+    expect(describeUndoStep(system, path)).toEqual({
+      field: name,
+      within: "Page",
+    });
   });
 });

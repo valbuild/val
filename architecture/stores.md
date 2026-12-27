@@ -212,6 +212,13 @@ Ctrl/Cmd+Z before the browser does wherever a field's text is marked
   (`useUndoableField`). Waking it does nothing: it slept through its own edit,
   so the value it last read is the one the undo puts back.
 
+- **`useUndo` is the one way to press it**, for the shortcut and the buttons
+  (`UndoControls`). It never navigates. An edit that is not on screen gets a
+  toast that names it, and so does a step that was dropped.
+- **What is next moves with every write**, so each button reads it from the
+  stack itself (`subscribe` and `next`) and the shell is handed one stable
+  `renderUndoControls`. As a prop it would render the whole frame per write.
+
 Not in it yet: `s.code()` and a rich text edited on the page keep a history of
 their own while the caret is in them, and undoing there adds a step here.
 

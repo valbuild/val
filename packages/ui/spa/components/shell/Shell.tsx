@@ -591,6 +591,15 @@ export type ShellProps = {
    */
   renderPlanStatus?: (placement: "top-bar" | "column") => ReactNode;
   /**
+   * Undo and Redo: both in the top bar, or on a phone Undo there and Redo in
+   * the sheet of changes, which `onDone` closes. Must be stable, as every
+   * prop of the frame: what may be undone moves with every write.
+   */
+  renderUndo?: (
+    placement: "top-bar" | "phone-bar" | "sheet",
+    onDone?: () => void,
+  ) => ReactNode;
+  /**
    * The past, beside the editor.
    *
    * A render prop rather than a node, because the shell is what knows the
@@ -953,6 +962,7 @@ const ShellFrame = memo(function ShellFrame({
   floatingNotices = NO_FLOATING_NOTICES,
   initialDismissedNotices,
   renderPlanStatus,
+  renderUndo,
   renderHistory,
   previewStatus,
   history,
@@ -2892,6 +2902,9 @@ const ShellFrame = memo(function ShellFrame({
                   ? renderPlanStatus?.("top-bar")
                   : undefined
               }
+              undoSlot={renderUndo?.(
+                breakpoint === "mobile" ? "phone-bar" : "top-bar",
+              )}
               historyEnabled={historyEnabled}
               historyActive={historyActive}
               onOpenHistory={onOpenHistory}
@@ -2907,7 +2920,10 @@ const ShellFrame = memo(function ShellFrame({
               phoneActions={
                 <>
                   {/* The tour's Publish step points here on a phone. */}
-                  <span data-val-tour="publish" className="inline-flex">
+                  <span
+                    data-val-tour="publish"
+                    className="inline-flex [&_button]:min-w-[5rem]"
+                  >
                     {mobilePrimary}
                   </span>
                   <button
@@ -3323,6 +3339,7 @@ const ShellFrame = memo(function ShellFrame({
 
           {openPanel === "changes" && (
             <LiveChangesSheet
+              redo={renderUndo?.("sheet", closePanel)}
               breakpoint={breakpoint}
               proposals={proposals}
               onCompare={onCompare}

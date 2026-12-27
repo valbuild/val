@@ -1,6 +1,5 @@
 import { useEffect } from "react";
-import { setupBuildingNow } from "../hooks/setupMode";
-import { useValSystem } from "../stores/react/SystemContext";
+import { useUndo } from "./useUndo";
 
 /**
  * Ctrl/Cmd+Z undoes the last edit made in the Studio, whichever field made
@@ -10,22 +9,21 @@ import { useValSystem } from "../stores/react/SystemContext";
  * browser's own undo.
  */
 export function useUndoShortcut(): void {
-  const val = useValSystem();
+  const take = useUndo();
   useEffect(() => {
-    if (val === null) return;
+    if (take === null) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const direction = undoDirection(event);
       if (direction === null || !isUndoTarget(event)) return;
       // Always taken: half of the browser's own history is worse than none.
       event.preventDefault();
       event.stopPropagation();
-      if (setupBuildingNow()) return;
-      val.system.undoStack[direction]();
+      take(direction);
     };
     // Captured, so an editor inside cannot take the key first.
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [val]);
+  }, [take]);
 }
 
 function undoDirection(event: KeyboardEvent): "undo" | "redo" | null {

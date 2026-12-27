@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { openStudio, peekThroughStore, test } from "../studio";
+import { navigateStudio, openStudio, peekThroughStore, test } from "../studio";
 
 /**
  * Undo as a person uses it: real keys in a real browser, on a page with a
@@ -87,4 +87,71 @@ test("an undo is saved, so a reload shows it", async ({ page }) => {
   await expect(page.locator("[data-val-undoable] input").first()).toHaveValue(
     "What this covers",
   );
+});
+
+const HEADING = "Heading";
+const toast = (page: Page) => page.locator("[data-sonner-toast]");
+
+/** Type in the heading, and wait until it is a step. */
+async function editHeading(page: Page): Promise<void> {
+  await page.locator("[data-val-undoable] input").first().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" one");
+  await expect.poll(() => heading(page)).toBe("What this covers one");
+}
+
+test("an edit on screen is undone without a toast", async ({ page }) => {
+  await openStudio(page, `/val/~${SECTION}`);
+  await editHeading(page);
+  await page.getByRole("button", { name: `Undo: ${HEADING}` }).click();
+  await expect.poll(() => heading(page)).toBe("What this covers");
+  await expect(
+    page.getByRole("button", { name: "Nothing to undo" }),
+  ).toBeVisible();
+  // Long enough for one to have come.
+  await page.waitForTimeout(500);
+  await expect(toast(page)).toHaveCount(0);
+});
+
+test("an edit somewhere else says so, stays here, and offers to show it", async ({
+  page,
+}) => {
+  await openStudio(page, `/val/~${SECTION}`);
+  await editHeading(page);
+  await navigateStudio(page, "/val/~/content/authors.val.ts");
+  await expect(page.locator("[data-val-undoable] input")).toHaveCount(0);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(toast(page)).toContainText(`Undid change: ${HEADING}`);
+  await expect.poll(() => heading(page)).toBe("What this covers");
+  expect(page.url()).toContain("authors.val.ts");
+
+  await toast(page).getByRole("button", { name: "Show" }).click();
+  await expect(page.locator("[data-val-undoable] input").first()).toHaveValue(
+    "What this covers",
+  );
+});
+
+test.describe("on a phone", () => {
+  for (const width of [320, 390]) {
+    test(`Undo is in the bar and Redo behind the caret, at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 760 });
+      await openStudio(page, `/val/~${SECTION}`);
+      await editHeading(page);
+      await page.getByRole("button", { name: `Undo: ${HEADING}` }).click();
+      await expect.poll(() => heading(page)).toBe("What this covers");
+
+      const account = page.getByRole("button", { name: /^Account/ });
+      const box = await account.boundingBox();
+      expect(box === null ? Infinity : box.x + box.width).toBeLessThan(width);
+
+      await page
+        .getByRole("button", { name: "More for these changes" })
+        .click();
+      await page.getByRole("button", { name: `Redo ${HEADING}` }).click();
+      await expect.poll(() => heading(page)).toBe("What this covers one");
+    });
+  }
 });

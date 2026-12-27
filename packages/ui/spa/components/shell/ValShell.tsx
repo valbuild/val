@@ -183,6 +183,7 @@ import { useAllValidationErrors } from "../ValErrorProvider";
 import { AIChatSurface } from "../AIChatSurface";
 import { useAIChatActions, useInsertFieldRef } from "../AIChatActionsContext";
 import { useUndoShortcut } from "../useUndoShortcut";
+import { renderUndoControls } from "./UndoControls";
 import { useValSystem } from "../../stores/react/SystemContext";
 import { useProjectLocales } from "../../hooks/useProjectLocales";
 import { useStudioSettings } from "../../hooks/useStudioSettings";
@@ -2293,6 +2294,7 @@ const ValShellBody = memo(function ValShellBody({
                 notice={editorNotice}
                 floatingNotices={floatingNotices}
                 renderPlanStatus={planStatus}
+                renderUndo={renderUndoControls}
                 statusNotice={remoteFilesStatusNotice}
                 publishSlot={
                   demo !== null ? <DemoPublishButton /> : <PublishButton />
