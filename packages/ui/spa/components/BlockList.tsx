@@ -407,82 +407,95 @@ function ArrayBlockList({
     item: { path: SourcePath; id: number },
     index: number,
     isOverlay: boolean,
-  ) => (
-    <LocaleFiltered key={item.id} path={item.path}>
-      <SortableBlockRow
-        id={item.id}
-        onInsertAbove={
-          readonly || isOverlay ? undefined : () => insertAt(index)
-        }
-        onInsertBelow={
-          readonly || isOverlay || index !== items.length - 1
-            ? undefined
-            : () => insertAt(index + 1)
-        }
-        path={item.path}
-        label={{ kind: "index", index, count: items.length }}
-        itemSchema={schema.item}
-        isInline={isInlineRender(schema)}
-        depth={depth}
-        readonly={readonly}
-        onNavigate={(p) => navigate(p)}
-        arrayActions={
-          // Readonly means readonly: with the menu still rendered, Delete and
-          // Duplicate stayed live and wrote patches even though the grip and
-          // every field were disabled.
-          readonly || isOverlay
-            ? undefined
-            : {
-                ...menuLifecycle,
-                onInsertAbove: () => insertAt(index),
-                onInsertBelow: () => insertAt(index + 1),
-                onMove: (to) => moveTo(index, to),
-                onDelete: () => {
-                  // Focus goes to the number of the row that takes its
-                  // place (or the new last one), not back to a trigger
-                  // whose row may be gone.
-                  if (items.length > 1) {
-                    pendingFocus.current = {
-                      index: Math.min(index, items.length - 2),
-                      target: "position",
-                    };
-                  }
-                  addPatch(
-                    [
-                      {
-                        op: "remove",
-                        path: patchPath.concat(
-                          index.toString(),
-                        ) as array.NonEmptyArray<string>,
-                      },
-                    ],
-                    type,
-                  );
-                },
-                onDuplicate: () => {
-                  if (
-                    "data" in sourceAtPath &&
-                    sourceAtPath.data &&
-                    Array.isArray(sourceAtPath.data)
-                  ) {
+  ) =>
+    schema.item.hidden === true ? (
+      // A hidden item is not drawn; one hidden from this person by a
+      // permission, only while an unpublished change is in it (`StagedField`).
+      isHiddenByAccess(schema.item) ? (
+        <StagedField
+          key={item.id}
+          label={`#${index + 1}`}
+          path={item.path}
+          schema={schema.item}
+          compact
+        />
+      ) : null
+    ) : (
+      <LocaleFiltered key={item.id} path={item.path}>
+        <SortableBlockRow
+          id={item.id}
+          onInsertAbove={
+            readonly || isOverlay ? undefined : () => insertAt(index)
+          }
+          onInsertBelow={
+            readonly || isOverlay || index !== items.length - 1
+              ? undefined
+              : () => insertAt(index + 1)
+          }
+          path={item.path}
+          label={{ kind: "index", index, count: items.length }}
+          itemSchema={schema.item}
+          isInline={isInlineRender(schema)}
+          depth={depth}
+          readonly={readonly}
+          onNavigate={(p) => navigate(p)}
+          arrayActions={
+            // Readonly means readonly: with the menu still rendered, Delete and
+            // Duplicate stayed live and wrote patches even though the grip and
+            // every field were disabled.
+            readonly || isOverlay
+              ? undefined
+              : {
+                  ...menuLifecycle,
+                  onInsertAbove: () => insertAt(index),
+                  onInsertBelow: () => insertAt(index + 1),
+                  onMove: (to) => moveTo(index, to),
+                  onDelete: () => {
+                    // Focus goes to the number of the row that takes its
+                    // place (or the new last one), not back to a trigger
+                    // whose row may be gone.
+                    if (items.length > 1) {
+                      pendingFocus.current = {
+                        index: Math.min(index, items.length - 2),
+                        target: "position",
+                      };
+                    }
                     addPatch(
                       [
                         {
-                          op: "add",
-                          path: patchPath.concat(index.toString()),
-                          value: (sourceAtPath.data[index] ??
-                            null) as JSONValue,
+                          op: "remove",
+                          path: patchPath.concat(
+                            index.toString(),
+                          ) as array.NonEmptyArray<string>,
                         },
                       ],
                       type,
                     );
-                  }
-                },
-              }
-        }
-      />
-    </LocaleFiltered>
-  );
+                  },
+                  onDuplicate: () => {
+                    if (
+                      "data" in sourceAtPath &&
+                      sourceAtPath.data &&
+                      Array.isArray(sourceAtPath.data)
+                    ) {
+                      addPatch(
+                        [
+                          {
+                            op: "add",
+                            path: patchPath.concat(index.toString()),
+                            value: (sourceAtPath.data[index] ??
+                              null) as JSONValue,
+                          },
+                        ],
+                        type,
+                      );
+                    }
+                  },
+                }
+          }
+        />
+      </LocaleFiltered>
+    );
 
   return (
     <div
@@ -669,7 +682,10 @@ function SortableBlockRow({
   return (
     <BlockRow
       {...props}
-      readonly={readonly}
+      // Moving a row is the list's to allow; what is IN the row is also the
+      // item's own, as in `RecordBlockList`. A headered row (an object, a
+      // union) hands this to its fields, which lost an item's `.readonly()`.
+      readonly={readonly === true || props.itemSchema.readonly === true}
       sortable={{
         handleProps: { ...attributes, ...listeners },
         setNodeRef,
@@ -1579,6 +1595,9 @@ function RowSummary({
 }) {
   const preview = useRefPreview(path);
   const sourceAtPath = useSourceAtPath(path);
+  const schemaAtPath = useSchemaAtPath(path);
+  const rowSchema =
+    schemaAtPath.status === "success" ? schemaAtPath.data : undefined;
   const source =
     "data" in sourceAtPath && sourceAtPath.data !== undefined
       ? sourceAtPath.data
@@ -1600,10 +1619,10 @@ function RowSummary({
       return preview.title;
     }
     if (source !== undefined) {
-      return firstStringOf(source, unionKey);
+      return firstStringOf(source, unionKey, rowSchema);
     }
     return null;
-  }, [preview, source, unionKey]);
+  }, [preview, source, unionKey, rowSchema]);
   return (
     <>
       {tag !== null && (
@@ -1630,14 +1649,29 @@ function RowSummary({
  * schema has no `preview`. Skips the keys that are structure rather than
  * content: a union's discriminator (whatever it is called), and a rich text
  * node's `tag`, which would otherwise title a whole text block "p".
+ *
+ * And what is hidden: walked alongside the schema where there is one, so a
+ * `.hidden()` field -- a technical id, or one hidden from this person by a
+ * permission -- never becomes the title of the row it is hidden in.
  */
-function firstStringOf(source: Json, unionKey?: string): string | null {
+function firstStringOf(
+  source: Json,
+  unionKey?: string,
+  schema?: SerializedSchema,
+): string | null {
+  if (schema?.hidden === true) {
+    return null;
+  }
   if (typeof source === "string") {
     return source;
   }
   if (Array.isArray(source)) {
+    const itemSchema =
+      schema?.type === "array" || schema?.type === "record"
+        ? schema.item
+        : undefined;
     for (const item of source) {
-      const found = firstStringOf(item);
+      const found = firstStringOf(item, undefined, itemSchema);
       if (found !== null) {
         return found;
       }
@@ -1645,25 +1679,61 @@ function firstStringOf(source: Json, unionKey?: string): string | null {
     return null;
   }
   if (source !== null && typeof source === "object") {
+    const fields = fieldSchemasOf(schema, source);
     for (const [key, value] of Object.entries(source)) {
       if (
         key === "type" ||
         key === "_type" ||
         key === "tag" ||
-        key === unionKey
+        key === unionKey ||
+        (schema?.type === "discriminated-union" && key === schema.key)
       ) {
         continue;
       }
       if (value === undefined) {
         continue;
       }
-      const found = firstStringOf(value);
+      const found = firstStringOf(
+        value,
+        undefined,
+        fields === null ? undefined : fields(key),
+      );
       if (found !== null) {
         return found;
       }
     }
   }
   return null;
+}
+
+/**
+ * The schema of each field of an object-shaped source, or `null` where the
+ * walk goes on without one (rich text, an unknown shape). A record's entries
+ * are its item; a union's fields are the variant its source names.
+ */
+function fieldSchemasOf(
+  schema: SerializedSchema | undefined,
+  source: object,
+): ((key: string) => SerializedSchema | undefined) | null {
+  if (schema === undefined) {
+    return null;
+  }
+  switch (schema.type) {
+    case "object":
+      return (key) => schema.items[key];
+    case "record":
+      return () => schema.item;
+    case "discriminated-union": {
+      const tag: unknown = Reflect.get(source, schema.key);
+      const variant = schema.items.find((item) => {
+        const literal = item.items[schema.key];
+        return literal?.type === "literal" && literal.value === tag;
+      });
+      return variant === undefined ? null : (key) => variant.items[key];
+    }
+    default:
+      return null;
+  }
 }
 
 const MENU_ITEM =

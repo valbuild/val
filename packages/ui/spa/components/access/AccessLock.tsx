@@ -17,17 +17,7 @@ import { RequestAccessForm } from "./RequestAccess";
 import { askFor } from "./requests";
 import { permissionLabel } from "./AccessSettingsFields";
 import { useWhoCanGrant, whoCanGiveIt } from "./whoCanGrant";
-
-/**
- * Writing where you are: the site, a proposal, the settings. A field
- * read-only for one of these is read-only with every field on the page, and
- * the page says so once (`PageAccessNote`) rather than every field again.
- */
-const WHERE_YOU_ARE = new Set([
-  "val:main:write",
-  "val:proposal:write",
-  "val:settings:write",
-]);
+import { WRITE_WHERE_YOU_ARE } from "../../utils/lockedErrors";
 
 /**
  * The permissions that would let this person change a field, or `null` where
@@ -42,7 +32,7 @@ export function lockedBy(schema: SerializedSchema): string[] | null {
     return null;
   }
   // Where you are is the page's to say; the lock names the field's own.
-  const own = schema.readonlyUnless.filter((p) => !WHERE_YOU_ARE.has(p));
+  const own = schema.readonlyUnless.filter((p) => !WRITE_WHERE_YOU_ARE.has(p));
   return own.length === 0 ? null : own;
 }
 

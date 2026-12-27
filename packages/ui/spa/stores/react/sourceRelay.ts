@@ -171,6 +171,12 @@ export function emitModuleSource(
   if (source === undefined) {
     return Promise.resolve();
   }
+  const own = system.sourceStore.contentOf(moduleFilePath)?.source;
+  if (own !== undefined && Internal.isExternal(own)) {
+    // The page reads an external record from its server, edits included. What
+    // the Studio has of it is the entries somebody opened, never the record.
+    return Promise.resolve();
+  }
   /**
    * The entries whose content in the editor's view is not what the
    * receiver's bundle has (`SourceStore.entriesToRelay`): every entry the

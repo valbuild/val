@@ -470,9 +470,10 @@ import { s } from "./val.config";
 s.string().nullable(); // <- Schema<string | null>
 ```
 
-`.nullable()` can go before or after `.validate(...)` — a validator declared on
-either side of it is kept, and runs on `null` too, so the validator decides for
-itself what an unset value means:
+`.nullable()` can go before or after `.validate(...)`, and the order decides
+whether the validator is asked about `null`. Declared before `.nullable()`, it is
+skipped when the value is `null`. Declared after, it is called with `null` and
+decides what an unset value means:
 
 ```ts
 s.string()
@@ -1454,20 +1455,20 @@ s.string().validate((val) => {
 ```
 
 `.validate(...)` and `.nullable()` can be written in either order: the validator
-is carried through the copy `.nullable()` makes. On a nullable schema the value
-reaching the validator can be `null`, and it is handed over rather than skipped —
-so a validator declared **before** the `.nullable()` has to guard for it, since
-its argument is still typed as non-null there:
+is called with exactly the values its argument is typed for. Declared **before**
+the `.nullable()`, it is skipped when the value is `null`. Declared **after**, it
+is called with `null`, so put a rule about `null` there:
 
 ```ts
+// `val` is a `string`: not called when the value is null
 s.string()
-  .validate((val) => (val !== null && val.length > 80 ? "Too long" : false))
+  .validate((val) => (val.length > 80 ? "Too long" : false))
   .nullable();
 
-// Declared after, and the argument is typed `string | null`:
+// `val` is `string | null`: called when the value is null
 s.string()
   .nullable()
-  .validate((val) => (val !== null && val.length > 80 ? "Too long" : false));
+  .validate((val) => (val === null ? "Please fill this in" : false));
 ```
 
 Not every modifier is order-free, though: a record's `.jsonValues()` changes the

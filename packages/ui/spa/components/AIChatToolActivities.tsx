@@ -41,6 +41,7 @@ import {
 } from "./CodeModeRequestCard";
 import { useCodeModeNoAccess } from "./access/codeModeAccess";
 import { GuideRequestCard } from "./GuideRequestCard";
+import { OfferCard, type OfferRequest } from "./OfferCard";
 import type { GuideRequest } from "./shell/assistantGuide";
 
 /** What a `show_guide` card's buttons do, by tool call. */
@@ -89,6 +90,12 @@ export type ToolActivity = {
    */
   guideRequest?: GuideRequest;
   /**
+   * `start_tour` with an offer, or `offer_sketchpad`: two answers for the
+   * person, which the turn waits on. See `OfferCard`. Its buttons go
+   * through `GuideCardActions`: start is yes, decline is no.
+   */
+  offer?: OfferRequest;
+  /**
    * The model is still writing this call: it has not reached the Studio yet,
    * and nothing runs. A row for it all the same, because a call that writes a
    * file takes the model many seconds to write. Cleared when the call comes;
@@ -134,7 +141,10 @@ export function isWaitingOnPerson(activity: ToolActivity): boolean {
     (activity.codeModeRequest !== undefined &&
       activity.status === "pending" &&
       (activity.codeModeRequest.state === "asking" ||
-        activity.codeModeRequest.state === "turning-on"))
+        activity.codeModeRequest.state === "turning-on")) ||
+    (activity.offer !== undefined &&
+      activity.status === "pending" &&
+      activity.offer.state === "asking")
   );
 }
 
@@ -424,8 +434,10 @@ export function ToolActivities({
     (a) =>
       a.questions === undefined &&
       a.codeModeRequest === undefined &&
-      a.guideRequest === undefined,
+      a.guideRequest === undefined &&
+      a.offer === undefined,
   );
+  const offers = activities.filter((a) => a.offer !== undefined);
   const guideRequests = activities.filter((a) => a.guideRequest !== undefined);
   const questions = activities.filter((a) => a.questions !== undefined);
   const codeModeRequests = activities.filter(
@@ -496,6 +508,16 @@ export function ToolActivities({
             onStart={() => guideActions?.start(activity.toolCallId)}
             onDecline={() => guideActions?.decline(activity.toolCallId)}
             onStop={() => guideActions?.stop(activity.toolCallId)}
+          />
+        ) : null,
+      )}
+      {offers.map((activity) =>
+        activity.offer !== undefined ? (
+          <OfferCard
+            key={activity.toolCallId}
+            request={activity.offer}
+            onAccept={() => guideActions?.start(activity.toolCallId)}
+            onDecline={() => guideActions?.decline(activity.toolCallId)}
           />
         ) : null,
       )}

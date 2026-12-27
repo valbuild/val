@@ -3,6 +3,7 @@ import {
   CustomValidateFunction,
   Schema,
   SchemaAssertResult,
+  customValidatorsOfNullable,
 } from ".";
 import { ItemPreviewInput, PreviewItem } from "../preview";
 import { SourcePath } from "../val";
@@ -124,6 +125,10 @@ export class EnumSchema<Src extends string | null> extends Schema<Src> {
    * value is fine, or a STRING with the message to show when it is not. Call it
    * more than once to add more rules — they all run, and every message is
    * reported.
+   *
+   * On a nullable field the order matters: declared before `.nullable()`, the
+   * function is skipped when the value is `null`; declared after it, it is
+   * called with `null`.
    *
    * Validation runs in the Studio as you type, in `npx val validate` and before a
    * publish.
@@ -384,7 +389,7 @@ export class EnumSchema<Src extends string | null> extends Schema<Src> {
     return new EnumSchema<Src | null>(
       this.values,
       true,
-      this.customValidateFunctions as CustomValidateFunction<Src | null>[],
+      customValidatorsOfNullable(this.customValidateFunctions, this.opt),
       this.isReadonly,
       this.isHidden,
       this.description,

@@ -16,6 +16,7 @@ const basePatches = (authorId: string): PendingPatch[] => [
     isPending: true,
     createdAt: "2025-03-24T11:45:00Z",
     authorId,
+    sessionId: null,
     isCommitted: undefined,
   },
   {
@@ -24,6 +25,7 @@ const basePatches = (authorId: string): PendingPatch[] => [
     isPending: true,
     createdAt: "2025-03-24T11:30:00Z",
     authorId,
+    sessionId: null,
     isCommitted: undefined,
   },
 ];
@@ -122,6 +124,7 @@ const manyPatches = (authorId: string): PendingPatch[] =>
     isPending: true,
     createdAt: new Date(now.getTime() - i * 5 * 60 * 1000).toISOString(),
     authorId,
+    sessionId: null,
     isCommitted: undefined,
   }));
 

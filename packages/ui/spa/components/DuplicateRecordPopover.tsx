@@ -16,6 +16,8 @@ import {
 } from "./designSystem/tooltip";
 import { RouteForm } from "./RouteForm";
 import { RenameRecordKeyForm } from "./RenameRecordKeyForm";
+import { useNewKeyCheck } from "../hooks/useExternalRecords";
+import { NewKeyRefused } from "./NewKeyRefused";
 import { useDuplicateRecordEntry } from "./useDuplicateRecordEntry";
 
 /**
@@ -79,7 +81,8 @@ export function DuplicateRecordPopover({
       : null;
   const description = keyDescription ?? record?.key?.description;
 
-  const onSubmit = useCallback(
+  const keyCheck = useNewKeyCheck(parentPath);
+  const duplicateAs = useCallback(
     (key: string) => {
       setOpen(false);
       void duplicate({
@@ -92,6 +95,8 @@ export function DuplicateRecordPopover({
     },
     [duplicate, parentPath, defaultValue, record, onComplete],
   );
+  const onSubmit = (key: string) =>
+    keyCheck.whenFree(key, () => duplicateAs(key));
 
   // No record, no keys to choose between and nothing to copy into. Every
   // rendered case has one; bailing out beats offering a button that cannot
@@ -159,6 +164,7 @@ export function DuplicateRecordPopover({
             />
           </>
         )}
+        <NewKeyRefused message={keyCheck.message} />
       </PopoverContent>
     </Popover>
   );

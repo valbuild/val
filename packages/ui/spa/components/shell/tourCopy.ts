@@ -108,3 +108,62 @@ export const TOUR_COPY: Record<TourStepId, TourText> = {
     body: "Quick actions keeps the tour (on a phone, your account does), so you can run it again or hand it to whoever edits next.",
   },
 };
+
+/**
+ * The editing tour's words (`editingTour.ts`): five steps and a closing
+ * card, offered to someone whose site was just made, or who asked how
+ * editing works. Fixed: the assistant decides when to offer it and where
+ * to start, never what it says.
+ *
+ * `preview` names the person's own heading where the page has one
+ * (`previewWithHeading`); the plain wording is the fallback.
+ */
+export const EDITING_TOUR_COPY = {
+  preview: {
+    title: "Edit right on the page",
+    body: "Click any text or image on the page to edit it.",
+  },
+  previewWithHeading: (heading: string): TourText => ({
+    title: "Edit right on the page",
+    body: `Click your heading “${heading}” to edit it, or any other text or image.`,
+  }),
+  fields: {
+    title: "The same content, as a form",
+    body: "What you click on the page is here too, as fields. Use whichever is easier.",
+  },
+  proposal: {
+    title: "Your changes are safe here",
+    body: "The frame around the Studio means you are in a proposal: your changes are kept here and are not live yet.",
+  },
+  /** The same step on the site itself, where there is no frame. */
+  draftsOnSite: {
+    title: "Your changes are safe here",
+    body: "What you change is a draft: it waits in Review, and is not live until you publish it.",
+  },
+  /** And on a developer's machine, where there is nothing to publish to. */
+  draftsLocally: {
+    title: "Your changes are safe here",
+    body: "What you change is a draft: it waits in Review until you save it to your project.",
+  },
+  assistant: {
+    title: "Ask for changes in plain words",
+    body: "Tell the assistant what you want, like “make the opening hours easier to find”, and it makes the change.",
+  },
+  assistantWithSketchpad: {
+    title: "Ask for changes in plain words",
+    body: "Tell the assistant what you want and it makes the change. The Sketchpad beside it is where you plan a page together.",
+  },
+  publish: {
+    title: "Publish makes it live",
+    body: "When you are happy with how it looks, this puts your changes on the site.",
+  },
+  /** Locally the button says Save, and writes files (`TOUR_COPY.save`). */
+  save: {
+    title: "Save writes it to your project",
+    body: "When you are happy with how it looks, this writes your changes to the project's files.",
+  },
+  sketch: {
+    title: "Write a page together",
+    body: "When you want to write a page together, ask me and we'll sketch it first.",
+  },
+} satisfies Record<string, TourText | ((heading: string) => TourText)>;

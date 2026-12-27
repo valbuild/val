@@ -164,6 +164,11 @@ const GetApplicablePatches = z.object({
       patch: Patch.nullable(),
       patchId: z.string(),
       authorId: z.string().nullable(),
+      /*
+       * The chat that made it, as `POST /patches` was told. Optional: a
+       * content service that does not return it leaves it unknown.
+       */
+      sessionId: z.string().nullable().optional(),
       baseSha: z.string(),
       createdAt: z.string(),
       applied: z
@@ -2585,6 +2590,7 @@ export class ValOpsHttp extends ValOps {
         baseSha: BaseSha;
         createdAt: string;
         authorId: AuthorId | null;
+        sessionId?: string | null;
         appliedAt: {
           commitSha: CommitSha;
         } | null;
@@ -2611,6 +2617,9 @@ export class ValOpsHttp extends ValOps {
           for (const patchesRes of data.patches) {
             patches.push({
               authorId: patchesRes.authorId as AuthorId,
+              ...(patchesRes.sessionId !== undefined
+                ? { sessionId: patchesRes.sessionId }
+                : {}),
               createdAt: patchesRes.createdAt,
               patchId: patchesRes.patchId as PatchId,
               path: patchesRes.path as ModuleFilePath,

@@ -7,6 +7,6 @@ const schema = s
       body: s.string(),
     }),
   )
-  .external("posts");
+  .external("posts", "public");
 
 export default c.define("/content/posts.val.ts", schema, c.external());

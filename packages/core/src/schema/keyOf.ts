@@ -4,10 +4,12 @@ import {
   Schema,
   SchemaAssertResult,
   SerializedSchema,
-} from "../schema";
+  customValidatorsOfNullable,
+} from ".";
 import { ValModuleBrand } from "../module";
 import { GenericSelector, GetSchema } from "../selector";
 import { Source, SourceObject } from "../source";
+import { ExternalRecordSrc } from "../source/external";
 import { SourcePath, getValPath } from "../val";
 import {
   ValidationError,
@@ -58,21 +60,29 @@ type SerializedRefSchema =
       opt?: boolean | undefined;
     };
 
-type KeyOfSelector<Sel extends GenericSelector<SourceObject>> =
+/**
+ * What `s.keyOf(...)` can point into: a module with entries or fields, or an
+ * `.external()` record, whose Source is a marker and not an object of entries.
+ */
+type KeyOfTarget = SourceObject | ExternalRecordSrc;
+
+type KeyOfSelector<Sel extends GenericSelector<KeyOfTarget>> =
   Sel extends GenericSelector<infer S>
-    ? S extends readonly Source[]
-      ? number
-      : S extends SourceObject
-        ? string extends keyof S
-          ? RawString
-          : keyof S
-        : S extends Record<string, Source> // do we need record?
-          ? RawString
-          : never
+    ? S extends ExternalRecordSrc
+      ? RawString
+      : S extends readonly Source[]
+        ? number
+        : S extends SourceObject
+          ? string extends keyof S
+            ? RawString
+            : keyof S
+          : S extends Record<string, Source> // do we need record?
+            ? RawString
+            : never
     : never;
 
 export class KeyOfSchema<
-  Sel extends GenericSelector<SourceObject>,
+  Sel extends GenericSelector<KeyOfTarget>,
   Src extends KeyOfSelector<Sel> | null,
 > extends Schema<Src> {
   constructor(
@@ -131,6 +141,10 @@ export class KeyOfSchema<
    *
    * Write the check as a ternary, not as `ok || "message"`: that returns `true`
    * when the value is fine, and `true` is not one of the two answers.
+   *
+   * On a nullable field the order matters: declared before `.nullable()`, the
+   * function is skipped when the value is `null`; declared after it, it is
+   * called with `null`.
    *
    * Validation runs in the Studio as you type, in `npx val validate` and
    * before a publish.
@@ -360,7 +374,7 @@ export class KeyOfSchema<
       this.schema,
       this.sourcePath,
       true,
-      this.customValidateFunctions as CustomValidateFunction<Src | null>[],
+      customValidatorsOfNullable(this.customValidateFunctions, this.opt),
       this.isReadonly,
       this.isHidden,
       this.description,
@@ -524,7 +538,7 @@ export class KeyOfSchema<
 }
 
 export const keyOf = <
-  Src extends GenericSelector<SourceObject> & ValModuleBrand, // ValModuleBrand enforces call site to pass in a val module - selectors are not allowed. The reason is that this should make it easier to patch. We might be able to relax this constraint in the future
+  Src extends GenericSelector<KeyOfTarget> & ValModuleBrand, // ValModuleBrand enforces call site to pass in a val module - selectors are not allowed. The reason is that this should make it easier to patch. We might be able to relax this constraint in the future
 >(
   valModule: Src,
 ): KeyOfSchema<Src, KeyOfSelector<Src>> => {

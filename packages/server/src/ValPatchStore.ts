@@ -17,6 +17,11 @@ export type StoredPatch = {
   path: ModuleFilePath;
   patch: Patch;
   authorId: AuthorId | null;
+  /**
+   * The assistant chat that wrote it. Optional so that a store written before
+   * it existed -- or a durable one that does not keep it -- still conforms.
+   */
+  sessionId?: string | null;
   createdAt: string;
   baseSha: BaseSha;
 };

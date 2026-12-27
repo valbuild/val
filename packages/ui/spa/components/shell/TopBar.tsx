@@ -8,7 +8,6 @@ import {
   GitCompare,
   History,
   Link2,
-  Lock,
   LucideIcon,
   Menu,
   PanelRight,
@@ -26,7 +25,6 @@ import {
   ReactNode,
   useCallback,
   useEffect,
-  useId,
   useRef,
   useState,
 } from "react";
@@ -148,13 +146,6 @@ export type TopBarSketchpad = {
 
 export type TopBarProps = {
   breakpoint: ShellBreakpoint;
-  /**
-   * Setup mode, while the first version is built (`hooks/setupMode.ts`):
-   * the bar stays neutral -- no proposal colour, no switcher, no code mode,
-   * which mean nothing yet to someone new -- and Publish is locked, saying
-   * why. Once it is done, the bar is the proposal's.
-   */
-  firstVersionBuilding?: boolean;
   projectName: string;
   /**
    * The project's page in Val Build. Absent leaves the name as a label — see
@@ -382,15 +373,9 @@ export function TopBar({
   aiEnabled = false,
   sketchpad,
   previewHref,
-  proposals: proposalsIn,
+  proposals,
   planStatus,
-  firstVersionBuilding = false,
 }: TopBarProps) {
-  /*
-   * While the first version is built the bar shows none of the proposal:
-   * where you are is the site being made, and Publish waits for it.
-   */
-  const proposals = firstVersionBuilding ? undefined : proposalsIn;
   const proposalLocation =
     proposals?.location.kind === "proposal" ? proposals.location : null;
   /*
@@ -527,16 +512,19 @@ export function TopBar({
           )}
         </>
       )}
+      {/* The editing tour's target, as the switcher above a phone is. */}
       {layout === "phone" && proposals !== undefined && (
-        <ProposalLocationChip
-          location={proposals.location}
-          problem={(proposals.previewProblem ?? null) !== null}
-          open={openPanel === "proposals"}
-          onClick={() => onTogglePanel("proposals")}
-          busy={
-            proposals.loading === true || (proposals.leaving ?? null) !== null
-          }
-        />
+        <span data-val-tour="proposal" className="inline-flex shrink-0">
+          <ProposalLocationChip
+            location={proposals.location}
+            problem={(proposals.previewProblem ?? null) !== null}
+            open={openPanel === "proposals"}
+            onClick={() => onTogglePanel("proposals")}
+            busy={
+              proposals.loading === true || (proposals.leaving ?? null) !== null
+            }
+          />
+        </span>
       )}
       {/* On a phone Search sits on the right, beside the account. */}
       {layout === "phone" && <div className="flex-1" />}
@@ -545,7 +533,12 @@ export function TopBar({
       {layout === "centered" && (
         <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5">
           {planStatus}
-          {switcher}
+          {/* Where you are: the editing tour's "Your proposal" points here. */}
+          {switcher && (
+            <span data-val-tour="proposal" className="inline-flex min-w-0">
+              {switcher}
+            </span>
+          )}
           {proposals?.codeMode !== undefined && (
             <CodeModeButton
               location={proposals.location}
@@ -607,9 +600,7 @@ export function TopBar({
               </span>
             )}
             <span data-val-tour="publish" className="inline-flex">
-              {firstVersionBuilding ? (
-                <FirstVersionPublishButton />
-              ) : inProposal !== null ? (
+              {inProposal !== null ? (
                 // In a proposal, Save -- then Publish -- is where Publish is
                 // on the site.
                 inProposal.action
@@ -1148,7 +1139,15 @@ function BarDivider() {
 }
 
 /**
- * Review, first of the three actions and to the left of Preview.
+ * Review, first of the three actions and to the left of Preview: its icon, and
+ * a badge with the number of changes.
+ *
+ * With nothing pending at all it is there but disabled, and says why when
+ * hovered: there is nothing to review, and a button that opens a page saying
+ * so is a click spent learning what the bar could have said. `aria-disabled`
+ * rather than `disabled`, so it stays focusable and in the accessibility tree
+ * with its name -- the question "is anything of mine unpublished?" is still
+ * answered from the bar, by a dimmed button -- and so its tooltip still shows.
  *
  * Offered whether or not anything is pending. It used to be `invisible` with
  * nothing queued — present in the layout so the bar would not reflow, but
@@ -1171,7 +1170,9 @@ function BarDivider() {
  * that is always there holds the space by being there.
  *
  * The badge shows `reviewCount`, which is the pending patch count zeroed when
- * all of it has been reverted. In that case the button stays — the review view
+ * all of it has been reverted, or, in a proposal, what the proposal changes
+ * against the site -- which a saved proposal still does with nothing pending,
+ * so either count keeps the button enabled. All reverted, the button stays — the review view
  * is where Discard lives, and Publish is disabled until it is used, so removing
  * the only route to it would strand the editor — but it carries no number,
  * because the honest number is zero and a "0" badge reads as a bug.
@@ -1186,31 +1187,41 @@ function ReviewButton({
   reviewCount?: number;
 }) {
   if (!onCompare) return null;
-  const hasWork = pendingChanges > 0;
-  const showCount = hasWork && reviewCount !== undefined && reviewCount > 0;
+  const toReview = reviewCount ?? 0;
+  const hasWork = pendingChanges > 0 || toReview > 0;
+  const showCount = toReview > 0;
   return (
     <button
       type="button"
-      onClick={onCompare}
+      // Everything reverted is still work: Discard lives in review, so only
+      // nothing pending at all disables it. See above.
+      onClick={hasWork ? onCompare : undefined}
+      aria-disabled={hasWork ? undefined : true}
+      title={
+        hasWork
+          ? "Review what publishing would change"
+          : "Nothing to review: everything is published"
+      }
       data-val-tour="review"
       aria-label={
         showCount
-          ? `Review ${reviewCount} ${reviewCount === 1 ? "change" : "changes"}`
+          ? `Review ${toReview} ${toReview === 1 ? "change" : "changes"}`
           : "Review changes"
       }
       className={cn(
-        "relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md shrink-0",
-        "text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary",
+        "relative grid place-items-center w-8 h-8 rounded-md shrink-0",
+        hasWork
+          ? "text-fg-secondary hover:bg-bg-float-raised hover:text-fg-primary"
+          : "cursor-default text-fg-disabled",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus",
       )}
     >
       <GitCompare size={15} />
-      <span className="text-[0.8125rem]">Review</span>
       {showCount && (
         // The notification bell's badge, to the pixel: two counters in one bar
         // that are shaped differently read as two different kinds of thing.
         <span className="absolute -top-0.5 -right-0.5 min-w-[1rem] h-4 px-1 grid place-items-center rounded-full bg-fg-primary text-bg-float text-[0.625rem] font-semibold tabular-nums">
-          {reviewCount > 9 ? "9+" : reviewCount}
+          {toReview > 9 ? "9+" : toReview}
         </span>
       )}
     </button>
@@ -1404,36 +1415,4 @@ function SearchTrigger({
 
 function isMobileBreakpoint(breakpoint: ShellBreakpoint): boolean {
   return breakpoint === "mobile";
-}
-
-/**
- * Publish while the first version is built: there, so the person knows
- * where it will be, and locked, saying when it opens.
- */
-export const FIRST_VERSION_PUBLISH_NOTE =
-  "Publish opens when the first version is done.";
-
-function FirstVersionPublishButton() {
-  const noteId = useId();
-  return (
-    <span className="group relative inline-flex">
-      <button
-        type="button"
-        // Not `disabled`: it stays focusable, so the note can be read.
-        aria-disabled="true"
-        aria-describedby={noteId}
-        className="inline-flex h-8 shrink-0 cursor-not-allowed items-center gap-1.5 rounded-md border border-border-float bg-bg-disabled px-3 text-xs font-medium text-fg-disabled"
-      >
-        <Lock size={13} aria-hidden="true" />
-        Publish
-      </button>
-      <span
-        id={noteId}
-        role="tooltip"
-        className="pointer-events-none absolute right-0 top-10 z-overlay hidden w-60 rounded-md border border-border-float bg-bg-float-raised px-2.5 py-1.5 text-xs leading-snug text-fg-primary shadow-xl group-hover:block group-focus-within:block"
-      >
-        {FIRST_VERSION_PUBLISH_NOTE}
-      </span>
-    </span>
-  );
 }

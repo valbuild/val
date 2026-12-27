@@ -123,7 +123,7 @@ function isSkippableFixCode(fix: ValidationFix): boolean {
       // Same shape as `jsonValues:extract-entry` — an entry inlined in a
       // `.val.ts` that belongs elsewhere — and more emphatically not skippable.
       // Fixing it writes to a live store, which is why even the CLI does it only
-      // under `val external upload` and never under a blanket `--fix`. Surfacing
+      // by the app's developer, and never under a blanket `--fix`. Surfacing
       // it is the whole point: someone has to decide.
       return false;
     case "remote:rewrite-host":

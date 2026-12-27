@@ -16,6 +16,7 @@ import { Route as SiteIndexRouteImport } from './routes/_site.index'
 import { Route as SiteDashboardRouteImport } from './routes/_site.dashboard'
 import { Route as SiteLandingRouteImport } from './routes/_site.landing'
 import { Route as SiteLoginRouteImport } from './routes/_site.login'
+import { Route as SiteProductsRouteImport } from './routes/_site.products'
 import { Route as SiteShowcaseRouteImport } from './routes/_site.showcase'
 import { Route as ValIndexRouteImport } from './routes/val/index'
 import { Route as ValSplatRouteImport } from './routes/val/$'
@@ -60,6 +61,11 @@ const SiteLandingRoute = SiteLandingRouteImport.update({
 const SiteLoginRoute = SiteLoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => SiteRoute,
+} as any)
+const SiteProductsRoute = SiteProductsRouteImport.update({
+  id: '/products',
+  path: '/products',
   getParentRoute: () => SiteRoute,
 } as any)
 const SiteShowcaseRoute = SiteShowcaseRouteImport.update({
@@ -126,6 +132,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof SiteDashboardRoute
   '/landing': typeof SiteLandingRoute
   '/login': typeof SiteLoginRoute
+  '/products': typeof SiteProductsRoute
   '/showcase': typeof SiteShowcaseRoute
   '/val/$': typeof ValSplatRoute
   '/val/': typeof ValIndexRoute
@@ -143,6 +150,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof SiteDashboardRoute
   '/landing': typeof SiteLandingRoute
   '/login': typeof SiteLoginRoute
+  '/products': typeof SiteProductsRoute
   '/showcase': typeof SiteShowcaseRoute
   '/val/$': typeof ValSplatRoute
   '/': typeof SiteIndexRoute
@@ -164,6 +172,7 @@ export interface FileRoutesById {
   '/_site/dashboard': typeof SiteDashboardRoute
   '/_site/landing': typeof SiteLandingRoute
   '/_site/login': typeof SiteLoginRoute
+  '/_site/products': typeof SiteProductsRoute
   '/_site/showcase': typeof SiteShowcaseRoute
   '/val/$': typeof ValSplatRoute
   '/_site/': typeof SiteIndexRoute
@@ -186,6 +195,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/landing'
     | '/login'
+    | '/products'
     | '/showcase'
     | '/val/$'
     | '/val/'
@@ -203,6 +213,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/landing'
     | '/login'
+    | '/products'
     | '/showcase'
     | '/val/$'
     | '/'
@@ -223,6 +234,7 @@ export interface FileRouteTypes {
     | '/_site/dashboard'
     | '/_site/landing'
     | '/_site/login'
+    | '/_site/products'
     | '/_site/showcase'
     | '/val/$'
     | '/_site/'
@@ -293,6 +305,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof SiteLoginRouteImport
+      parentRoute: typeof SiteRoute
+    }
+    '/_site/products': {
+      id: '/_site/products'
+      path: '/products'
+      fullPath: '/products'
+      preLoaderRoute: typeof SiteProductsRouteImport
       parentRoute: typeof SiteRoute
     }
     '/_site/showcase': {
@@ -393,6 +412,7 @@ interface SiteRouteChildren {
   SiteDashboardRoute: typeof SiteDashboardRoute
   SiteLandingRoute: typeof SiteLandingRoute
   SiteLoginRoute: typeof SiteLoginRoute
+  SiteProductsRoute: typeof SiteProductsRoute
   SiteShowcaseRoute: typeof SiteShowcaseRoute
   SiteIndexRoute: typeof SiteIndexRoute
   SiteBlogsBlogRoute: typeof SiteBlogsBlogRoute
@@ -408,6 +428,7 @@ const SiteRouteChildren: SiteRouteChildren = {
   SiteDashboardRoute: SiteDashboardRoute,
   SiteLandingRoute: SiteLandingRoute,
   SiteLoginRoute: SiteLoginRoute,
+  SiteProductsRoute: SiteProductsRoute,
   SiteShowcaseRoute: SiteShowcaseRoute,
   SiteIndexRoute: SiteIndexRoute,
   SiteBlogsBlogRoute: SiteBlogsBlogRoute,

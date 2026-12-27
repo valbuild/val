@@ -84,8 +84,10 @@ export function collectCustomValidateTargets(
       return;
     }
     if (source === null) {
-      // A nullable node that is null: the validator still applies (a user may
-      // reject null), so record the path, but do not descend.
+      // A nullable node that is null: a validator declared after `.nullable()`
+      // may reject null, so record the path, but do not descend. The serialized
+      // flag cannot tell which side it was declared on; the instance can, and
+      // skips the ones declared before (`customValidatorsOfNullable`).
       if (schema.customValidate === true) {
         paths.push(path);
       }

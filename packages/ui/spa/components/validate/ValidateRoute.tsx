@@ -2,7 +2,11 @@ import { ModuleFilePath, SourcePath, ValidationError } from "@valbuild/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnyField } from "../AnyField";
 import { FieldErrorsOwned } from "../FieldErrorsOwner";
-import { useAllValidationErrors } from "../ValErrorProvider";
+import {
+  useAllValidationErrors,
+  useValidationErrorsByLock,
+} from "../ValErrorProvider";
+import { LockedErrorNote } from "../access/LockedErrorNote";
 import { useSchemaAtPath, useSchemas } from "../ValFieldProvider";
 import { useClient, useDeletePatches, useSourceMode } from "../ValProvider";
 import { useNavigation, VAL_REVIEW_ROUTE } from "../ValRouter";
@@ -42,6 +46,13 @@ import { PENDING_CHANGES_DEADLINE_MS } from "../shell/PendingChangesGate";
 export function ValidateRoute() {
   const navigation = useNavigation();
   const ownErrors = useAllValidationErrors();
+  // The errors in fields this person cannot change: listed like the rest,
+  // with who can fix them in place of a field they could not type in.
+  const { locked } = useValidationErrorsByLock();
+  const lockedByPath = useMemo(
+    () => new Map(locked.map((entry) => [entry.path, entry])),
+    [locked],
+  );
   const schemas = useSchemas();
   const client = useClient();
   const val = useValSystem();
@@ -187,9 +198,19 @@ export function ValidateRoute() {
         ...group,
         rows: group.rows.map((row) => {
           const target = targets.get(row.id);
-          return target?.kind === "own"
-            ? { ...row, body: <OwnFieldBody sourcePath={target.sourcePath} /> }
-            : row;
+          if (target?.kind !== "own") {
+            return row;
+          }
+          const lockedHere = lockedByPath.get(target.sourcePath);
+          return {
+            ...row,
+            body:
+              lockedHere !== undefined ? (
+                <LockedErrorNote locked={lockedHere} />
+              ) : (
+                <OwnFieldBody sourcePath={target.sourcePath} />
+              ),
+          };
         }),
       }))}
       fullCheck={fullCheck}

@@ -789,28 +789,21 @@
 .val-build-seg[data-state="done"] {
   background: #38cd98;
 }
-.val-build-seg[data-state="doing"]::after {
-  content: "";
+/* As full as what was done makes it: it moves on news, never by itself. */
+.val-build-fill {
   position: absolute;
-  inset: 0;
-  width: 45%;
+  inset: 0 auto 0 0;
   border-radius: inherit;
   background: #38cd98;
   opacity: 0.8;
-  animation: val-build-fill 2.4s ease-in-out infinite alternate;
-}
-@keyframes val-build-fill {
-  from {
-    width: 18%;
-  }
-  to {
-    width: 70%;
-  }
+  transition: width 600ms ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
-  .val-pulse::after,
-  .val-build-seg[data-state="doing"]::after {
+  .val-pulse::after {
     animation: none;
+  }
+  .val-build-fill {
+    transition: none;
   }
 }
 

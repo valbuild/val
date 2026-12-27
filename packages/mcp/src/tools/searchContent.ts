@@ -234,6 +234,11 @@ function selectModules(
 ): ModuleFilePath[] {
   return Object.keys(state.sources)
     .filter((moduleFilePath) => {
+      // Nothing of it to search: its entries are in the app's own store.
+      const schema = state.serializedSchemas[moduleFilePath as ModuleFilePath];
+      if (schema?.type === "record" && schema.external !== undefined) {
+        return false;
+      }
       if (include && !include.some((p) => minimatch(moduleFilePath, p))) {
         return false;
       }

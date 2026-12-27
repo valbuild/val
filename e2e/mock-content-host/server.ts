@@ -253,6 +253,8 @@ type MockPatch = {
   path: string;
   patch: unknown;
   authorId: string | null;
+  /** The assistant chat that wrote it, as `POST /patches` said. */
+  sessionId: string | null;
   baseSha: string;
   createdAt: string;
   parentPatchId: string | null;
@@ -423,12 +425,20 @@ type AiScriptStep =
    */
   | { type: "usage"; outputTokens: number; estimated?: boolean }
   /** The model thinking between two steps: nothing is sent for `ms`. */
-  | { type: "pause"; ms: number };
+  | { type: "pause"; ms: number }
+  /**
+   * The model still working until the test says go on (`mock.aiRelease`): a
+   * test that reloads or looks around in the middle of a turn does not have
+   * to guess how long that takes.
+   */
+  | { type: "hold"; name: string };
 
 type AiScript = {
   steps: AiScriptStep[];
   /** The assistant's closing message. */
   response?: string;
+  /** The turn ends with this error (`ai_error`) in place of an answer. */
+  fail?: string;
   /** The turn's exact output tokens, sent with `ai_response`. */
   outputTokens?: number;
 };
@@ -588,7 +598,7 @@ type MockTranscriptEntry =
       kind: "turn_ended";
       seq: number;
       turnId: string;
-      reason: "done" | "cancelled" | "disconnected";
+      reason: "done" | "cancelled" | "disconnected" | "error";
       outputTokens: number | null;
       elapsedMs: number;
     };
@@ -700,6 +710,33 @@ type State = {
   aiPrompts: RecordedPrompt[];
   /** Setups on val.build, by id: see {@link MockSetup}. */
   setups: Map<string, MockSetup>;
+  /**
+   * How many of the next `ai_setup_update`s never reach the service: not
+   * kept, and not answered. What a socket that dropped, or a content server
+   * restarting, looks like to the Studio.
+   */
+  setupUpdatesToLose: number;
+  /**
+   * The person's free AI, as `ai_get_credits` is answered: `null` for someone
+   * who does not run on it.
+   */
+  credits: unknown;
+  /** How long that answer takes. */
+  creditsDelayMs: number;
+  /**
+   * Relay a chat's turns to every other Studio, as home does to those that
+   * watch it (`ai_watched`), and answer a watch with whether one runs: see
+   * `watchSession`.
+   */
+  relayTurns: boolean;
+  /** The `hold`s a test has released, by name. */
+  aiReleased: Set<string>;
+  /**
+   * The person's editing tour, as home keeps it on their account
+   * (`ai_get_tour`, `ai_tour_update`); `false` for a content service that
+   * does not know the messages, which answers them with an error.
+   */
+  tour: { state: "completed" | "dismissed"; at: string } | null | false;
   /** Every tool call played, with the Studio's answer. */
   aiToolCalls: RecordedToolCall[];
   /**
@@ -728,6 +765,8 @@ type State = {
    * The canary could not be published (503)." Cleared once used.
    */
   failNextSeal: string | null;
+  /** The next `POST /commit` is answered 500 with this, and records nothing. */
+  failNextCommit: string | null;
   /**
    * Make the patch endpoints answer 500, as a content service that THROWS
    * does: `save` is `POST /patches`, `read` is `GET /applicable/patches`.
@@ -820,11 +859,18 @@ function emptyState(): State {
     proposalAddresses: new Map(),
     aiPrompts: [],
     setups: new Map(),
+    setupUpdatesToLose: 0,
+    credits: null,
+    creditsDelayMs: 0,
+    relayTurns: false,
+    aiReleased: new Set(),
+    tour: null,
     aiToolCalls: [],
     aiOffline: false,
     aiSessionSha256: true,
     publishJobsEnabled: false,
     failNextSeal: null,
+    failNextCommit: null,
     failPatches: { save: false, read: false },
     publishTokens: new Set(),
     publishRequests: new Map(),
@@ -1414,6 +1460,7 @@ const getApplicablePatches: Handler = (req, res, url) => {
       patch: excludeOps ? null : patch.patch,
       patchId: patch.patchId,
       authorId: patch.authorId,
+      sessionId: patch.sessionId,
       baseSha: patch.baseSha,
       createdAt: patch.createdAt,
       applied: patch.applied,
@@ -1495,6 +1542,7 @@ const savePatch: Handler = async (req, res) => {
     path: string;
     patch: unknown;
     authorId: string | null;
+    sessionId?: string | null;
     patchId: string;
     parentPatchId: string | null;
     baseSha: string;
@@ -1556,6 +1604,7 @@ const savePatch: Handler = async (req, res) => {
     path: body.path,
     patch: body.patch,
     authorId: body.authorId ?? null,
+    sessionId: body.sessionId ?? null,
     baseSha: body.baseSha,
     createdAt: nowIso(),
     parentPatchId: body.parentPatchId ?? null,
@@ -1825,6 +1874,12 @@ const commit: Handler = async (req, res) => {
   const body = await readJsonBody<CommitBody>(req);
   if (!body) {
     json(res, 400, { message: "Invalid commit body" });
+    return;
+  }
+  if (state.failNextCommit !== null) {
+    const message = state.failNextCommit;
+    state.failNextCommit = null;
+    json(res, 500, { message });
     return;
   }
   const recorded = recordCommit(body);
@@ -2905,10 +2960,10 @@ function detachTurnsOf(socket: WebSocket): void {
  * answers it: `ai_watching` naming the prompt, the turn's snapshot, then the
  * calls it still waits on, sent again.
  *
- * Only a resumed watch is answered. The mock does not relay other people's
- * turns (`ai_watched`), so a plain watch gets nothing back, and the Studio
- * reads a shared chat again every few seconds, as it does from a content
- * service that does not relay.
+ * Unless a test asks for it (`relayTurns`), the mock does not relay other
+ * people's turns (`ai_watched`), so a plain watch gets nothing back, and the
+ * Studio reads a shared chat again every few seconds, as it does from a
+ * content service that does not relay.
  */
 function watchSession(
   socket: WebSocket,
@@ -2917,7 +2972,18 @@ function watchSession(
   if (typeof message.sessionId !== "string" || message.resume !== true) return;
   const sessionId = message.sessionId;
   const turn = runningTurns.get(sessionId);
-  if (turn === undefined || turn.socket !== null) return;
+  if (turn === undefined || turn.socket !== null) {
+    if (state.relayTurns) {
+      socket.send(
+        JSON.stringify({
+          type: "ai_watching",
+          sessionId,
+          runningAuthorId: turn === undefined ? null : MOCK_TURN_AUTHOR,
+        }),
+      );
+    }
+    return;
+  }
   turn.socket = socket;
   if (turn.detachedTimer !== null) clearTimeout(turn.detachedTimer);
   turn.detachedTimer = null;
@@ -2947,6 +3013,45 @@ function watchSession(
       ...(call.sent ? { redelivered: true } : {}),
     });
     call.sent = true;
+  }
+}
+
+/**
+ * Who asked a turn another Studio watches: the socket does not say who is on
+ * it, and the tests that relay turns have one person in two tabs.
+ */
+const MOCK_TURN_AUTHOR = "profile-ada";
+
+/** The asker's events home relays to who watches the chat. */
+const RELAYED_TYPES = new Set([
+  "ai_turn_started",
+  "ai_streaming",
+  "ai_response",
+  "ai_cancelled",
+  "ai_error",
+  "ai_turn_ended",
+]);
+
+/** `event` of a turn in `sessionId`, to every Studio but the asker's. */
+function relayToOthers(
+  sessionId: string,
+  asker: WebSocket | null,
+  event: unknown,
+): void {
+  if (!state.relayTurns) return;
+  const { type } = event as { type?: unknown };
+  if (typeof type !== "string" || !RELAYED_TYPES.has(type)) return;
+  for (const other of aiWss.clients) {
+    if (other === asker || other.readyState !== other.OPEN) continue;
+    other.send(JSON.stringify({ type: "ai_watched", sessionId, event }));
+  }
+}
+
+/** Settles once a test released `name` (`ai-release`), or the mock was reset. */
+async function released(name: string): Promise<void> {
+  const of = state;
+  while (state === of && !of.aiReleased.has(name)) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
 
@@ -3034,13 +3139,26 @@ async function playAiTurn(
     if (to !== null && to.readyState === to.OPEN) {
       to.send(JSON.stringify(message));
     }
+    relayToOthers(sessionId, to, message);
   };
   runningTurns.set(sessionId, turn);
+  relayToOthers(sessionId, socket, {
+    type: "ai_turn_started",
+    id: messageId,
+    sessionId,
+    authorId: MOCK_TURN_AUTHOR,
+    message: prompt.message,
+  });
   try {
     await playClaimedTurn(prompt, turn, messageId, sessionId, imageKeys, send);
   } finally {
     if (turn.detachedTimer !== null) clearTimeout(turn.detachedTimer);
     if (runningTurns.get(sessionId) === turn) runningTurns.delete(sessionId);
+    relayToOthers(sessionId, turn.socket, {
+      type: "ai_turn_ended",
+      id: messageId,
+      sessionId,
+    });
   }
 }
 
@@ -3173,6 +3291,10 @@ async function playClaimedTurn(
         new Promise((resolve) => setTimeout(resolve, step.ms)),
         stopped,
       ]);
+      continue;
+    }
+    if (step.type === "hold") {
+      await Promise.race([released(step.name), stopped]);
       continue;
     }
     if (step.type === "usage") {
@@ -3410,6 +3532,28 @@ async function playClaimedTurn(
         partialResponse: written,
       });
     }
+    return;
+  }
+  if (script.fail !== undefined) {
+    // Saved as far as it got, as a stopped turn is.
+    if (written !== "") {
+      session.messages.push({ role: "assistant", content: written });
+    }
+    endStep();
+    held.push({
+      kind: "turn_ended",
+      turnId,
+      reason: "error",
+      outputTokens: script.outputTokens ?? null,
+      elapsedMs: Date.now() - startedAt,
+    });
+    save();
+    send({
+      type: "ai_error",
+      id: messageId,
+      code: "internal_error",
+      message: script.fail,
+    });
     return;
   }
   const response = script.response ?? "Done.";
@@ -4998,6 +5142,12 @@ type MockSketchpad = {
   updatedBy: string | null;
 };
 const sketchpads = new Map<string, MockSketchpad>();
+/**
+ * The id the next sketchpad gets, when a test set one: a scripted assistant
+ * names the sketchpad it just made in its next call, and cannot read the
+ * answer to learn a random one.
+ */
+let nextSketchpadId: string | null = null;
 
 async function sketchpadsRoute(
   req: IncomingMessage,
@@ -5040,7 +5190,7 @@ async function sketchpadsRoute(
         return;
       }
       const sketchpad: MockSketchpad = {
-        id: randomUUID(),
+        id: nextSketchpadId ?? randomUUID(),
         page: body.page ?? null,
         title: body.title ?? null,
         text: body.text,
@@ -5051,6 +5201,7 @@ async function sketchpadsRoute(
         createdBy: by,
         updatedBy: by,
       };
+      nextSketchpadId = null;
       sketchpads.set(sketchpad.id, sketchpad);
       json(res, 200, { sketchpad });
       return;
@@ -5501,6 +5652,7 @@ const controlPlane: Handler = async (req, res, url) => {
     answersToLose.clear();
     countedDeployments = [];
     sketchpads.clear();
+    nextSketchpadId = null;
     buildBases = new Map();
     studioRequests = [];
     /*
@@ -5542,6 +5694,12 @@ const controlPlane: Handler = async (req, res, url) => {
   if (action === "fail-next-seal" && req.method === "POST") {
     const body = await readJsonBody<{ message?: string }>(req);
     state.failNextSeal = body?.message ?? null;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "fail-next-commit" && req.method === "POST") {
+    const body = await readJsonBody<{ message?: string }>(req);
+    state.failNextCommit = body?.message ?? null;
     json(res, 200, { ok: true });
     return;
   }
@@ -5814,6 +5972,7 @@ const controlPlane: Handler = async (req, res, url) => {
         patchId: patch.patchId,
         path: patch.path,
         authorId: patch.authorId,
+        sessionId: patch.sessionId,
         applied: patch.applied,
         parentPatchId: patch.parentPatchId,
       })),
@@ -5944,6 +6103,54 @@ const controlPlane: Handler = async (req, res, url) => {
     json(res, 200, { ok: true });
     return;
   }
+  if (action === "credits" && req.method === "POST") {
+    const body = await readJsonBody<{ credits?: unknown; delayMs?: number }>(
+      req,
+    );
+    state.credits = body?.credits ?? null;
+    state.creditsDelayMs = body?.delayMs ?? 0;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "setup-updates-lost" && req.method === "POST") {
+    const body = await readJsonBody<{ count?: number }>(req);
+    state.setupUpdatesToLose = body?.count ?? 0;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "relay-turns" && req.method === "POST") {
+    state.relayTurns = true;
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "ai-release" && req.method === "POST") {
+    const body = await readJsonBody<{ name?: string }>(req);
+    if (typeof body?.name !== "string") {
+      json(res, 400, { message: "name is required" });
+      return;
+    }
+    state.aiReleased.add(body.name);
+    json(res, 200, { ok: true });
+    return;
+  }
+  if (action === "sketchpad-next-id" && req.method === "POST") {
+    const body = await readJsonBody<{ id?: string }>(req);
+    nextSketchpadId = typeof body?.id === "string" ? body.id : null;
+    json(res, 200, { id: nextSketchpadId });
+    return;
+  }
+  if (action === "tour" && req.method === "POST") {
+    const body = await readJsonBody<{
+      tour: { state: "completed" | "dismissed"; at: string } | null | false;
+    }>(req);
+    state.tour = body?.tour ?? null;
+    json(res, 200, { tour: state.tour });
+    return;
+  }
+  if (action === "tour" && req.method === "GET") {
+    json(res, 200, { tour: state.tour });
+    return;
+  }
   if (action === "setup" && req.method === "GET") {
     json(res, 200, { setups: [...state.setups.values()] });
     return;
@@ -5979,8 +6186,11 @@ const controlPlane: Handler = async (req, res, url) => {
     return;
   }
   if (action === "ai-offline" && req.method === "POST") {
-    const body = await readJsonBody<{ offline?: boolean }>(req);
+    const body = await readJsonBody<{ offline?: boolean; drop?: boolean }>(req);
     state.aiOffline = body?.offline !== false;
+    if (body?.drop === true) {
+      for (const socket of aiWss.clients) socket.terminate();
+    }
     json(res, 200, { offline: state.aiOffline });
     return;
   }
@@ -6425,16 +6635,30 @@ function updateSetup(update: {
   return withoutSegments;
 }
 
-/** `ai_get_thread`: the setup a setup id or a session id is in, or `null`. */
-function threadOf(query: { setupId?: unknown; sessionId?: unknown }): unknown {
+/**
+ * `ai_get_thread`: the setup a setup id or a session id is in, or the one
+ * that builds its first version in a proposal; or `null`.
+ */
+function threadOf(query: {
+  setupId?: unknown;
+  sessionId?: unknown;
+  proposal?: unknown;
+}): unknown {
+  const setups = [...state.setups.values()];
   const setup =
     typeof query.setupId === "string"
       ? state.setups.get(query.setupId)
-      : [...state.setups.values()].find((each) =>
-          each.segments.some(
-            (segment) => segment.sessionId === query.sessionId,
-          ),
-        );
+      : typeof query.sessionId === "string"
+        ? setups.find((each) =>
+            each.segments.some(
+              (segment) => segment.sessionId === query.sessionId,
+            ),
+          )
+        : typeof query.proposal === "string"
+          ? setups.find(
+              (each) => each.firstVersion?.proposal === query.proposal,
+            )
+          : undefined;
   if (setup === undefined) return null;
   const { segments, ...withoutSegments } = setup;
   return { setup: withoutSegments, segments };
@@ -6480,7 +6704,37 @@ aiWss.on("connection", (socket) => {
       watchSession(socket, parsed as { sessionId?: unknown; resume?: unknown });
       return;
     }
+    if (
+      (message.type === "ai_get_tour" || message.type === "ai_tour_update") &&
+      typeof message.id === "string"
+    ) {
+      if (state.tour === false) {
+        // As a content service without the tour's messages answers: its
+        // socket schema refuses the message before reading an id.
+        socket.send(
+          JSON.stringify({ type: "error", message: "Invalid message" }),
+        );
+        return;
+      }
+      const asked = (parsed as { state?: unknown }).state;
+      if (
+        message.type === "ai_tour_update" &&
+        (asked === "completed" || asked === "dismissed") &&
+        // Forward only: completed is never turned back into dismissed.
+        state.tour?.state !== "completed"
+      ) {
+        state.tour = { state: asked, at: new Date().toISOString() };
+      }
+      socket.send(
+        JSON.stringify({ type: "ai_tour", id: message.id, tour: state.tour }),
+      );
+      return;
+    }
     if (message.type === "ai_setup_update" && typeof message.id === "string") {
+      if (state.setupUpdatesToLose > 0) {
+        state.setupUpdatesToLose -= 1;
+        return;
+      }
       socket.send(
         JSON.stringify({
           type: "ai_setup",
@@ -6494,6 +6748,15 @@ aiWss.on("connection", (socket) => {
           ),
         }),
       );
+      return;
+    }
+    if (message.type === "ai_get_credits" && typeof message.id === "string") {
+      const answer = JSON.stringify({
+        type: "ai_credits",
+        id: message.id,
+        credits: state.credits,
+      });
+      setTimeout(() => socket.send(answer), state.creditsDelayMs);
       return;
     }
     if (message.type === "ai_get_thread" && typeof message.id === "string") {

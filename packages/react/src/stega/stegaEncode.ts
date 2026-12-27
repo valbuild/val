@@ -30,6 +30,7 @@ import {
   type SourcePath,
 } from "@valbuild/core";
 import type {
+  ExternalRecordSrc,
   GenericSelector,
   JsonSource,
   SelectorOf,
@@ -104,10 +105,52 @@ type SourceOfResolvable<T> = [T] extends [ValView<infer Target>]
  * {@link ResolvedVal} lives here.
  */
 export type JsonEntryContentOf<T> =
-  SourceOfResolvable<T> extends Record<string, infer V>
-    ? V extends JsonSource<infer C>
-      ? C
+  SourceOfResolvable<T> extends ExternalRecordSrc<infer Item, string, boolean>
+    ? // An external record's entry is its item, read from the store.
+      Item extends Source
+      ? StegaOfSource<Item>
       : never
+    : SourceOfResolvable<T> extends Record<string, infer V>
+      ? V extends JsonSource<infer C>
+        ? C
+        : never
+      : never;
+
+/**
+ * One entry of a record module, wherever its entries are: in the code, in
+ * files of their own (`.jsonValues()`), or in a store (`.external()`).
+ */
+export type RecordEntryOf<T> = [JsonEntryContentOf<T>] extends [never]
+  ? SourceOfResolvable<T> extends Record<string, infer V>
+    ? V extends Source
+      ? StegaOfSource<V>
+      : never
+    : never
+  : JsonEntryContentOf<T>;
+
+/**
+ * What a page's hooks ask of a module `.external(label, "server-only")` is: named so the
+ * compiler prints the reason, as `ReadonlyRecordHasNoWrites` is.
+ */
+export type ServerOnlyRecordHasNoHooks = {
+  readonly __val_error: "this record is .external(label, 'server-only'), so the browser cannot read it: read it on the server with fetchVal, or make it .external(label, 'public') if anyone may read it";
+};
+
+/**
+ * What a page's hooks accept: any module, except an external record only the
+ * server may read. `T` itself for everything else, so it changes neither what
+ * is inferred nor what the hook gives back.
+ *
+ * A component that takes a module and passes it to `useVal` types its
+ * parameter with this too: the compiler cannot tell whether a `T` it has not
+ * seen is one of those.
+ */
+export type ReadableInBrowser<T> = [SourceOfResolvable<T>] extends [never]
+  ? T
+  : SourceOfResolvable<T> extends infer S
+    ? S extends ExternalRecordSrc<unknown, string, boolean, "server-only">
+      ? ServerOnlyRecordHasNoHooks
+      : T
     : never;
 
 /** What a route reader gives back for the entry the params matched. */

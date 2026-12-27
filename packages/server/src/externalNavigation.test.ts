@@ -179,8 +179,7 @@ const reads = {
 
   test("a writable record must implement put and delete", () => {
     const messages = diagnosticsFor(
-      header +
-        `export default modules({ posts: entry(postsVal, { ...reads }) });`,
+      header + `export default modules([ entry(postsVal, { ...reads }) ]);`,
     );
     expect(messages.join("\n")).toMatch(/put, delete|'put'|'delete'/);
   });
@@ -188,26 +187,27 @@ const reads = {
   test("a .readonly() record must NOT implement them", () => {
     const messages = diagnosticsFor(
       header +
-        `export default modules({
-  skus: entry(readonlyVal, { ...reads, put: async () => ok(undefined) }),
-});`,
+        `export default modules([
+  entry(readonlyVal, { ...reads, put: async () => ok(undefined) }),
+]);`,
     );
     // The type is named so the compiler prints the reason: a bare `never` would
     // report only "not assignable to type 'undefined'".
     expect(messages.join("\n")).toContain("ReadonlyRecordHasNoWrites");
   });
 
-  test("the binding key must match the schema's label", () => {
-    const messages = diagnosticsFor(
-      header +
-        `export default modules({
-  blogposts: entry(postsVal, {
+  test("the bindings are a list: the label is the schema's, and not said again", () => {
+    const binding = `entry(postsVal, {
     ...reads,
     put: async () => ok(undefined),
     delete: async () => ok(undefined),
-  }),
-});`,
-    );
-    expect(messages.length).toBeGreaterThan(0);
+  })`;
+    expect(
+      diagnosticsFor(header + `export default modules([${binding}]);`),
+    ).toEqual([]);
+    expect(
+      diagnosticsFor(header + `export default modules({ posts: ${binding} });`)
+        .length,
+    ).toBeGreaterThan(0);
   });
 });

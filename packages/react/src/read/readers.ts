@@ -1,5 +1,5 @@
 import React from "react";
-import type { ResolvableModule } from "@valbuild/core";
+import type { ResolvableModule, ValExternalModule } from "@valbuild/core";
 import type {
   JsonEntryContentOf,
   Resolvable,
@@ -142,7 +142,9 @@ const NOTHING: Resolution<undefined> = {
  * entry and no other. `key: null` reads nothing (a route the params did not
  * match), and still subscribes, so the hooks of a component stay the same.
  */
-export function useResolvedEntry<T extends ResolvableModule>(
+export function useResolvedEntry<
+  T extends ResolvableModule | ValExternalModule,
+>(
   selector: T,
   key: string | null,
   env: ReadEnv,

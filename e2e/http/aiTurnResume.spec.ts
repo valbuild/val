@@ -167,3 +167,90 @@ function patchesOf(page: Page, moduleFilePath: string): Promise<number> {
     return records.filter((record) => record.moduleFilePath === path).length;
   }, moduleFilePath);
 }
+
+/**
+ * The connection lost mid-turn, with the page still open: the turn ends while
+ * nobody hears it, and the Studio reads how it went from the chat's log.
+ */
+test.describe("the turn ends while the connection is down", () => {
+  const LOST = "The connection to the assistant was lost";
+
+  /** Drop the socket, let the turn end, and let the Studio back in. */
+  async function endUnheard(page: Page, held: string): Promise<void> {
+    await mock.aiOffline(true, { drop: true });
+    // The Studio retries every three seconds: it has noticed by then.
+    await page.waitForTimeout(500);
+    await mock.aiRelease(held);
+    await expect
+      .poll(async () => (await mock.aiState()).runningTurns.length)
+      .toBe(0);
+    await mock.aiOffline(false);
+  }
+
+  async function expectAnswered(page: Page, answer: string): Promise<void> {
+    await expect(transcript(page)).toContainText(answer, { timeout: 30_000 });
+    await expect(transcript(page)).not.toContainText(LOST);
+    const studio = page.locator("#val-shadow-root");
+    await expect(
+      studio.getByRole("button", { name: "Stop generating" }),
+    ).toHaveCount(0);
+  }
+
+  test.beforeEach(async () => {
+    // Content says that nothing runs, as valbuild/home does.
+    await mock.relayTurns();
+  });
+
+  test("and its end reaches the log late: read again until it is there", async ({
+    page,
+  }) => {
+    await openChatStudio(page);
+    await mock.aiScript({
+      steps: [
+        { type: "text", text: "Let me count them." },
+        { type: "hold", name: "count" },
+      ],
+      response: "There are three tags.",
+    });
+    let late = 0;
+    await page.route("**/ai/transcript/**", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      const end = body.entries?.findIndex(
+        (entry: { kind: string }) => entry.kind === "turn_ended",
+      );
+      if (late < 2 && end > 0) {
+        late += 1;
+        // Up to the question: neither the answer nor the end.
+        body.entries = body.entries.slice(0, 1);
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await send(page, "How many tags are there?");
+    await expect(transcript(page)).toContainText("Let me count them.");
+    await endUnheard(page, "count");
+    await expectAnswered(page, "There are three tags.");
+    expect(late).toBe(2);
+  });
+
+  test("before its first word came: the answer is shown, not an error", async ({
+    page,
+  }) => {
+    await openChatStudio(page);
+    await mock.aiScript({
+      steps: [{ type: "hold", name: "think" }],
+      response: "There are three tags.",
+    });
+    await send(page, "How many tags are there?");
+    await expect
+      .poll(async () => (await mock.aiState()).runningTurns.length)
+      .toBe(1);
+    await endUnheard(page, "think");
+    await expectAnswered(page, "There are three tags.");
+
+    // And the chat goes on.
+    await mock.aiScript({ steps: [], response: "Red, green and blue." });
+    await send(page, "Which?");
+    await expectAnswered(page, "Red, green and blue.");
+  });
+});

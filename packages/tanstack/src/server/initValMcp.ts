@@ -1,4 +1,5 @@
 import type { ValConfig, ValModules } from "@valbuild/core";
+import type { ExternalOptionFor } from "@valbuild/server/internal";
 import type { ValMcp, ValToolImpl, ValOAuthConfig } from "@valbuild/mcp";
 import {
   valMcpIsOff,
@@ -36,9 +37,10 @@ function withHosted(hosted: HostedServer | undefined): {
  * metadata document is the one part that must exist up front, and comes from
  * `@valbuild/mcp/metadata`, which is light.
  */
-export function initValMcp(
-  valModules: ValModules,
-  config: ValConfig,
+export function initValMcp<Modules extends ValModules>(
+  valModules: Modules,
+  // `external` as `initValServer` takes it, so MCP shares its data layer.
+  config: ValConfig & ExternalOptionFor<Modules>,
   opts?: {
     formatter?: (code: string, filePath: string) => string | Promise<string>;
     /**

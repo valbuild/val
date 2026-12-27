@@ -79,7 +79,7 @@ what the person can do:
 | A schema or code problem                | Says a developer has to change the schema, and names the module             |
 | A remote file whose host did not answer | **Try again**, and says which host failed and whether the fallback answered |
 | A module the run ran out of time on     | **Check this module**, which runs it alone                                  |
-| `external:upload`                       | The command to run, `val external upload`, with a copy button               |
+| `external:upload`                       | What to do by hand: no command moves entries into a store                   |
 
 A raw network error or stack trace goes under "Details", never in place of
 the sentence.
@@ -233,7 +233,7 @@ they come.
 │ content/products.val.ts                                               1    │
 │ └─ ✘ Entries written inline in an external record                          │
 │      Moving them writes to live data, so it is not done here.              │
-│      Run:  val external upload                                    [Copy]   │
+│      Add it to the store, then replace it with c.external()                │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -284,8 +284,8 @@ Everything `val validate` checks, from the same code:
 | Media directories                       | `*:check-unique-folder`, `*:check-all-files`                   | the directory's own entries |
 
 `external:upload` is shown but **not** offered: it writes to live data, which
-is why `val validate --fix` does not apply it either. The page says to run
-`val external upload`.
+is why `val validate --fix` does not apply it either. The page says what to do
+by hand.
 
 ## How a fix is applied
 

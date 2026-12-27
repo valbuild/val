@@ -1,5 +1,52 @@
 # @valbuild/shared
 
+## 0.165.5
+
+### Patch Changes
+
+- [#1188](https://github.com/valbuild/val/pull/1188) [`b557f81`](https://github.com/valbuild/val/commit/b557f81d6c46863beaae9365bc26cc3e73f70f46) Thanks [@freekh](https://github.com/freekh)! - Publishing writes the edits to an `.external()` record to your store.
+
+  - New and changed entries go to the adapter's `put` first, then the rest of the content is committed, then removed entries go to `delete`. A changed entry is therefore live as soon as you publish, before the new version of the site is deployed.
+  - An entry that content still points at with `s.keyOf()` is not removed, and you are told where it is used. On a deployed site that publish is refused as a whole. In local development the rest is saved, and only the removal stays unpublished. One that only the live version still uses is removed when you publish again after the deploy.
+  - If your store fails, nothing is published and the edits are kept.
+  - `onPublished` is called with the keys that were written, and separately with those that were removed.
+  - Entries cannot be changed in a proposal, because publishing them changes the live site at once. Uploading images and files to an external record is not supported yet.
+  - In local development, a store that cannot be reached does not stop the rest from being saved: its edits stay unpublished, and you are told. Content that points at an entry the store did not get is not saved either.
+  - The MCP tools do not read or change external records yet. They say so and name the store, and `search_content` leaves them out.
+  - `fetchVal`, `fetchValKey` and the paging readers take an `s.view()` of an external record.
+
+- [#1188](https://github.com/valbuild/val/pull/1188) [`f00c9a1`](https://github.com/valbuild/val/commit/f00c9a1be869f7bf81f3a4ec4cfb8e15a4303687) Thanks [@freekh](https://github.com/freekh)! - `s.keyOf(...)` can point into an `.external()` record:
+
+  ```ts
+  s.object({ featured: s.keyOf(productsVal) }); // productsVal is .external(...)
+  ```
+
+  - The reference is checked against your store, through the adapter's `get`, with the editor's unpublished edits counted. A reference to an entry that is not there is an error at the field, and it blocks publishing. The check is made again at every publish, so a row deleted elsewhere is found before a page that points at it goes out.
+  - A store that does not answer is reported as that, not as a missing entry, with **Try again** when the adapter says trying again can help.
+  - `val validate` cannot reach your store, so it says how many such references it did not check.
+  - The picker in the Studio reads the entries from your store, a page at a time, and shows what the item schema's `.preview()` calls them. It searches with the adapter's `search`. Without one it searches the entries it has loaded, and says so. An entry whose key you type is found even if your store never lists it.
+  - The entry it points at opens from the reference. A new one is made from the record itself.
+
+- Updated dependencies [[`b800f49`](https://github.com/valbuild/val/commit/b800f49011f0db7c63aa343cf254ef9d0802e96e), [`b557f81`](https://github.com/valbuild/val/commit/b557f81d6c46863beaae9365bc26cc3e73f70f46), [`72c3191`](https://github.com/valbuild/val/commit/72c319197dea3c6273ffc0d8c454aeaddd717395), [`eba2365`](https://github.com/valbuild/val/commit/eba2365ce785f39355077ec47598c3ebbe51d1c7), [`f00c9a1`](https://github.com/valbuild/val/commit/f00c9a1be869f7bf81f3a4ec4cfb8e15a4303687)]:
+  - @valbuild/core@0.165.5
+
+## 0.165.4
+
+### Patch Changes
+
+- [#1236](https://github.com/valbuild/val/pull/1236) [`7f2d3eb`](https://github.com/valbuild/val/commit/7f2d3ebfcc3ca1a3827bc60e80dbf4691c400b51) Thanks [@freekh](https://github.com/freekh)! - **See which assistant chat made a change, and open it.** A change the assistant made now carries a small ✦ beside its author, in the editor, in review and in compare. In review and compare, click the author and the popover names the chat it came from, "With the assistant, in “Tighten the homepage copy”", with **Open the chat** to go back to that conversation. It is still there after a reload or when someone else opens the Studio.
+
+  On a site hosted on Val Build, the chat is named once the matching change is live on Val Build. Until then, the Studio shows these changes as before.
+
+  **The Review button is just an icon now.** With changes to publish, it shows how many. With nothing to publish, it is greyed out, and hovering it says so.
+
+- [#1235](https://github.com/valbuild/val/pull/1235) [`07c6550`](https://github.com/valbuild/val/commit/07c65502c36f95cac57495b5cc5ec0d4c6208eb9) Thanks [@freekh](https://github.com/freekh)! - A link to an external URL that is not listed yet now says what to do about it. Links (`s.route()`, and richtext with `a: true`) point at keys of a router module, and `mailto:`, `tel:` and `https://` links are keys of a module on `externalPageRouter`. Before, a link to `mailto:post@example.com` that was not listed there failed with only "does not exist in any router module", and a page route offered as the closest match. Now the message names the module to add the URL to. It also says when none can take it: there is no such module, the module's `schemes` leave this one out, or the address has no scheme. And it suggests only other external URLs, never a page.
+
+  The Studio's assistant now knows this too. It used to tell editors that `mailto:` links were not supported and write the address as plain text. Now it adds the address under External Sites and links to it.
+
+- Updated dependencies [[`3f99da0`](https://github.com/valbuild/val/commit/3f99da00a325d96d800a649fa117ad406fbbff46)]:
+  - @valbuild/core@0.165.4
+
 ## 0.165.0
 
 ### Patch Changes

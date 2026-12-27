@@ -1,5 +1,5 @@
-import { SourcePath } from "@valbuild/core";
-import { useState } from "react";
+import { PatchId, SourcePath } from "@valbuild/core";
+import { type ReactNode, useMemo, useState } from "react";
 import classNames from "classnames";
 import {
   ArrowRightLeft,
@@ -23,6 +23,11 @@ import { ScrollArea } from "./designSystem/scroll-area";
 import { Button } from "./designSystem/button";
 import { ProfileAvatar } from "./Avatar";
 import { relativeLocalDate } from "../utils/relativeLocalDate";
+import {
+  AssistantChatLines,
+  AssistantMark,
+  AssistantSparkle,
+} from "./AssistantChatLines";
 
 function OpIcon({ op }: { op: string }) {
   const size = 12;
@@ -38,7 +43,28 @@ function OpIcon({ op }: { op: string }) {
 export type AuthorPatchInfo = {
   createdAt: string;
   opType: string;
+  /**
+   * The patch, where the caller knows it: what lets the popover say which
+   * assistant chat made it, and open that chat. Without it the popover is
+   * what it was, people and times.
+   */
+  patchId?: PatchId;
 };
+
+/** The patch ids among these, for the assistant's lines. */
+function patchIdsOf(
+  patchesByAuthorIds: Record<string, (PendingPatch | AuthorPatchInfo)[]>,
+): PatchId[] {
+  const ids: PatchId[] = [];
+  for (const patches of Object.values(patchesByAuthorIds)) {
+    for (const patch of patches) {
+      if ("patchId" in patch && patch.patchId !== undefined) {
+        ids.push(patch.patchId);
+      }
+    }
+  }
+  return ids;
+}
 
 function getOpType(patch: PendingPatch | AuthorPatchInfo): string {
   if ("opType" in patch) {
@@ -67,12 +93,15 @@ export function PatchAuthorsSummary({
   now,
   mode,
   showHistoryIcon,
+  assistantMark,
 }: {
   patchesByAuthorIds: Record<string, (PendingPatch | AuthorPatchInfo)[]>;
   profilesByAuthorIds: Record<string, Profile>;
   now: Date;
   mode: "fs" | "http" | "unknown";
   showHistoryIcon?: boolean;
+  /** After the avatars: the sparkle, when the assistant made some of these. */
+  assistantMark?: ReactNode;
 }) {
   const authorIds = Object.keys(patchesByAuthorIds);
   if (authorIds.length === 0) return null;
@@ -104,6 +133,7 @@ export function PatchAuthorsSummary({
           </span>
         )}
       </span>
+      {assistantMark}
     </>
   );
 }
@@ -121,11 +151,16 @@ export function FieldPatchAuthorsPure({
   portalContainer: HTMLElement | null;
   mode: "fs" | "http" | "unknown";
 }) {
+  const [open, setOpen] = useState(false);
+  const patchIds = useMemo(
+    () => patchIdsOf(patchesByAuthorIds),
+    [patchesByAuthorIds],
+  );
   const authorIds = Object.keys(patchesByAuthorIds);
   if (authorIds.length === 0) return null;
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="xs" aria-label="Change history">
           <PatchAuthorsSummary
@@ -134,6 +169,9 @@ export function FieldPatchAuthorsPure({
             now={now}
             mode={mode}
             showHistoryIcon
+            assistantMark={
+              patchIds.length > 0 ? <AssistantMark patchIds={patchIds} /> : null
+            }
           />
         </Button>
       </PopoverTrigger>
@@ -146,6 +184,12 @@ export function FieldPatchAuthorsPure({
           <History size={12} />
           <span>Change history</span>
         </div>
+        {patchIds.length > 0 && (
+          <AssistantChatLines
+            patchIds={patchIds}
+            onOpened={() => setOpen(false)}
+          />
+        )}
         <ScrollArea className="h-40">
           <div className="flex flex-col gap-3 p-3">
             {authorIds.map((authorId) => {
@@ -216,6 +260,10 @@ export function FieldPatchAuthors({
 
   const authorIds = Object.keys(patchesByAuthorIds);
   if (authorIds.length === 0) return null;
+  const byAssistant = Object.values(patchesByAuthorIds).some((patches) =>
+    patches.some((patch) => "sessionId" in patch && patch.sessionId !== null),
+  );
+  const assistantMark = byAssistant ? <AssistantSparkle /> : null;
 
   const onNavigateToCompare =
     navigable && sourcePath
@@ -230,6 +278,7 @@ export function FieldPatchAuthors({
           profilesByAuthorIds={profilesByAuthorIds}
           now={now}
           mode={mode}
+          assistantMark={assistantMark}
         />
       </span>
     );
@@ -247,6 +296,7 @@ export function FieldPatchAuthors({
         profilesByAuthorIds={profilesByAuthorIds}
         now={now}
         mode={mode}
+        assistantMark={assistantMark}
       />
       <ArrowUpRight size={12} className="ml-1 text-fg-tertiary" />
     </Button>

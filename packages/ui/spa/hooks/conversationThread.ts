@@ -363,8 +363,14 @@ export function studioPhase(
   return codeMode.on ? "code" : "content";
 }
 
-/** What a thread is asked for by: the setup on arrival, a session after. */
-export type ThreadQuery = { setupId: string } | { sessionId: string };
+/**
+ * What a thread is asked for by: the setup on arrival, a session after, and
+ * the proposal the Studio is in where nothing names either.
+ */
+export type ThreadQuery =
+  | { setupId: string }
+  | { sessionId: string }
+  | { proposal: string };
 
 /**
  * Asks content for a thread over the AI socket (`ai_get_thread`), registered
@@ -382,6 +388,7 @@ export type AIGetThreadMessage = {
   id: string;
   setupId?: string;
   sessionId?: string;
+  proposal?: string;
 };
 
 /** Content's answer; `thread` is read by {@link parseConversationThread}. */
@@ -412,8 +419,48 @@ const AISetupAnswer = z.object({
   setup: z.unknown(),
 });
 
+/**
+ * The person's editing tour, as content keeps it for them across projects
+ * and devices (`tourSeen.ts`): `null` for never finished or turned down.
+ */
+export type StoredTour = {
+  state: "completed" | "dismissed";
+  at: string;
+} | null;
+
+/** Asking for it, and telling it: forward only, as content keeps it. */
+export type AITourMessage =
+  | { type: "ai_get_tour"; id: string }
+  | { type: "ai_tour_update"; id: string; state: "completed" | "dismissed" };
+
+const StoredTourJson = z
+  .object({
+    state: z.enum(["completed", "dismissed"]),
+    at: z.string().catch(""),
+  })
+  .nullable();
+
+/** Content's answer to either: the tour as it keeps it now. */
+const AITourAnswer = z.object({
+  type: z.literal("ai_tour"),
+  id: z.string(),
+  tour: z.unknown(),
+});
+
 /** An error content sent for a request, by its id. */
 const AIErrorAnswer = z.object({ type: z.literal("ai_error"), id: z.string() });
+
+/**
+ * What a content service answers a message it does not know at all: the
+ * socket's own `{ type: "error", message: "Invalid message" }`, with no id,
+ * because the message failed its schema before an id was read. Only the
+ * tour's messages are new enough to get it (`aiWebSocketServer.ts` in
+ * home), so it is read as the tour's answer: not kept there.
+ */
+const AIIdlessError = z.object({
+  type: z.literal("error"),
+  id: z.undefined().optional(),
+});
 
 /** What the socket sends for {@link createThreadRequests}. */
 export type ThreadSocketMessage = AIGetThreadMessage | AISetupUpdateMessage;
@@ -439,6 +486,15 @@ export function createThreadRequests(newId: () => string): {
     update: SetupUpdate,
     timeoutMs: number,
   ) => Promise<SetupForStudio | null>;
+  /**
+   * The person's tour: read it, or tell it. `{ tour }` for content's
+   * answer, `null` for content that does not know the messages.
+   */
+  tour: (
+    send: (message: AITourMessage) => boolean,
+    state: "completed" | "dismissed" | null,
+    timeoutMs: number,
+  ) => Promise<{ tour: StoredTour } | null>;
   /**
    * A message from content. `true` when it answered a question here, and
    * nothing else should see it.
@@ -483,7 +539,30 @@ export function createThreadRequests(newId: () => string): {
         (id) => send({ type: "ai_setup_update", id, setupId, ...update }),
         parseSetupForStudio,
       ),
+    tour: (send, state, timeoutMs) =>
+      ask(
+        "tour",
+        timeoutMs,
+        (id) =>
+          send(
+            state === null
+              ? { type: "ai_get_tour", id }
+              : { type: "ai_tour_update", id, state },
+          ),
+        (answer) => {
+          // The whole answer: its `tour` can be null and still be one.
+          const parsed = AITourAnswer.safeParse(answer);
+          if (!parsed.success) return null;
+          const tour = StoredTourJson.safeParse(parsed.data.tour ?? null);
+          return tour.success ? { tour: tour.data } : null;
+        },
+      ),
     receive: (message) => {
+      const tour = AITourAnswer.safeParse(message);
+      if (tour.success) {
+        pending.get(tour.data.id)?.(message);
+        return true;
+      }
       const thread = AIThreadAnswer.safeParse(message);
       if (thread.success) {
         pending.get(thread.data.id)?.(thread.data.thread ?? null);
@@ -496,9 +575,17 @@ export function createThreadRequests(newId: () => string): {
       }
       const error = AIErrorAnswer.safeParse(message);
       const settle = error.success ? pending.get(error.data.id) : undefined;
-      if (settle === undefined) return false;
-      settle(null);
-      return true;
+      if (settle !== undefined) {
+        settle(null);
+        return true;
+      }
+      // Settles every tour question waiting: should another message have
+      // been the unknown one, the tour is read from this browser instead,
+      // which is what it falls back to anyway.
+      if (!AIIdlessError.safeParse(message).success) return false;
+      const tours = [...pending].filter(([id]) => id.startsWith("tour-"));
+      for (const [, settleTour] of tours) settleTour(null);
+      return tours.length > 0;
     },
     settleAll: () => {
       for (const settle of [...pending.values()]) settle(null);
@@ -588,6 +675,7 @@ export function writeSetup(
         } else if (setup !== null && last?.setup.id === setup.id) {
           // Left by the chat, still the tab's: setup mode reads it.
           last = { ...last, setup };
+          noteSetupDone(setup);
           for (const listener of listeners) listener();
         }
         return setup;
@@ -733,6 +821,8 @@ let current: ConversationThread | null = null;
  * it holds until the first version is ready whatever the chat shows.
  */
 let last: ConversationThread | null = null;
+/** The chat was asked back into `last`, and has not taken it up yet. */
+let returning = false;
 const listeners = new Set<() => void>();
 
 /** Listen for the thread changing: for stores derived from it. */
@@ -759,7 +849,11 @@ export function conversationThread(): ConversationThread | null {
 export function setConversationThread(thread: ConversationThread | null): void {
   if (thread === current) return;
   current = thread;
-  if (thread !== null) last = thread;
+  if (thread === null) returning = false;
+  if (thread !== null) {
+    last = thread;
+    noteSetupDone(thread.setup);
+  }
   for (const listener of listeners) listener();
 }
 
@@ -769,6 +863,24 @@ export function setConversationThread(thread: ConversationThread | null): void {
  */
 export function threadOfTab(): ConversationThread | null {
   return current ?? last;
+}
+
+/**
+ * Back into the thread the tab arrived in, for a chat that left it: the open
+ * chat is left for it (`useThreadInChat`). Whether it had left.
+ */
+export function returnToThreadOfTab(): boolean {
+  if (current !== null || last === null) return false;
+  returning = true;
+  setConversationThread(last);
+  return true;
+}
+
+/** Whether it was asked back: told once, to the chat that moves. */
+export function takeReturning(): boolean {
+  const was = returning;
+  returning = false;
+  return was;
 }
 
 /** For tests and stories: forget the thread the tab arrived in, too. */
@@ -818,7 +930,14 @@ let facts: {
   site: SiteLinks;
   /** The proposal whose code is being built now, as the top bar knows. */
   updating: string | null;
-} = { byName: new Map(), site: NO_SITE_LINKS, updating: null };
+  /** Why that code could not be built (`codeFailure`). */
+  buildError: string | null;
+} = {
+  byName: new Map(),
+  site: NO_SITE_LINKS,
+  updating: null,
+  buildError: null,
+};
 const factListeners = new Set<() => void>();
 
 export function reportProposalFacts(
@@ -849,13 +968,16 @@ export function reportProposalFacts(
 
 /**
  * The proposal this Studio is in has code not served yet (`codeOutstanding`:
- * being built, due a build, installing, or failed), or `null`. What says
- * whether a first version that was built is the one with the assistant's
- * changes (`setupMode.ts`).
+ * being built, due a build, installing, or failed), or `null`; and why
+ * it failed (`codeFailure`). What says whether a first version that was built
+ * is the one with the assistant's changes (`setupMode.ts`).
  */
-export function reportProposalUpdating(name: string | null): void {
-  if (facts.updating === name) return;
-  facts = { ...facts, updating: name };
+export function reportProposalUpdating(
+  name: string | null,
+  buildError: string | null = null,
+): void {
+  if (facts.updating === name && facts.buildError === buildError) return;
+  facts = { ...facts, updating: name, buildError };
   for (const listener of factListeners) listener();
 }
 
@@ -863,10 +985,12 @@ export function reportProposalUpdating(name: string | null): void {
 export function proposalFactsNow(name: string): {
   facts: ProposalFacts | null;
   updating: boolean;
+  buildError: string | null;
 } {
   return {
     facts: facts.byName.get(name) ?? null,
     updating: facts.updating === name,
+    buildError: facts.updating === name ? facts.buildError : null,
   };
 }
 
@@ -903,6 +1027,56 @@ export function pictureFile(picture: { name: string; dataUrl: string }): File {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
   return new File([bytes], picture.name, { type: mimeType });
+}
+
+/*
+ * The setups that are over, remembered in this browser, each by what ended
+ * it:
+ *
+ * - `done`: content said so (`firstVersion.status`). Content decides it; this
+ *   only spares a link that still names the setup (`?setup=`) the wait for
+ *   content to say so again, with the setup's card on screen meanwhile.
+ * - `left`: the person went on without it (`leaveSetup`). Holds here also
+ *   while content has not been told, which it cannot be when the assistant
+ *   is not reached: it is the same connection.
+ */
+type SetupOver = "done" | "left";
+
+function rememberSetupOver(id: string, how: SetupOver): void {
+  try {
+    localStorage.setItem(`val:setup-${how}:${id}`, "1");
+  } catch {
+    // Storage off: content is asked.
+  }
+}
+
+function setupOver(id: string, how: SetupOver): boolean {
+  try {
+    return localStorage.getItem(`val:setup-${how}:${id}`) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function noteSetupDone(setup: SetupForStudio): void {
+  if (setup.firstVersion?.status === "ready") {
+    rememberSetupOver(setup.id, "done");
+  }
+}
+
+/** The person went on without setup `id`: for good, in this browser. */
+export function rememberSetupLeft(id: string): void {
+  rememberSetupOver(id, "left");
+}
+
+/** Whether the person went on without setup `id`, now or on an earlier open. */
+export function setupWasLeft(id: string): boolean {
+  return setupOver(id, "left");
+}
+
+/** Whether setup `id` is known, in this browser, to be over. */
+export function setupKnownDone(id: string): boolean {
+  return setupOver(id, "done") || setupOver(id, "left");
 }
 
 /**

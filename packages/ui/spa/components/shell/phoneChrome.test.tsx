@@ -324,3 +324,9 @@ describe("the changes sheet", () => {
     expect(screen.queryByRole("button", { name: /^Save/ })).toBeNull();
   });
 });
+
+test("the editing tour can point at where you are: the chip carries its marker", () => {
+  render(phoneTopBar(proposalsAt(inSpring())));
+  const chip = screen.getByRole("button", { name: /In the proposal/ });
+  expect(chip.closest('[data-val-tour="proposal"]')).not.toBeNull();
+});

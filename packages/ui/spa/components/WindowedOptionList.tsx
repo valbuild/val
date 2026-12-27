@@ -61,6 +61,8 @@ export function WindowedOptionList<T extends WindowedOption>({
   actions = [],
   estimateSize = 36,
   label,
+  filter = true,
+  note,
 }: {
   options: readonly T[];
   renderOption: (option: T, state: { selected: boolean }) => React.ReactNode;
@@ -77,6 +79,13 @@ export function WindowedOptionList<T extends WindowedOption>({
   estimateSize?: number;
   /** What the list is, for a screen reader. */
   label?: string;
+  /**
+   * `false` when the options already ARE what the search matches: a store
+   * searched for them, by its own rules.
+   */
+  filter?: boolean;
+  /** Said under the options, such as what a search could not reach. */
+  note?: React.ReactNode;
 }) {
   const id = React.useId();
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -93,8 +102,8 @@ export function WindowedOptionList<T extends WindowedOption>({
     return () => clearTimeout(timer);
   }, []);
   const shown = React.useMemo(
-    () => filterOptions(options, search),
-    [options, search],
+    () => (filter ? filterOptions(options, search) : options),
+    [options, search, filter],
   );
   const virtualize = shown.length > VIRTUALIZE_THRESHOLD;
   const virtualizer = useVirtualizer({
@@ -284,6 +293,11 @@ export function WindowedOptionList<T extends WindowedOption>({
             ) : (
               shown.map((_, index) => option(index))
             )}
+          </div>
+        )}
+        {!isLoading && note !== undefined && (
+          <div className="px-3 py-1.5 text-xs text-fg-secondary-alt">
+            {note}
           </div>
         )}
         {!isLoading && actions.length > 0 && (

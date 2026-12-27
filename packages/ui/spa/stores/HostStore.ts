@@ -3,6 +3,7 @@ import {
   previewScope,
   type Json,
   type ModuleFilePath,
+  type PreviewItem,
   type Schema,
   type SelectorSource,
   type SerializedSchema,
@@ -695,6 +696,33 @@ export class HostStore implements HostBridge {
   }
 
   /**
+   * What these entries of an external record are called: the item schema's own
+   * `.preview()`, run by the record's as for entries in its Source, which an
+   * external record does not have. An entry whose preview throws, and a
+   * schema with none, give nothing.
+   */
+  previewEntries(
+    moduleFilePath: ModuleFilePath,
+    entries: ReadonlyMap<string, Json>,
+  ): ReadonlyMap<string, PreviewItem> {
+    const instance = this.instances[moduleFilePath];
+    if (!instance || entries.size === 0) return new Map();
+    const source: Record<string, Json> = Object.create(null);
+    for (const [key, value] of entries) {
+      Object.defineProperty(source, key, { value, enumerable: true });
+    }
+    try {
+      const reified = instance["executePreview"](moduleFilePath, source);
+      const root = reified[moduleFilePath];
+      const rows = root?.status === "success" ? root.data.rows : undefined;
+      return new Map(rows?.parent === "record" ? rows.items : []);
+    } catch (error) {
+      Internal.log.debug(`previewing '${moduleFilePath}' failed`, error);
+      return new Map();
+    }
+  }
+
+  /**
    * Would this module still be valid if it looked like THIS?
    *
    * Speculative: the source is supplied rather than read, so nothing is applied
@@ -720,10 +748,7 @@ export class HostStore implements HostBridge {
     this.activity.work("host:execute-validate", moduleFilePath);
     return {
       status: "validated",
-      errors: instance["executeValidate"](
-        moduleFilePath as string as SourcePath,
-        source as SelectorSource,
-      ),
+      errors: this.validateAs(moduleFilePath, instance, source),
     };
   }
 
@@ -755,10 +780,7 @@ export class HostStore implements HostBridge {
       // checks. The schema half is already known (the worker computed it), so
       // the caller merges and de-duplicates — see `ValidationStore`.
       this.activity.work("host:execute-validate", moduleFilePath);
-      const errors: ValidationErrors = instance["executeValidate"](
-        moduleFilePath as string as SourcePath,
-        source as SelectorSource,
-      );
+      const errors = this.validateAs(moduleFilePath, instance, source);
       return { status: "validated", errors };
     } catch (error) {
       return {
@@ -766,6 +788,18 @@ export class HostStore implements HostBridge {
         message: error instanceof Error ? error.message : String(error),
       };
     }
+  }
+
+  /** An external record's entries as they were read, unless they are inline. */
+  private validateAs(
+    moduleFilePath: ModuleFilePath,
+    instance: Schema<SelectorSource>,
+    source: Json,
+  ): ValidationErrors {
+    const path = moduleFilePath as string as SourcePath;
+    return this.sourceStore.hasInlineEntries(moduleFilePath)
+      ? instance["executeValidate"](path, source as SelectorSource)
+      : instance["executeValidateRead"](path, source as SelectorSource);
   }
 
   /** For a preview/validation store deciding whether asking is worth it. */

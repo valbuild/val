@@ -954,6 +954,39 @@ has everything, and there is no Val Build to send it.
 Not built yet: a list of requests in the Access tab (the notices are the only
 place they show), and an email when one is granted.
 
+### Errors in fields you cannot change
+
+**Built.** A validation error in a field the person publishing cannot change
+does not stop their publish. Refusing it would block them on something they
+cannot fix, from a field they may not even see. `partitionLockedErrors` in
+`ui/spa/utils/lockedErrors.ts` is the rule, and three things use it: the gate
+in `createSystem.publish` (fed the person's schemas through
+`system.setSchemasAsSeen`), and the Publish button and the proposals bar
+(through `useValidationErrorsByLock`). So the button, the bar and the gate
+always agree.
+
+"Cannot change" means that something on the way to the field, apart from the
+module root itself, is hidden or read-only, either in the schema
+(`.hidden()`, `.readonly()`) or through a permission this person does not
+hold. Where-you-are permissions (`val:main:write`, `val:proposal:write`,
+`val:settings:write`) do not count: they lock everything in one place, and
+someone else could fix the error there. Neither does a path that cannot be
+resolved: if in doubt, the error blocks.
+
+The error is still shown, and it says what can be done about it
+(`LockedErrorNote`). The Validate page lists it like any other, with this note
+in place of the field. A hidden field has no other place to show its error, so
+the page it is on shows them in a note above it (`HiddenFieldErrors`).
+
+- **Locked in the schema**: it cannot be changed in the Studio, and a
+  developer fixes it in the code. No button: there is nobody to ask.
+- **Locked by permissions**: the note names the people who hold all of them,
+  and offers **Ask someone to fix it** (an Ask picker of those people, kind
+  `fix-error`, linking to the Validate page with the error listed, and about
+  that path, so asking again adds people to the same request). It also offers
+  **Ask for access** (the ordinary access request). When nobody holds the
+  permissions, it says who can give them.
+
 ## Worked examples
 
 All proposed API. Locale examples assume #608.

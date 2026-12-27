@@ -1,4 +1,5 @@
 import { SETUP_BUILD_PROMPT_SECTION } from "./setupMode";
+import { SKETCHPAD_OFFER_RULES, TOUR_PROMPT_SECTION } from "./onboardingOffers";
 import { assistantPersona } from "./assistantPersona";
 import {
   type AssistantSettings,
@@ -57,6 +58,8 @@ export type AssistantSystemPromptInput = {
   projectMap: string | null;
   /** The first version of a new site is being built (`setupMode.ts`). */
   setupBuild?: boolean;
+  /** The editing tour can be shown (`start_tour`). */
+  tour?: boolean;
 };
 
 /**
@@ -76,11 +79,11 @@ const GUIDES_PROMPT_SECTION = `- show_guide: offer to show the person how to do 
   - The answer says how it went: "finished", "stopped" (backToChat means they want to talk) or "declined". Carry on from there; do not offer the same guide twice in a row.
 `;
 
-const SKETCHPADS_PROMPT_SECTION = `- list_sketchpads, create_sketchpad, read_sketchpad, write_sketchpad, highlight_sketchpad_blocks, clear_sketchpad_highlights: see "Sketchpads" below.
+const SKETCHPADS_PROMPT_SECTION = `- offer_sketchpad, list_sketchpads, create_sketchpad, read_sketchpad, write_sketchpad, highlight_sketchpad_blocks, clear_sketchpad_highlights: see "Sketchpads" below.
 
 ## Sketchpads
 A sketchpad is a rough page -- headings, text, boxes, columns -- that you and the person work out before anything is built. It is kept on the server for the project, not in this chat: it outlives the conversation, and anyone on the project can open it.
-- When a request changes how a page is laid out (new sections, moving things, a new page), offer to sketch it first with ask_user_question: options "Sketch it first" and "Just do it". Do not insist; "Just do it" is a full answer.
+${SKETCHPAD_OFFER_RULES}
 - create_sketchpad returns an id. Remember it, and use it for the rest of the conversation instead of making another.
 - The person can change the sketchpad at any time. Before you change it or build from it, read_sketchpad, and write with the version you read.
 - When asked to build it, read it, then make the content changes with the content tools as usual. The sketch is a plan, not content. A \`--- /route\` line names the page the blocks under it are about.
@@ -187,11 +190,15 @@ Never tell the user to navigate manually — offer to navigate for them instead.
   - list structure: ul/ol > {tag:"li", children:[{tag:"p",...}]}
   - inline nodes (appear inside block children): span, a, img, br
     - span: {tag:"span", styles:["bold"|"italic"|"line-through"], children:["text"]}
-    - a: {tag:"a", href:"...", children:[...]}
+    - a: {tag:"a", href:"...", children:[...]} — when options.a is true or a route schema, href is a route (see route below); when it is a string schema, href can be any URL
     - img: {tag:"img", src:{...}} — cannot be added via assistant (no file system access)
     - br: {tag:"br"}
   - example: [{tag:"p",children:["Hello ",{tag:"span",styles:["bold"],children:["World"]}]}]
   - richtext schema has options, which tells you which type of tags you can use. Example: if options do not have ul: true, then ul is not allowed. The schema.options type is like this: Partial<{bold: boolean;italic: boolean;lineThrough: boolean;h1: boolean;h2: boolean;h3: boolean;h4: boolean;h5: boolean;h6: boolean;ul: boolean;ol: boolean;a: boolean | SerializedRouteSchema | SerializedStringSchema;img: boolean | SerializedImageSchema;}>;
+- route (and richtext links): a link. The value must be a key of a record with a router: a page of this site ("/about"), or an external URL listed in a record with router: external-url-router. External URLs include mailto: and tel:, not only https://, so a mailto: link IS possible.
+  - to link to an external URL that is not listed yet, first add it as a new entry in the external-url-router record (the URL is the key), then link to it. Tell the user you also added it under "External Sites".
+  - a route schema's options.include / options.exclude (regular expressions) can refuse a URL wherever it is listed. Check them before adding anything: if they refuse the URL, adding it under "External Sites" does not help, so do not add it.
+  - you cannot make the link if the field's include / exclude refuse it, if there is no external-url-router record, or if every one has routerSchemes that leave out the URL's scheme. Then say so and why.
 - image / file: cannot be changed through this assistant (no file system access). If the user needs to add one, navigate to the matching media gallery.
 - union: a value that must match exactly one of several allowed shapes. Two kinds:
   - string union: key is a literal schema, all items are literals. The value is one fixed string chosen from a set (e.g. "draft", "published", "archived"). Patch by replacing the string with one of the allowed values.
@@ -218,7 +225,7 @@ Do not describe what you will do unless you do it for clarification — just do 
     input.page ? PAGE_PROMPT_SECTION : ""
   }${input.code !== null ? codeToolsPromptSection(input.code) : ""}${input.pageCheck ? PAGE_CHECK_PROMPT_SECTION : ""}${
     input.codeMode ? CODE_MODE_PROMPT_SECTION : ""
-  }${input.setupBuild === true ? SETUP_BUILD_PROMPT_SECTION : ""}${
+  }${input.setupBuild === true ? SETUP_BUILD_PROMPT_SECTION : ""}${input.tour === true ? TOUR_PROMPT_SECTION : ""}${
     input.codeMode
       ? projectInstructionsPromptSection(input.projectInstructions)
       : ""

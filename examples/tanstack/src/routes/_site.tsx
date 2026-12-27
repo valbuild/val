@@ -76,6 +76,7 @@ function SiteLayout() {
         <Link to="/posts/$postId" params={{ postId: "hello-world" }}>
           A post
         </Link>
+        <Link to="/products">Products</Link>
         <Link to="/docs/$" params={{ _splat: "getting-started" }}>
           Docs
         </Link>

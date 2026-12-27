@@ -8,3 +8,4 @@
  * error saying so, which is the same lesson a bit later.
  */
 export { initValClient } from "./initValClient";
+export type { ReadableInBrowser } from "@valbuild/react/stega";

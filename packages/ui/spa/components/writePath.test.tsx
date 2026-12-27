@@ -153,12 +153,10 @@ describe("useAddPatch", () => {
   });
 
   /**
-   * Setup mode: while the first version of a new site is built, nothing is
-   * written from the Studio's own controls. The fields say so and offer no
-   * input; this is for every other way in -- a header's button, a gallery,
-   * an inline edit on the page.
+   * Setup mode locks nothing: its card is what says the first version is
+   * being built, and the Studio around it is an ordinary one.
    */
-  it("refuses a write from the Studio while the first version is built", async () => {
+  it("writes from the Studio while the first version is built", async () => {
     const system = setUp();
     reportCodeMode({ name: "p1", displayName: "First version", on: true });
     setConversationThread({
@@ -185,7 +183,7 @@ describe("useAddPatch", () => {
       const { patchPath, addPatch } = useAddPatch(TITLE);
       write = () =>
         addPatch(
-          [{ op: "replace", path: patchPath, value: "Too early" }],
+          [{ op: "replace", path: patchPath, value: "Meanwhile" }],
           "string",
         );
       return null;
@@ -206,8 +204,10 @@ describe("useAddPatch", () => {
       await act(async () => {
         write?.();
       });
-      expect(system.sourceStore.peek(TITLE)).toMatchObject({ data: "Hello" });
-      expect(system.patchStore.allRecords()).toHaveLength(0);
+      expect(system.sourceStore.peek(TITLE)).toMatchObject({
+        data: "Meanwhile",
+      });
+      expect(system.patchStore.allRecords()).toHaveLength(1);
     } finally {
       resetConversationThreads();
       resetSetupTab();

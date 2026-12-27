@@ -82,7 +82,11 @@ export function Field({
     isBoolean,
     isNullable,
   } = useFieldState(path, type, overrides, initialExpanded);
-  const effectiveReadonly = readonly || hasOverrides;
+  // The field's own read-only too, not only its container's: the header's
+  // controls (a boolean's checkbox, a nullable's toggle) are drawn here, not
+  // by `AnyField`, and a caller that passed only its own flag left them live.
+  const effectiveReadonly =
+    readonly === true || hasOverrides || schema?.readonly === true;
   const { navigate } = useNavigation();
   const emptyOf = useEmptyOf();
   const getNavPath = useGetNavPath();

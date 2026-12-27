@@ -287,6 +287,162 @@ describe("resolveSchemaSourceFixes", () => {
     expect(message).toContain("No router modules found");
   });
 
+  /**
+   * A link to an external URL validates once the URL is a key of a module on
+   * `externalPageRouter` — `mailto:` included. When it is not there yet, the
+   * message has to say so and say where, or the reader (an editor, or the
+   * assistant) concludes the link cannot be made at all.
+   */
+  describe("router:check-route — a link to an external URL", () => {
+    const pages = c.define(
+      "/app/[slug]/page.val.ts",
+      s.record(s.string()).router(Internal.nextAppRouter),
+      { "/om-oss": "Om oss", "/kontakt": "Kontakt" },
+    );
+    const externalPages = c.define(
+      "/externalPages.val.ts",
+      s.record(s.string()).router(Internal.externalPageRouter),
+      { "mailto:hei@example.com": "Mail", "https://example.com": "Example" },
+    );
+
+    /** The message a richtext link to `href` ends up with, or null when valid. */
+    function linkMessage(
+      href: string,
+      routers: ValModule<Source>[],
+      // `a: true` validates with a plain `s.route()`: the same schema.
+      link: ReturnType<typeof s.route> = s.route(),
+    ): string | null {
+      const contact = c.define(
+        "/content/contact.val.ts",
+        s.object({ text: s.richtext({ a: link }) }),
+        {
+          text: [
+            {
+              tag: "p",
+              children: [{ tag: "a", href, children: ["Write to us"] }],
+            },
+          ],
+        },
+      );
+      const errors = Internal.getSchema(contact)?.["executeValidate"](
+        "/content/contact.val.ts" as SourcePath,
+        Internal.getSource(contact),
+      );
+      if (!errors) throw new Error("Expected the link to carry a route marker");
+      const { schemas, sources } = getTestData(routers);
+      const result = resolveSchemaSourceFixes(errors, {
+        schemas,
+        sources: sources as Record<ModuleFilePath, Source>,
+      });
+      const remaining = Object.values(result).flat();
+      return remaining.length === 0 ? null : remaining[0].message;
+    }
+
+    test("a mailto: that is listed is a valid link", () => {
+      expect(
+        linkMessage("mailto:hei@example.com", [pages, externalPages]),
+      ).toBe(null);
+    });
+
+    test("a mailto: that is not listed names the module to add it to", () => {
+      const message = linkMessage("mailto:post@example.com", [
+        pages,
+        externalPages,
+      ]);
+      expect(message).toContain(
+        "External URLs are listed in /externalPages.val.ts: add 'mailto:post@example.com' as a key there, then link to it.",
+      );
+    });
+
+    test("a URL is only compared with other URLs, never with page routes", () => {
+      const message =
+        linkMessage("mailto:post@example.com", [pages, externalPages]) ?? "";
+      expect(message).toContain("Closest match: 'mailto:hei@example.com'");
+      expect(message).not.toContain("/om-oss");
+      expect(message).not.toContain("/kontakt");
+    });
+
+    test("a URL two modules list is suggested once", () => {
+      const moreLinks = c.define(
+        "/moreLinks.val.ts",
+        s.record(s.string()).router(Internal.externalPageRouter),
+        { "mailto:hei@example.com": "Mail" },
+      );
+      const message =
+        linkMessage("mailto:post@example.com", [
+          pages,
+          externalPages,
+          moreLinks,
+        ]) ?? "";
+      expect(message.split("'mailto:hei@example.com'")).toHaveLength(2);
+      expect(message).toContain(
+        "External URLs are listed in /externalPages.val.ts, /moreLinks.val.ts: add 'mailto:post@example.com' as a key in one of them, then link to it.",
+      );
+    });
+
+    test("a page route that does not exist gets no external hint", () => {
+      const message = linkMessage("/om-oss2", [pages, externalPages]) ?? "";
+      expect(message).toContain("Closest match: '/om-oss'");
+      expect(message).not.toContain("External URLs");
+    });
+
+    test("with no module of external URLs, it says how to make one", () => {
+      const message = linkMessage("tel:22204000", [pages]) ?? "";
+      expect(message).toContain("No module lists external URLs");
+      expect(message).toContain("s.router(externalPageRouter, item)");
+      expect(message).toContain("'tel:22204000'");
+    });
+
+    test("a module that narrowed its schemes is not offered for another one", () => {
+      const httpsOnly = c.define(
+        "/externalPages.val.ts",
+        s
+          .record(s.string())
+          .router(Internal.externalPageRouter({ schemes: ["https"] })),
+        { "https://example.com": "Example" },
+      );
+      const message = linkMessage("mailto:post@example.com", [
+        pages,
+        httpsOnly,
+      ]);
+      expect(message).toContain(
+        'None of the modules that list external URLs allow "mailto:" (/externalPages.val.ts allows https).',
+      );
+      expect(message).not.toContain("add 'mailto:post@example.com'");
+    });
+
+    test("a page route without its slash still gets the page it meant", () => {
+      const message = linkMessage("om-oss", [pages, externalPages]) ?? "";
+      expect(message).toContain("Closest match: '/om-oss'");
+    });
+
+    test("a field whose include refuses the URL is not told to list it", () => {
+      const message =
+        linkMessage(
+          "mailto:post@example.com",
+          [pages, externalPages],
+          s.route().include(/^\//),
+        ) ?? "";
+      expect(message).toContain("This field does not accept it either");
+      expect(message).not.toContain("add 'mailto:post@example.com'");
+    });
+
+    test("an address without a scheme is told it needs one", () => {
+      const message =
+        linkMessage("www.example.com", [pages, externalPages]) ?? "";
+      expect(message).toContain(
+        "must start with a scheme, like https:// or mailto:, and be added as a key in /externalPages.val.ts.",
+      );
+    });
+
+    test("a scheme that runs code is refused, not offered a module", () => {
+      const message =
+        linkMessage("javascript:alert(1)", [pages, externalPages]) ?? "";
+      expect(message).toContain('"javascript:" cannot be used in a link');
+      expect(message).not.toContain("add 'javascript:alert(1)'");
+    });
+  });
+
   test("mix: some errors resolved, some rewritten, some untouched", () => {
     const pages = c.define(
       "/content/pages.val.ts",

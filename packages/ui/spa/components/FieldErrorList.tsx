@@ -1,6 +1,7 @@
 import { CircleAlert } from "lucide-react";
 import { ValidationError } from "@valbuild/core";
 import classNames from "classnames";
+import { useValSystem } from "../stores/react/SystemContext";
 
 /**
  * Shared error-list rendering for fields. Used by:
@@ -42,10 +43,34 @@ export function FieldErrorList({
               className="mt-[3px] shrink-0 text-fg-warning-primary-alt"
               aria-hidden
             />
-            <span>{err.message}</span>
+            <span>
+              {err.message}
+              {err.retryable === true && <TryAgain />}
+            </span>
           </li>
         ))}
       </ul>
     </div>
+  );
+}
+
+/**
+ * Beside a check that could not be made: makes it again. All of the checks of
+ * that kind, since one store not answering is every reference into it.
+ */
+function TryAgain() {
+  const val = useValSystem();
+  if (val === null) return null;
+  return (
+    <>
+      {" "}
+      <button
+        type="button"
+        className="underline underline-offset-2 hover:no-underline"
+        onClick={() => val.system.validationStore.recheckExternalReferences()}
+      >
+        Try again
+      </button>
+    </>
   );
 }

@@ -208,6 +208,7 @@ export class PatchStore {
       patchId: PatchId,
       moduleFilePath: ModuleFilePath | undefined,
     ): boolean;
+    isExternal(moduleFilePath: ModuleFilePath): boolean;
   } | null = null;
   /**
    * Patches whose module the project does not have: the file was renamed or
@@ -231,9 +232,10 @@ export class PatchStore {
    * Which editing SESSION made each patch, where one said.
    *
    * Client-side like {@link creatorByPatchId}, but for a different reason: this one
-   * is sent to the server, which stores it per patch. It is kept here rather than
-   * on the record because `GET /patches` does not return it, so a record fetched
-   * back would lose it and a record made here would appear to differ.
+   * is sent to the server, which stores it per patch. The record carries it too
+   * (`PatchRecord.sessionId`, which is what the review reads), but this map is
+   * only for patches made HERE, so it stays the one answer to "which session is
+   * this unsaved patch from" whatever a fetched record says.
    *
    * It constrains BATCHING, which is the only reason the store has to know: the
    * `PUT` carries one `sessionId` for the whole request, so patches from different
@@ -821,12 +823,20 @@ export class PatchStore {
           false),
     );
     if (gone.length === 0) return;
-    const shipped = baseMoved
-      ? gone
-      : gone.filter((patchId) => this.publishedIds.has(patchId));
-    const discarded = baseMoved
-      ? []
-      : gone.filter((patchId) => !this.publishedIds.has(patchId));
+    /*
+     * No base moves for an external record: its entries are in the app's store.
+     * Published or discarded, the answer is the same, to read them again --
+     * so the base moving for the REST of a publish says nothing of these.
+     */
+    const isShipped = (patchId: PatchId) => {
+      const moduleFilePath = this.recordModuleOf(patchId);
+      const external =
+        moduleFilePath !== undefined &&
+        this.appliedSource?.isExternal(moduleFilePath) === true;
+      return this.publishedIds.has(patchId) || (baseMoved && !external);
+    };
+    const shipped = gone.filter(isShipped);
+    const discarded = gone.filter((patchId) => !isShipped(patchId));
     if (shipped.length > 0) {
       this.forgetPublished(shipped);
       /*
@@ -1086,6 +1096,10 @@ export class PatchStore {
         // before, which is the one reading of the review screen that is never
         // true.
         authorId: this.authorSource(),
+        // What the server records from the same `PUT`, for the same reason as
+        // the author: a record made here is never fetched back, so without it
+        // an assistant's edit would not say which chat made it until a reload.
+        sessionId: sessionId ?? null,
       };
       this.dataById.set(patchId, record);
       this.originById.set(patchId, "internal");
@@ -1496,6 +1510,30 @@ export class PatchStore {
   }
 
   /** In chain order, only those whose data is known. */
+  /**
+   * These patches' records, in no particular order, for a caller that asks
+   * about a few patches and does not need the chain's order: one row of a
+   * review. `recordsFor` walks the whole chain for each call, so a screen of
+   * rows asking it on every chain movement did rows × chain work.
+   */
+  recordsOf(patchIds: readonly PatchId[]): PatchRecord[] {
+    if (this.chainSet.of !== this.ordered) {
+      this.chainSet = { of: this.ordered, set: new Set(this.ordered) };
+    }
+    const records: PatchRecord[] = [];
+    for (const patchId of patchIds) {
+      if (!this.chainSet.set.has(patchId)) continue;
+      const record = this.dataById.get(patchId);
+      if (record) records.push(record);
+    }
+    return records;
+  }
+  /** `ordered` as a set, rebuilt when `ordered` is replaced (never mutated). */
+  private chainSet: { of: readonly PatchId[]; set: Set<PatchId> } = {
+    of: [],
+    set: new Set(),
+  };
+
   recordsFor(patchIds: readonly PatchId[]): PatchRecord[] {
     const wanted = new Set(patchIds);
     const records: PatchRecord[] = [];

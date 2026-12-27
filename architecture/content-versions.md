@@ -908,6 +908,345 @@ In Node, a draft read of every module went from 39 ms (valbuild/web) and
 504 ms (21 MB) on every request to 0.4 and 0.08 ms once the head has it, and
 the heap it retains from about 1.8 times the content to what was edited.
 
+## External records
+
+An external record (`s.record(item).external("label", access)`, source `c.external()`)
+keeps its entries behind an adapter the app registers (`defineExternal`,
+`externalRegistry.ts`). It goes through the same model as everything else,
+with one difference that everything below follows from: **the base of its
+entries is not in the build, and is not versioned.** The store changes on its
+own clock -- another admin screen, a script, the app itself -- so no hash Val
+computes can say what it holds.
+
+### What the model holds
+
+- **The module's Source is the marker**, `{ _type: "external" }`, and nothing
+  ever changes it. Its `base` hash is the marker's, so it does not move when the
+  store does.
+- **The chain is ordinary**: pending patches on the module, ordered and stored
+  like any other, with `chain` folded from their ids.
+- **The engine treats every op as an op on an entry**, exactly as it treats a
+  root `.jsonValues()` record, with three differences:
+  1. A key the chain never touched is implicitly `waiting` on its own key: Val
+     cannot know from the Source whether the store has it.
+  2. A whole-entry `add`, `replace` or `remove` changes the `entries` map and
+     never the Source: there are no per-key markers to write.
+  3. An op on the record itself (`path: []`) is refused, because expanding it
+     needs the store's whole key set. So is a `.readonly()` record's every op:
+     refused when the patch is created (`PUT /patches`), not when it is
+     published.
+- **So a version of an external module names the OVERLAY, not the content.**
+  Equal versions mean "the same pending edits on whatever the store holds now".
+  That is the one place "equal versions are equal content" does not hold, and
+  why nothing below caches a store read by version.
+
+### Reading it: one merge, two callers
+
+What a reader sees is the store's answer with the overlay on top, computed by
+ONE pure function in `@valbuild/shared/internal`, which the server's readers
+(over the head's chain) and the Studio (over its view, local edits included)
+both call:
+
+- **An entry**: `resolveEntry` with the store's `get` as the base content. A
+  `content` state needs no store read; a `waiting` one reads its base key; a
+  `deleted` one is gone.
+- **The keys**: the store's pages, with the overlay merged in.
+  - Each touched key is classified once per listing by asking the store for it
+    (`get` of the touched keys: as many as the chain touched, never the store's
+    size). `content` on a key the store lacks is a PENDING ADD; on a key it has,
+    a replace. `deleted` on a key it has is a PENDING REMOVE; on one it lacks,
+    nothing.
+  - Pending adds are listed on the FIRST page (cursor `null`), ahead of the
+    store's keys, which fills the rest of the limit. Pending removes are
+    filtered out of every page. A store key that is also a pending add (someone
+    added it to the store meanwhile) is listed once.
+  - The cursor is the store's own, untouched, so paging stays the store's.
+- **The count**: the store's count, plus pending adds, minus pending removes,
+  from the same classification as the keys, so the two cannot disagree. `exact`
+  is the store's. Declined (`count: false`) stays declined; a draft does not
+  turn it into a number.
+- **Search**: the store's hits on keys the overlay has not touched, plus the
+  overlay's own matches (touched entries whose CURRENT content matches), and
+  the overlay's matches go on the FIRST page only. A store hit on a touched key
+  is re-checked against the content with the overlay applied, which is why
+  `ExternalSearchHit.value` exists.
+
+### What is cached, and what is not
+
+- A store read is never kept by version, because a version does not name it.
+- The derived count (no `count` on the adapter, so Val pages `keys`) is the one
+  expensive answer. It is kept per binding until the adapter's `version()`
+  token moves, Val's own publish to that binding, or a TTL when the adapter has
+  no `version`. A request for a page of keys does not count; the count is its
+  own request (`/external/count`), asked once per listing rather than once per
+  page.
+- The Studio holds store answers the way it holds `.jsonValues()` entries, and
+  re-reads them on navigation, on a publish, and when the adapter's `version`
+  token moves on the poll that already exists.
+
+### On the wire
+
+The Studio applies its own chain, so its endpoints answer the STORE, the way
+`GET /json?apply_patches=false` answers the base:
+
+| Endpoint                                          | Answers                                          |
+| ------------------------------------------------- | ------------------------------------------------ |
+| `GET /external/keys?path=&cursor=&limit=`         | one page of the store's keys, and its cursor     |
+| `GET /external/entries?path=&keys=…`              | the store's entries, `null` for absent           |
+| `GET /external/count?path=`                       | the store's count, or declined (cached as above) |
+| `GET /external/search?path=&text=&cursor=&limit=` | the store's hits, or declined / derive           |
+
+Each is session-checked like every other draft read, and an adapter error is
+answered as one, in the editor's terms, with whether retrying can help
+(`ExternalIssue.retryable`). The server's own readers do not use them: they
+call the binding in-process and merge over the head.
+
+### Reading it in a page
+
+The server-side readers of both frameworks (`initValContent` in
+`@valbuild/tanstack/server`, `initValRsc` in `@valbuild/next/rsc`) read an
+external record through the app's adapter, with the editor's draft on top in
+draft mode:
+
+| Reader                                      | Reads                                                    |
+| ------------------------------------------- | -------------------------------------------------------- |
+| `fetchVal(postsVal)`                        | every entry, by key, in the store's order                |
+| `fetchValKeys(postsVal, { cursor, limit })` | one page of keys, and the cursor of the next             |
+| `fetchValEntries(postsVal, keys)`           | those entries, as a `Map`; one the store lacks is absent |
+| `fetchValKey(postsVal, key)`                | one entry, or `undefined`                                |
+| `fetchValCount(postsVal)`                   | `{ count, exact }`, or `"unavailable"` (`count: false`)  |
+
+The last four read a record wherever its entries are (`recordReaders` in
+`packages/react/src/read/external.ts`): content reads the same whether it is
+code, JSON or external, so moving it must not change the page. For a
+repository record `fetchValKeys` slices the resolved record, whose cursor is
+the last key given plus its position, and `fetchValEntries` of a
+`.jsonValues()` record loads only the entries asked for.
+
+`fetchVal` is allowed to read the whole store, deliberately: a page should not
+have to change when its content moves into a store, and for a small table
+reading everything is the right call. It is not free -- every entry, every
+render, nothing cached for a visitor -- so in development it says so once per
+module past 1,000 entries, naming the paging readers.
+
+Two things keep the visitor's path light. The registry comes from the app's
+config (`externalRegistryOf`), so a visitor's read never starts Val's runtime;
+only an editor in draft mode, with a session the runtime accepts
+(`externalReadContext`), does. And the reading is `createExternalReaders` in
+`@valbuild/server/internal`, the encoding `externalReaders` in
+`@valbuild/react/internal`: one implementation for both frameworks, each of
+which only supplies where draft mode and the cookies come from.
+
+Entries are edit-tagged one by one at `<module>?p="<key>"`, as a
+`.jsonValues()` entry is, into a null-prototype object: `stegaEncode` builds a
+record with `res[key] = ...`, where a store's `__proto__` key would set the
+prototype.
+
+#### In the Studio
+
+`ModuleView.source` of an external record is **the entries read so far, as an
+ordinary record**, with the edits applied (`externalViewOf` in `studioView.ts`).
+That is what lets every field, preview, rename and validation read an entry as
+it reads any other. Three things follow:
+
+- **An entry that is not there is not absent.** It is unread (`isUnread`), and a
+  read of it is what asks the store, as with a `.jsonValues()` entry. One the
+  store was asked for and does not have is in `ModuleView.missing`, and only
+  that is absent.
+- **It is never the whole record**, so nothing may treat it as one. It is not
+  relayed to a page (`emitModuleSource`): the page reads its server. It is
+  validated as the entries it is (`ValidationStore.asRead`,
+  `executeValidateRead`), because the external schema says entries in its Source
+  are in the wrong place. And a form that refuses taken keys cannot see them
+  all, so it asks the store first (`useNewKeyCheck`): an `add` at a key that is
+  taken would replace that entry.
+- **A list is `ExternalRecords`**, which hands what it read to the source store:
+  opening a listed entry asks nothing, and listing again brings what changed.
+
+#### Pointing at it: `s.keyOf()`
+
+A `keyOf` is checked against the target's Source everywhere else
+(`resolveSchemaSourceFixes`). An external record's is a marker, so its
+references are settled BEFORE that, by whoever can ask the store
+(`settleExternalReferences` in `@valbuild/shared`): `ValOps.validateSources`
+through the adapter, the Studio's `ValidationStore` through `/external/entries`.
+
+- **Missing, and not asked, are two answers.** A store that fails, or takes more
+  than ten seconds, is "could not check", with Try again only where the adapter
+  said `retryable`. It is never "does not exist".
+- **Both block a publish.** So a row deleted elsewhere stops the publish of the
+  page that points at it. `missingEntry` is the one place that decides it, for
+  when it becomes a warning.
+- **The Studio keeps an answer for 30 seconds**, so typing beside a reference does
+  not ask per pause. A publish forgets them all first: the store changes without
+  telling anybody.
+- **Pending edits count**, by the rule the key list uses (`isExternalKeyPresent`).
+  An external record announces `source:change` when its entries' states move:
+  its Source, the marker, never does.
+- **The picker is `ExternalRecords`** (`ui/spa/stores`), which is every read the
+  Studio makes of an external record: the seam is `/external/*`, the merging is
+  `externalOverlay.ts`, and an entry is named by running the record's preview over
+  the page that was read (`HostStore.previewEntries`). It holds no entries: a
+  list is read when it is opened.
+- **Where nobody can ask** (the CLI, the language server, a site's self-check) the
+  reference is passed over. `val validate` says how many it did not check.
+
+#### Who may read it: `"public"` or `"server-only"`
+
+`.external(label, access)` has to say, and there is no default: the hooks read
+from an endpoint anyone can call, and a schema that did not say so would
+publish a table by accident.
+
+| Access          | `useVal`, `useValKey`                    | `fetchVal` and the other server readers | `GET /api/val/external-content` |
+| --------------- | ---------------------------------------- | --------------------------------------- | ------------------------------- |
+| `"public"`      | read it                                  | read it                                 | answers anyone                  |
+| `"server-only"` | a type error that says to use `fetchVal` | read it                                 | 404, for an editor too          |
+
+- **Not "private".** A page can render what `fetchVal` reads to anyone. It means
+  that nobody reads the record except through a page the app wrote.
+- **The 404 is the guard; the type is the explanation.** A JavaScript project has
+  no type error, so the endpoint refuses by the schema the adapter is bound to
+  (`readyForHooks` in `externalReaders.ts`), before the adapter is asked, with
+  the words it has for a module that is not external. The hook throws what the
+  type says (`refuseServerOnly`), which also covers a view of such a record.
+- **It breaks "content reads the same wherever it is", on purpose.** Moving a
+  record from code or JSON to a server-only store makes every `useVal` of it a
+  compile error, because the browser had that content and no longer may.
+  Moving it to a public one changes nothing.
+- **`ReadableInBrowser<T>` is the hooks' parameter type.** It is conditional, so
+  an app's own hook over any `T` has to take that type too.
+- **Taking a record back out of its store will need another way in.** The plan
+  is that removing `.external()` lets `val validate` download the entries
+  through the public endpoint. A server-only record is not there. Not built,
+  and not decided.
+- **The Studio is not affected:** its endpoints need a session either way.
+
+#### The hooks: `useVal` and `useValKey`
+
+A hook asks for the entries and suspends (`ExternalPageStore`, in
+[`externalPage.ts`](../packages/react/src/read/externalPage.ts)). No loader and
+no wrapper: a component that shows an external record calls `useVal` as it
+does for any other, inside a `<Suspense>` boundary.
+
+| Where               | How it reads                                                                                             |
+| ------------------- | -------------------------------------------------------------------------------------------------------- |
+| The server render   | through the adapter, in this process: the readers leave themselves on `globalThis` for the hooks' bundle |
+| Hydration           | what the server render read, which `<ExternalSeedScript>` wrote into the HTML                            |
+| A client navigation | `GET /api/val/external-content`                                                                          |
+
+- **`useValKey` reads one entry**, and keys asked for in one tick are one
+  request. **`useVal` reads every entry**, a request per 100, and warns once past
+  1,000, as `fetchVal` does.
+- **The browser's store is the page's, not the provider's.** React throws state
+  away when a tree suspends before it is first committed, so a store in the
+  provider's state asked again on every try, forever.
+- **While the HTML is still streaming, a read waits for its seed** rather than
+  fetching: a boundary can hydrate before the script that carries what it was
+  rendered with. A seed that never comes costs a request, never a wrong page.
+- **The seed is plain React**, a script after the provider's children in a
+  boundary of its own. TanStack Router had a way into its HTML stream
+  (`router.serverSsr.injectScript`) and took it away.
+- **It costs what `fetchVal` does, and the entries are in the HTML twice**: as the
+  markup and as the seed. Every server render calls the adapter, with nothing
+  cached for a visitor. The 1,000-entry warning is the guard for both.
+- **The seed is an inline script, so a strict Content-Security-Policy needs a
+  nonce on it.** TanStack Router has one (`router.options.ssr.nonce`); Next gives
+  a component no way to ask, so the app passes `<ValProvider nonce>`. Blocked,
+  the browser fetches the entries.
+- **What was read stays for the page load.** An editor's page reads it again when
+  the server has confirmed their change (the refresh loop), keeping what is on
+  screen until the answer is in.
+
+**The endpoint is public, and for a `"public"` record the adapter is the
+boundary.** A visitor's browser
+has no session, so whatever `keys` and `get` answer without an `author` is
+published content, readable entry by entry whether or not a page shows it --
+as a `.val.ts` in the bundle is. A store with unlisted rows leaves them out
+unless there is an `author`. `author` is set only for an editor in draft mode
+with a session the runtime accepts; the draft-mode cookie alone reads the
+published store (`externalRead.test.ts`). A request reads at most 100 entries,
+the answer is never cached, and a failure is said without the store's own
+words. It is answered in the API handler before the server is loaded, so a
+visitor's read never starts the data layer (`servingPath.test.ts`; on Next the
+API route's own bundle loads the server anyway).
+
+Two limits. A **Next page that is prerendered** carries the entries the store
+had at build time: `export const dynamic = "force-dynamic"` (or a
+`revalidate`) is the page's to set. And **demo mode has no external records**:
+its server runs in the visitor's tab, where an adapter cannot be, so its
+service worker does not relay this path.
+
+### Publishing it
+
+One publish can change entries, which are in the app's store, and content that
+is committed. The two cannot be one step, so they are three
+(`externalPublish.ts` in `@valbuild/server`, called by `/save`):
+
+1. `put`: every entry that is new or changed.
+2. The commit of everything else. No commit ever holds an external record's
+   patches.
+3. `delete`: every entry that is removed.
+
+A page never points at an entry that is not there yet, and a removed one goes
+only when nothing points at it. The price is that **a changed entry is live at
+step 1**: before the commit is deployed, the store is ahead of the pages.
+
+**Whole entries, once.** A publish resolves each touched key to its FINAL
+content first (a `waiting` entry reads its base and applies its held ops) and
+puts whole entries. That makes one attempt safe to repeat, which is what an
+adapter's retry does. It does not make two publishes safe: an edit like "add a
+tag" is applied to what the store has, which the first publish changed. So the
+patches leave the pending changes as soon as their entries are written
+(`deletePatches`), before the commit. If the commit then fails, those entries
+are live and no longer pending, the rest is still pending, and the error says
+so.
+
+**What stays pending** (`kept` in the answer) is said to the editor, who
+publishes again: a removal the store refused, and one that has to wait for a
+deploy. Patches that touch the same entries are published together (`Group`),
+so a rename is pending until the old name is gone. Its new name is put at step
+1, and putting it again changes nothing.
+
+**Locally, one store does not hold up the rest.** Saving happens as people
+type, so a database that is down must not stop an ordinary edit from reaching
+its file: what cannot be published stays pending (`kept`) and the rest is
+saved. Except content that newly points at an entry the store did not get
+(`neededBy`), which fails the save. So a removal of an entry that content still
+points at looks different in the two: **locally** the rest is saved and the
+removal is kept, and **deployed** the whole publish is refused.
+
+**Refused before anything is written:** an entry of the wrong type, and the
+removal of an entry that content still points at with `s.keyOf()`, counting
+the changes in the same publish. Entries of OTHER external records are not
+looked through: that would read whole stores. Neither is code that names a key
+itself (`useValKey(productsVal, "coffee")`).
+
+**Waiting for the deploy.** Where a commit has to be built, the site that is
+live after step 2 is still the old one. The server asks its own build: if that
+content points at the entry, the removal waits, and works when it is published
+again after the deploy. Locally what is saved is what runs, so nothing waits.
+Val does not remove it on its own later: nobody would be there to be told if
+the store refused.
+
+**A publish made as a job** (Val Build) is committed by the content service
+long after the server has answered, and takes every pending change. So the
+Studio publishes the external records first (`POST /external/publish`), all
+three steps but the commit, and asks for the job after. That is safe when the
+live site does not use what is removed. When it does, the publish is refused:
+the removal could not wait in the pending changes, because the job would take
+it. The editor discards the removal, publishes, and removes the entry again
+when the new version is live.
+
+**Not in a proposal.** An entry has no branch: publishing it changes the live
+site. So a change to one is refused at a proposal's address, when it is made.
+Images and files are refused too, until `putFile` is called.
+
+`onPublished` is called when a step has written, with its keys, so a publish
+that also removes calls it twice. The binding's derived count is dropped with
+it. In the Studio, what the patches made of an entry becomes the entry
+(`promotePublished`), and another Studio reads the entries again
+(`settleVanished`).
+
 ## How it is tested
 
 The approach: **tests replace the network, the clock and nothing else of

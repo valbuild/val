@@ -5,15 +5,18 @@ import {
   type ResolvableModule,
   SelectorSource,
   SourceObject,
+  type ValExternalModule,
   type ValModule,
 } from "@valbuild/core";
 import {
   type JsonEntryContentOf,
+  type ReadableInBrowser,
   type Resolvable,
   type ResolvedVal,
   type RouteValueOf,
 } from "@valbuild/react/stega";
 import {
+  type ExternalPageStore,
   type ReadEnv,
   type SchemaRule,
   type Resolution,
@@ -84,6 +87,8 @@ export type PageReadState = {
    */
   schemaChecked?: SchemaRule["schemaChecked"];
   snapshot?: Record<ModuleFilePath, Json>;
+  /** What this page has read of `.external()` records. */
+  external?: ExternalPageStore;
 };
 
 /**
@@ -103,8 +108,10 @@ export function pageReadEnv(state: PageReadState, encode: boolean): ReadEnv {
         synced: state.draftSourcesSynced ?? false,
       }),
       snapshotSource(state.snapshot),
+      ...(state.external !== undefined ? [state.external.source] : []),
     ],
     encode,
+    ...(state.external !== undefined ? { external: state.external } : {}),
     // The rule the server readers apply: a module the Studio relays made with
     // another schema than this page's code has is not read with it. A Studio
     // ahead of this build (hot reload first, or staged code it evaluated)
@@ -131,6 +138,7 @@ function useReadEnv(): ReadEnv {
     draftModeReady,
     draftSourcesSynced,
     schemaChecked,
+    external,
   } = context;
   const snapshot = context.snapshot;
   return React.useMemo(
@@ -144,6 +152,7 @@ function useReadEnv(): ReadEnv {
           draftSourcesSynced,
           schemaChecked,
           snapshot,
+          external,
         },
         encode,
       ),
@@ -155,6 +164,7 @@ function useReadEnv(): ReadEnv {
       draftSourcesSynced,
       schemaChecked,
       snapshot,
+      external,
       encode,
     ],
   );
@@ -163,7 +173,12 @@ function useReadEnv(): ReadEnv {
 /** What `useVal` gives back — see `ResolvedVal` in `@valbuild/react/stega`. */
 export type UseValType<T extends SelectorSource> = ResolvedVal<T>;
 
-function useValStega<T extends Resolvable>(selector: T): UseValType<T> {
+function useValStega<T extends Resolvable>(
+  selector: ReadableInBrowser<T>,
+): UseValType<T>;
+// Widened, as `fetchValKey`'s is: `ReadableInBrowser<T>` is not known to be a
+// module while `T` is not known.
+function useValStega(selector: Resolvable): unknown {
   return useResolvedVal(selector, useReadEnv());
 }
 
@@ -176,10 +191,14 @@ function useValStega<T extends Resolvable>(selector: T): UseValType<T> {
  * In draft mode it renders the editor's unpublished content, taken from the
  * overlay; an entry the draft deleted is `undefined`, never the bundled one.
  */
-function useValKeyStega<T extends ResolvableModule>(
-  selector: T,
+function useValKeyStega<T extends ResolvableModule | ValExternalModule>(
+  selector: ReadableInBrowser<T>,
   key: string,
-): JsonEntryContentOf<T> | undefined {
+): JsonEntryContentOf<T> | undefined;
+function useValKeyStega(
+  selector: ResolvableModule | ValExternalModule,
+  key: string,
+): unknown {
   return useResolvedEntry(selector, key, useReadEnv());
 }
 

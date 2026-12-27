@@ -105,6 +105,35 @@ describe("the ring look", () => {
   });
 });
 
+describe("a step whose field changes under it", () => {
+  const fields = (field?: SourcePath): TourStep[] => [
+    {
+      id: "fields",
+      title: "The same content, as a form",
+      body: "Here too.",
+      target: "content",
+      ...(field !== undefined ? { field } : {}),
+    },
+  ];
+
+  test("is revealed again for the new field, and not for a new steps array", () => {
+    const onReveal = jest.fn();
+    const { rerender } = render(ringTour({ steps: fields(), onReveal }));
+    expect(onReveal).toHaveBeenCalledTimes(1);
+
+    // The preview reported the page's heading after the step had opened.
+    rerender(ringTour({ steps: fields(HEADING), onReveal }));
+    expect(onReveal).toHaveBeenCalledTimes(2);
+    expect(onReveal.mock.lastCall?.[0].field).toBe(HEADING);
+    rerender(ringTour({ steps: fields(HEADING), onReveal }));
+    expect(onReveal).toHaveBeenCalledTimes(2);
+
+    // And another page's heading after that.
+    rerender(ringTour({ steps: fields(PAGE), onReveal }));
+    expect(onReveal).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe("a step that moves on by itself", () => {
   test("has Skip and Do it for me rather than Next", () => {
     render(ringTour({ act: { openPath: () => undefined } }));

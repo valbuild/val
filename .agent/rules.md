@@ -665,10 +665,17 @@ inside a component and a single linked object, all rendered by
 Studio's canvas (`e2e/tanstack/componentEditor.spec.ts`), with a preview
 route of their own in `src/routes/val-preview.tsx`, which the Studio's
 Components view (`/val/components`, `e2e/tanstack/componentsView.spec.ts`)
-renders them through, one of them named with `.component(load, { name })`. What it does NOT cover, and why: `.remote()` on media (and
+renders them through, one of them named with `.component(load, { name })`. And
+`.external(label, "public")` on a record (`src/content/products.val.ts`), with an in-memory adapter in
+`src/val/external.ts`, read by `/products` with `useVal` and `useValKey` and
+referred to with `s.keyOf()` from `src/content/shop.val.ts`
+(`e2e/tanstack/externalRecords.spec.ts`), which the Studio lists, edits and
+publishes to that store (`externalRecordsDay.spec.ts`, in `e2e/tanstack/` and
+in proxy mode in `e2e/tanstack-http/`); one that is `.readonly()`
+(`src/content/suppliers.val.ts`) and one that is `"server-only"`
+(`src/content/stockNotes.val.ts`). What it does NOT cover, and why: `.remote()` on media (and
 `files: { remote: true }` in `val.config.ts`, which turns it on for every media
-schema) and `.external()` on a record, because both need credentials or an
-adapter a plain `pnpm dev` does not have — `examples/next` gates the remote one behind
+schema), because it needs credentials a plain `pnpm dev` does not have — `examples/next` gates the remote one behind
 `NEXT_PUBLIC_VAL_EXAMPLE_REMOTE_MEDIA`. When you add to the list, add to that
 sentence too, so the gap stays a decision rather than an oversight.
 

@@ -21,9 +21,14 @@ import {
   chainHeadOf,
   filterBlockingValidationErrors,
 } from "@valbuild/shared/internal";
-import type { PatchAnalysis, Sources, ValOps } from "@valbuild/server";
+import type {
+  ExternalCallOpts,
+  PatchAnalysis,
+  Sources,
+  ValOps,
+} from "@valbuild/server";
 import type { ValToolDeps, ValToolState } from "./defineTool";
-import type { ValToolError } from "./types";
+import { externalOptsOf, refuseExternal, type ValToolError } from "./types";
 
 /**
  * Everything the Studio does client-side before a patch can be saved, done
@@ -99,6 +104,7 @@ export async function validateSpeculatively(
   patch: Patch,
   /** Bytes already staged for the patch this validates — see {@link PendingFiles}. */
   pendingFiles: PendingFiles = {},
+  external: ExternalCallOpts = {},
 ): Promise<
   | { status: "valid" }
   /** Applicable, but the result would not be publishable. */
@@ -148,6 +154,7 @@ export async function validateSpeculatively(
     speculativeSources,
     moduleFilePath,
     pendingFiles,
+    external,
   );
   if (after.length === 0) {
     return { status: "valid" };
@@ -165,6 +172,7 @@ export async function validateSpeculatively(
     state.sources,
     moduleFilePath,
     pendingFiles,
+    external,
   );
   const existing = new Set(before.map(identify));
   const introduced = after.filter((error) => !existing.has(identify(error)));
@@ -194,6 +202,7 @@ async function blockingErrorsIn(
   sources: Sources,
   moduleFilePath: ModuleFilePath,
   pendingFiles: PendingFiles,
+  external: ExternalCallOpts,
 ): Promise<LocatedError[]> {
   const validation = await ops.validateSources(
     state.schemas,
@@ -205,6 +214,9 @@ async function blockingErrorsIn(
     // unchecked; and a change that breaks a `keyOf` or a router in a *different*
     // module reports its error there, which a filtered run never visits.
     undefined,
+    undefined,
+    undefined,
+    external,
   );
   // `validateSources` hands back the files it could not check on its own;
   // running them is what turns "this path holds a file" into "that file is
@@ -374,6 +386,9 @@ export async function savePatch(
   const { ops, ctx, state } = deps;
   const onInvalid = options.onInvalid ?? "reject";
 
+  const external = refuseExternal(state.serializedSchemas, moduleFilePath);
+  if (external !== null) return external;
+
   const unapplied = state.unappliedPatches[moduleFilePath];
   if (unapplied && unapplied.length > 0) {
     // Refused before anything is validated, because the state to validate
@@ -418,6 +433,7 @@ export async function savePatch(
     moduleFilePath,
     patch,
     pendingFiles,
+    externalOptsOf(ctx),
   );
   if (speculative.status === "unapplicable") {
     // Never negotiable: the patch does not fit the content, so there is nothing

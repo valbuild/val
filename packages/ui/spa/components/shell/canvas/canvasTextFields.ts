@@ -59,6 +59,14 @@ export function canvasTextFields(
       sources[moduleFilePath],
     );
     if (!resolved.success) continue;
+    // A hidden field is not one to type in, so it is not grown to be one.
+    if (
+      resolved.allResolved.some(
+        (part, depth) => depth > 0 && part.schema.hidden === true,
+      )
+    ) {
+      continue;
+    }
     const { schema, source } = resolved;
     // `null` is not here: a field with no value is as often not rendered as
     // rendered empty, and growing it would be growing what the page left out.

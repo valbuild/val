@@ -77,6 +77,43 @@ describe("ValApp's loading screen", () => {
     expect(spinner()?.closest("div")).toBe(served);
   });
 
+  describe("opened for a site being set up", () => {
+    const words = () =>
+      document.querySelector('[role="status"]')?.textContent ?? null;
+    afterEach(() => window.history.replaceState(null, "", "/"));
+
+    test("says that the site is being opened, until the Studio can be seen", () => {
+      window.history.replaceState(null, "", "/val?setup=setup-1");
+      render(<ValApp config={config} />);
+      expect(words()).toBe("Opening your site…");
+      cssLoaded();
+      expect(words()).toBeNull();
+    });
+
+    test("hydrates what the server rendered, which knows no address", async () => {
+      window.history.replaceState(null, "", "/val?setup=setup-1");
+      const container = document.createElement("div");
+      container.innerHTML = renderToString(<ValApp config={config} />);
+      expect(container.textContent).not.toContain("Opening your site");
+      document.body.appendChild(container);
+      const mismatches: unknown[] = [];
+      await act(async () => {
+        hydrateRoot(container, <ValApp config={config} />, {
+          onRecoverableError: (error) => mismatches.push(error),
+        });
+      });
+      expect(mismatches).toEqual([]);
+      expect(words()).toBe("Opening your site…");
+    });
+
+    test("any other time it is the spinner alone", () => {
+      window.history.replaceState(null, "", "/val");
+      render(<ValApp config={config} />);
+      expect(words()).toBeNull();
+      expect(spinner()).not.toBeNull();
+    });
+  });
+
   test("never covers the page for good: a Studio whose styles never load is shown after the wait", () => {
     jest.useFakeTimers();
     try {

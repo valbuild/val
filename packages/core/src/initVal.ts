@@ -49,11 +49,11 @@ export type ContentConstructor = {
    *
    * It takes no arguments, and there is nothing to fill in: it says only that
    * the entries are somewhere else. WHICH adapter is the schema's business
-   * (`.external("posts")`), and the binding is registered where the app is set
+   * (`.external("posts", "public")`), and the binding is registered where the app is set
    * up.
    *
    * @example
-   * const schema = s.record(s.object({ title: s.string() })).external("posts");
+   * const schema = s.record(s.object({ title: s.string() })).external("posts", "public");
    * export default c.define("/content/posts.val.ts", schema, c.external());
    */
   external: typeof external;

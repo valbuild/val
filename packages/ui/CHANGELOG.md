@@ -1,5 +1,102 @@
 # @valbuild/ui
 
+## 0.165.5
+
+### Patch Changes
+
+- [#1188](https://github.com/valbuild/val/pull/1188) [`b557f81`](https://github.com/valbuild/val/commit/b557f81d6c46863beaae9365bc26cc3e73f70f46) Thanks [@freekh](https://github.com/freekh)! - Publishing writes the edits to an `.external()` record to your store.
+
+  - New and changed entries go to the adapter's `put` first, then the rest of the content is committed, then removed entries go to `delete`. A changed entry is therefore live as soon as you publish, before the new version of the site is deployed.
+  - An entry that content still points at with `s.keyOf()` is not removed, and you are told where it is used. On a deployed site that publish is refused as a whole. In local development the rest is saved, and only the removal stays unpublished. One that only the live version still uses is removed when you publish again after the deploy.
+  - If your store fails, nothing is published and the edits are kept.
+  - `onPublished` is called with the keys that were written, and separately with those that were removed.
+  - Entries cannot be changed in a proposal, because publishing them changes the live site at once. Uploading images and files to an external record is not supported yet.
+  - In local development, a store that cannot be reached does not stop the rest from being saved: its edits stay unpublished, and you are told. Content that points at an entry the store did not get is not saved either.
+  - The MCP tools do not read or change external records yet. They say so and name the store, and `search_content` leaves them out.
+  - `fetchVal`, `fetchValKey` and the paging readers take an `s.view()` of an external record.
+
+- [#1188](https://github.com/valbuild/val/pull/1188) [`eba2365`](https://github.com/valbuild/val/commit/eba2365ce785f39355077ec47598c3ebbe51d1c7) Thanks [@freekh](https://github.com/freekh)! - The Studio lists, opens and edits the entries of an `.external()` record.
+
+  - Entries are read from your store a page at a time, with unpublished edits on top, and searched with the adapter's `search`. Without one, the entries loaded so far are searched, and the Studio says so.
+  - An edited entry is checked against the item schema like any other content.
+  - A new, copied or renamed entry is refused a key your store already has.
+  - A `.readonly()` external record can be read and not changed.
+
+- [#1188](https://github.com/valbuild/val/pull/1188) [`f00c9a1`](https://github.com/valbuild/val/commit/f00c9a1be869f7bf81f3a4ec4cfb8e15a4303687) Thanks [@freekh](https://github.com/freekh)! - `s.keyOf(...)` can point into an `.external()` record:
+
+  ```ts
+  s.object({ featured: s.keyOf(productsVal) }); // productsVal is .external(...)
+  ```
+
+  - The reference is checked against your store, through the adapter's `get`, with the editor's unpublished edits counted. A reference to an entry that is not there is an error at the field, and it blocks publishing. The check is made again at every publish, so a row deleted elsewhere is found before a page that points at it goes out.
+  - A store that does not answer is reported as that, not as a missing entry, with **Try again** when the adapter says trying again can help.
+  - `val validate` cannot reach your store, so it says how many such references it did not check.
+  - The picker in the Studio reads the entries from your store, a page at a time, and shows what the item schema's `.preview()` calls them. It searches with the adapter's `search`. Without one it searches the entries it has loaded, and says so. An entry whose key you type is found even if your store never lists it.
+  - The entry it points at opens from the reference. A new one is made from the record itself.
+
+- [#1243](https://github.com/valbuild/val/pull/1243) [`17f0e2b`](https://github.com/valbuild/val/commit/17f0e2b7ec31d648ce0845d39b41a15685c2c4cc) Thanks [@freekh](https://github.com/freekh)! - The Studio's login dialog no longer has a blue outline around it. A dialog box takes the focus when it opens, and the browser drew its focus ring around the whole box: on every sign-in on an iPhone, and around other dialogs opened from the keyboard. The close button of a dialog now shows its ring only when you reach it with the keyboard, not when you press it.
+
+## 0.165.4
+
+### Patch Changes
+
+- [#1236](https://github.com/valbuild/val/pull/1236) [`7f2d3eb`](https://github.com/valbuild/val/commit/7f2d3ebfcc3ca1a3827bc60e80dbf4691c400b51) Thanks [@freekh](https://github.com/freekh)! - **See which assistant chat made a change, and open it.** A change the assistant made now carries a small ✦ beside its author, in the editor, in review and in compare. In review and compare, click the author and the popover names the chat it came from, "With the assistant, in “Tighten the homepage copy”", with **Open the chat** to go back to that conversation. It is still there after a reload or when someone else opens the Studio.
+
+  On a site hosted on Val Build, the chat is named once the matching change is live on Val Build. Until then, the Studio shows these changes as before.
+
+  **The Review button is just an icon now.** With changes to publish, it shows how many. With nothing to publish, it is greyed out, and hovering it says so.
+
+- [#1235](https://github.com/valbuild/val/pull/1235) [`07c6550`](https://github.com/valbuild/val/commit/07c65502c36f95cac57495b5cc5ec0d4c6208eb9) Thanks [@freekh](https://github.com/freekh)! - A link to an external URL that is not listed yet now says what to do about it. Links (`s.route()`, and richtext with `a: true`) point at keys of a router module, and `mailto:`, `tel:` and `https://` links are keys of a module on `externalPageRouter`. Before, a link to `mailto:post@example.com` that was not listed there failed with only "does not exist in any router module", and a page route offered as the closest match. Now the message names the module to add the URL to. It also says when none can take it: there is no such module, the module's `schemes` leave this one out, or the address has no scheme. And it suggests only other external URLs, never a page.
+
+  The Studio's assistant now knows this too. It used to tell editors that `mailto:` links were not supported and write the address as plain text. Now it adds the address under External Sites and links to it.
+
+- [#1238](https://github.com/valbuild/val/pull/1238) [`e1aca84`](https://github.com/valbuild/val/commit/e1aca841ff9cb5035cc9a35cb4aeb9fb32cb232d) Thanks [@freekh](https://github.com/freekh)! - **Hidden and read-only fields now behave the same everywhere in the Studio, and an error in a field you cannot change no longer stops you publishing.**
+
+  - **A `.hidden()` field inside a `s.discriminatedUnion` variant is no longer drawn as an empty label and card.** The same goes for a list whose items are hidden (no more blank rows), a hidden field used as a list row's title, the "On this page" panel and its count, and editing in place on the page.
+  - **`.readonly()` now reaches every field below it.** A read-only list's items, a read-only object opened on its own page, a read-only field inside a union variant, and a read-only record shown through `s.keyOf` used to be editable.
+  - **Comparing a change shows a hidden field's value**, because there the change is what you are looking at.
+  - **A validation error in a field you cannot change does not block your publish.** That is a field that is `.hidden()` or `.readonly()`, or locked by a permission you do not have. The error is still listed on the errors page, and a page with a hidden field that has an error says so above it. Each one says what can be done: a field locked in the schema is fixed by a developer in code, and a field locked by a permission names the people who can change it, with **Ask someone to fix it** and **Ask for access**.
+
+- [#1234](https://github.com/valbuild/val/pull/1234) [`a2da97b`](https://github.com/valbuild/val/commit/a2da97b7968e36f2c775d94363feefb6baa19ae0) Thanks [@freekh](https://github.com/freekh)! - Fix: finishing the editing tour, or saying **Not now** to it, is no longer saved to the wrong account after someone else signs in from another tab of the same browser. The choice waits until the Studio is connected as the person who made it.
+
+## 0.165.3
+
+### Patch Changes
+
+- [#1225](https://github.com/valbuild/val/pull/1225) [`23b598f`](https://github.com/valbuild/val/commit/23b598fdeef4201517ff834cd4849c0433559deb) Thanks [@freekh](https://github.com/freekh)! - The Studio's assistant can now show a one-minute tour of how editing works. When a new site's first version is ready, "Your site is ready" has a **Take a tour** button, and when someone asks how the Studio works or how to publish, the assistant opens it, at the one step that answers them where that is enough. Six short steps, each pointing at the real thing on screen: clicking the page's own heading to edit it, the same content as fields, the proposal your changes are kept in, the assistant, Publish, and writing a page together. Next, Back, End tour and Esc all work, and you can ask the assistant something mid-tour and carry on.
+
+  Whether you finished the tour or said Not now is remembered on your account, so it is not offered again in every proposal. A project that turned the Studio tour off (`studio.tour` in settings) is not offered this one either.
+
+  When you ask the assistant to write something with you, like a new page or a big section, it now asks first whether to sketch it together in the Sketchpad: it writes a first draft, highlights the parts it wants your input on, and builds it when you press Build. Say **Just build it** and it builds straight away, and stops asking in that chat.
+
+- [#1230](https://github.com/valbuild/val/pull/1230) [`ea052fd`](https://github.com/valbuild/val/commit/ea052fd85b44374b5916eeb59d90dd52c0816833) Thanks [@freekh](https://github.com/freekh)! - **A new site says "Your site is ready" once.** Reloading the Studio after your first version was done announced it again every time. Now you hear it in the visit where the site got ready, and after that the Studio opens as an ordinary proposal. If the connection drops at the moment it gets ready, the Studio keeps trying until that is saved.
+
+  **Setup no longer gets stuck on "building".** If the assistant finished, or was stopped, while the Studio was closed, the next visit now shows that: the site is ready, or it stopped and you can press **Try again**. If what the assistant made could not be built, you also get **Try again** instead of a Studio that waits for ever.
+
+  **An answer that finishes while your connection is down shows up when you are back.** The assistant used to look busy until you reloaded. This goes for every chat, not only the setup.
+
+  **Your prompt from val.build is no longer lost.** If the connection dropped, or free AI ran out, just as the Studio was sending it, the site waited for ever. Now it is sent as soon as the assistant can take it, once. If you open another chat or turn off code mode before it has gone, the Studio says that it stopped, and **Try again** sends it.
+
+  **You can edit while your first version is being built.** The Studio used to be read-only until it was done. Now only the card over the preview tells you it is being built: close it, and every field works, and Publish follows its usual checks.
+
+  **A first version that stopped no longer holds you back.** Close the card and carry on in the assistant. **Try again** stays over the preview, also after a reload, until it works or you dismiss it. If you finish it from another tab, every tab knows. If code mode was turned off in the meantime, **Try again** turns it on first.
+
+  **The "Your site is ready" label over the preview is gone.** The assistant tells you instead.
+
+  **Opening the proposal from the list shows its setup too.** While the first version is being built, it no longer matters whether you came by the link from val.build or picked the proposal yourself.
+
+  **Reloading while your first version is being built keeps the Studio in setup** from the first moment, instead of briefly showing the full Studio.
+
+- [#1231](https://github.com/valbuild/val/pull/1231) [`9762a82`](https://github.com/valbuild/val/commit/9762a82ced8d7d7a3078acf91d6728ab1b29427c) Thanks [@freekh](https://github.com/freekh)! - **You can now see what is going on while the first version of a new site is built.**
+
+  - **Your prompt card has a small window with what the assistant is doing**, one line at a time: what it read, which page it is writing and for how long, and what it says itself. "Show all" opens the whole list, and it is still there after a reload.
+  - **The progress bar shows real progress.** It moves each time the assistant has done something, and it is full only when your site can be seen: the last part is the preview being built. It used to be full while the preview was still on its way.
+  - **A long wait is explained.** If nothing has arrived for half a minute, the card says that it is still working, and if the connection to the assistant is lost, it says that it is reconnecting.
+  - **If something goes wrong, you are never stuck.** The card says what happened, with "Try again" and "Continue in the assistant", where you have the conversation and what was built. "Try again" stays there after a reload too.
+  - **Out of free AI? The card says so, with the ways to get more**: upgrade, or use a key of your own. Your prompt waits, and the build starts by itself once you have.
+  - **When your site is ready, the card says what you can do next**: continue in the assistant, take a one-minute tour, or use a coding agent of your own. "Use your own coding agent" has the steps for Claude Code, Codex, Cursor and any other agent, ready to copy. The card used to close by itself.
+  - **The page says "Opening your site…"** under the spinner while the Studio loads.
+
 ## 0.165.1
 
 ### Patch Changes

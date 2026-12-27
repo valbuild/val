@@ -70,11 +70,17 @@ const postsVal = c.define(
     "/posts/a": c.json(() => Promise.resolve({ default: { title: "Post A" } })),
   },
 );
+const productsVal = c.define(
+  "/content/products.val.ts",
+  s.record(s.object({ title: s.string() })).external("products", "public"),
+  c.external(),
+);
 const valModules: ValModules = {
   config,
   modules: [
     { def: async () => ({ default: pageVal }) },
     { def: async () => ({ default: postsVal }) },
+    { def: async () => ({ default: productsVal }) },
   ],
 };
 
@@ -101,13 +107,27 @@ test("a visitor's page evaluates none of the Studio, the compiler, prettier or M
   const formatter = server.createPrettierFormatter(() => import("prettier"), {
     projectRoot: process.cwd(),
   });
-  const { draftMode } = server.initValServer(valModules, config, {
-    draftMode: visitor,
-    formatter,
-    http,
-  });
+  const { entry, modules } = server.defineExternal();
+  const external = modules([
+    entry(productsVal, {
+      keys: async () => ({ keys: ["a"], cursor: null }),
+      get: async () => ({ a: { title: "Product A" } }),
+      put: async () => {},
+      delete: async () => {},
+    }),
+  ]);
+  const withExternal = { ...config, external };
+  const { draftMode, valApiHandler } = server.initValServer(
+    valModules,
+    withExternal,
+    {
+      draftMode: visitor,
+      formatter,
+      http,
+    },
+  );
   server.initValMcp(valModules, config);
-  const readers = server.initValContent(config, valModules, {
+  const readers = server.initValContent(withExternal, valModules, {
     draftMode,
     http,
   });
@@ -118,6 +138,19 @@ test("a visitor's page evaluates none of the Studio, the compiler, prettier or M
     title: "Post A",
   });
   expect(await readers.fetchValDraft()).toBeNull();
+  expect(await readers.fetchValStega(productsVal)).toEqual({
+    a: { title: "Product A" },
+  });
+  // ...and the browser's read of an external record, for `useVal`.
+  const res = await valApiHandler(
+    new Request(
+      "http://localhost/api/val/external-content?path=/content/products.val.ts",
+    ),
+  );
+  expect(await res.json()).toEqual({
+    entries: [["a", { title: "Product A" }]],
+    cursor: null,
+  });
 
   expect(loaded).toEqual([]);
 });

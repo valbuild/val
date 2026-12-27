@@ -3,6 +3,8 @@ import {
   SchemaAssertResult,
   SelectorOfSchema,
   SerializedSchema,
+  customValidatorsOfNullable,
+  CustomValidateFunction,
 } from ".";
 import {
   ArrayPreview,
@@ -66,9 +68,7 @@ export class ArraySchema<
   constructor(
     private readonly item: T,
     private readonly opt: boolean = false,
-    private readonly customValidateFunctions: ((
-      src: Src,
-    ) => false | string)[] = [],
+    private readonly customValidateFunctions: CustomValidateFunction<Src>[] = [],
     private readonly isReadonly: AccessFlag = false,
     private readonly isHidden: AccessFlag = false,
     private readonly description?: string,
@@ -121,6 +121,10 @@ export class ArraySchema<
    * Write the check as a ternary, not as `ok || "message"`: that returns `true`
    * when the value is fine, and `true` is not one of the two answers.
    *
+   * On a nullable field the order matters: declared before `.nullable()`, the
+   * function is skipped when the value is `null`; declared after it, it is
+   * called with `null`.
+   *
    * Validation runs in the Studio as you type, in `npx val validate` and
    * before a publish.
    *
@@ -157,7 +161,7 @@ export class ArraySchema<
     // The array's own validators, which `val validate` and the server never ran
     // before: only the Studio's walk (`collectCustomValidateTargets`) reached
     // them, through `executeCustomValidateAt`. Run on null too, like every other
-    // nullable schema, because a validator may reject null.
+    // nullable schema: one declared after `.nullable()` may reject it.
     const customValidationErrors = this.executeCustomValidateAt(path, src);
     if (assertRes.data === null) {
       return customValidationErrors.length > 0
@@ -230,7 +234,7 @@ export class ArraySchema<
     return new ArraySchema<T, Src | null>(
       this.item,
       true,
-      this.customValidateFunctions as ((src: Src | null) => false | string)[],
+      customValidatorsOfNullable(this.customValidateFunctions, this.opt),
       this.isReadonly,
       this.isHidden,
       this.description,

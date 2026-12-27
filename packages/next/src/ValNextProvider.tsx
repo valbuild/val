@@ -13,10 +13,13 @@ import { ValOverlayProvider } from "./ValOverlayContext";
 import { SET_AUTO_TAG_JSX_ENABLED } from "@valbuild/react/stega";
 import {
   applyValEvent,
+  browserExternalStore,
+  ExternalSeedScript,
   createDraftStore,
   draftHolds,
   draftHoldsVersions,
   isDraft,
+  serverExternalStore,
   dispatchCodeChanged,
   startRefreshLoop,
   takeRenders,
@@ -88,6 +91,21 @@ export const ValNextProvider = (props: {
   children: React.ReactNode | React.ReactNode[];
   config: ValConfig;
   disableRefresh?: boolean;
+  /**
+   * The nonce of this request's Content-Security-Policy, for a site whose
+   * policy allows inline scripts by nonce. The server render writes one inline
+   * script when a page reads an `.external()` record with `useVal`: what it
+   * read, for the browser to start from. A policy that blocks it costs a
+   * second request for the entries, never a wrong page.
+   *
+   * Next does not hand the nonce to components, so it is passed here from
+   * wherever the policy was made -- in the pattern Next documents, a header:
+   *
+   * @example
+   * const nonce = (await headers()).get("x-nonce") ?? undefined;
+   * return <ValProvider config={config} nonce={nonce}>{children}</ValProvider>;
+   */
+  nonce?: string;
   /**
    * Opt in to Suspense gating for `useValStega` / `useValRouteStega`:
    * `<ValProvider config={config} suspend>`. Requires React 19 (`React.use`).
@@ -188,6 +206,17 @@ export const ValNextProvider = (props: {
    */
   const [codeChanged] = React.useState(() =>
     typeof window === "undefined" ? undefined : windowCodeChangedReporter(),
+  );
+  /*
+   * What this page reads of `.external()` records (`externalPage.ts`). One
+   * per request on the server, whose reads are also written into the HTML
+   * (`ExternalSeedScript`); one per page load in the browser, which starts
+   * from those.
+   */
+  const [external] = React.useState(() =>
+    typeof window === "undefined"
+      ? serverExternalStore()
+      : browserExternalStore(),
   );
   const valStore = React.useMemo(
     () => createDraftStore(initialDraft),
@@ -362,6 +391,8 @@ export const ValNextProvider = (props: {
         startTransition(() => {
           router.refresh();
         });
+        // What the hooks read of external records is the server's too.
+        void external.refresh();
       },
     });
     refreshLoopRef.current = loop;
@@ -696,8 +727,10 @@ export const ValNextProvider = (props: {
       serverDraft={hasDraft}
       suspend={suspendActive}
       store={valStore}
+      external={external}
     >
       {props.children}
+      <ExternalSeedScript store={external} nonce={props.nonce} />
       {dropZone !== null &&
         !spaLoaded &&
         mountOverlay &&

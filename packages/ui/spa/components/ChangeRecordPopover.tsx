@@ -17,6 +17,8 @@ import {
 import { RoutePattern } from "@valbuild/shared/internal";
 import { RouteForm } from "./RouteForm";
 import { ReferencesResult } from "./useJsonValuesLoad";
+import { useNewKeyCheck } from "../hooks/useExternalRecords";
+import { NewKeyRefused } from "./NewKeyRefused";
 import { useRenameRecordEntry } from "./useRenameRecordEntry";
 
 export function ChangeRecordPopover({
@@ -93,6 +95,7 @@ export function ChangeRecordPopover({
   // What is this component's own is the gate below: it is the one that KNOWS
   // whether the reference scan finished.
   const renameRecordEntry = useRenameRecordEntry();
+  const keyCheck = useNewKeyCheck(parentPath);
   const onSubmit = useCallback(
     async (key: string) => {
       if (references.status !== "success") {
@@ -190,8 +193,10 @@ export function ChangeRecordPopover({
             existingKeys={recordKeys}
             defaultValue={defaultValue}
             onSubmit={(key) => {
-              onSubmit(key);
-              setOpen(false);
+              keyCheck.whenFree(key, () => {
+                onSubmit(key);
+                setOpen(false);
+              });
             }}
             onCancel={() => {
               setOpen(false);
@@ -209,8 +214,10 @@ export function ChangeRecordPopover({
               defaultValue={defaultValue}
               existingKeys={recordKeys}
               onSubmit={(key) => {
-                onSubmit(key);
-                setOpen(false);
+                keyCheck.whenFree(key, () => {
+                  onSubmit(key);
+                  setOpen(false);
+                });
               }}
               onCancel={() => {
                 setOpen(false);
@@ -218,6 +225,7 @@ export function ChangeRecordPopover({
             />
           </>
         )}
+        <NewKeyRefused message={keyCheck.message} />
       </PopoverContent>
     </Popover>
   );

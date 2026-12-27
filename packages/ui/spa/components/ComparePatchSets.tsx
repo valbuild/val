@@ -1037,6 +1037,7 @@ function collectModuleAuthorsAndPatches(node: ChangeTreeNode): {
           patchesByAuthorIds[authorId].push({
             createdAt: p.createdAt,
             opType: p.opType,
+            patchId: p.patchId,
           });
         }
       }
@@ -1616,6 +1617,7 @@ function ChangeRow({
     patchesByAuthorIds[authorId] = patches.map((p) => ({
       createdAt: p.createdAt,
       opType: p.opType,
+      patchId: p.patchId,
     }));
   }
 
@@ -2330,6 +2332,7 @@ function FieldChangeDiff({
               path={effectivePath}
               schema={schema}
               readonly
+              ignoreHidden
               compact
               inline
               hideUpload
@@ -2342,6 +2345,7 @@ function FieldChangeDiff({
             path={effectivePath}
             schema={schema}
             readonly
+            ignoreHidden
             compact
             inline
             hideUpload
@@ -2360,6 +2364,7 @@ function FieldChangeDiff({
             path={effectivePath}
             schema={schema}
             readonly
+            ignoreHidden
             compact
             inline
             errorDisplay="compact"
@@ -2378,6 +2383,7 @@ function FieldChangeDiff({
             path={effectivePath}
             schema={schema}
             readonly
+            ignoreHidden
             compact
             inline
             hideUpload
@@ -2390,6 +2396,7 @@ function FieldChangeDiff({
           path={effectivePath}
           schema={schema}
           readonly
+          ignoreHidden
           compact
           inline
           errorDisplay="compact"
@@ -2461,6 +2468,7 @@ function SingleSideContentInner({
               path={sourcePath}
               schema={schema}
               readonly
+              ignoreHidden
               compact
               inline
               hideUpload
@@ -2472,6 +2480,7 @@ function SingleSideContentInner({
             path={sourcePath}
             schema={schema}
             readonly
+            ignoreHidden
             compact
             inline
             errorDisplay="compact"

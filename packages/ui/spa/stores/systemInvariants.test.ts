@@ -474,6 +474,39 @@ describe("validation store", () => {
     expect(JSON.stringify(dirty.errors)).toContain("no spaces allowed");
     dispose();
   });
+
+  it("asks only the validators declared after .nullable() about null", async () => {
+    const { c, s } = initVal();
+    const { sourceStore, validationStore, dispose } = initTestSystem();
+    const before = s
+      .string()
+      .validate((src) => (src.startsWith("https://") ? false : "not https"))
+      .nullable();
+
+    await sourceStore.testReceive([
+      c.define(
+        "/t.val.ts",
+        s.object({
+          href: before,
+          required: before.validate((src) =>
+            src === null ? "must be set" : false,
+          ),
+        }),
+        { href: null, required: null },
+      ),
+    ]);
+
+    const result = await validationStore.validate(mfp("/t.val.ts"));
+    expect(result).toMatchObject({ customValidateStatus: "ran" });
+    if (result.status !== "validated") {
+      throw new Error("expected the module to be validated");
+    }
+    expect(result.errors).toEqual({
+      '/t.val.ts?p="required"': [{ message: "must be set", value: null }],
+    });
+    dispose();
+  });
+
   /**
    * CLAIM (`ValidationStore.run`): a request is answered from source that has
    * not moved since — and a result computed from source that HAS moved is never

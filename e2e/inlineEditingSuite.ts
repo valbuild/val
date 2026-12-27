@@ -384,11 +384,13 @@ export function defineInlineEditingSuite(): void {
 
           await expect(page).toHaveURL(/[?&]field=[^&]*authors[^&]*name/);
           await expect(inlineEditor(preview)).toHaveCount(0);
+          // On neither page: the keys went to the field, and only there.
+          // Asked before the edit is saved, because once it is, the page
+          // shows the saved name: a second or two later, and rightly.
+          await expect(preview.getByText(/ typed/)).toHaveCount(0);
           await expect
             .poll(() => written(request, ["freekh", "name"]))
             .toBe(JSON.stringify("Fredrik Ekholdt typed"));
-          // On neither page: the keys went to the field, and only there.
-          await expect(preview.getByText(/ typed/)).toHaveCount(0);
         });
       });
 

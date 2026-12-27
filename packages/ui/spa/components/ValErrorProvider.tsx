@@ -1,4 +1,9 @@
-import React, { useCallback, useEffect, useSyncExternalStore } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+} from "react";
 import type {
   ModuleFilePath,
   SourcePath,
@@ -6,6 +11,8 @@ import type {
 } from "@valbuild/core";
 import { useValSystem } from "../stores/react/SystemContext";
 import { useValidationErrorsAtPath } from "../stores/react/useValidationErrors";
+import { useAccess } from "../hooks/useAccess";
+import { partitionLockedErrors, type LockedError } from "../utils/lockedErrors";
 
 /**
  * Validation errors, for the components that show them.
@@ -161,6 +168,43 @@ export function useAllValidationErrors(): Record<
 }
 
 const NO_ERRORS: Record<SourcePath, ValidationError[]> = {};
+
+/**
+ * {@link useAllValidationErrors}, split the way the publish gate splits them
+ * (`partitionLockedErrors`): `blocking`, which Publish and Save wait for, and
+ * `locked`, errors in fields this person cannot change, which are shown with
+ * who can fix them and wait for nobody.
+ *
+ * Worked out when the errors or the person's access move, not when a source
+ * does: the schemas and sources are read, not subscribed to, so a field write
+ * does not render a top bar that reads this. A union whose variant changed
+ * under an error is revalidated by that change, which moves the errors.
+ * `blocking` is the errors object itself where nothing is locked, so a reader
+ * memoised on it keeps the stability {@link useAllValidationErrors} gives.
+ */
+export function useValidationErrorsByLock(): {
+  blocking: Record<SourcePath, ValidationError[]>;
+  locked: LockedError[];
+} {
+  const val = useValSystem();
+  const errors = useAllValidationErrors();
+  const { asSeenAll } = useAccess();
+  return useMemo(() => {
+    if (val === null || errors === NO_ERRORS) {
+      return { blocking: errors, locked: NO_LOCKED };
+    }
+    const { blocking, locked } = partitionLockedErrors(
+      errors,
+      asSeenAll(val.system.schemaStore.all()),
+      val.system.sourceStore.allSources(),
+    );
+    return locked.length === 0
+      ? { blocking: errors, locked: NO_LOCKED }
+      : { blocking, locked };
+  }, [val, errors, asSeenAll]);
+}
+
+const NO_LOCKED: LockedError[] = [];
 
 /** Re-exported: several components import it from here rather than the store. */
 export type { ModuleFilePath };

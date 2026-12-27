@@ -11,7 +11,9 @@ const path = "/test.val.ts" as SourcePath;
 
 describe("s.record().external()", () => {
   test("serializes the label, and deserializing carries it back", () => {
-    const schema = s.record(s.object({ title: s.string() })).external("posts");
+    const schema = s
+      .record(s.object({ title: s.string() }))
+      .external("posts", "public");
     const serialized = schema["executeSerialize"]();
 
     expect(serialized.type).toBe("record");
@@ -32,12 +34,12 @@ describe("s.record().external()", () => {
   });
 
   test("the c.external() marker validates", () => {
-    const schema = s.record(s.string()).external("posts");
+    const schema = s.record(s.string()).external("posts", "public");
     expect(schema["executeValidate"](path, c.external())).toBe(false);
   });
 
   test("entries written inline are reported as an external:upload fix", () => {
-    const schema = s.record(s.string()).external("posts");
+    const schema = s.record(s.string()).external("posts", "public");
     // Deliberately legal at the type level — see ExternalRecordWritableSrc: a
     // type error here would be a dead end, so validation reports it instead.
     // The runtime accepts more than `Src` describes: inline entries are legal at
@@ -51,11 +53,11 @@ describe("s.record().external()", () => {
     const paths = Object.keys(byPath) as SourcePath[];
     expect(paths).toHaveLength(1);
     expect(byPath[paths[0]][0].fixes).toEqual(["external:upload"]);
-    expect(byPath[paths[0]][0].message).toContain("val external upload");
+    expect(byPath[paths[0]][0].message).toContain("c.external()");
   });
 
   test("every inline entry is reported, at its own path", () => {
-    const schema = s.record(s.string()).external("posts");
+    const schema = s.record(s.string()).external("posts", "public");
     const errors = schema["executeValidate"](path, { a: "1", b: "2" } as never);
     // Per key, not once for the record: that is what lets a fix be applied to
     // one entry, and puts the error somewhere the editor can navigate to.
@@ -63,7 +65,7 @@ describe("s.record().external()", () => {
   });
 
   test("a non-object source is a schema error", () => {
-    const schema = s.record(s.string()).external("posts");
+    const schema = s.record(s.string()).external("posts", "public");
     const errors = schema["executeValidate"](path, "nope" as never) as Record<
       SourcePath,
       ValidationError[]
@@ -79,14 +81,14 @@ describe("s.record().external()", () => {
     const files = s.filedir("/public/val/docs", { accept: "application/pdf" });
 
     expect(
-      s.record(s.string()).external("a")["executeSerialize"](),
+      s.record(s.string()).external("a", "public")["executeSerialize"](),
     ).toMatchObject({ external: "a" });
-    expect(images.external("b")["executeSerialize"]()).toMatchObject({
+    expect(images.external("b", "public")["executeSerialize"]()).toMatchObject({
       external: "b",
       // The flavour marker survives alongside the external one.
       mediaType: "images",
     });
-    expect(files.external("c")["executeSerialize"]()).toMatchObject({
+    expect(files.external("c", "public")["executeSerialize"]()).toMatchObject({
       external: "c",
       mediaType: "files",
     });
@@ -96,14 +98,18 @@ describe("s.record().external()", () => {
     // `.readonly()` must precede `.external()`: the latter freezes the flag into
     // the source marker, and afterwards there is no `.readonly()` left to call.
     expect(
-      s.record(s.string()).readonly().external("posts")["executeSerialize"](),
+      s
+        .record(s.string())
+        .readonly()
+        .external("posts", "public")
+        ["executeSerialize"](),
     ).toMatchObject({ readonly: true, external: "posts" });
   });
 
   test("refuses to combine with .jsonValues()", () => {
-    expect(() => s.record(s.string()).jsonValues().external("posts")).toThrow(
-      /cannot be combined/,
-    );
+    expect(() =>
+      s.record(s.string()).jsonValues().external("posts", "public"),
+    ).toThrow(/cannot be combined/);
   });
 
   test("accepts entries written inline at the c.define call", () => {
@@ -111,14 +117,54 @@ describe("s.record().external()", () => {
     // compile; validation is what reports it, as the test above asserts.
     const mod = c.define(
       "/test.val.ts",
-      s.record(s.string()).external("test"),
+      s.record(s.string()).external("test", "public"),
       { this: "should not fail on the type level" },
     );
     expect(mod).toBeDefined();
   });
 
+  test("who may read it is serialized, and carried back", () => {
+    for (const access of ["public", "server-only"] as const) {
+      const serialized = s
+        .record(s.string())
+        .external("posts", access)
+        ["executeSerialize"]();
+      expect(serialized).toMatchObject({ externalAccess: access });
+      expect(deserializeSchema(serialized)["executeSerialize"]()).toMatchObject(
+        { externalAccess: access },
+      );
+    }
+    expect(s.record(s.string())["executeSerialize"]()).not.toHaveProperty(
+      "externalAccess",
+      expect.anything(),
+    );
+  });
+
+  test("a schema serialized before it said who may read it is closed", () => {
+    const { externalAccess: _dropped, ...older } = s
+      .record(s.string())
+      .external("posts", "public")
+      ["executeSerialize"]();
+    expect(deserializeSchema(older)["executeSerialize"]()).toMatchObject({
+      externalAccess: "server-only",
+    });
+  });
+
+  test("JavaScript that does not say who may read it is told what to write", () => {
+    const schema = s.record(s.string());
+    // Called as a project with no compiler calls it.
+    expect(() => Reflect.apply(schema.external, schema, ["posts"])).toThrow(
+      '.external("posts", "server-only")',
+    );
+    expect(() =>
+      Reflect.apply(schema.external, schema, ["posts", "private"]),
+    ).toThrow("must say who may read");
+  });
+
   test("requires a label", () => {
-    expect(() => s.record(s.string()).external("")).toThrow(/requires a label/);
+    expect(() => s.record(s.string()).external("", "public")).toThrow(
+      /requires a label/,
+    );
   });
 });
 

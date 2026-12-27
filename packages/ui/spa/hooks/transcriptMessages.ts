@@ -25,6 +25,7 @@ import { AskUserQuestionArgs, AskUserQuestionResult } from "./askUserQuestion";
 import { isChecksContent, withoutRideAlong } from "../proposals/checksMessage";
 import type { AIMessagesResponse } from "../components/ValProvider";
 import { toChatMessages } from "./sharedChat";
+import { offerOfResult, offersInTranscript } from "./assistantOffers";
 
 /**
  * A chat as the content service's transcript has it (`GET
@@ -379,6 +380,15 @@ function answeredActivity(
       const guide = guideOf(args, output);
       return guide ? { ...done, guideRequest: guide } : done;
     }
+    case "start_tour":
+    case "offer_sketchpad": {
+      // An offer answered: the card says which. A tour started on request
+      // was no offer, and stays a row.
+      const offer = result.isError
+        ? null
+        : offerOfResult(activity.name, output);
+      return offer ? { ...done, offer } : done;
+    }
     default:
       return done;
   }
@@ -454,6 +464,28 @@ function turnStatsOf(
 }
 
 /**
+ * A chat's log with its running turn as `snapshot` has it: the log up to
+ * `afterSeq`, then the snapshot. What the log has of the turn above it comes
+ * as live events instead.
+ */
+export function withSnapshot(
+  entries: readonly AITranscriptEntry[],
+  snapshot: TurnSnapshot,
+): AITranscriptEntry[] {
+  const after = snapshot.afterSeq ?? 0;
+  return [
+    ...entries.filter(
+      (entry) =>
+        entry.turnId !== snapshot.turnId ||
+        (snapshot.afterSeq !== null && entry.seq <= snapshot.afterSeq),
+    ),
+    ...snapshot.entries.map(
+      (entry, i): AITranscriptEntry => ({ ...entry, seq: after + i + 1 }),
+    ),
+  ];
+}
+
+/**
  * What a chat opened again shows: its transcript when the content service
  * has the whole of it, and otherwise what `GET .../messages` has -- a chat
  * from before the transcript was kept, or a content service from before it
@@ -480,18 +512,9 @@ export function chatMessagesOf(
         participantOf,
       );
     }
-    const logged = transcript.entries.filter(
-      (entry) =>
-        entry.turnId !== snapshot.turnId ||
-        (snapshot.afterSeq !== null && entry.seq <= snapshot.afterSeq),
-    );
-    const after = snapshot.afterSeq ?? 0;
-    const unwritten = snapshot.entries.map(
-      (entry, i): AITranscriptEntry => ({ ...entry, seq: after + i + 1 }),
-    );
     return transcriptToChatMessages(
       sessionId,
-      [...logged, ...unwritten],
+      withSnapshot(transcript.entries, snapshot),
       participantOf,
       {
         ...(snapshot.id !== undefined ? { id: snapshot.id } : {}),
@@ -499,5 +522,24 @@ export function chatMessagesOf(
       },
     );
   }
-  return toChatMessages(sessionId, messages, participantOf);
+  const shown = toChatMessages(sessionId, messages, participantOf);
+  if (transcript === null) return shown;
+  /*
+   * A chat begun before its transcript was kept is drawn from its messages,
+   * whose tool summaries do not say how an offer was answered. The part of
+   * the transcript there is does, for the calls it has.
+   */
+  const offers = offersInTranscript(transcript.entries);
+  if (offers.size === 0) return shown;
+  return shown.map((message) =>
+    message.toolActivities === undefined
+      ? message
+      : {
+          ...message,
+          toolActivities: message.toolActivities.map((activity) => {
+            const offer = offers.get(activity.toolCallId);
+            return offer === undefined ? activity : { ...activity, offer };
+          }),
+        },
+  );
 }
